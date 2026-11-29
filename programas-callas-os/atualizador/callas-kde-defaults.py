@@ -8,12 +8,19 @@ import tempfile
 
 
 FAVORITES = (
-    'io.github.Callas157.AtualizadorDoSistema.desktop',
-    'steam.desktop',
-    'discord.desktop',
-    'systemsettings.desktop',
-    'org.kde.konsole.desktop',
+    ('steam.desktop',),
+    ('discord.desktop', 'com.discordapp.Discord.desktop'),
+    ('spotify.desktop', 'com.spotify.Client.desktop'),
+    ('com.vysp3r.ProtonPlus.desktop',),
+    ('com.dec05eba.gpu_screen_recorder.desktop', 'gpu-screen-recorder-ui.desktop',
+     'gpu-screen-recorder.desktop'),
+    ('io.github.kolunmi.Bazaar.desktop',),
+    ('io.missioncenter.MissionCenter.desktop',),
+    ('io.github.Callas157.AtualizadorDoSistema.desktop',),
+    ('systemsettings.desktop', 'org.kde.systemsettings.desktop'),
 )
+APPLICATION_DIRS = ('usr/local/share/applications', 'usr/share/applications',
+                    'var/lib/flatpak/exports/share/applications')
 ACCOUNTS = Path('var/lib/AccountsService')
 
 
@@ -55,6 +62,23 @@ def seed_initial_avatar(root, user, image):
         write_file(record, f'[User]\nIcon={icon_path}\n'.encode(), 0o600, preserve=True)
 
 
+def installed_favorites(root):
+    def installed(identifier):
+        for directory in APPLICATION_DIRS:
+            path = root / directory / identifier
+            if path.is_file():
+                text = path.read_text(encoding='utf-8', errors='replace')
+                return '[Desktop Entry]' in text and 'Hidden=true' not in text.splitlines()
+        return False
+
+    selected = []
+    for alternatives in FAVORITES:
+        match = next((identifier for identifier in alternatives if installed(identifier)), None)
+        if match is not None:
+            selected.append(match)
+    return selected
+
+
 def provision(avatar, *, root=Path('/'), initial_user=None):
     if initial_user is not None and (initial_user == 'root' or not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', initial_user)):
         raise ValueError('Nome inválido para a foto da conta inicial.')
@@ -64,7 +88,7 @@ def provision(avatar, *, root=Path('/'), initial_user=None):
 
     config = root / 'etc/xdg/kicker-extra-favoritesrc'
     config.parent.mkdir(parents=True, exist_ok=True)
-    write_file(config, ('[General]\nIgnoreDefaults=true\nPrepend=' + ';'.join(FAVORITES) + ';\n').encode())
+    write_file(config, ('[General]\nIgnoreDefaults=true\nPrepend=' + ''.join(identifier + ';' for identifier in installed_favorites(root)) + '\n').encode())
 
     gallery = root / 'usr/share/plasma/avatars/callas-profile.png'
     gallery.parent.mkdir(parents=True, exist_ok=True)
