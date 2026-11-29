@@ -25,7 +25,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/callas-venv"
           source "$RUNNER_TEMP/callas-venv/bin/activate"
-          pip install PySide6 Pillow psutil numpy
+          pip install PySide6 Pillow psutil numpy scipy
           git ls-files -z '*.sh' | xargs -0 -r -n1 bash -n
           git ls-files -z '*.py' | xargs -0 -r python -m py_compile
           shellcheck --severity=error instalar-arch.sh
