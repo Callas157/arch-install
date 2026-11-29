@@ -33,13 +33,13 @@ O Callas OS é instalado a partir da **ISO oficial do Arch Linux**. O comando ab
 2. No terminal da ISO, como `root`, copie e execute:
 
 ```bash
-bash <(curl -sL bit.ly/archcallas157)
+curl -fL https://is.gd/archcallas157 -o instalar-arch.sh && bash instalar-arch.sh
 ```
 
 Se o link curto estiver indisponível, use o endereço direto:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)
+curl -fL https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh -o instalar-arch.sh && bash instalar-arch.sh
 ```
 
 3. Escolha o disco e informe usuário e senhas. Ao concluir, remova a mídia de instalação e reinicie.
@@ -47,6 +47,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/
 **Em máquina virtual:** habilite EFI/UEFI antes de iniciar a ISO.
 
 O instalador usa auxiliares compartilhados de `programas-callas-os/`, obtidos de um mesmo commit da `main` e verificados antes do uso. Ele não executa a interface do Callas OS Update durante a instalação. Correções nos auxiliares também atendem instalações novas, mesmo quando o arquivo principal não muda.
+
+A instalação pública usa o fluxo legado. Acompanhe releases em [GitHub Releases](https://github.com/Callas157/arch-install/releases) e consulte o [guia dos canais e recuperação](programas-callas-os/instrucoes/distribuicao.md) para homologar os snapshots assinados.
 
 ## Aplicativos
 
@@ -133,7 +135,7 @@ Feche o Brave antes da opção 5 para permitir a aplicação das preferências v
 
 ---
 
-**Versão atual: 3.23.0** · [VERSION](programas-callas-os/atualizador/VERSION) · [Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)
+**Versão em revisão: 3.28.0** · [VERSION](programas-callas-os/atualizador/VERSION) · [Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)
 
 Projeto em desenvolvimento. Mantenha seus backups em dia.
 

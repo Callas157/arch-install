@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'distribuicao'))
 import distribution as dist
+import package_release as packaging
 
 
 class DistributionTests(unittest.TestCase):
@@ -84,6 +85,42 @@ class DistributionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.rollback('v3.27.0')
         self.assertEqual(self.store.state()['installed']['tag'], 'v3.28.0')
+
+    def test_release_changed_after_confirmation_is_rejected_before_bundle_download(self):
+        from shutil import copyfile
+        from unittest.mock import patch
+        tag = 'v3.28.0-test.8'
+        directory = self.release(tag)
+        staging = self.base / 'download'
+        staging.mkdir()
+
+        def download(_tag, target, names):
+            for name in names:
+                copyfile(directory / name, target / name)
+
+        with patch.object(dist, 'releases', return_value=[{'tag_name': tag}]), patch.object(dist, 'download', download):
+            with self.assertRaisesRegex(ValueError, 'mudou após a confirmação'):
+                dist.prepare_release('teste', tag, staging, self.public, commit='a' * 40)
+        self.assertFalse((staging / dist.BUNDLE).exists())
+
+    def test_promotion_keeps_bundle_bytes_and_checks_exact_commit(self):
+        directory = self.release('v3.28.0-test.11', b'approved build')
+        before = (directory / dist.BUNDLE).read_bytes()
+        manifest = dist.verify_manifest(directory, self.public)
+        with self.assertRaises(ValueError):
+            packaging.promote(directory, self.public, 'v3.28.0', manifest['tag'], 'a' * 40, 'approval')
+        packaging.promote(directory, self.public, 'v3.28.0', manifest['tag'], manifest['commit'], 'approval')
+        packaging.sign(directory, self.private)
+        approved = dist.verify_manifest(directory, self.public)
+        self.assertEqual(approved['tag'], 'v3.28.0')
+        self.assertEqual(approved['commit'], manifest['commit'])
+        self.assertEqual((directory / dist.BUNDLE).read_bytes(), before)
+
+    def test_bootstrap_check_only_extracts_verified_payload_without_running_installer(self):
+        directory = self.release('v3.28.0-test.11', b'exit 93')
+        manifest = dist.verify_manifest(directory, self.public)
+        self.assertEqual(dist.bootstrap(directory, manifest, check_only=True), 0)
+        self.assertEqual((directory / 'tree/instalar-arch.sh').read_bytes(), b'exit 93')
 
     def test_provider_uses_numeric_build_order_and_excludes_drafts(self):
         def release(tag, *, draft=False, pre=True):

@@ -1,7 +1,7 @@
 # Callas OS GRUB theme
 # Menu intentionally centered. Visual assets live under assets/grub/.
 
-desktop-color: "#050b16"
+desktop-color: "#101012"
 desktop-image: "background.png"
 desktop-image-scale-method: "stretch"
 
@@ -11,7 +11,7 @@ desktop-image-scale-method: "stretch"
     width = 46%
     height = 32%
     item_font = "Unifont Regular 20"
-    item_color = "#d8eaff"
+    item_color = "#e5e5e5"
     selected_item_color = "#ffffff"
     item_height = 44
     item_padding = 12
@@ -29,7 +29,7 @@ desktop-image-scale-method: "stretch"
     top = 78%
     width = 100%
     align = "center"
-    color = "#39c9ff"
+    color = "#d4d4d4"
     font = "Unifont Regular 16"
 }
 
@@ -39,6 +39,6 @@ desktop-image-scale-method: "stretch"
     top = 84%
     width = 100%
     align = "center"
-    color = "#7e9ab5"
+    color = "#b9b9b9"
     font = "Unifont Regular 14"
 }

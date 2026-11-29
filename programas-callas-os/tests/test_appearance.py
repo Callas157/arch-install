@@ -66,6 +66,26 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(kdeglobals.read_text(), 'personal settings')
         self.assertIsNone(self.backend.read().get('active'))
 
+    def test_first_start_migrates_recognized_defaults_once_without_wallpapers(self):
+        (self.config / 'kdeglobals').write_text(
+            '[General]\nColorScheme=BreezeDark\n[KDE]\nLookAndFeelPackage=org.kde.breezedark.desktop\n')
+        self.backend.startup('boot-1')
+        self.assertEqual(self.backend.read()['active'], 'blue')
+        self.assertEqual([command[0] for command in self.calls],
+                         ['plasma-apply-colorscheme', 'plasma-apply-desktoptheme'])
+        self.calls.clear()
+        self.backend.startup('boot-2')
+        self.assertEqual(self.calls, [])
+
+    def test_first_start_preserves_user_scheme_and_offers_migration(self):
+        file = self.config / 'kdeglobals'
+        personal = '[General]\nColorScheme=Personal\n'
+        file.write_text(personal)
+        self.backend.startup('boot-1')
+        self.assertTrue(self.backend.read()['offer_migration'])
+        self.assertEqual(file.read_text(), personal)
+        self.assertEqual(self.calls, [])
+
     def test_all_mapped_assets_exist_and_blue_retains_original_bytes(self):
         for theme in appearance.THEMES:
             desktop = appearance.wallpaper(ROOT / 'assets', theme, 'desktop')

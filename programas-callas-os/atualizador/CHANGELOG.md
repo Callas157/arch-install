@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.28.0 — em revisão
+
+- A Central mantém as ações existentes em uma única janela e ganha navegação, seleção da Glass Collection com opções independentes e acompanhamento da paleta do KDE.
+- Seis temas escuros, papéis de parede derivados das imagens oficiais, rotação por boot e variante grafite independente do GRUB. O tema SDDM é disponibilizado para validação.
+- Primeiro contrato dos snapshots assinados Oficial e Teste, com histórico local, recuperação e CI. A distribuição legada segue ativa enquanto a primeira release e a migração são validadas.
+
 ## 3.27.0 — 2026-11-25
 
 - A Central identifica as placas AMD, Intel e NVIDIA pelo PCI. Em máquinas híbridas, exibe um botão por fabricante detectado. Os painéis AMD e Intel permitem instalar os pacotes Vulkan oficiais compatíveis com o Mesa instalado e selecionar RADV, ANV ou Lavapipe conforme a placa e a aplicação. A seleção da NVIDIA Open DKMS continua no próprio painel.

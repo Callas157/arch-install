@@ -49,7 +49,12 @@ DEPENDENCIES['security'] += ('callas-widget.py', 'relogio-moderno.plasmoid')
 REQUIRED['security'] += ('/usr/local/libexec/callas-widget', '/usr/local/share/callas-os/relogio-moderno.plasmoid')
 REQUIRED['tools'] += tuple('/usr/local/libexec/' + name for name in (
     'callas-monitores', 'callas-janelas', 'callas-inicio-kde', 'callas-kde-desligamento-login'))
-DEPENDENCIES['security'] += ('callas-discord.py',)
+DEPENDENCIES['security'] += ('callas-discord.py', 'callas-appearance.py', 'distribution.py',
+                             'background.png', 'callas-wallpaper-14-mountains-moon.jpg', 'Main.qml', 'metadata.desktop')
+DEPENDENCIES['security'] += tuple(f'{role}-{theme}.jpg'
+    for role in ('desktop', 'greeter') for theme in ('black', 'crimson', 'emerald', 'sunset', 'violet'))
+REQUIRED['security'] += ('/usr/local/libexec/callas-appearance', '/usr/local/libexec/callas-distribution',
+                         '/etc/xdg/autostart/callas-appearance.desktop')
 DEPENDENCIES['tools'] += ('callas-discord.py',)
 REQUIRED['security'] += (
     '/usr/local/libexec/callas-discord',

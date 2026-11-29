@@ -20,12 +20,12 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/callas-venv"
           source "$RUNNER_TEMP/callas-venv/bin/activate"
-          pip install PySide6-Essentials Pillow psutil
+          pip install PySide6 Pillow psutil numpy
           git ls-files -z '*.sh' | xargs -0 -r -n1 bash -n
           git ls-files -z '*.py' | xargs -0 -r python -m py_compile
           shellcheck --severity=error instalar-arch.sh
           python -m unittest discover -s programas-callas-os/tests
-          python -m unittest discover -s programas-callas-os/codex/tests
+          (cd programas-callas-os/codex && python -m unittest discover -s tests)
       - name: Empacotamento reproduzível
         run: |
           pack=programas-callas-os/distribuicao/package_release.py
@@ -50,6 +50,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNING_KEY: ${{ secrets.CALLAS_RELEASE_SIGNING_KEY }}
+          PUBLIC_KEY: ${{ vars.CALLAS_RELEASE_PUBLIC_KEY }}
         run: |
           if [[ -z "$SIGNING_KEY" ]]; then
             echo "::notice::Canal Teste aguardando a chave de assinatura do mantenedor."
@@ -60,15 +61,29 @@ jobs:
           staging="$(mktemp -d)"
           trap 'rm -rf -- "$staging"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$staging/key.pem"
+          [[ -n "$PUBLIC_KEY" ]]
+          printf '%s\n' "$PUBLIC_KEY" > "$staging/key.pub"
           unset SIGNING_KEY
           pack=programas-callas-os/distribuicao/package_release.py
           tag="$(python3 "$pack" build "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$staging/release")"
-          if gh release view "$tag" --json tagName,targetCommitish,isPrerelease,isDraft > "$staging/existing" 2>/dev/null; then
-            jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha and .isPrerelease and (.isDraft | not)' "$staging/existing"
-            exit
-          fi
+          refs="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+          tagged="$(awk 'NR == 1 {sha=$1} /\^\{\}$/ {sha=$1} END {print sha}' <<< "$refs")"
+          [[ -z "$tagged" || "$tagged" == "$GITHUB_SHA" ]]
           python3 "$pack" sign "$staging/release" "$staging/key.pem"
+          python3 "$pack" verify "$staging/release" "$staging/key.pub"
           git log -1 --format=%B > "$staging/notes"
-          gh release create "$tag" "$staging/release/"* --target "$GITHUB_SHA" --draft --prerelease \
-            --title "Callas OS Teste $tag" --notes-file "$staging/notes"
+          if gh release view "$tag" --json targetCommitish,isPrerelease,isDraft > "$staging/existing" 2>/dev/null; then
+            jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha and .isPrerelease' "$staging/existing"
+            if jq -e '.isDraft' "$staging/existing" >/dev/null; then
+              gh release upload "$tag" "$staging/release/"* --clobber
+            else
+              mkdir "$staging/published"
+              gh release download "$tag" --dir "$staging/published"
+              diff -r "$staging/release" "$staging/published"
+              exit 0
+            fi
+          else
+            gh release create "$tag" "$staging/release/"* --target "$GITHUB_SHA" --draft --prerelease \
+              --title "Callas OS Teste $tag" --notes-file "$staging/notes"
+          fi
           gh release edit "$tag" --draft=false --prerelease --latest=false

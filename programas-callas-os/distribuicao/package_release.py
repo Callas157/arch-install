@@ -8,9 +8,10 @@ from pathlib import Path
 import stat
 import subprocess
 import tarfile
+import tempfile
 import zipfile
 
-from distribution import BUNDLE, MANIFEST, SIGNATURE, digest, safe_path, verify_file, verify_manifest, version
+from distribution import BUNDLE, MANIFEST, SIGNATURE, digest, extract, safe_path, verify_file, verify_manifest, version
 
 
 VERSION = 'programas-callas-os/atualizador/VERSION'
@@ -92,6 +93,9 @@ def main():
     signer = commands.add_parser('sign')
     signer.add_argument('directory', type=Path)
     signer.add_argument('key', type=Path)
+    verifier = commands.add_parser('verify')
+    verifier.add_argument('directory', type=Path)
+    verifier.add_argument('public_key', type=Path)
     promotion = commands.add_parser('promote')
     promotion.add_argument('directory', type=Path)
     promotion.add_argument('public_key', type=Path)
@@ -104,6 +108,10 @@ def main():
         print(build(args.commit, args.number, args.output))
     elif args.command == 'sign':
         sign(args.directory, args.key)
+    elif args.command == 'verify':
+        manifest = verify_manifest(args.directory, args.public_key)
+        with tempfile.TemporaryDirectory() as stage:
+            extract(args.directory, Path(stage), manifest)
     else:
         promote(args.directory, args.public_key, args.tag, args.candidate, args.commit, args.evidence)
 

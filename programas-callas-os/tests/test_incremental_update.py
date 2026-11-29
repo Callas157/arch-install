@@ -314,7 +314,7 @@ pacman() { [[ $1 != -Syu ]] || exit 88; return 0; }
   text=(UP/'callas-config-update.sh').read_text()
   phase=text.split('# CALLAS_PHASE_BEGIN boot\n',1)[1].split('# CALLAS_PHASE_END boot\n',1)[0]
   copy=text[text.index('copy_changed() {'):text.index('# CALLAS_PHASE_BEGIN security')]
-  for changed,fail,expected_init,expected_grub in (('',False,0,0),('grub/background.png',False,0,1),('plymouth/callas/background.jpg',False,1,0),('plymouth/callas/background.jpg','init',1,0),('grub/background.png','grub',0,1),('pending-grub',False,0,1),('pending-initramfs',False,1,0)):
+  for changed,fail,expected_init,expected_grub in (('',False,0,0),('grub/background-graphite.png',False,0,1),('plymouth/callas/background.jpg',False,1,0),('plymouth/callas/background.jpg','init',1,0),('grub/background-graphite.png','grub',0,1),('pending-grub',False,0,1),('pending-initramfs',False,1,0)):
    with self.subTest(changed=changed,fail=fail),tempfile.TemporaryDirectory() as temp:
     root=Path(temp)
     for path in ('boot/grub/themes/callas','usr/share/plymouth/themes/callas','usr/share/plymouth/themes/script','usr/local/libexec','etc/plymouth','stage','logs','bin'):(root/path).mkdir(parents=True,exist_ok=True)

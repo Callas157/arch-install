@@ -165,10 +165,13 @@ cp "$FIXTURE_STORAGE" "$CALLAS_SECURITY_TMP/callas-storage-setup.py"
             spec = importlib.util.spec_from_file_location('staged_kde_defaults', stage/'callas-kde-defaults.py')
             kde_defaults = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(kde_defaults)
+            desktop = target / 'usr/share/applications/steam.desktop'
+            desktop.parent.mkdir(parents=True, exist_ok=True)
+            desktop.write_text('[Desktop Entry]\nType=Application\nExec=steam\n')
             kde_defaults.provision(stage/'callas-profile.png', root=target, initial_user='fixture')
             self.assertEqual((target/'var/lib/AccountsService/icons/fixture').read_bytes(),
                              (ROOT.parent/'assets/profile-pictures/callas-profile.png').read_bytes())
-            self.assertIn('org.kde.konsole.desktop;', (target/'etc/xdg/kicker-extra-favoritesrc').read_text())
+            self.assertIn('steam.desktop;', (target/'etc/xdg/kicker-extra-favoritesrc').read_text())
             # Install the exact staged GUI into a disposable new-system prefix.
             spec=importlib.util.spec_from_file_location('staged_gui_installer',stage/'callas-update-gui-install.py')
             gui_installer=importlib.util.module_from_spec(spec);spec.loader.exec_module(gui_installer)

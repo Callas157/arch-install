@@ -359,6 +359,42 @@ class Store:
             self.write_state(state)
 
 
+def prepare_release(channel, tag, directory, public_key, *, commit=None, sha256=None):
+    if not public_key.is_file():
+        raise ValueError('Chave pública do Callas OS indisponível.')
+    version(tag, channel)
+    if tag not in {entry['tag_name'] for entry in releases(channel)}:
+        raise ValueError('A versão não está publicada no canal selecionado.')
+    download(tag, directory, (MANIFEST, SIGNATURE))
+    manifest = verify_manifest(directory, public_key)
+    if manifest['tag'] != tag or manifest['channel'] != channel:
+        raise ValueError('O manifesto assinado pertence a outra versão.')
+    if ((commit is not None and manifest['commit'] != commit)
+            or (sha256 is not None and manifest['bundle']['sha256'] != sha256)):
+        raise ValueError('A release mudou após a confirmação. Verifique a versão novamente.')
+    download(tag, directory, (BUNDLE,))
+    return manifest
+
+
+def bootstrap(source, manifest, *, check_only):
+    tree = source / 'tree'
+    extract(source, tree, manifest)
+    print(f"Canal {manifest['channel']} · {manifest['tag']} · {manifest['commit']}", flush=True)
+    print(manifest['notes'], flush=True)
+    if check_only:
+        return 0
+    if os.geteuid() != 0 or not os.isatty(0):
+        raise ValueError('Execute o instalador como root, em um terminal da ISO do Arch Linux.')
+    if not Path('/etc/arch-release').is_file() or not Path('/sys/firmware/efi/efivars').is_dir():
+        raise ValueError('A instalação exige a ISO do Arch iniciada em UEFI.')
+    if manifest['channel'] == 'teste':
+        print('O canal Teste pode conter bugs.', flush=True)
+    if input('Digite INSTALAR para abrir o instalador e escolher o disco: ').strip() != 'INSTALAR':
+        raise ValueError('Instalação cancelada.')
+    env = {**os.environ, 'CALLAS_BUNDLE_TREE': str(tree), 'CALLAS_ASSET_REF': manifest['commit']}
+    return subprocess.run(['/usr/bin/bash', tree / 'instalar-arch.sh'], env=env).returncode
+
+
 def main():
     parser = argparse.ArgumentParser(description='Distribuição versionada do Callas OS.')
     parser.add_argument('--store', type=Path, default=Path('/var/lib/callas-os/distribution'))
@@ -371,6 +407,12 @@ def main():
         child.add_argument('channel', choices=CHANNELS)
         if command != 'list':
             child.add_argument('tag', help='Tag exata confirmada')
+            child.add_argument('--commit', help='Commit exibido ao confirmar')
+            child.add_argument('--sha256', help='Hash do bundle exibido ao confirmar')
+    install = commands.add_parser('bootstrap', help='Abrir o instalador do bundle assinado.')
+    install.add_argument('tag', help='Tag publicada e confirmada')
+    install.add_argument('--canal', default='oficial', choices=CHANNELS)
+    install.add_argument('--check-only', action='store_true')
     local = commands.add_parser('apply-local')
     local.add_argument('channel', choices=CHANNELS)
     local.add_argument('directory', type=Path)
@@ -392,7 +434,7 @@ def main():
                         download(tag, directory, (MANIFEST, SIGNATURE))
                         manifest = verify_manifest(directory, args.key)
                         if manifest['channel'] == args.channel and manifest['tag'] == tag:
-                            result.append({name: manifest[name] for name in ('tag', 'channel', 'commit', 'notes')})
+                            result.append({name: manifest[name] for name in ('tag', 'channel', 'commit', 'notes', 'bundle')})
                     except ValueError:
                         continue  # An invalid candidate cannot hide an earlier valid build.
             print(json.dumps(result, ensure_ascii=False))
@@ -403,20 +445,17 @@ def main():
             if path is None:
                 raise ValueError('Nenhuma versão verificada ativa.')
             print(path)
-        elif args.command in ('update', 'switch'):
-            if not args.key.is_file():
-                raise ValueError('Chave pública do Callas OS indisponível.')
-            version(args.tag, args.channel)
-            if args.tag not in {entry['tag_name'] for entry in releases(args.channel)}:
-                raise ValueError('A versão não está publicada no canal selecionado.')
-            with tempfile.TemporaryDirectory() as scratch:
+        elif args.command in ('update', 'switch', 'bootstrap'):
+            channel = args.canal if args.command == 'bootstrap' else args.channel
+            with tempfile.TemporaryDirectory(prefix='callas-verified-') as scratch:
                 directory = Path(scratch)
-                download(args.tag, directory, (MANIFEST, SIGNATURE))
-                manifest = verify_manifest(directory, args.key)
-                if manifest['tag'] != args.tag or manifest['channel'] != args.channel:
-                    raise ValueError('O manifesto assinado pertence a outra versão.')
-                download(args.tag, directory, (BUNDLE,))
-                store.apply(directory, args.channel, switch=args.command == 'switch', expected_tag=args.tag)
+                manifest = prepare_release(
+                    channel, args.tag, directory, args.key,
+                    commit=getattr(args, 'commit', None), sha256=getattr(args, 'sha256', None),
+                )
+                if args.command == 'bootstrap':
+                    return bootstrap(directory, manifest, check_only=args.check_only)
+                store.apply(directory, channel, switch=args.command == 'switch', expected_tag=args.tag)
         elif args.command == 'apply-local':
             store.apply(args.directory, args.channel, switch=args.switch)
         elif args.command == 'rollback':
@@ -425,9 +464,9 @@ def main():
             store.recover()
         elif args.command == 'resume':
             store.resume()
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as error:
         parser.exit(1, f'Erro: {error}\n')
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

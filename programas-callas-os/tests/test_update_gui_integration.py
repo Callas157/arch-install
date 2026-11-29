@@ -30,12 +30,16 @@ class GraphicalUpdaterIntegrationTests(unittest.TestCase):
         for mode in ('--installation', '--config-update'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
                 base = Path(temp); stage = base / 'stage'; stage.mkdir()
-                for name in ('callas-update-gui.py', 'callas-update-gui-install.py'):
+                for name in ('callas-update-gui.py', 'callas-update-gui-install.py', 'callas-kde-defaults.py'):
                     (stage / name).write_bytes((UP / name).read_bytes())
                 runner = base / 'runner.py'
                 runner.write_text('''import importlib.util, json, os, sys
 from pathlib import Path
 source, *args = sys.argv[1:]
+if Path(source).name == 'callas-kde-defaults.py':
+    assert args == [str(Path(source).with_name('callas-profile.png')), '--initial-user', 'fixture'], args
+    assert (Path(os.environ['FIXTURE_PREFIX']) / 'share/applications/io.github.Callas157.AtualizadorDoSistema.desktop').is_file()
+    sys.exit(0)
 assert args == ['--install-system', 'fixture', '--gui', str(Path(source).with_name('callas-update-gui.py'))], args
 spec=importlib.util.spec_from_file_location('staged_deploy',source)
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)

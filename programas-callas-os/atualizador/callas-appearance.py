@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Glass Collection resources and per-session Plasma 6 application."""
 import argparse
+from configparser import ConfigParser, Error as ConfigError
 from contextlib import contextmanager
 import fcntl
 import json
@@ -24,6 +25,9 @@ THEMES = {
 BLUE_DESKTOP = 'wallpapers/callas-wallpaper-14-mountains-moon.jpg'
 BLUE_GREETER = 'login/background.png'
 ASSETS = Path('/usr/local/share/callas-os/glass')
+GREETER = Path('/usr/share/sddm/themes/callas-glass')
+SDDM_CONFIG = Path('/etc/sddm.conf.d/90-callas-glass.conf')
+SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
 LAYOUT_SCRIPT = """
 const existing = panels();
 const bottom = existing.filter(panel => panel.location === 'bottom');
@@ -124,6 +128,17 @@ def provision(stage, root=Path('/')):
                     'X-Plasma-API': '5.0'}
         atomic(style / 'metadata.json', json.dumps(metadata).encode())
         atomic(style / 'plasmarc', b'[Settings]\nFallbackTheme=breeze-dark\n')
+    catalog = [
+        {'id': theme, 'name': palette[0], 'desktop': str(wallpaper(ASSETS, theme, 'desktop'))}
+        for theme, palette in THEMES.items()
+    ]
+    atomic(resources / 'catalog.json', json.dumps(catalog, ensure_ascii=False).encode())
+    greeter = root / GREETER.relative_to('/')
+    for name in ('Main.qml', 'metadata.desktop'):
+        atomic(greeter / name, (stage / name).read_bytes())
+    name, accent, base, _ = THEMES['blue']
+    original = wallpaper(ASSETS, 'blue', 'login').as_uri()
+    atomic(greeter / 'theme.conf', f'[General]\naccent={accent}\nsurface={base}\nwallpaper={original}\n'.encode())
     entry = b'''[Desktop Entry]
 Name=Callas OS Glass
 Type=Application
@@ -132,6 +147,36 @@ Exec=/usr/local/libexec/callas-appearance startup
 NoDisplay=true
 '''
     atomic(root / 'etc/xdg/autostart/callas-appearance.desktop', entry)
+
+
+def sddm(theme, *, set_wallpaper=False, activate=False, deactivate=False):
+    if os.geteuid() != 0:
+        raise ValueError('O greeter é compartilhado e requer autorização administrativa.')
+    if SDDM_CONFIG.exists() and SDDM_CONFIG.read_bytes() != SDDM_MANAGED:
+        raise ValueError('A configuração do login foi modificada fora do Callas OS.')
+    if deactivate:
+        SDDM_CONFIG.unlink(missing_ok=True)
+        return
+    if not (GREETER / 'Main.qml').is_file():
+        raise ValueError('O tema Callas OS Glass do SDDM não está instalado.')
+    if not activate and not SDDM_CONFIG.is_file():
+        raise ValueError('Ative o tema compartilhado no SDDM antes de sincronizar sua paleta.')
+    config = ConfigParser(interpolation=None)
+    config.optionxform = str
+    destination = GREETER / 'theme.conf.user'
+    config.read(destination, encoding='utf-8')
+    if not config.has_section('General'):
+        config.add_section('General')
+    _, accent, base, _ = THEMES[theme]
+    config['General'].update(accent=accent, surface=base)
+    if set_wallpaper:
+        config['General']['wallpaper'] = wallpaper(ASSETS, theme, 'login').as_uri()
+    from io import StringIO
+    output = StringIO()
+    config.write(output, space_around_delimiters=False)
+    atomic(destination, output.getvalue().encode())
+    if activate:
+        atomic(SDDM_CONFIG, SDDM_MANAGED)
 
 
 def command(argv):
@@ -255,12 +300,37 @@ class Session:
                 self.write(state)
                 raise
 
+    def stock_profile(self):
+        user = ConfigParser(interpolation=None, strict=False)
+        standard = ConfigParser(interpolation=None, strict=False)
+        plasma_style = ConfigParser(interpolation=None, strict=False)
+        try:
+            user.read(self.config / 'kdeglobals', encoding='utf-8')
+            standard.read('/usr/share/color-schemes/BreezeDark.colors', encoding='utf-8')
+            plasma_style.read(self.config / 'plasmarc', encoding='utf-8')
+        except (OSError, ConfigError, UnicodeError):
+            return False
+        if (user.get('General', 'ColorScheme', fallback='') != 'BreezeDark'
+                or user.get('KDE', 'LookAndFeelPackage', fallback='') != 'org.kde.breezedark.desktop'
+                or user.get('General', 'AccentColor', fallback='')
+                or user.get('Icons', 'Theme', fallback='breeze') not in ('breeze', 'breeze-dark')
+                or plasma_style.get('Theme', 'name', fallback='default') not in ('default', 'breeze', 'breeze-dark')):
+            return False
+        for group in user.sections():
+            if group.startswith('Colors:') or group == 'WM':
+                if not standard.has_section(group) or any(
+                        standard.get(group, key, fallback=None) != value for key, value in user.items(group)):
+                    return False
+        return True
+
     def startup(self, boot_id):
         with self.lock():
             state = self.read()
             if not state.get('migrated'):
                 if state.get('clean'):
                     self._apply('blue', {**state, 'clean': False}, colors=True, lock=True)
+                elif self.stock_profile():
+                    self._apply('blue', state, colors=True)
                 else:
                     self.write({**state, 'migrated': True, 'offer_migration': True})
         self.rotate(boot_id)
@@ -278,10 +348,19 @@ def main():
     rotation = commands.add_parser('rotation')
     rotation.add_argument('enabled', choices=('on', 'off'))
     rotation.add_argument('wallpaper', choices=('on', 'off'))
+    greeter = commands.add_parser('sddm', help='Configurar o tema compartilhado de login.')
+    greeter.add_argument('theme', choices=THEMES)
+    greeter.add_argument('--wallpaper', action='store_true')
+    activation = greeter.add_mutually_exclusive_group()
+    activation.add_argument('--activate', action='store_true')
+    activation.add_argument('--deactivate', action='store_true')
     for option in ('startup', 'status', 'mark-clean'):
         commands.add_parser(option)
     args = parser.parse_args()
     try:
+        if args.command == 'sddm':
+            sddm(args.theme, set_wallpaper=args.wallpaper, activate=args.activate, deactivate=args.deactivate)
+            return
         if args.command == 'provision':
             if os.geteuid() != 0:
                 raise ValueError('A instalação dos recursos requer acesso administrativo.')

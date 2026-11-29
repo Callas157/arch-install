@@ -19,6 +19,22 @@ import urllib.request
 API = "https://api.github.com/repos/Callas157/arch-install"
 RAW = "https://raw.githubusercontent.com/Callas157/arch-install"
 FILES = (
+    "programas-callas-os/temas/sddm/Main.qml",
+    "programas-callas-os/temas/sddm/metadata.desktop",
+    "programas-callas-os/atualizador/callas-appearance.py",
+    "programas-callas-os/distribuicao/distribution.py",
+    "assets/login/background.png",
+    "assets/wallpapers/callas-wallpaper-14-mountains-moon.jpg",
+    "assets/callas-glass/desktop-black.jpg",
+    "assets/callas-glass/desktop-crimson.jpg",
+    "assets/callas-glass/desktop-emerald.jpg",
+    "assets/callas-glass/desktop-sunset.jpg",
+    "assets/callas-glass/desktop-violet.jpg",
+    "assets/callas-glass/greeter-black.jpg",
+    "assets/callas-glass/greeter-crimson.jpg",
+    "assets/callas-glass/greeter-emerald.jpg",
+    "assets/callas-glass/greeter-sunset.jpg",
+    "assets/callas-glass/greeter-violet.jpg",
     "programas-callas-os/janelas/callas-discord.py",
     "programas-callas-os/atualizador/callas-widget.py",
     "programas-callas-os/relogio/relogio-moderno.plasmoid",
@@ -179,6 +195,32 @@ def stage_files(destination, ref, *, progress=True, cache=None):
             for future in pending:
                 future.cancel()
             raise
+
+def stage_snapshot(destination, ref, source):
+    """Project the already authenticated bundle onto the legacy installer stage."""
+    if not re.fullmatch(r"[0-9a-f]{40}", ref):
+        raise ValueError("Commit inválido")
+    destination, source = Path(destination), Path(source)
+    assets = {}
+    for path in (source / 'assets').rglob('*'):
+        if path.is_file():
+            data = path.read_bytes()
+            assets[path.relative_to(source / 'assets').as_posix()] = hashlib.sha1(
+                b"blob " + str(len(data)).encode() + b"\0" + data
+            ).hexdigest()
+    (destination / 'update-assets.json').write_text(json.dumps({'commit': ref, 'assets': assets}, sort_keys=True) + '\n')
+    for name in FILES:
+        if (source / name).is_symlink():
+            raise ValueError("O snapshot contém um caminho simbólico inesperado")
+        payload = (source / name).read_bytes()
+        target = destination / Path(name).name
+        target.write_bytes(payload)
+        target.chmod(0o600)
+        if name.endswith('.py'):
+            compile(payload, name, 'exec')
+        if name.endswith('.sh'):
+            subprocess.run(['/usr/bin/bash', '-n', str(target)], check=True)
+
 
 def refresh_optional_codex(user):
     """Rever atualização adiada mesmo se o sistema já está na versão atual."""
