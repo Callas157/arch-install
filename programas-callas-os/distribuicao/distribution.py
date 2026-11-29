@@ -1,0 +1,433 @@
+#!/usr/bin/python3
+"""Verified release snapshots and an atomic activation pointer for Callas OS."""
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+from urllib.parse import quote, urlsplit
+import urllib.request
+import zipfile
+
+
+REPO = 'Callas157/arch-install'
+API = f'https://api.github.com/repos/{REPO}'
+BUNDLE = 'callas-os.zip'
+MANIFEST = 'callas-manifest.json'
+SIGNATURE = 'callas-manifest.sig'
+ASSETS = {MANIFEST: 1024 * 1024, SIGNATURE: 64, BUNDLE: 128 * 1024 * 1024}
+CHANNELS = ('oficial', 'teste')
+TAG = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-test\.([1-9][0-9]*))?')
+SHA256 = re.compile(r'[0-9a-f]{64}')
+SHA1 = re.compile(r'[0-9a-f]{40}')
+ALLOWED_HOSTS = {'api.github.com', 'github.com', 'release-assets.githubusercontent.com',
+                 'objects.githubusercontent.com'}
+
+
+def version(tag, channel):
+    match = TAG.fullmatch(tag) if isinstance(tag, str) and len(tag) <= 70 else None
+    if match is None or channel not in CHANNELS or bool(match[4]) != (channel == 'teste'):
+        raise ValueError('Versão incompatível com o canal.')
+    return tuple(int(part or 0) for part in match.groups())
+
+
+def select_releases(releases, channel):
+    eligible = []
+    for release in releases:
+        if release.get('draft') is not False or release.get('prerelease') is not (channel == 'teste'):
+            continue
+        try:
+            version(release.get('tag_name'), channel)
+        except ValueError:
+            continue
+        if set(ASSETS) <= {asset.get('name') for asset in release.get('assets', [])}:
+            eligible.append(release)
+    return sorted(eligible, key=lambda entry: version(entry['tag_name'], channel), reverse=True)
+
+
+def check_url(url):
+    parsed = urlsplit(url)
+    if parsed.scheme != 'https' or parsed.hostname not in ALLOWED_HOSTS or parsed.username or parsed.port not in (None, 443):
+        raise ValueError('Origem de download não permitida.')
+
+
+class Redirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch(url, output, limit):
+    check_url(url)
+    request = urllib.request.Request(url, headers={'User-Agent': 'Callas-OS-Distribution'})
+    with urllib.request.build_opener(Redirects()).open(request, timeout=20) as response:
+        copy_limit(response, output, limit)
+
+
+def copy_limit(source, output, limit):
+    while chunk := source.read(min(1024 * 1024, limit + 1)):
+        limit -= len(chunk)
+        if limit < 0:
+            raise ValueError('Arquivo excede o tamanho permitido.')
+        output.write(chunk)
+
+
+def releases(channel):
+    from io import BytesIO
+    found = []
+    for page in range(1, 21):
+        output = BytesIO()
+        fetch(f'{API}/releases?per_page=100&page={page}', output, 16 * 1024 * 1024)
+        entries = json.loads(output.getvalue())
+        if not isinstance(entries, list):
+            raise ValueError('Resposta inesperada da API do GitHub.')
+        found.extend(entries)
+        if len(entries) < 100:
+            return select_releases(found, channel)
+    raise ValueError('O histórico excedeu o limite de páginas consultáveis.')
+
+
+def download(tag, directory, names=ASSETS):
+    for name in names:
+        url = f'https://github.com/{REPO}/releases/download/{quote(tag, safe="")}/{name}'
+        with (directory / name).open('wb') as output:
+            fetch(url, output, ASSETS[name])
+
+
+def digest(path):
+    with path.open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest()
+
+
+def verify_file(path, description):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size != description['size'] or digest(path) != description['sha256']:
+        raise ValueError(f'Integridade inválida: {path.name}')
+
+
+def file_description(item, limit):
+    if (not isinstance(item, dict) or set(item) != {'size', 'sha256'}
+            or type(item['size']) is not int or not 0 <= item['size'] <= limit
+            or not isinstance(item['sha256'], str) or not SHA256.fullmatch(item['sha256'])):
+        raise ValueError('Tamanho ou hash inválido no manifesto.')
+
+
+def safe_path(name):
+    path = PurePosixPath(name)
+    if (name != path.as_posix() or path.is_absolute() or '..' in path.parts
+            or name == '.' or '\\' in name or any(ord(char) < 32 for char in name)
+            or len(name) > 320 or len(path.parts) > 16):
+        raise ValueError('Caminho inválido no bundle.')
+    return path
+
+
+def verify_manifest(source, public_key):
+    if not public_key.is_file():
+        raise ValueError('Chave pública do Callas OS indisponível.')
+    manifest = source / MANIFEST
+    signature = source / SIGNATURE
+    if (not 0 < manifest.stat().st_size <= ASSETS[MANIFEST]
+            or signature.stat().st_size != ASSETS[SIGNATURE]):
+        raise ValueError('Tamanho inválido dos metadados de release.')
+    check = subprocess.run([
+        '/usr/bin/openssl', 'pkeyutl', '-verify', '-pubin', '-inkey', public_key,
+        '-rawin', '-in', manifest, '-sigfile', signature,
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if check.returncode:
+        raise ValueError('Assinatura de release inválida.')
+    data = json.loads(manifest.read_bytes())
+    if (not isinstance(data, dict) or data.get('schema') != 1
+            or not isinstance(data.get('commit'), str) or not SHA1.fullmatch(data['commit'])
+            or not isinstance(data.get('notes'), str) or len(data['notes']) > 32_000
+            or not isinstance(data.get('files'), dict) or not 1 <= len(data['files']) <= 4096
+            or 'instalar-arch.sh' not in data['files']):
+        raise ValueError('Manifesto inválido ou incompatível.')
+    version(data.get('tag'), data.get('channel'))
+    file_description(data.get('bundle'), ASSETS[BUNDLE])
+    for name, description in data['files'].items():
+        safe_path(name)
+        file_description(description, ASSETS[BUNDLE])
+    if sum(item['size'] for item in data['files'].values()) > 4 * ASSETS[BUNDLE]:
+        raise ValueError('Bundle expandido excede o limite.')
+    return data
+
+
+def extract(source, target, manifest):
+    bundle = source / BUNDLE
+    verify_file(bundle, manifest['bundle'])
+    files = manifest['files']
+    with zipfile.ZipFile(bundle) as archive:
+        entries = archive.infolist()
+        if len(entries) != len(files) or {entry.filename for entry in entries} != set(files):
+            raise ValueError('A lista de arquivos do bundle diverge do manifesto.')
+        for entry in entries:
+            name = entry.filename
+            kind = stat.S_IFMT(entry.external_attr >> 16)
+            if kind not in (0, stat.S_IFREG) or entry.is_dir() or entry.file_size != files[name]['size']:
+                raise ValueError('Tipo ou tamanho inesperado no bundle.')
+            path = target / safe_path(name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry) as item, path.open('xb') as output:
+                copy_limit(item, output, files[name]['size'])
+                output.flush()
+                os.fsync(output.fileno())
+            verify_file(path, files[name])
+            path.chmod(0o755 if (entry.external_attr >> 16) & 0o111 else 0o644)
+
+
+def fsync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_json(path, data, mode=0o600):
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.callas-')
+    try:
+        with os.fdopen(fd, 'w') as output:
+            json.dump(data, output, ensure_ascii=False, sort_keys=True)
+            output.write('\n')
+            output.flush()
+            os.fchmod(output.fileno(), mode)
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        fsync_dir(path.parent)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+class Store:
+    def __init__(self, root, public_key):
+        self.root = root
+        self.key = public_key
+        self.index = root / 'state.json'
+        self.journal = root / 'pending.json'
+        self.snapshots = root / 'snapshots'
+
+    def state(self):
+        try:
+            return json.loads(self.index.read_text())
+        except FileNotFoundError:
+            return {'installed': None, 'history': {}, 'paused': None}
+
+    def write_state(self, state):
+        write_json(self.index, state, mode=0o644)
+
+    def pending(self):
+        return self.journal.exists()
+
+    @contextmanager
+    def lock(self):
+        self.root.mkdir(mode=0o755, parents=True, exist_ok=True)
+        self.snapshots.mkdir(mode=0o755, exist_ok=True)
+        for directory in (self.root, self.snapshots):
+            if directory.is_symlink() or directory.stat().st_uid != os.geteuid() or directory.stat().st_mode & 0o022:
+                raise ValueError('Diretório de distribuição sem proteção local.')
+        with (self.root / 'lock').open('a') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise ValueError('Outra operação Callas OS está em andamento.') from error
+            yield
+
+    def current(self):
+        installed = self.state()['installed']
+        if installed:
+            return self.snapshot_path(installed['commit'], installed['sha256']) / 'payload'
+        return None
+
+    def finish_pending(self):
+        self.journal.unlink()
+        fsync_dir(self.root)
+
+    def recover(self):
+        with self.lock():
+            if not self.pending():
+                return
+            installed = self.state()['installed']
+            if installed is not None:
+                self.check_snapshot(installed['commit'], installed['sha256'])
+            self.finish_pending()
+
+    def snapshot_path(self, commit, sha):
+        if not SHA1.fullmatch(commit) or not SHA256.fullmatch(sha):
+            raise ValueError('Snapshot local inválido.')
+        return self.snapshots / f'{commit}-{sha}'
+
+    def check_snapshot(self, commit, sha):
+        directory = self.snapshot_path(commit, sha)
+        manifest = verify_manifest(directory, self.key)
+        if manifest['commit'] != commit or manifest['bundle']['sha256'] != sha:
+            raise ValueError('Snapshot local diferente do manifesto.')
+        payload = directory / 'payload'
+        observed = {str(path.relative_to(payload)) for path in payload.rglob('*')
+                    if path.is_symlink() or not path.is_dir()}
+        if observed != set(manifest['files']):
+            raise ValueError('Snapshot local incompleto ou com arquivos inesperados.')
+        for name, description in manifest['files'].items():
+            verify_file(payload / name, description)
+        return manifest
+
+    def apply(self, source, channel, *, switch=False, expected_tag=None):
+        with self.lock(), tempfile.TemporaryDirectory(prefix='.stage-', dir=self.snapshots) as scratch:
+            if self.pending():
+                raise ValueError('Existe uma operação pendente. Execute recover.')
+            stage = Path(scratch) / 'candidate'
+            stage.mkdir()
+            for name in (MANIFEST, SIGNATURE):
+                self.copy_asset(source, stage, name, ASSETS[name])
+            manifest = verify_manifest(stage, self.key)
+            tag = manifest['tag']
+            if manifest['channel'] != channel or (expected_tag is not None and tag != expected_tag):
+                raise ValueError('A versão assinada diverge da versão solicitada.')
+            state = self.state()
+            installed = state['installed']
+            if tag == state['paused']:
+                raise ValueError('Esta versão está pausada após restauração. Execute resume para reativá-la.')
+            if installed and installed['channel'] != channel and not switch:
+                raise ValueError('Confirme a troca de canal antes de prosseguir.')
+            if installed and installed['channel'] == channel and version(tag, channel) < version(installed['tag'], channel):
+                raise ValueError('Use rollback para instalar uma versão anterior do mesmo canal.')
+            sha = manifest['bundle']['sha256']
+            snapshot = self.snapshot_path(manifest['commit'], sha)
+            known = state['history'].get(tag)
+            if known and (known['sha256'] != sha or known['commit'] != manifest['commit']):
+                raise ValueError('Uma versão conhecida foi alterada na origem.')
+            if snapshot.exists():
+                cached = self.check_snapshot(manifest['commit'], sha)
+                if cached['commit'] != manifest['commit'] or cached['files'] != manifest['files']:
+                    raise ValueError('O bundle local diverge do manifesto assinado.')
+            else:
+                required = manifest['bundle']['size'] + sum(item['size'] for item in manifest['files'].values())
+                if shutil.disk_usage(self.snapshots).free < required + 1024 * 1024:
+                    raise ValueError('Espaço insuficiente para preparar o bundle.')
+                self.copy_asset(source, stage, BUNDLE, manifest['bundle']['size'])
+                extract(stage, stage / 'payload', manifest)
+                (stage / BUNDLE).unlink()
+                for directory, _, _ in os.walk(stage, topdown=False):
+                    fsync_dir(directory)
+                stage.rename(snapshot)
+                fsync_dir(self.snapshots)
+            record = {'tag': tag, 'channel': channel, 'commit': manifest['commit'],
+                      'sha256': sha, 'notes': manifest['notes']}
+            if record != installed:
+                self.commit(state, record, paused=state['paused'] if installed and installed['channel'] == channel else None)
+            return self.state()
+
+    @staticmethod
+    def copy_asset(source, stage, name, limit):
+        with (source / name).open('rb') as original, (stage / name).open('xb') as output:
+            copy_limit(original, output, limit)
+            output.flush()
+            os.fsync(output.fileno())
+
+    def commit(self, state, record, *, paused):
+        write_json(self.journal, {'from': state['installed'], 'to': record})
+        history = {**state['history'], record['tag']: record}
+        self.write_state({'installed': record, 'history': history, 'paused': paused,
+                          'last_success': datetime.now(timezone.utc).isoformat()})
+        self.finish_pending()
+
+    def rollback(self, tag):
+        with self.lock():
+            if self.pending():
+                raise ValueError('Existe uma operação pendente. Execute recover.')
+            state = self.state()
+            installed = state['installed']
+            target = state['history'].get(tag)
+            if (not installed or not target or target['channel'] != installed['channel']
+                    or version(tag, installed['channel']) >= version(installed['tag'], installed['channel'])):
+                raise ValueError('Escolha uma versão anterior em cache do canal instalado.')
+            self.check_snapshot(target['commit'], target['sha256'])
+            self.commit(state, target, paused=installed['tag'])
+
+    def resume(self):
+        with self.lock():
+            if self.pending():
+                raise ValueError('Existe uma operação pendente. Execute recover.')
+            state = self.state()
+            state['paused'] = None
+            self.write_state(state)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Distribuição versionada do Callas OS.')
+    parser.add_argument('--store', type=Path, default=Path('/var/lib/callas-os/distribution'))
+    parser.add_argument('--key', type=Path, default=Path('/etc/callas-os/distribution.pub'))
+    commands = parser.add_subparsers(dest='command', required=True)
+    for command in ('status', 'current', 'recover', 'resume'):
+        commands.add_parser(command)
+    for command in ('list', 'update', 'switch'):
+        child = commands.add_parser(command)
+        child.add_argument('channel', choices=CHANNELS)
+        if command != 'list':
+            child.add_argument('tag', help='Tag exata confirmada')
+    local = commands.add_parser('apply-local')
+    local.add_argument('channel', choices=CHANNELS)
+    local.add_argument('directory', type=Path)
+    local.add_argument('--switch', action='store_true')
+    rollback = commands.add_parser('rollback')
+    rollback.add_argument('tag')
+    args = parser.parse_args()
+    store = Store(args.store, args.key)
+    try:
+        if args.command == 'list':
+            if not args.key.is_file():
+                raise ValueError('Chave pública do Callas OS indisponível.')
+            result = []
+            with tempfile.TemporaryDirectory() as scratch:
+                for release in releases(args.channel):
+                    tag = release['tag_name']
+                    directory = Path(scratch)
+                    try:
+                        download(tag, directory, (MANIFEST, SIGNATURE))
+                        manifest = verify_manifest(directory, args.key)
+                        if manifest['channel'] == args.channel and manifest['tag'] == tag:
+                            result.append({name: manifest[name] for name in ('tag', 'channel', 'commit', 'notes')})
+                    except ValueError:
+                        continue  # An invalid candidate cannot hide an earlier valid build.
+            print(json.dumps(result, ensure_ascii=False))
+        elif args.command == 'status':
+            print(json.dumps({**store.state(), 'pending': store.pending()}, ensure_ascii=False))
+        elif args.command == 'current':
+            path = store.current()
+            if path is None:
+                raise ValueError('Nenhuma versão verificada ativa.')
+            print(path)
+        elif args.command in ('update', 'switch'):
+            if not args.key.is_file():
+                raise ValueError('Chave pública do Callas OS indisponível.')
+            version(args.tag, args.channel)
+            if args.tag not in {entry['tag_name'] for entry in releases(args.channel)}:
+                raise ValueError('A versão não está publicada no canal selecionado.')
+            with tempfile.TemporaryDirectory() as scratch:
+                directory = Path(scratch)
+                download(args.tag, directory, (MANIFEST, SIGNATURE))
+                manifest = verify_manifest(directory, args.key)
+                if manifest['tag'] != args.tag or manifest['channel'] != args.channel:
+                    raise ValueError('O manifesto assinado pertence a outra versão.')
+                download(args.tag, directory, (BUNDLE,))
+                store.apply(directory, args.channel, switch=args.command == 'switch', expected_tag=args.tag)
+        elif args.command == 'apply-local':
+            store.apply(args.directory, args.channel, switch=args.switch)
+        elif args.command == 'rollback':
+            store.rollback(args.tag)
+        elif args.command == 'recover':
+            store.recover()
+        elif args.command == 'resume':
+            store.resume()
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+        parser.exit(1, f'Erro: {error}\n')
+
+
+if __name__ == '__main__':
+    main()
