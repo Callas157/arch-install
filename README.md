@@ -33,7 +33,7 @@ O Callas OS é instalado a partir da **ISO oficial do Arch Linux**. O comando ab
 2. No terminal da ISO, como `root`, copie e execute:
 
 ```bash
-<(curl -sL bit.ly/archcallas157)
+bash <(curl -sL bit.ly/archcallas157)
 ```
 
 Se o link curto estiver indisponível, use o endereço direto:
