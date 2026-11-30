@@ -2,7 +2,7 @@
 
 ## 3.30.3 — 2026-11-30
 
-- Os wallpapers de desktop Sunset e Violet Glass ganham tons mais suaves e menos brilho na lua e no lago.
+- Os wallpapers de desktop Sunset, Violet, Emerald e Crimson Glass ganham tons mais suaves e menos brilho na lua e no lago.
 
 ## 3.30.2 — 2026-11-30
 
