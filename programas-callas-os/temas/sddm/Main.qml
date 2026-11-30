@@ -206,26 +206,19 @@ Item {
         ColumnLayout {
             id: form
             anchors.top: parent.top
-            anchors.topMargin: 18 * root.unit
+            anchors.topMargin: 23 * root.unit
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.leftMargin: 34 * root.unit
             anchors.rightMargin: 34 * root.unit
             spacing: 10 * root.unit
 
-            Glyph {
-                Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: 43 * root.unit
-                Layout.preferredHeight: 43 * root.unit
-                color: Qt.lighter(root.accent, 1.5)
-                path: "M12 2 L21 5 Q21 17 12 22 Q3 17 3 5 Z M7 15 L12 7 L17 15 M10 12 H14"
-            }
-
             Rectangle {
                 id: avatarFrame
+                objectName: "loginAvatar"
                 Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: 88 * root.unit
-                Layout.preferredHeight: 88 * root.unit
+                Layout.preferredWidth: 114 * root.unit
+                Layout.preferredHeight: 114 * root.unit
                 radius: width / 2
                 color: Qt.darker(root.surface, 1.25)
                 border.width: Math.max(1, 2 * root.unit)
@@ -233,7 +226,7 @@ Item {
 
                 Glyph {
                     anchors.centerIn: parent
-                    width: 49 * root.unit
+                    width: 62 * root.unit
                     height: width
                     visible: avatar.status !== Image.Ready
                     path: "M8 7 A4 4 0 1 0 16 7 A4 4 0 1 0 8 7 M4 21 V18 Q4 13 12 13 Q20 13 20 18 V21 Z"
@@ -283,7 +276,7 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     color: root.ink
-                    font.pixelSize: 23 * root.unit
+                    font.pixelSize: 26 * root.unit
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }

@@ -17,7 +17,7 @@ class DolphinGlassTests(unittest.TestCase):
             root = Path(scratch)
             template = root / 'stock'
             template.mkdir()
-            stock_config = '[%General]\n[GeneralColors]\n[Hacks]\n[ItemView]\n'
+            stock_config = '[%General]\n[GeneralColors]\n[Hacks]\n[ItemView]\n[Toolbar]\n'
             stock_svg = ('<svg xmlns="http://www.w3.org/2000/svg">'
                          '<rect id="itemview-toggled" style="fill:#5294e2"/>'
                          '<rect id="dock-normal" style="fill:#383c4a"/>'
@@ -42,6 +42,16 @@ class DolphinGlassTests(unittest.TestCase):
             glass = elements['callas-window-normal']
             self.assertEqual(glass.get('fill'), '#252329')
             self.assertGreater(float(glass.get('fill-opacity')), 0)
-            self.assertLess(float(glass.get('fill-opacity')), 1)
+            self.assertLess(float(glass.get('fill-opacity')), .72)
             self.assertEqual(elements['dock-normal'].get('style'), 'fill:#252329')
-            self.assertEqual(elements['itemview-toggled'].get('style'), 'fill:#f59e0b')
+            toolbar = config.get('Toolbar', 'interior.element')
+            self.assertEqual(elements[f'{toolbar}-normal'].get('fill'), '#3a2f26')
+            self.assertIsNone(elements[f'{toolbar}-normal'].get('fill-opacity'))
+
+            selection = config.get('ItemView', 'interior.element')
+            self.assertEqual(config.get('ItemView', 'frame.element'), selection)
+            for state in ('pressed', 'toggled'):
+                self.assertEqual(elements[f'{selection}-{state}'].get('fill'), '#f59e0b')
+                for corner in ('topleft', 'topright', 'bottomleft', 'bottomright'):
+                    path = elements[f'{selection}-{state}-{corner}']
+                    self.assertIn('A5 5', path.get('d'))

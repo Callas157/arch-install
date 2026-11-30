@@ -1664,22 +1664,24 @@ class AppearancePage(HelperPage):
             self.feedback.setText('Selecione um tema e marque aparência ou wallpapers.')
             return
         args = [APPEARANCE_HELPER, 'sddm', selected['id']]
-        details = 'A tela de login é compartilhada por todas as contas. A alteração aparece no próximo login.'
-        if not GLASS_SDDM.is_file():
+        activate = not GLASS_SDDM.is_file()
+        if activate:
             args.append('--activate')
-            details += '\nA primeira ativação seleciona o visual Glass.'
-        if colors:
-            details += '\nO wallpaper oficial do login acompanha a paleta selecionada.'
         if not colors:
             args.append('--keep-palette')
         if wallpapers:
             args.append('--wallpaper')
+        def apply():
+            self.run(args, lambda _: self.feedback.setText('Tela de login atualizada.'), root=True)
+
+        if not activate:
+            apply()
+            return
+        details = 'A tela de login é compartilhada por todas as contas. A alteração aparece no próximo login.'
+        if wallpapers:
             details += '\nO wallpaper do tema será aplicado à tela de login.'
         self.controller.confirm_action(
-            f"Aplicar {selected['name']} ao login?",
-            details,
-            lambda: self.run(args, lambda _: self.feedback.setText('Tela de login atualizada.'), root=True),
-            'Aplicar ao login',
+            f"Ativar {selected['name']} no login?", details, apply, 'Ativar no login',
         )
 
 

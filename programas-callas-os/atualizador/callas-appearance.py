@@ -30,9 +30,10 @@ ASSETS = Path('/usr/local/share/callas-os/glass')
 GREETER = Path('/usr/share/sddm/themes/callas-glass')
 SDDM_CONFIG = Path('/etc/sddm.conf.d/90-callas-glass.conf')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
-VISUAL_REVISION = 3
+VISUAL_REVISION = 4
 ICON_DIR = Path('/usr/local/share/icons')
 CENTRAL_ENTRY = 'io.github.Callas157.AtualizadorDoSistema.desktop'
+DOLPHIN_CLASS = r'(?i)^(?:org[.]kde[.])?dolphin(?: +(?:org[.]kde[.])?dolphin)?$'
 LAYOUT_SCRIPT = """
 const existing = panels();
 const bottom = existing.filter(panel => panel.location === 'bottom');
@@ -71,6 +72,7 @@ def triple(color):
 
 def scheme(theme):
     name, accent, background, secondary = THEMES[theme]
+    header = mix(background, accent, .10)
     text = '#f5f5f5'
     dark = '#141416'
     groups = {
@@ -79,7 +81,7 @@ def scheme(theme):
         'Button': (mix(background, '#ffffff', .08), text),
         'Tooltip': (mix(background, '#ffffff', .12), text),
         'Complementary': (background, text),
-        'Header': (background, text),
+        'Header': (header, text),
         'Selection': (accent, dark),
     }
     result = f'[General]\nName={name}\nColorScheme=Callas-{theme}\nAccentColor={triple(accent)}\n'
@@ -96,8 +98,8 @@ def scheme(theme):
             f'ForegroundPositive={triple(dark if selection else "#87dfaa")}\n'
         )
     result += (
-        f'\n[WM]\nactiveBackground={triple(background)}\nactiveForeground={triple(text)}\n'
-        f'inactiveBackground={triple(background)}\ninactiveForeground={triple(mix(text, background, .26))}\n'
+        f'\n[WM]\nactiveBackground={triple(header)}\nactiveForeground={triple(text)}\n'
+        f'inactiveBackground={triple(header)}\ninactiveForeground={triple(mix(text, header, .26))}\n'
     )
     return result
 
@@ -134,6 +136,7 @@ def provision(stage, root=Path('/'), *, clean=False):
 def provision_resources(stage, root):
     resources = root / ASSETS.relative_to('/')
     art = runpy.run_path(str(stage / 'glass-art.py'))
+    search = art['stock_search_field'](root)
     for theme in THEMES:
         for role in ('desktop', 'login'):
             name = source_wallpaper(theme, role)
@@ -148,7 +151,7 @@ def provision_resources(stage, root):
         atomic(style / 'metadata.json', json.dumps(metadata).encode())
         atomic(style / 'plasmarc', b'[Settings]\nFallbackTheme=breeze-dark\n')
         atomic(style / 'colors', scheme(theme).encode())
-        art['install'](stage, share, theme, THEMES[theme], write=atomic, blend=mix)
+        art['install'](stage, share, theme, THEMES[theme], write=atomic, blend=mix, search=search)
         package_id = f'org.callasos.glass.{theme}'
         package = share / 'plasma/look-and-feel' / package_id
         metadata['KPackageStructure'] = 'Plasma/LookAndFeel'
@@ -270,7 +273,7 @@ def branding_script(icon):
 panels().forEach(panel => panel.widgets('org.kde.plasma.kickoff').forEach(menu => {
     menu.currentConfigGroup = ['General'];
     const oldIcon = String(menu.readConfig('icon', ''));
-    if (!oldIcon || oldIcon === 'callas-plasma-icon' || oldIcon === 'start-here-kde'
+    if (!oldIcon || oldIcon === 'callas-plasma-icon' || ['start-here-kde', 'start-here-kde-symbolic'].includes(oldIcon)
         || oldIcon.endsWith('/apps/callas-plasma-icon.png')) {
         menu.writeConfig('icon', %s);
         menu.reloadConfig();
@@ -351,14 +354,37 @@ class Session:
         self.run(['plasma-apply-desktoptheme', identifier])
         self.run(['/usr/lib/plasma-changeicons', identifier])
 
+    def round_dolphin(self, path):
+        if path.is_symlink():
+            return
+        text = path.read_text(encoding='utf-8') if path.is_file() else ''
+        if f'ExceptionPattern={DOLPHIN_CLASS}' in text.splitlines():
+            return
+        groups = sorted(int(index) for index in re.findall(r'(?m)^\[Windeco Exception (\d+)\]$', text))
+        if groups != list(range(len(groups))):
+            return
+        # Native Breeze exception keeps the titlebar and lets KWin clip the bottom corners.
+        rule = (f'[Windeco Exception {len(groups)}]\nEnabled=true\nExceptionType=0\n'
+                f'ExceptionPattern={DOLPHIN_CLASS}\nMask=16\nBorderSize=0\nHideTitleBar=false\n')
+        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
+        atomic(path, (text.rstrip('\n') + '\n\n' + rule if text else rule).encode(), mode)
+        try:
+            self.run(['gdbus', 'emit', '--session', '--object-path', '/KWin',
+                      '--signal', 'org.kde.KWin.reloadConfig'])
+        except (OSError, subprocess.SubprocessError):
+            print('O Breeze carregará a moldura do Dolphin no próximo login.', flush=True)
+
     def _apply(self, theme, state, *, colors=False, layout=False, desktop=False, lock=False):
         if theme not in THEMES:
             raise ValueError('Tema fora da Glass Collection.')
         if not (colors or layout or desktop or lock):
             return
         files = set()
+        decoration = self.config / 'breezerc'
         if colors:
             files.update(('kdeglobals', 'plasmarc'))
+            if not decoration.is_symlink():
+                files.add(decoration.name)
         if layout or desktop or (colors and self.data is not None):
             files.add('plasma-org.kde.plasma.desktop-appletsrc')
         if layout:
@@ -406,6 +432,8 @@ class Session:
                 self.run(plasma(script))
             if colors and self.data is not None:
                 self.apply_branding(f'Callas-{theme}')
+            if colors:
+                self.round_dolphin(decoration)
             state.pop('error', None)
             if colors:
                 state.update(active=theme, migrated=True, visual_revision=VISUAL_REVISION)

@@ -1,4 +1,6 @@
 """Native Plasma frame slices and matching icon theme resources."""
+import gzip
+import re
 
 EDGES = {
     'top': ('M16 0H18V16H16Z', 'M16 0H18V1H16Z'),
@@ -34,7 +36,7 @@ def svg(body, size):
             f'width="{size}" height="{size}">{body}</svg>\n').encode()
 
 
-def frame(surface, accent, opacity):
+def frame(surface, accent, opacity, *, horizontal_margin=16, vertical_margin=16):
     # Integer boundaries and filled edge strips avoid repeating antialiased
     # stroke ends. KSVG stretches the four borders and keeps the corner radius.
     parts = [('center', 'M16 16H18V18H16Z', '', ''),
@@ -48,8 +50,26 @@ def frame(surface, accent, opacity):
             elements.append(f'<path d="{border}" fill="{accent}" fill-opacity=".46"/>')
         elements.append(f'</g><path id="mask-{name}"{position} d="{area}" fill="#000"/>')
     for edge in EDGES:
-        elements.append(f'<rect id="hint-{edge}-margin" width="16" height="16" opacity="0"/>')
+        elements.append(f'<rect id="hint-{edge}-margin" width="{horizontal_margin}" '
+                        f'height="{vertical_margin}" opacity="0"/>')
     return svg(''.join(elements), 34)
+
+
+def roomier_search_field(stock):
+    """Retain Breeze's artwork and give the Plasma search header a larger control."""
+    pattern = rb'<rect\b(?=[^>]*\bid="base-hint-(?:top|bottom)-margin")[^>]*>'
+    result, count = re.subn(pattern, lambda match: re.sub(rb'\bheight="[^"]*"', b'height="12"', match[0]), stock)
+    return result if count == 2 and result != stock else None
+
+
+def stock_search_field(root):
+    path = root / 'usr/share/plasma/desktoptheme/default/widgets/lineedit.svg'
+    if path.is_file():
+        return roomier_search_field(path.read_bytes())
+    compressed = path.with_suffix('.svgz')
+    if compressed.is_file():
+        return roomier_search_field(gzip.decompress(compressed.read_bytes()))
+    return None
 
 
 def folder(accent, highlight, glyph):
@@ -76,15 +96,18 @@ def central(accent, highlight, surface):
         f'fill="none" stroke="{highlight}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>', 64)
 
 
-def install(stage, share, theme, palette, *, write, blend):
+def install(stage, share, theme, palette, *, write, blend, search=None):
     name, accent, background, highlight = palette
     identifier = f'Callas-{theme}'
     style = share / 'plasma/desktoptheme' / identifier
     surface = blend(background, accent, .04)
-    for folder_name, opacity in (('', '0.72'), ('translucent', '0.72'), ('opaque', '1'), ('solid', '1')):
+    for folder_name, opacity in (('', '0.64'), ('translucent', '0.64'), ('opaque', '1'), ('solid', '1')):
         base = style / folder_name
         write(base / 'dialogs/background.svg', frame(surface, accent, opacity))
-        write(base / 'widgets/panel-background.svg', frame(surface, accent, opacity))
+        write(base / 'widgets/panel-background.svg',
+              frame(surface, accent, opacity, horizontal_margin=12, vertical_margin=6))
+    if search is not None:
+        write(style / 'widgets/lineedit.svg', search)
     icons = share / 'icons' / identifier
     index = (f'[Icon Theme]\nName={name}\nInherits=breeze-dark,breeze,hicolor\n'
              'Directories=scalable/apps,scalable/places\n\n'
@@ -94,5 +117,7 @@ def install(stage, share, theme, palette, *, write, blend):
     logo = 'callas-plasma-icon.png' if theme == 'blue' else f'logo-{theme}.png'
     write(icons / 'scalable/apps/callas-plasma-icon.png', (stage / logo).read_bytes())
     write(icons / 'scalable/apps/callas-update.svg', central(accent, highlight, surface))
+    write(icons / 'scalable/apps/org.kde.dolphin.svg', folder(
+        accent, highlight, 'M21 41c7-1 9-13 20-11l5 3-7 2c-4 1-5 7-10 7l-5 4v-4l-3-1z'))
     for icon, glyph in FOLDERS.items():
         write(icons / 'scalable/places' / f'{icon}.svg', folder(accent, highlight, glyph))

@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.28.5 — 2026-11-30
+
+- O painel reserva mais espaço para o escudo. A busca do Kickoff e o avatar acompanham a nova altura, e os fundos do painel e do menu deixam aparecer mais do wallpaper.
+- O ícone do Dolphin acompanha a paleta. A barra de ferramentas e o título usam a tonalidade do tema. O Dolphin tem fundo mais translúcido, seleção arredondada e uma exceção de borda no Breeze para os cantos nativos.
+- A tela de login destaca a foto e o nome nas seis paletas. A Central pede confirmação visual na ativação inicial do Glass. As próximas trocas são aplicadas pelo próprio botão.
+
 ## 3.28.4 — 2026-11-30
 
 - As seis paletas do SDDM usam o mesmo cartão arredondado de vidro escuro com relógio, avatar e controles de energia. O SDDM usa a sessão lembrada. O seletor é acessível por F4 quando há mais de uma sessão.

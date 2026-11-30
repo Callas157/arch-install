@@ -2,7 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
@@ -24,6 +24,21 @@ APP = QApplication.instance() or QApplication([])
 
 
 class CentralGlassTests(unittest.TestCase):
+    def test_changing_an_active_login_theme_does_not_open_another_confirmation(self):
+        window = gui.Window()
+        self.addCleanup(window.deleteLater)
+        window.navigate('appearance')
+        page = window.active_page
+        page.selection.addItem('Sunset Glass', {'id': 'sunset', 'name': 'Sunset Glass', 'desktop': ''})
+        page.selection.setCurrentIndex(page.selection.count() - 1)
+        page.run = Mock()
+        window.confirm_action = Mock()
+        with patch.object(gui, 'GLASS_SDDM', Mock(is_file=Mock(return_value=True))):
+            page.apply_login()
+        window.confirm_action.assert_not_called()
+        self.assertEqual(page.run.call_args.args[0], [gui.APPEARANCE_HELPER, 'sddm', 'sunset'])
+        self.assertTrue(page.run.call_args.kwargs['root'])
+
     def test_rotation_switch_saves_without_an_extra_button(self):
         window = gui.Window()
         self.addCleanup(window.deleteLater)

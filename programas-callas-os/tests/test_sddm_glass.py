@@ -67,6 +67,10 @@ class SddmGlassTests(unittest.TestCase):
         view.show()
         QTest.qWait(80)
         root = view.rootObject()
+        avatar = root.findChild(QObject, 'loginAvatar')
+        self.assertIsNotNone(avatar)
+        self.assertGreater(avatar.property('width'), 94)
+        self.assertLess(avatar.property('y'), 1)
         exposed = [item.property('currentText') for item in root.findChildren(QObject)
                    if item.property('visible') and item.property('currentText')]
         self.assertNotIn('Plasma (Wayland)', exposed)

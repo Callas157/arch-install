@@ -61,6 +61,20 @@ class AppearanceTests(unittest.TestCase):
         self.backend.apply('blue', colors=True)
         self.assertIn('Icon=/home/user/personal.svg', profile.read_text())
 
+    def test_dolphin_border_exception_keeps_existing_breeze_rules(self):
+        path = self.config / 'breezerc'
+        existing = '[Windeco Exception 0]\nExceptionPattern=other-app\nEnabled=true\n'
+        path.write_text(existing)
+        self.backend.data = self.data
+        self.backend.apply('sunset', colors=True)
+        result = path.read_text()
+        self.assertTrue(result.startswith(existing))
+        self.assertIn('[Windeco Exception 1]', result)
+        self.assertIn('dolphin', result)
+        self.assertIn('BorderSize=0', result)
+        self.backend.apply('blue', colors=True)
+        self.assertEqual(path.read_text(), result)
+
     def test_reapplying_an_active_scheme_refreshes_colors_and_uses_arch_icon_utility(self):
         (self.config / 'kdeglobals').write_text('[General]\nColorScheme=Callas-sunset\n')
         self.backend.apply('sunset', colors=True)
@@ -120,7 +134,7 @@ class AppearanceTests(unittest.TestCase):
         self.backend.startup('boot-1')
         self.assertEqual(self.backend.read()['active'], 'blue')
         self.assertEqual([command[0] for command in self.calls],
-                         ['plasma-apply-colorscheme', 'plasma-apply-desktoptheme', '/usr/lib/plasma-changeicons'])
+                         ['plasma-apply-colorscheme', 'plasma-apply-desktoptheme', '/usr/lib/plasma-changeicons', 'gdbus'])
         self.calls.clear()
         self.backend.startup('boot-2')
         self.assertEqual(self.calls, [])
@@ -209,9 +223,12 @@ class AppearanceTests(unittest.TestCase):
         style = root / 'usr/local/share/plasma/desktoptheme/Callas-sunset'
         dialog = (style / 'translucent/dialogs/background.svg').read_text()
         self.assertIn('id="mask-topleft"', dialog)
-        self.assertIn('fill-opacity="0.72"', dialog)
+        self.assertIn('fill-opacity="0.64"', dialog)
+        panel = (style / 'translucent/widgets/panel-background.svg').read_text()
+        self.assertIn('id="hint-top-margin" width="12" height="6"', panel)
         icons = root / 'usr/local/share/icons/Callas-sunset'
         self.assertTrue((icons / 'scalable/apps/callas-plasma-icon.png').is_file())
+        self.assertIn('#f59e0b', (icons / 'scalable/apps/org.kde.dolphin.svg').read_text())
         self.assertIn('#f59e0b', (icons / 'scalable/places/folder-documents.svg').read_text())
         override = root / 'usr/local/share/applications/org.kde.dolphin.desktop'
         self.assertIn('Exec=/usr/local/libexec/callas-dolphin %u', override.read_text())

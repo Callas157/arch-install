@@ -60,6 +60,22 @@ def applies_to_dolphin(value):
     return False
 
 
+def selection_svg(accent, hover):
+    square = 'M0 0H5V5H0Z'
+    tiles = {
+        '': square, '-top': square, '-right': square, '-bottom': square, '-left': square,
+        '-topleft': 'M0 5A5 5 0 0 1 5 0V5Z',
+        '-topright': 'M0 0A5 5 0 0 1 5 5H0Z',
+        '-bottomright': 'M5 0A5 5 0 0 1 0 5V0Z',
+        '-bottomleft': 'M5 5A5 5 0 0 1 0 0H5Z',
+    }
+    return '\n'.join(
+        f'<path id="callas-selection-{state}{side}" d="{path}" fill="{color}"/>'
+        for state, color in (('pressed', accent), ('toggled', accent), ('focused', hover))
+        for side, path in tiles.items()
+    )
+
+
 def configure(kvantum, palette, *, template=TEMPLATE):
     config_path = kvantum / 'kvantum.kvconfig'
     applications = settings(config_path)
@@ -74,6 +90,7 @@ def configure(kvantum, palette, *, template=TEMPLATE):
     hover = blend(background, '#ffffff', .11)
     border = blend(background, '#ffffff', .15)
     shadow = blend(background, '#000000', .20)
+    toolbar = blend(background, accent, .10)
 
     # Derive locally from the flat Arc Dark theme installed by Arch's Kvantum package.
     config = settings(template / f'{TEMPLATE_NAME}.kvconfig')
@@ -94,8 +111,12 @@ def configure(kvantum, palette, *, template=TEMPLATE):
         'highlight.color': accent, 'inactive.highlight.color': accent, 'highlight.text.color': '#15151a',
         'link.color': highlight, 'link.visited.color': highlight,
     })
-    config['ItemView'].update({'text.normal.color': '#f5f5f5', 'text.press.color': '#15151a',
-                               'text.toggle.color': '#15151a'})
+    config['Toolbar'].update({'interior': 'true', 'interior.element': 'callas-toolbar'})
+    config['ItemView'].update({
+        'frame': 'true', 'frame.element': 'callas-selection', 'interior.element': 'callas-selection',
+        'frame.top': '5', 'frame.right': '5', 'frame.bottom': '5', 'frame.left': '5',
+        'text.normal.color': '#f5f5f5', 'text.press.color': '#15151a', 'text.toggle.color': '#15151a',
+    })
 
     svg = (template / f'{TEMPLATE_NAME}.svg').read_text(encoding='utf-8')
     artwork, close, tail = svg.rpartition('</svg>')
@@ -112,11 +133,13 @@ def configure(kvantum, palette, *, template=TEMPLATE):
     artwork = re.sub(r'#[0-9a-fA-F]{6}(?![0-9a-fA-F])',
                      lambda match: colors.get(match[0].lower(), match[0]), artwork)
     # Keep only this SVG surface translucent, leaving Qt's window opacity at 100%.
-    glass = f'<rect id="callas-window-normal" width="32" height="32" fill="{background}" fill-opacity=".72"/>\n'
+    glass = f'<rect id="callas-window-normal" width="32" height="32" fill="{background}" fill-opacity=".66"/>'
+    toolbar_svg = f'<rect id="callas-toolbar-normal" width="32" height="32" fill="{toolbar}"/>'
+    selection = selection_svg(accent, blend(background, accent, .20))
     output = StringIO()
     config.write(output, space_around_delimiters=False)
     write(kvantum / THEME / f'{THEME}.kvconfig', output.getvalue())
-    write(kvantum / THEME / f'{THEME}.svg', artwork + glass + close + tail)
+    write(kvantum / THEME / f'{THEME}.svg', '\n'.join((artwork, glass, toolbar_svg, selection, close + tail)))
     subprocess.run(['kwriteconfig6', '--file', str(config_path), '--group', 'Applications',
                     '--key', THEME, 'dolphin'], check=True, timeout=8)
     return True
