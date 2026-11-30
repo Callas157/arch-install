@@ -1,0 +1,101 @@
+name: Aprovar e publicar Callas OS Oficial
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Tag exata da versão Teste
+        required: true
+      commit:
+        description: SHA completo testado na VM
+        required: true
+      evidence:
+        description: ID de comentário do mantenedor com evidências e aprovação
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    environment: callas-oficial
+    concurrency:
+      group: callas-oficial
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+      issues: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Verificar aprovação e promover o mesmo bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate }}
+          COMMIT: ${{ inputs.commit }}
+          EVIDENCE: ${{ inputs.evidence }}
+          SIGNING_KEY: ${{ secrets.CALLAS_OFICIAL_SIGNING_KEY }}
+          PUBLIC_KEY: ${{ vars.CALLAS_OFICIAL_PUBLIC_KEY }}
+          TEST_PUBLIC_KEY: ${{ vars.CALLAS_TESTE_PUBLIC_KEY }}
+        run: |
+          [[ "$CANDIDATE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-test\.[1-9][0-9]*$ ]]
+          [[ "$COMMIT" =~ ^[a-f0-9]{40}$ && "$EVIDENCE" =~ ^[1-9][0-9]*$ ]]
+          [[ -n "$SIGNING_KEY" && -n "$PUBLIC_KEY" && -n "$TEST_PUBLIC_KEY" ]]
+          stable="${CANDIDATE%-test.*}"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$CANDIDATE" --jq .sha)" == "$COMMIT" ]]
+          refs="$(git ls-remote origin "refs/tags/$stable" "refs/tags/$stable^{}")"
+          tagged="$(awk 'NR == 1 {sha=$1} /\^\{\}$/ {sha=$1} END {print sha}' <<< "$refs")"
+          [[ -z "$tagged" || "$tagged" == "$COMMIT" ]]
+          latest="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' | sort -V | tail -n 1)"
+          [[ "$stable" == "$(printf '%s\n' "$latest" "$stable" | sort -V | tail -n 1)" ]]
+          umask 077
+          staging="$(mktemp -d)"
+          trap 'rm -rf -- "$staging"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$staging/key.pem"
+          printf '%s\n' "$PUBLIC_KEY" > "$staging/key.pub"
+          printf '%s\n' "$TEST_PUBLIC_KEY" > "$staging/test.pub"
+          [[ "$(openssl pkey -pubin -in "$staging/key.pub" -pubout -outform DER | sha256sum)" != "$(openssl pkey -pubin -in "$staging/test.pub" -pubout -outform DER | sha256sum)" ]]
+          unset SIGNING_KEY
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/$EVIDENCE" > "$staging/evidence"
+          jq -e --arg owner "$GITHUB_REPOSITORY_OWNER" --arg tag "$CANDIDATE" --arg sha "$COMMIT" '
+            .user.login == $owner and (.body | contains("Aprovo oficialmente " + $tag + " " + $sha))
+            and (.body | contains("VM:"))
+          ' "$staging/evidence"
+          evidence_url="$(jq -er .html_url "$staging/evidence")"
+          gh release view "$CANDIDATE" --json targetCommitish,isPrerelease,isDraft \
+            | jq -e --arg sha "$COMMIT" '.targetCommitish == $sha and .isPrerelease and (.isDraft | not)'
+          gh run list --workflow callas-ci.yml --commit "$COMMIT" --branch main \
+            --limit 50 --json conclusion,event,headSha | jq -e --arg sha "$COMMIT" '
+              any(.[]; .headSha == $sha and .conclusion == "success"
+                and (.event == "push" or .event == "workflow_dispatch"))
+            '
+          mkdir "$staging/release"
+          gh release download "$CANDIDATE" --dir "$staging/release" \
+            --pattern 'callas-os.zip' --pattern 'callas-manifest.json' --pattern 'callas-manifest.sig'
+          pack=programas-callas-os/distribuicao/package_release.py
+          python3 "$pack" promote "$staging/release" "$staging/test.pub" "$stable" "$CANDIDATE" "$COMMIT" "$evidence_url"
+          bundle_hash="$(jq -er '.bundle.sha256' "$staging/release/callas-manifest.json")"
+          jq -e --arg hash "$bundle_hash" '.body | contains("SHA256: " + $hash)' "$staging/evidence"
+          python3 "$pack" sign "$staging/release" "$staging/key.pem"
+          python3 "$pack" verify "$staging/release" "$staging/key.pub"
+          printf 'Candidato: %s\nCommit: %s\nAprovação: %s\n' "$CANDIDATE" "$COMMIT" "$evidence_url" > "$staging/notes"
+          jq -r .notes "$staging/release/callas-manifest.json" >> "$staging/notes"
+          if gh release view "$stable" --json targetCommitish,isPrerelease,isDraft > "$staging/existing" 2>/dev/null; then
+            jq -e --arg sha "$COMMIT" '.targetCommitish == $sha and (.isPrerelease | not)' "$staging/existing"
+            if jq -e '.isDraft' "$staging/existing" >/dev/null; then
+              gh release upload "$stable" "$staging/release/"* --clobber
+            else
+              mkdir "$staging/published"
+              gh release download "$stable" --dir "$staging/published"
+              diff -r "$staging/release" "$staging/published"
+              exit 0
+            fi
+          else
+            gh release create "$stable" "$staging/release/"* --target "$COMMIT" --draft \
+              --title "Callas OS Oficial $stable" --notes-file "$staging/notes"
+          fi
+          gh release edit "$stable" --draft=false --latest=true

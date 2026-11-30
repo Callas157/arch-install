@@ -1,0 +1,96 @@
+name: Callas OS CI
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Dependências gráficas dos testes
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils libdbus-1-3 \
+            libegl1 libfontconfig1 libgl1 libglib2.0-0t64 libpulse0 libx11-xcb1 libxkbcommon0
+      - name: Testes e sintaxe
+        run: |
+          python3 -m venv "$RUNNER_TEMP/callas-venv"
+          source "$RUNNER_TEMP/callas-venv/bin/activate"
+          pip install PySide6 Pillow psutil numpy scipy
+          git ls-files -z '*.sh' | xargs -0 -r -n1 bash -n
+          git ls-files -z '*.py' | xargs -0 -r python -m py_compile
+          shellcheck --severity=error instalar-arch.sh
+          python -m unittest discover -s programas-callas-os/tests
+          (cd programas-callas-os/codex && python -m unittest discover -s tests)
+      - name: Empacotamento reproduzível
+        run: |
+          pack=programas-callas-os/distribuicao/package_release.py
+          python3 "$pack" build "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/a"
+          python3 "$pack" build "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/b"
+          diff -r "$RUNNER_TEMP/a" "$RUNNER_TEMP/b"
+
+  publish-test:
+    needs: check
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: callas-publish-test
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Publicar candidato Teste assinado
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_KEY: ${{ secrets.CALLAS_TESTE_SIGNING_KEY }}
+          PUBLIC_KEY: ${{ vars.CALLAS_TESTE_PUBLIC_KEY }}
+        run: |
+          if [[ -z "$SIGNING_KEY" ]]; then
+            echo "::error::Canal Teste aguardando a chave de assinatura do mantenedor."
+            exit 1
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || exit 0
+          umask 077
+          staging="$(mktemp -d)"
+          trap 'rm -rf -- "$staging"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$staging/key.pem"
+          [[ -n "$PUBLIC_KEY" ]]
+          printf '%s\n' "$PUBLIC_KEY" > "$staging/key.pub"
+          unset SIGNING_KEY
+          pack=programas-callas-os/distribuicao/package_release.py
+          tag="$(python3 "$pack" build "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$staging/release")"
+          refs="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+          tagged="$(awk 'NR == 1 {sha=$1} /\^\{\}$/ {sha=$1} END {print sha}' <<< "$refs")"
+          [[ -z "$tagged" || "$tagged" == "$GITHUB_SHA" ]]
+          python3 "$pack" sign "$staging/release" "$staging/key.pem"
+          python3 "$pack" verify "$staging/release" "$staging/key.pub"
+          git log -1 --format=%B > "$staging/notes"
+          if gh release view "$tag" --json targetCommitish,isPrerelease,isDraft > "$staging/existing" 2>/dev/null; then
+            jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha and .isPrerelease' "$staging/existing"
+            if jq -e '.isDraft' "$staging/existing" >/dev/null; then
+              gh release upload "$tag" "$staging/release/"* --clobber
+            else
+              mkdir "$staging/published"
+              gh release download "$tag" --dir "$staging/published"
+              diff -r "$staging/release" "$staging/published"
+              exit 0
+            fi
+          else
+            gh release create "$tag" "$staging/release/"* --target "$GITHUB_SHA" --draft --prerelease \
+              --title "Callas OS Teste $tag" --notes-file "$staging/notes"
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || exit 0
+          gh release edit "$tag" --draft=false --prerelease --latest=false

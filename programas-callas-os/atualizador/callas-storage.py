@@ -303,7 +303,9 @@ def snapshot(backups, kind, user):
     if kind == '--security':
         return backups.create('Seguranca', ['/etc/pacman.conf', '/etc/sudoers.d', '/etc/sysctl.d/60-callas-security.conf'])
     if kind == '--config':
-        sources = ['/etc/fstab', '/etc/callas-os/release.json', '/etc/default/grub', '/etc/grub.d/09_callas', '/boot/grub/grub.cfg', '/etc/xdg/kicker-extra-favoritesrc',
+        sources = ['/etc/fstab', '/etc/callas-os/release.json', '/etc/default/grub', '/etc/grub.d/09_callas', '/boot/grub/grub.cfg', '/boot/grub/themes/callas/theme.txt',
+                   '/boot/grub/themes/callas/background.png', '/boot/grub/themes/callas/loading.cfg',
+                   '/etc/xdg/kicker-extra-favoritesrc',
                    '/etc/xdg/autostart/callas-limpar-atalhos-desktop.desktop',
                    home / '.config/powerdevilrc', home / '.config/ksmserverrc',
                    '/etc/brave/policies/managed/callas-bonjourr.json',

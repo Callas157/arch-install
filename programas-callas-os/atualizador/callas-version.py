@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 STATE = Path('/etc/callas-os/release.json')
+DISTRIBUTION = Path('/var/lib/callas-os/distribution/state.json')
 SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z')
 COMMAND = '/usr/local/libexec/callas-version --label'
 
@@ -57,7 +58,18 @@ def transition(action, version_file, release):
     return state
 
 def label(state=None):
-    state = read_state() if state is None else state
+    if state is None:
+        state = read_state()
+        try:
+            active = json.loads(DISTRIBUTION.read_bytes())
+        except FileNotFoundError:
+            active = {}
+        if active.get('managed') and active.get('installed'):
+            release = active['installed']
+            channel = {'oficial': 'Oficial', 'teste': 'Teste'}[release['channel']]
+            if release['commit'] == state.get('release'):
+                return f"Callas OS {release['tag']} · {channel} (Arch Linux)"
+            return f"{label(state)} · componentes {release['tag']} ({channel})"
     return 'Callas OS' + (' v' + state['version'] if state.get('version') else '') + ' (Arch Linux)'
 
 def context():

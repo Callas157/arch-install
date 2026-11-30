@@ -165,10 +165,13 @@ cp "$FIXTURE_STORAGE" "$CALLAS_SECURITY_TMP/callas-storage-setup.py"
             spec = importlib.util.spec_from_file_location('staged_kde_defaults', stage/'callas-kde-defaults.py')
             kde_defaults = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(kde_defaults)
+            desktop = target / 'usr/share/applications/steam.desktop'
+            desktop.parent.mkdir(parents=True, exist_ok=True)
+            desktop.write_text('[Desktop Entry]\nType=Application\nExec=steam\n')
             kde_defaults.provision(stage/'callas-profile.png', root=target, initial_user='fixture')
             self.assertEqual((target/'var/lib/AccountsService/icons/fixture').read_bytes(),
                              (ROOT.parent/'assets/profile-pictures/callas-profile.png').read_bytes())
-            self.assertIn('org.kde.konsole.desktop;', (target/'etc/xdg/kicker-extra-favoritesrc').read_text())
+            self.assertIn('steam.desktop;', (target/'etc/xdg/kicker-extra-favoritesrc').read_text())
             # Install the exact staged GUI into a disposable new-system prefix.
             spec=importlib.util.spec_from_file_location('staged_gui_installer',stage/'callas-update-gui-install.py')
             gui_installer=importlib.util.module_from_spec(spec);spec.loader.exec_module(gui_installer)
@@ -241,7 +244,9 @@ def request(url):
             (stage/'update-assets.json').write_text('{}');(stage/'update-assets.json').chmod(0o600)
             if unsafe:(stage/'callas-game-logs.py').symlink_to(stage/'VERSION')
             updater=(UP/'callas-config-update.sh').read_text()
-            block=updater[updater.index('if python - "$CALLAS_RELEASE_DIR" <<\'CHECK_STAGE\''):updater.index('\nexec 8>/run/put-update.lock')]
+            start = updater.index('if python - "$CALLAS_RELEASE_DIR" <<\'CHECK_STAGE\'')
+            end = updater.index('\npython "$CALLAS_RELEASE_DIR/callas-version.py" --begin', start)
+            block = updater[start:end]
             code='set -Eeuo pipefail\nerro(){ echo "$*" >&2; exit 2; }\n'+block
             env=dict(os.environ,CALLAS_RELEASE_DIR=str(stage),CALLAS_RELEASE_REF=ref)
             result=subprocess.run(['bash','-c',code],env=env,capture_output=True,text=True)

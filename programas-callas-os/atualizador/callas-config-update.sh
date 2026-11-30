@@ -26,6 +26,24 @@ como_usuario() {
   runuser -u "$usuario" -- env -i PATH=/usr/bin:/bin HOME="$home" USER="$usuario" LOGNAME="$usuario" LANG=C.UTF-8 "$@"
 }
 
+lock_legacy_update() {
+  exec 8>/run/put-update.lock
+  if ! flock -n -x 8; then
+    printf 'Outra atualização está em andamento; aguardando sua conclusão...\n'
+    flock -x 8
+  fi
+  if [[ -f /var/lib/callas-os/distribution/pending.json ]]; then
+    erro 'Recupere a atualização em Canais e recuperação antes de continuar.'
+  fi
+  if [[ -f /var/lib/callas-os/distribution/state.json ]]; then
+    signed=$(python -c 'import json; print(bool(json.load(open("/var/lib/callas-os/distribution/state.json")).get("managed")))') ||
+      erro 'Estado de distribuição inválido. Consulte Canais e recuperação.'
+    [[ $signed == False ]] || erro 'Esta instalação usa um canal assinado. Abra Canais e recuperação na Central.'
+  fi
+}
+lock_legacy_update
+export CALLAS_UPDATE_LOCK_HELD=1
+
 # Legacy clients bootstrap once through their existing trusted URL. Subsequent
 # launches use the installed root-owned staging runner and one immutable commit.
 if [[ -z ${CALLAS_RELEASE_DIR:-} ]]; then
@@ -49,6 +67,8 @@ module.stage_files(sys.argv[1], sys.argv[2])
 STAGE
   export CALLAS_RELEASE_REF CALLAS_RELEASE_DIR
   # Restart using the exact staged version, preserving the cleanup trap.
+  flock -u 8
+  exec 8>&-
   /usr/bin/bash "$CALLAS_RELEASE_DIR/callas-config-update.sh" "$@"
   exit $?
 fi
@@ -64,6 +84,17 @@ finalizar() {
   local codigo=$?
   local log_failed=0
   trap - EXIT
+  if [[ ${grub_visual_pending:-0} == 1 ]]; then
+    local recurso
+    for recurso in theme.txt background.png loading.cfg; do
+      if [[ -f "$logstage/grub-anterior/$recurso" ]]; then
+        cp -p -- "$logstage/grub-anterior/$recurso" "/boot/grub/themes/callas/$recurso" ||
+          { aviso "Não consegui restaurar o recurso GRUB $recurso. Cópia em $logstage/grub-anterior."; log_failed=1; }
+      else
+        rm -f -- "/boot/grub/themes/callas/$recurso" || log_failed=1
+      fi
+    done
+  fi
   exec 1>&3 2>&4
   if [[ ${migration_active:-0} == 1 && ${migration_closed:-0} != 1 ]]; then
     python "$CALLAS_RELEASE_DIR/callas-version.py" --fail "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF" || :
@@ -113,12 +144,6 @@ module.stage_files(sys.argv[1], sys.argv[2])
 EXPAND_STAGE
 fi
 
-exec 8>/run/put-update.lock
-if ! flock -n -x 8; then
-  printf 'Outra atualização está em andamento; aguardando sua conclusão...\n'
-  flock -x 8
-fi
-export CALLAS_UPDATE_LOCK_HELD=1
 python "$CALLAS_RELEASE_DIR/callas-version.py" --begin "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
 migration_active=1
 forcar=0
@@ -361,9 +386,16 @@ grub_changed=0
 initramfs_changed=0
 [[ ! -e /boot/grub/.callas-theme-pending ]] || grub_changed=1
 [[ ! -e /boot/.callas-initramfs-pending ]] || initramfs_changed=1
+mkdir -p "$logstage/grub-anterior"
+for recurso in theme.txt background.png loading.cfg; do
+  if [[ -f /boot/grub/themes/callas/$recurso ]]; then
+    cp -p -- "/boot/grub/themes/callas/$recurso" "$logstage/grub-anterior/$recurso"
+  fi
+done
+grub_visual_pending=1
 asset grub/theme.txt /boot/grub/themes/callas/theme.txt
 (( asset_changed == 0 )) || { grub_changed=1; touch /boot/grub/.callas-theme-pending; }
-asset grub/background.png /boot/grub/themes/callas/background.png
+asset grub/background-graphite.png /boot/grub/themes/callas/background.png
 (( asset_changed == 0 )) || { grub_changed=1; touch /boot/grub/.callas-theme-pending; }
 asset grub/loading.cfg /boot/grub/themes/callas/loading.cfg
 (( asset_changed == 0 )) || { grub_changed=1; touch /boot/grub/.callas-theme-pending; }
@@ -396,6 +428,7 @@ else
 fi
 
 fi
+grub_visual_pending=0
 
 # Plymouth do Callas OS.
 # Atualização segura: troca apenas os arquivos do tema e reconstrói o initramfs.
@@ -574,6 +607,7 @@ NoDisplay=true
 StartupNotify=false
 EOF
 
+python "$CALLAS_RELEASE_DIR/callas-kde-defaults.py" "$CALLAS_RELEASE_DIR/callas-profile.png"
 phase_done desktop
 fi
 # CALLAS_PHASE_END desktop

@@ -2,6 +2,7 @@
 """KDE updater frontend. All privileged operations stay in existing helpers."""
 import base64
 import codecs
+from configparser import ConfigParser, Error as ConfigError
 import errno
 import fcntl
 import hashlib
@@ -18,7 +19,7 @@ import re
 import subprocess
 import sys
 
-from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QProcess, QProcessEnvironment
+from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QProcess, QProcessEnvironment, QFileSystemWatcher
 from PySide6.QtGui import QIcon, QPalette, QColor, QFont, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
@@ -32,6 +33,17 @@ UNINSTALL_HELPER = '/usr/local/libexec/callas-uninstall'
 DEFAULTS_HELPER = '/usr/local/libexec/callas-defaults'
 WIDGET_HELPER = '/usr/local/libexec/callas-widget'
 HD500_HELPER = '/usr/local/libexec/callas-hd500-reparar'
+APPEARANCE_HELPER = Path('/usr/local/libexec/callas-appearance')
+DISTRIBUTION_HELPER = Path('/usr/local/libexec/callas-distribution')
+THEME_CATALOG = Path('/usr/local/share/callas-os/glass/catalog.json')
+GLASS_SDDM = Path('/etc/sddm.conf.d/90-callas-glass.conf')
+LEGACY_RELEASE = Path('/etc/callas-os/release.json')
+DISTRIBUTION_KEYS = {
+    'oficial': Path('/etc/callas-os/distribution.pub'),
+    'teste': Path('/etc/callas-os/distribution-teste.pub'),
+}
+DISTRIBUTION_STATE = Path('/var/lib/callas-os/distribution/state.json')
+DISTRIBUTION_PENDING = DISTRIBUTION_STATE.with_name('pending.json')
 DEFAULT_ICONS = Path('/usr/local/share/callas-os/default-app-icons.json')
 ID = 'io.github.Callas157.AtualizadorDoSistema'
 CRITICAL = ('linux', 'linux-lts', 'linux-zen', 'linux-hardened', 'systemd', 'glibc',
@@ -479,7 +491,7 @@ class ClockConfigPage(QWidget):
         name = screen['name']; title = QLabel(f'Monitor {index+1} · {name}')
         title.setTextFormat(Qt.PlainText); box.addWidget(title)
         preview = QFrame(); preview.setObjectName('monitorPreview'); preview.setMinimumHeight(205)
-        preview.setStyleSheet('QFrame#monitorPreview { border: 2px solid #71859b; border-radius: 8px; background: #19232f; }')
+        preview.setStyleSheet('QFrame#monitorPreview { border: 2px solid palette(mid); border-radius: 8px; background: palette(base); }')
         corners = QGridLayout(preview); corners.setContentsMargins(12,12,12,12)
         for corner, (symbol, text) in self.CORNERS.items():
             button = QPushButton(symbol); button.setFixedSize(48,48)
@@ -622,7 +634,7 @@ class NativeAppsDialog(QDialog):
             info.setTextFormat(Qt.PlainText); info.setWordWrap(True); box.addWidget(info)
             if app.get('notice'):
                 note = QLabel(app['notice']); note.setWordWrap(True); note.setTextFormat(Qt.PlainText)
-                note.setStyleSheet('color: #b7c4d2; font-size: 12px;'); box.addWidget(note)
+                note.setStyleSheet('color: palette(placeholder-text); font-size: 12px;'); box.addWidget(note)
             box.addStretch()
             install = QPushButton('Instalado' if app['installed'] else 'Instalar'); install.setObjectName('install')
             install.setMinimumHeight(42)
@@ -1381,6 +1393,412 @@ class MaintenanceDialog(QDialog):
         self.accept(); host.start(action)
 
 
+CENTRAL_STYLE = '''
+    QWidget { font-size: 14px; }
+    QFrame#navigation { background: palette(base); border-right: 1px solid palette(mid); }
+    QLabel#title { font-size: 27px; font-weight: 680; }
+    QLabel#subtitle { color: palette(placeholder-text); }
+    QLabel#stage { font-size: 17px; font-weight: 600; }
+    QPushButton { padding: 10px 13px; border: 1px solid palette(mid);
+        border-radius: 8px; background: palette(button); text-align: left; }
+    QPushButton:hover, QPushButton:focus { border-color: palette(highlight); }
+    QPushButton:disabled { color: palette(placeholder-text); background: palette(window); }
+    QPushButton#navItem { background: transparent; border-color: transparent; }
+    QPushButton#navItem:hover, QPushButton#navItem:focus, QPushButton#navItem:checked {
+        background: palette(button); border-color: palette(highlight); }
+    QPushButton#primary { background: palette(highlight); color: palette(highlighted-text); }
+    QScrollArea { border: none; }
+    QProgressBar { border: none; background: palette(button); border-radius: 5px; height: 13px; }
+    QProgressBar::chunk { background: palette(highlight); border-radius: 5px; }
+    QPlainTextEdit, QLineEdit { background: palette(base); border: 1px solid palette(mid);
+        border-radius: 7px; padding: 7px; }
+    QFrame#card { background: palette(button); border: 1px solid palette(mid); border-radius: 12px; }
+'''
+
+
+def kde_config():
+    return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'kdeglobals'
+
+
+def read_json_file(path, default):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return default
+
+
+def legacy_label():
+    release = read_json_file(LEGACY_RELEASE, {})
+    version = release.get('version')
+    if not version:
+        return 'Versão instalada indisponível'
+    status = ' · atualização pendente' if release.get('status') != 'complete' else ''
+    return f'Callas OS {version} · distribuição legada{status}'
+
+
+def installed_label():
+    state = read_json_file(DISTRIBUTION_STATE, {})
+    if state.get('managed') and state.get('installed'):
+        release = state['installed']
+        channel = {'oficial': 'Oficial', 'teste': 'Teste'}[release['channel']]
+        base = read_json_file(LEGACY_RELEASE, {})
+        if release['commit'] == base.get('release'):
+            return f"Callas OS {release['tag']} · {channel}"
+        return f"Callas OS {base.get('version', '—')} · componentes {release['tag']} ({channel})"
+    return legacy_label()
+
+
+def release_order(tag):
+    return tuple(int(part) for part in re.split(r'\.|-test\.', tag[1:]))
+
+
+def refresh_palette(app, path):
+    config = ConfigParser(interpolation=None, strict=False)
+    try:
+        config.read(path, encoding='utf-8')
+    except (ConfigError, UnicodeError):
+        config.clear()
+    tokens = {
+        QPalette.Window: ('Colors:Window', 'BackgroundNormal', '#1d242d'),
+        QPalette.WindowText: ('Colors:Window', 'ForegroundNormal', '#f5f5f5'),
+        QPalette.Base: ('Colors:View', 'BackgroundNormal', '#161c23'),
+        QPalette.Text: ('Colors:View', 'ForegroundNormal', '#f5f5f5'),
+        QPalette.Button: ('Colors:Button', 'BackgroundNormal', '#2a3440'),
+        QPalette.ButtonText: ('Colors:Button', 'ForegroundNormal', '#f5f5f5'),
+        QPalette.Highlight: ('Colors:Selection', 'BackgroundNormal', '#3daee9'),
+        QPalette.HighlightedText: ('Colors:Selection', 'ForegroundNormal', '#141416'),
+        QPalette.Link: ('Colors:View', 'ForegroundLink', '#88caff'),
+        QPalette.PlaceholderText: ('Colors:Window', 'ForegroundInactive', '#aebac7'),
+        QPalette.ToolTipBase: ('Colors:Tooltip', 'BackgroundNormal', '#242e3a'),
+        QPalette.ToolTipText: ('Colors:Tooltip', 'ForegroundNormal', '#f5f5f5'),
+    }
+    current = app.palette()
+    for role, (group, name, default) in tokens.items():
+        value = config.get(group, name, fallback='')
+        if role == QPalette.Highlight:
+            value = config.get('General', 'AccentColor', fallback=value)
+        match = re.fullmatch(r'(\d{1,3}),(\d{1,3}),(\d{1,3})(?:,\d{1,3})?', value)
+        color = QColor(default)
+        if match and all(0 <= int(item) <= 255 for item in match.groups()):
+            color = QColor(*(int(item) for item in match.groups()))
+        current.setColor(role, color)
+    current.setColor(QPalette.Mid, QColor('#59636d') if current.color(QPalette.Window).lightness() < 128
+                     else QColor('#a5a8ab'))
+    if current == app.palette():
+        return
+    app.setPalette(current)
+    for widget in app.topLevelWidgets():
+        if isinstance(widget, Window):
+            # Rebuild the Qt stylesheet cache for already open embedded pages.
+            widget.setStyleSheet('')
+            widget.setStyleSheet(CENTRAL_STYLE)
+
+
+def watch_palette(app):
+    path = kde_config()
+    watcher = QFileSystemWatcher(app)
+    if path.parent.is_dir():
+        watcher.addPath(str(path.parent))
+    def update(*_):
+        if path.is_file() and str(path) not in watcher.files():
+            watcher.addPath(str(path))
+        refresh_palette(app, path)
+    watcher.fileChanged.connect(update)
+    watcher.directoryChanged.connect(update)
+    update()
+
+
+class HelperPage(QDialog):
+    def __init__(self, title, parent):
+        super().__init__(parent)
+        self.worker = None
+        self.content = QVBoxLayout(self)
+        self.content.setContentsMargins(26, 20, 26, 20)
+        self.content.setSpacing(12)
+        back = QPushButton('Voltar')
+        back.clicked.connect(self.reject)
+        self.content.addWidget(back, alignment=Qt.AlignLeft)
+        self.content.addWidget(QLabel(title, objectName='title'))
+        self.feedback = QLabel()
+        self.feedback.setTextFormat(Qt.PlainText)
+        self.feedback.setWordWrap(True)
+        self.content.addWidget(self.feedback)
+        self.controls = []
+
+    def run(self, command, callback, *, root=False):
+        if self.worker is not None:
+            return
+        if not command[0].is_file():
+            self.feedback.setText('O componente necessário ainda não está instalado.')
+            return
+        argv = [str(item) for item in command]
+        if root:
+            argv = ['/usr/bin/sudo', '-A', '--', *argv]
+        worker = self.worker = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert('SUDO_ASKPASS', str(Path(__file__).resolve().with_name('callas-update-askpass')))
+        worker.setProcessEnvironment(env)
+        for control in self.controls:
+            control.setEnabled(False)
+        self.feedback.setText('Operação em andamento…')
+
+        def finish(code):
+            if self.worker is not worker:
+                return
+            output = bytes(worker.readAllStandardOutput()).decode(errors='replace')
+            error = bytes(worker.readAllStandardError()).decode(errors='replace').strip()
+            self.worker = None
+            worker.deleteLater()
+            for control in self.controls:
+                control.setEnabled(True)
+            if code:
+                self.feedback.setText(error or 'Não foi possível executar a operação.')
+            else:
+                self.feedback.clear()
+                callback(output)
+        worker.finished.connect(lambda code, _status: finish(code))
+        worker.errorOccurred.connect(lambda error: finish(1) if error == QProcess.FailedToStart else None)
+        worker.start(argv[0], argv[1:])
+
+    def reject(self):
+        if self.worker is None:
+            super().reject()
+
+
+class AppearancePage(HelperPage):
+    def __init__(self, parent):
+        super().__init__('Aparência', parent)
+        self.selection = QComboBox()
+        self.preview = QLabel(alignment=Qt.AlignCenter)
+        self.preview.setMinimumHeight(140)
+        self.preview.setMaximumHeight(160)
+        self.content.addWidget(self.selection)
+        self.content.addWidget(self.preview)
+        self.colors = QCheckBox('Aplicar configurações de aparência')
+        self.colors.setChecked(True)
+        self.layout_choice = QCheckBox('Aplicar layout do painel')
+        self.wallpapers = QCheckBox('Aplicar wallpapers de desktop e bloqueio')
+        for choice in (self.colors, self.layout_choice, self.wallpapers):
+            self.content.addWidget(choice)
+        apply = QPushButton('Aplicar tema')
+        apply.setObjectName('primary')
+        apply.clicked.connect(self.apply)
+        self.content.addWidget(apply)
+        login = QPushButton('Aplicar também à tela de login')
+        login.clicked.connect(self.apply_login)
+        self.content.addWidget(login)
+        login.setToolTip('Disponível após ativar o tema Glass compartilhado no SDDM.')
+        login.setEnabled(GLASS_SDDM.is_file())
+        self.rotate = QCheckBox('Alternar tema automaticamente ao ligar/reiniciar o computador')
+        self.rotate_wallpaper = QCheckBox('Alterar também o wallpaper da área de trabalho')
+        self.rotate.toggled.connect(self.rotate_wallpaper.setEnabled)
+        self.rotate_wallpaper.setEnabled(False)
+        self.content.addWidget(self.rotate)
+        self.content.addWidget(self.rotate_wallpaper)
+        save = QPushButton('Salvar rotação')
+        save.clicked.connect(self.save_rotation)
+        self.content.addWidget(save)
+        self.content.addStretch()
+        self.controls = [self.selection, self.colors, self.layout_choice, self.wallpapers, apply, self.rotate, save]
+        if GLASS_SDDM.is_file():
+            self.controls.append(login)
+        for theme in read_json_file(THEME_CATALOG, []):
+            self.selection.addItem(theme['name'], theme)
+        self.selection.currentIndexChanged.connect(self.show_preview)
+        self.show_preview()
+        QTimer.singleShot(0, self, lambda: self.run([APPEARANCE_HELPER, 'status'], self.loaded))
+
+    def show_preview(self):
+        data = self.selection.currentData()
+        if data:
+            preview = QPixmap(data['desktop'])
+            self.preview.setPixmap(preview.scaled(420, 156, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def loaded(self, output):
+        settings = json.loads(output)
+        self.rotate.setChecked(bool(settings.get('rotation')))
+        self.rotate_wallpaper.setChecked(bool(settings.get('rotate_wallpaper')))
+        config = ConfigParser(interpolation=None, strict=False)
+        try:
+            config.read(kde_config(), encoding='utf-8')
+            active = config.get('General', 'ColorScheme', fallback='').removeprefix('Callas-')
+        except ConfigError:
+            active = settings.get('active')
+        for index in range(self.selection.count()):
+            if self.selection.itemData(index)['id'] == active:
+                self.selection.setCurrentIndex(index)
+                break
+        if settings.get('error'):
+            self.feedback.setText('A última rotação falhou: ' + settings['error'])
+        elif settings.get('offer_migration'):
+            self.feedback.setText('Sua aparência atual foi preservada. Selecione um tema para experimentar a coleção.')
+
+    def apply(self):
+        selected = self.selection.currentData()
+        if not selected:
+            self.feedback.setText('Os recursos da Glass Collection ainda não estão instalados.')
+            return
+        options = [flag for flag, enabled in (
+            ('--colors', self.colors.isChecked()), ('--layout', self.layout_choice.isChecked()),
+            ('--desktop', self.wallpapers.isChecked()), ('--lock', self.wallpapers.isChecked()),
+        ) if enabled]
+        if options:
+            labels = [label for flag, label in (
+                ('--colors', 'Aparência'), ('--layout', 'Layout do painel'),
+                ('--desktop', 'Wallpapers da área de trabalho e do bloqueio'),
+            ) if flag in options]
+            self.controller.confirm_action(
+                f"Aplicar {selected['name']}?", '\n'.join(labels),
+                lambda: self.run([APPEARANCE_HELPER, 'apply', selected['id'], *options],
+                                 lambda _: self.feedback.setText('Aparência aplicada nesta sessão.')),
+                'Aplicar',
+            )
+
+    def save_rotation(self):
+        enabled = 'on' if self.rotate.isChecked() else 'off'
+        wallpaper = 'on' if self.rotate_wallpaper.isChecked() else 'off'
+        self.run([APPEARANCE_HELPER, 'rotation', enabled, wallpaper],
+                 lambda _: self.feedback.setText('Preferências de rotação salvas.'))
+
+    def apply_login(self):
+        selected = self.selection.currentData()
+        colors, wallpapers = self.colors.isChecked(), self.wallpapers.isChecked()
+        if not selected or not (colors or wallpapers):
+            self.feedback.setText('Selecione um tema e marque aparência ou wallpapers.')
+            return
+        args = [APPEARANCE_HELPER, 'sddm', selected['id']]
+        if not colors:
+            args.append('--keep-palette')
+        if wallpapers:
+            args.append('--wallpaper')
+        self.controller.confirm_action(
+            f"Aplicar {selected['name']} ao login?",
+            'A tela de login é compartilhada por todas as contas. A alteração aparece no próximo login.',
+            lambda: self.run(args, lambda _: self.feedback.setText('Tela de login atualizada.'), root=True),
+            'Aplicar ao login',
+        )
+
+
+class DistributionPage(HelperPage):
+    def __init__(self, parent):
+        super().__init__('Canais e recuperação', parent)
+        self.current = None
+        self.local = {}
+        self.status = QLabel(installed_label())
+        self.status.setWordWrap(True)
+        self.content.addWidget(self.status)
+        self.channel = QComboBox()
+        self.channel.addItem('Callas OS Oficial', 'oficial')
+        self.channel.addItem('Callas OS Teste', 'teste')
+        self.content.addWidget(self.channel)
+        self.candidates = QComboBox()
+        self.candidates.setPlaceholderText('Selecione uma versão verificada')
+        self.content.addWidget(self.candidates)
+        self.notes = QPlainTextEdit()
+        self.notes.setReadOnly(True)
+        self.content.addWidget(self.notes, 1)
+        self.history = QComboBox()
+        self.history.setPlaceholderText('Selecione uma restauração em cache')
+        self.content.addWidget(self.history)
+        actions = (
+            ('Verificar atualizações', self.check), ('Aplicar versão', self.apply),
+            ('Restaurar versão', self.rollback), ('Recuperar operação', lambda: self.mutate('recover')),
+            ('Retomar versão pausada', lambda: self.mutate('resume')),
+        )
+        row = QGridLayout()
+        self.controls = [self.channel, self.candidates, self.history]
+        for index, (title, callback) in enumerate(actions):
+            button = QPushButton(title)
+            button.clicked.connect(callback)
+            row.addWidget(button, index // 2, index % 2)
+            self.controls.append(button)
+        self.content.addLayout(row)
+        self.channel.currentIndexChanged.connect(self.candidates.clear)
+        self.candidates.currentIndexChanged.connect(self.show_notes)
+        self.refresh()
+
+    def refresh(self):
+        self.run([DISTRIBUTION_HELPER, 'status'], self.loaded)
+
+    def loaded(self, output):
+        self.local = json.loads(output)
+        self.current = self.local.get('installed')
+        self.history.clear()
+        lines = [installed_label()]
+        if self.current:
+            lines.append(f"Commit {self.current['commit']}")
+            if not self.local.get('managed'):
+                lines.append(f"Snapshot piloto {self.current['tag']}")
+            self.channel.setCurrentIndex(self.channel.findData(self.current['channel']))
+            history = sorted(self.local['history'].values(), key=lambda item: release_order(item['tag']), reverse=True)
+            for release in history:
+                if (release['channel'] == self.current['channel']
+                        and release_order(release['tag']) < release_order(self.current['tag'])):
+                    self.history.addItem(release['tag'], release)
+        if self.local.get('pending'):
+            lines.append('Recuperação de atualização pendente')
+        if self.local.get('paused'):
+            lines.append(f"Versão pausada {self.local['paused']}")
+        if not any(key.is_file() for key in DISTRIBUTION_KEYS.values()):
+            lines.append('Canais assinados aguardando as chaves públicas do projeto.')
+        self.status.setText('\n'.join(lines))
+        self.controller.home_heading.setText(installed_label())
+
+    def check(self):
+        self.run([DISTRIBUTION_HELPER, 'list', self.channel.currentData()], self.checked)
+
+    def checked(self, output):
+        releases = json.loads(output)
+        self.candidates.clear()
+        for release in releases:
+            self.candidates.addItem(release['tag'], release)
+        self.candidates.setCurrentIndex(0 if releases else -1)
+        if not releases:
+            self.feedback.setText('Nenhuma versão assinada disponível neste canal.')
+
+    def show_notes(self):
+        release = self.candidates.currentData()
+        if release:
+            self.notes.setPlainText(
+                f"Commit {release['commit']}\nSHA-256 {release['bundle']['sha256']}\n"
+                f"{release['bundle']['size'] / (1024 * 1024):.1f} MiB\n\n{release['notes']}"
+            )
+        else:
+            self.notes.clear()
+
+    def apply(self):
+        release = self.candidates.currentData()
+        if not release:
+            self.feedback.setText('Verifique o canal e selecione uma versão assinada.')
+            return
+        channel, tag = release['channel'], release['tag']
+        switch = bool(self.current and self.current['channel'] != channel)
+        title = 'Trocar canal' if switch else 'Aplicar versão verificada'
+        text = f"{tag}\n{release['commit']}\n\nA alteração atualiza os componentes gerenciados do Callas OS."
+        if channel == 'teste':
+            text += '\nO canal Teste pode conter bugs.'
+        adoption = []
+        if not self.local.get('managed'):
+            text += ('\n\nA primeira adesão substitui os arquivos de programa e de tema gerenciados '
+                     'pelo Callas OS que já estiverem instalados. Configurações pessoais ficam preservadas.')
+            adoption.append('--replace-existing')
+        text += '\n\nSHA-256 ' + release['bundle']['sha256']
+        self.controller.confirm_action(title, text, lambda: self.mutate(
+            'switch' if switch else 'update', channel, tag,
+            '--commit', release['commit'], '--sha256', release['bundle']['sha256'],
+            *adoption,
+        ))
+
+    def rollback(self):
+        release = self.history.currentData()
+        if release:
+            self.controller.confirm_action('Restaurar versão', f"Restaurar {release['tag']}?\n{release['commit']}",
+                                           lambda: self.mutate('rollback', release['tag']), 'Restaurar')
+
+    def mutate(self, *args):
+        self.run([DISTRIBUTION_HELPER, *args], lambda _: self.refresh(), root=True)
+
+
 class Window(QWidget):
     def __init__(self):
         super().__init__()
@@ -1399,28 +1817,32 @@ class Window(QWidget):
         self.setWindowIcon(option_icon('system-software-update'))
         self.resize(900, 770)
         self.setMinimumSize(690, 620)
-        self.setStyleSheet('''
-            QWidget { font-size: 14px; }
-            QLabel#title { font-size: 27px; font-weight: 700; }
-            QLabel#subtitle { color: #aebac7; }
-            QLabel#stage { font-size: 17px; font-weight: 600; }
-            QPushButton { padding: 11px 18px; border: 1px solid #46515f;
-                border-radius: 9px; background: #303945; }
-            QPushButton:hover { background: #3e4c5d; border-color: #71b8f5; }
-            QPushButton:pressed { background: #233548; }
-            QPushButton:disabled { color: #7c8794; background: #282e36; }
-            QPushButton#homeAction { text-align: left; padding-left: 18px; }
-            QScrollArea#homeScroll { border: none; }
-            QPushButton#primary { background: #286ba5; border-color: #559bce; }
-            QProgressBar { border: none; background: #343e4b; border-radius: 5px;
-                height: 13px; text-align: center; }
-            QProgressBar::chunk { background: #62b5f4; border-radius: 5px; }
-            QPlainTextEdit, QLineEdit { background: #181e25; border: 1px solid #414d5a;
-                border-radius: 7px; padding: 7px; }
-            QFrame#card { background: #252d37; border-radius: 12px; }
-        ''')
-        root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0)
-        self.pages = QStackedWidget(); root.addWidget(self.pages)
+        self.setStyleSheet(CENTRAL_STYLE)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        rail = QFrame(objectName='navigation')
+        rail.setFixedWidth(175)
+        navigation = QVBoxLayout(rail)
+        navigation.setContentsMargins(12, 22, 12, 14)
+        navigation.setSpacing(6)
+        root.addWidget(rail)
+        self.pages = QStackedWidget()
+        root.addWidget(self.pages, 1)
+        self.navigation = {}
+        for title, icon, category in (
+                ('Início', 'go-home', 'home'), ('Atualizações', 'system-software-update', 'updates'),
+                ('Aparência', 'preferences-desktop-theme', 'appearance'),
+                ('Programas', 'applications-all', 'apps'),
+                ('Manutenção', 'tools-wizard', 'maintenance'),
+                ('Hardware', 'computer', 'hardware')):
+            button = self.button(title, icon, lambda checked=False, key=category: self.navigate(key))
+            button.setObjectName('navItem')
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            self.navigation[category] = button
+            navigation.addWidget(button)
+        navigation.addStretch()
         self.home_page = QWidget(); self.pages.addWidget(self.home_page)
         self.confirm_page = QWidget(); self.pages.addWidget(self.confirm_page)
         confirmation = QVBoxLayout(self.confirm_page)
@@ -1462,25 +1884,34 @@ class Window(QWidget):
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         self.buttons = []
+        self.entries = {}
+        self.category = 'home'
+        self.home_heading = QLabel(installed_label(), objectName='subtitle')
+        self.home_heading.setWordWrap(True)
+        layout.addWidget(self.home_heading)
         entries = (
-            ('Aplicativos nativos', 'applications-all', self.native_apps),
-            ('Limpeza e manutenção', 'edit-clear', self.maintenance),
-            ('Desinstalar aplicativos', 'edit-delete', self.uninstall_apps),
-            ('Monitores', 'video-display', self.monitors),
-            ('Volante G920 e câmbio', 'input-gaming', self.g920),
-            ('Codex', 'codex', self.codex),
-            *self.graphics_entries(),
-            ('Armazenamento', 'drive-harddisk', lambda: self.open_page(DisksDialog)),
-            ('Kernel Linux', 'system-software-update', self.kernel),
-            ('Callas OS Update', 'system-upgrade', lambda: self.start('callas')),
-            ('Atualizar geral', 'system-software-update', lambda: self.start('sistema')),
+            ('updates', 'Callas OS Update', 'system-upgrade', lambda: self.start('callas')),
+            ('updates', 'Atualizar geral', 'system-software-update', lambda: self.start('sistema')),
+            ('updates', 'Canais e recuperação', 'view-history', lambda: self.open_page(DistributionPage)),
+            ('apps', 'Aplicativos nativos', 'applications-all', self.native_apps),
+            ('apps', 'Desinstalar aplicativos', 'edit-delete', self.uninstall_apps),
+            ('apps', 'Codex', 'codex', self.codex),
+            ('maintenance', 'Limpeza e manutenção', 'edit-clear', self.maintenance),
+            ('hardware', 'Monitores', 'video-display', self.monitors),
+            ('hardware', 'Volante G920 e câmbio', 'input-gaming', self.g920),
+            *(('hardware', *entry) for entry in self.graphics_entries()),
+            ('hardware', 'Armazenamento', 'drive-harddisk', lambda: self.open_page(DisksDialog)),
+            ('hardware', 'Kernel Linux', 'system-software-update', self.kernel),
         )
-        for i, (label, name, callback) in enumerate(entries):
-            button = self.button(label, name, callback)
+        self.home_grid = grid
+        for category, label, icon, callback in entries:
+            button = self.button(label, icon, callback)
+            button.setParent(self.home)
             button.setObjectName('homeAction')
             button.setMinimumHeight(54)
-            grid.addWidget(button, i // 2, i % 2)
+            self.entries[button] = category
             self.buttons.append(button)
+        self.show_category('home')
         layout.addWidget(self.home)
 
         card = QFrame(objectName='card')
@@ -1535,6 +1966,31 @@ class Window(QWidget):
         layout.addLayout(footer)
         self.timer = QTimer(self); self.timer.setInterval(150); self.timer.timeout.connect(self.poll)
 
+    def show_category(self, category):
+        self.category = category
+        self.navigation[category].setChecked(True)
+        self.home_heading.setText(installed_label())
+        count = 0
+        for button, section in self.entries.items():
+            active = section == category or (category == 'home' and section in ('updates', 'apps', 'maintenance'))
+            self.home_grid.removeWidget(button)
+            button.setVisible(active)
+            if active:
+                self.home_grid.addWidget(button, count // 2, count % 2)
+                count += 1
+
+    def navigate(self, category):
+        if self.operation_busy() or self.pending_confirmation:
+            current = 'appearance' if isinstance(self.active_page, AppearancePage) else self.category
+            self.navigation[current].setChecked(True)
+            return
+        if category == 'appearance':
+            if self.open_page(AppearancePage) is not None:
+                self.navigation[category].setChecked(True)
+        else:
+            self.return_home()
+            self.show_category(category)
+
     def button(self, text, icon, slot):
         button = QPushButton(option_icon(icon), text)
         button.setIconSize(QSize(25, 25)); button.clicked.connect(slot)
@@ -1587,6 +2043,8 @@ class Window(QWidget):
         if page is not None and page is not self.active_page: return
         page = self.active_page
         self.pages.setCurrentWidget(self.home_page); self.active_page = None
+        self.navigation[self.category].setChecked(True)
+        self.home_heading.setText(installed_label())
         self.monitor_dialog = None
         if page is not None:
             self.pages.removeWidget(page); page.deleteLater()
@@ -1653,6 +2111,10 @@ class Window(QWidget):
 
     def start(self, action, confirmed=False):
         if self.operation_busy() or self.pending_confirmation: return
+        if action == 'callas' and (DISTRIBUTION_PENDING.exists()
+                                  or read_json_file(DISTRIBUTION_STATE, {}).get('managed')):
+            self.open_page(DistributionPage)
+            return
         self.return_home()
         command = action_command(action)
         if not Path(command[0]).is_file():
@@ -1832,12 +2294,7 @@ def main():
         return 0
     QLocalServer.removeServer(name)
     server = QLocalServer(); server.listen(name)
-    palette = app.palette()
-    for role, color in [(QPalette.Window, '#1d242d'), (QPalette.WindowText, '#edf2f7'),
-        (QPalette.Base, '#181e25'), (QPalette.Text, '#edf2f7'), (QPalette.Button, '#303945'),
-        (QPalette.ButtonText, '#edf2f7'), (QPalette.Highlight, '#378dcc'),
-        (QPalette.HighlightedText, '#ffffff'), (QPalette.PlaceholderText, '#aebac7')]: palette.setColor(role, QColor(color))
-    app.setPalette(palette)
+    watch_palette(app)
     window = Window()
     def activate():
         connection = server.nextPendingConnection()

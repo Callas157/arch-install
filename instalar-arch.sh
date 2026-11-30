@@ -22,7 +22,11 @@ LOCALE="pt_BR.UTF-8"
 TECLADO="us-acentos"   # console: EUA Internacional (com acentos)
 command -v python >/dev/null || { echo 'Python ausente na ISO oficial.' >&2; exit 1; }
 CALLAS_ASSET_REF="${CALLAS_ASSET_REF:-main}"
-if [[ $CALLAS_ASSET_REF == main ]]; then
+CALLAS_BUNDLE_TREE="${CALLAS_BUNDLE_TREE:-}"
+if [[ -n $CALLAS_BUNDLE_TREE ]]; then
+  [[ $CALLAS_ASSET_REF =~ ^[0-9a-f]{40}$ && -d $CALLAS_BUNDLE_TREE/assets && -O $CALLAS_BUNDLE_TREE ]] ||
+    { echo 'Snapshot local inválido.' >&2; exit 1; }
+elif [[ $CALLAS_ASSET_REF == main ]]; then
   CALLAS_ASSET_REF=$(python - <<'CALLAS_REF'
 import json, urllib.request
 req=urllib.request.Request('https://api.github.com/repos/Callas157/arch-install/git/ref/heads/main', headers={'User-Agent':'CallasOS-Installer'})
@@ -342,19 +346,31 @@ pacman -Sy --noconfirm archlinux-keyring
 # verified helpers does not run option 5 or its installed-system interface.
 echo ">>> Preparando arquivos da instalação"
 CALLAS_SECURITY_TMP=$(mktemp -d)
+if [[ -n ${CALLAS_BUNDLE_TREE:-} ]]; then
+  cp -- "$CALLAS_BUNDLE_TREE/programas-callas-os/atualizador/callas-release.py" "$CALLAS_SECURITY_TMP/callas-release.py"
+else
 curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 \
   "https://raw.githubusercontent.com/Callas157/arch-install/$CALLAS_ASSET_REF/programas-callas-os/atualizador/callas-release.py" \
   -o "$CALLAS_SECURITY_TMP/callas-release.py"
-python - "$CALLAS_SECURITY_TMP" "$CALLAS_ASSET_REF" <<'CALLAS_STAGE'
+fi
+python - "$CALLAS_SECURITY_TMP" "$CALLAS_ASSET_REF" "${CALLAS_BUNDLE_TREE:-}" <<'CALLAS_STAGE'
 import importlib.util, sys
 spec=importlib.util.spec_from_file_location('callas_release', sys.argv[1]+'/callas-release.py')
 module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-module.stage_files(sys.argv[1], sys.argv[2], progress=False)
+if sys.argv[3]:
+    module.stage_snapshot(sys.argv[1], sys.argv[2], sys.argv[3])
+else:
+    module.stage_files(sys.argv[1], sys.argv[2], progress=False)
 CALLAS_STAGE
 
 # Instalador apenas: o complemento de discos é baixado do mesmo commit
 # imutável da instalação e validado pelo blob publicado antes de apagar o
 # disco de destino. Não altera nem executa o Callas OS Update.
+if [[ -n $CALLAS_BUNDLE_TREE ]]; then
+  install -m 0600 "$CALLAS_BUNDLE_TREE/programas-callas-os/instalador/callas-storage-setup.py" \
+    "$CALLAS_SECURITY_TMP/callas-storage-setup.py"
+  python -m py_compile "$CALLAS_SECURITY_TMP/callas-storage-setup.py"
+else
 curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 \
   "$CALLAS_PROGRAMAS_BASE/instalador/callas-storage-setup.py" \
   -o "$CALLAS_SECURITY_TMP/callas-storage-setup.py"
@@ -381,6 +397,7 @@ if digest != matches[0]['sha']:
 compile(payload, str(source), 'exec')
 print('Complemento de armazenamento validado, sem alteração dos outros discos.')
 CALLAS_STORAGE_STAGE
+fi
 
 # Downloads assinados são conferidos antes de qualquer gravação nos discos.
 CALLAS_ARCHIVES=$(mktemp -d /tmp/callas-archives.XXXXXXXX)
@@ -564,28 +581,29 @@ install -d \
   /mnt/usr/share/callas-os/lockscreen \
   /mnt/usr/share/wallpapers
 
-curl -fsSL "$CALLAS_ASSET_BASE/logo/callas-plasma-icon.png" \
-  -o /mnt/usr/share/plymouth/themes/callas/logo.png
+callas_visual() {
+  if [[ -n $CALLAS_BUNDLE_TREE ]]; then
+    install -m 0644 "$CALLAS_BUNDLE_TREE/assets/$1" "$2"
+  else
+    curl -fsSL "$CALLAS_ASSET_BASE/$1" -o "$2"
+  fi
+}
+
+callas_visual "logo/callas-plasma-icon.png" /mnt/usr/share/plymouth/themes/callas/logo.png
 install -m 0644 /mnt/usr/share/plymouth/themes/callas/logo.png \
   /mnt/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png
 install -m 0644 /mnt/usr/share/plymouth/themes/callas/logo.png \
   /mnt/usr/share/callas-os/grub/logo.png
 
 # GRUB
-curl -fsSL "$CALLAS_ASSET_BASE/grub/theme.txt" \
-  -o /mnt/usr/share/callas-os/grub/theme.txt
-curl -fsSL "$CALLAS_ASSET_BASE/grub/background.png" \
-  -o /mnt/usr/share/callas-os/grub/background.png
-curl -fsSL "$CALLAS_ASSET_BASE/grub/loading.cfg" \
-  -o /mnt/usr/share/callas-os/grub/loading.cfg
+callas_visual "grub/theme.txt" /mnt/usr/share/callas-os/grub/theme.txt
+callas_visual "grub/background-graphite.png" /mnt/usr/share/callas-os/grub/background.png
+callas_visual "grub/loading.cfg" /mnt/usr/share/callas-os/grub/loading.cfg
 
 # Plymouth
-curl -fsSL "$CALLAS_ASSET_BASE/plymouth/callas/callas.plymouth" \
-  -o /mnt/usr/share/plymouth/themes/callas/callas.plymouth
-curl -fsSL "$CALLAS_ASSET_BASE/plymouth/callas/callas.script" \
-  -o /mnt/usr/share/plymouth/themes/callas/callas.script
-curl -fsSL "$CALLAS_ASSET_BASE/plymouth/callas/background.jpg" \
-  -o /mnt/usr/share/plymouth/themes/callas/background.jpg
+callas_visual "plymouth/callas/callas.plymouth" /mnt/usr/share/plymouth/themes/callas/callas.plymouth
+callas_visual "plymouth/callas/callas.script" /mnt/usr/share/plymouth/themes/callas/callas.script
+callas_visual "plymouth/callas/background.jpg" /mnt/usr/share/plymouth/themes/callas/background.jpg
 
 # A barra gráfica usa os PNGs oficiais do tema script do Plymouth.
 install -m 0644 /mnt/usr/share/plymouth/themes/script/progress_box.png \
@@ -594,10 +612,8 @@ install -m 0644 /mnt/usr/share/plymouth/themes/script/progress_bar.png \
   /mnt/usr/share/plymouth/themes/callas/progress_bar.png
 
 # Login e tela de bloqueio
-curl -fsSL "$CALLAS_ASSET_BASE/login/background.png" \
-  -o /mnt/usr/share/callas-os/login/background.png
-curl -fsSL "$CALLAS_ASSET_BASE/lockscreen/background.jpg" \
-  -o /mnt/usr/share/callas-os/lockscreen/background.jpg
+callas_visual "login/background.png" /mnt/usr/share/callas-os/login/background.png
+callas_visual "lockscreen/background.jpg" /mnt/usr/share/callas-os/lockscreen/background.jpg
 
 # Coleção de wallpapers de desktop do Callas OS. Artes exclusivas de boot/login não entram no seletor do KDE.
 CALLAS_WALLPAPERS=(
@@ -621,8 +637,7 @@ for wallpaper in "${CALLAS_WALLPAPERS[@]}"; do
   id="CallasOS-${wallpaper%.jpg}"
   destino="/mnt/usr/share/wallpapers/$id"
   install -d "$destino/contents/images"
-  curl -fsSL "$CALLAS_ASSET_BASE/wallpapers/$wallpaper" \
-    -o "$destino/contents/images/1920x1080.jpg"
+  callas_visual "wallpapers/$wallpaper" "$destino/contents/images/1920x1080.jpg"
   cat > "$destino/metadata.json" <<EOF
 {
   "KPackageStructure": "Plasma/Wallpaper",
@@ -2270,6 +2285,10 @@ then
   echo "Aviso: não consegui preparar o painel do KDE. Seguindo com a instalação." >&2
 fi
 
+if [[ -n $CALLAS_BUNDLE_TREE ]]; then
+  callas_visual bonjourr/callas-profile.json /mnt/usr/share/callas-os/bonjourr-profile.json
+fi
+
 # ---------------- Configuração dentro do sistema ----------------
 # Create accounts and set passwords before the noninteractive configuration.
 arch-chroot /mnt useradd -m -U -G wheel -s /bin/bash "$USUARIO"
@@ -2705,9 +2724,11 @@ fi
 if (( broadcom )); then instalar_aur broadcom-wl-dkms || :; fi
 
 # ---------------- Brave tradicional e Origin: mesma configuração ----------------
-curl -fsSL --retry 2 "$asset_base/bonjourr/callas-profile.json" \
-  -o /usr/share/callas-os/bonjourr-profile.json ||
-  aviso 'Não consegui baixar o perfil padrão do Bonjourr.'
+if [[ ! -f /usr/share/callas-os/bonjourr-profile.json ]]; then
+  curl -fsSL --retry 2 "$asset_base/bonjourr/callas-profile.json" \
+    -o /usr/share/callas-os/bonjourr-profile.json ||
+    aviso 'Não consegui baixar o perfil padrão do Bonjourr.'
+fi
 browser_helper=/usr/local/libexec/callas-browser
 python3 "$browser_helper" --system
 como_usuario env XDG_CONFIG_HOME="$home/.config" python3 "$browser_helper" --user --default-origin
