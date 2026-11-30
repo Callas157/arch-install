@@ -14,6 +14,9 @@ import urllib.request
 
 STATE=Path('/var/lib/callas-os')
 DEPENDENCIES={
+    'appearance': ('callas-appearance.py', 'callas-security.sh', 'callas-update-gui.py',
+                   'callas-update-gui-install.py', 'background.png', 'callas-wallpaper-14-mountains-moon.jpg',
+                   'Main.qml', 'metadata.desktop'),
     'storage':('callas-automount.py','callas-steam-libraries.py','callas-steam-libraries.desktop','callas-autostart.py'),
     'security':('callas-browser.py','callas-defaults.py','default-app-icons.json','callas-uninstall.py','callas-apps.py','callas-apps.json','callas-update-gui.py','callas-update-gui-install.py','callas-baterias-install.py','callas-baterias.tar.gz','callas-security.sh','callas-game-logs.py','callas-native.py','callas-kernel-policy.py','callas-nvidia-prepare.py','callas-hd500-reparar.sh'),
     'apps':('callas-apps.py','callas-apps.json','callas-spotify-permissions.sh','callas-aur-install.py','callas-native.py','callas-kernel-check.sh'),
@@ -24,6 +27,10 @@ DEPENDENCIES={
     'session':('callas-game-logs.py','callas-inicio-kde.sh','callas-janelas.py','callas-nekofetch.sh','callas-version.py'),
 }
 REQUIRED={
+    'appearance': ('/usr/local/libexec/callas-appearance',
+                   '/etc/xdg/autostart/callas-appearance.desktop',
+                   '/usr/local/share/callas-os/glass/catalog.json',
+                   '/usr/share/sddm/themes/callas-glass/Main.qml'),
     'storage':('/usr/local/libexec/callas-steam-libraries','/etc/xdg/autostart/callas-steam-libraries.desktop'),
     'security':('/usr/local/lib/callas-update/callas-update-gui.py','/usr/local/libexec/callas-update-gui-install','/usr/local/share/callas-os/baterias/callas_baterias.py','/usr/local/libexec/callas-baterias-install','/etc/systemd/user/callas-baterias.service','/etc/udev/rules.d/71-callas-baterias.rules','/etc/xdg/autostart/callas-baterias.desktop','/etc/callas-os/security-version','/etc/systemd/system/callas-game-events.service','/etc/sudoers.d/20-callas-security','/etc/udev/rules.d/70-callas-g920.rules','/etc/pacman.d/hooks/00-callas-kernel-policy.hook','/etc/pacman.d/hooks/00-callas-kernel-deny-remove.hook'),
     'apps':(),
@@ -49,20 +56,15 @@ DEPENDENCIES['security'] += ('callas-widget.py', 'relogio-moderno.plasmoid')
 REQUIRED['security'] += ('/usr/local/libexec/callas-widget', '/usr/local/share/callas-os/relogio-moderno.plasmoid')
 REQUIRED['tools'] += tuple('/usr/local/libexec/' + name for name in (
     'callas-monitores', 'callas-janelas', 'callas-inicio-kde', 'callas-kde-desligamento-login'))
-DEPENDENCIES['security'] += (
-    'callas-discord.py', 'callas-appearance.py', 'callas-kde-defaults.py',
-    'background.png', 'callas-wallpaper-14-mountains-moon.jpg', 'Main.qml', 'metadata.desktop',
-)
-DEPENDENCIES['security'] += tuple(
+DEPENDENCIES['security'] += ('callas-discord.py', 'callas-kde-defaults.py')
+DEPENDENCIES['appearance'] += tuple(
     f'{role}-{theme}.jpg'
     for role in ('desktop', 'greeter')
     for theme in ('black', 'crimson', 'emerald', 'sunset', 'violet')
 )
-REQUIRED['security'] += (
-    '/usr/local/libexec/callas-appearance',
-    '/etc/xdg/autostart/callas-appearance.desktop',
-    '/usr/local/share/callas-os/glass/catalog.json',
-    '/usr/share/sddm/themes/callas-glass/Main.qml',
+REQUIRED['appearance'] += tuple(
+    f'/usr/local/share/plasma/look-and-feel/org.callasos.glass.{theme}/metadata.json'
+    for theme in ('blue', 'black', 'crimson', 'emerald', 'sunset', 'violet')
 )
 DEPENDENCIES['tools'] += ('callas-discord.py',)
 REQUIRED['security'] += (

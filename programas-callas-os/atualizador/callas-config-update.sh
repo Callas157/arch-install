@@ -134,8 +134,6 @@ python "$CALLAS_RELEASE_DIR/callas-version.py" --begin "$CALLAS_RELEASE_DIR/VERS
 migration_active=1
 forcar=0
 [[ ${1:-} != --force ]] || forcar=1
-# Deploy verified helpers cheaply; policy/package/boot work is checkpointed below.
-/usr/bin/bash "$CALLAS_RELEASE_DIR/callas-security.sh" "$usuario" --helpers-only
 state_helper=(python "$CALLAS_RELEASE_DIR/callas-update-state.py")
 force_args=()
 (( ! forcar )) || force_args=(--force)
@@ -167,6 +165,18 @@ phase_needed() {
   return 1
 }
 phase_done() { "${state_helper[@]}" --complete "$1" "$CALLAS_RELEASE_DIR" "$usuario"; }
+
+plan_phase appearance
+# CALLAS_PHASE_BEGIN appearance
+if phase_needed appearance; then
+  /usr/bin/bash "$CALLAS_RELEASE_DIR/callas-security.sh" "$usuario" --appearance-only
+  phase_done appearance
+  printf '%s\n' 'Coleção Glass instalada. Reabra a Central Callas OS → Aparência.'
+fi
+# CALLAS_PHASE_END appearance
+
+# Deploy the remaining verified helpers before storage and package work.
+/usr/bin/bash "$CALLAS_RELEASE_DIR/callas-security.sh" "$usuario" --helpers-only
 
 plan_phase storage
 # CALLAS_PHASE_BEGIN storage

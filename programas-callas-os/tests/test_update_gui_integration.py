@@ -18,6 +18,13 @@ def module(name):
 
 
 class GraphicalUpdaterIntegrationTests(unittest.TestCase):
+    def test_verified_appearance_runs_before_storage_or_security(self):
+        installed = (UP / 'callas-config-update.sh').read_text()
+        provision = installed.index('--appearance-only')
+        self.assertLess(installed.index("<<'EXPAND_STAGE'"), provision)
+        self.assertLess(provision, installed.index('plan_phase storage'))
+        self.assertLess(provision, installed.index('--helpers-only'))
+
     def shared_block(self):
         source = (UP / 'callas-security.sh').read_text()
         start = source.index('  if [[ ${2:-} == --config-update ]]; then\n    /usr/local/libexec/put-update')

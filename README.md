@@ -48,7 +48,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/
 
 O instalador usa auxiliares compartilhados de `programas-callas-os/`, obtidos de um mesmo commit da `main` e verificados antes do uso. Ele não executa a interface do Callas OS Update durante a instalação. Correções nos auxiliares também atendem instalações novas, mesmo quando o arquivo principal não muda.
 
-A instalação limpa da 3.28.0 inicia com Callas Blue, painel inferior, wallpaper do Callas OS e tela de login Glass. Na **Central Callas OS → Aparência**, você pode escolher entre seis temas e ativar a troca por boot. A caixa de wallpaper da área de trabalho é independente.
+A instalação limpa inicia com Callas Blue, painel inferior, wallpaper do Callas OS e tela de login Glass. Os seis temas aparecem em **Configurações do Sistema → Aparência → Tema global** e na **Central Callas OS → Aparência**. Na Central, a rotação por boot e a troca do wallpaper da área de trabalho têm controles independentes.
 
 ## Aplicativos
 
@@ -135,7 +135,7 @@ Feche o Brave antes da opção 5 para permitir a aplicação das preferências v
 
 ---
 
-**Versão atual: 3.28.0** · [VERSION](programas-callas-os/atualizador/VERSION) · [Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)
+**Versão atual: 3.28.1** · [VERSION](programas-callas-os/atualizador/VERSION) · [Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)
 
 Projeto em desenvolvimento. Mantenha seus backups em dia.
 

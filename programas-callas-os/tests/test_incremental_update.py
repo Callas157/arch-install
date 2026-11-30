@@ -65,6 +65,9 @@ class IncrementalTests(unittest.TestCase):
  def test_storage_migration_runs_after_backup_before_package_scan(self):
   text=(UP/'callas-config-update.sh').read_text()
   storage=text.split('state_helper=(python',1)[1].split('asset() {',1)[0].split('\n',1)[1]
+  first=storage.index('plan_phase appearance')
+  last=storage.index('plan_phase storage',first)
+  storage=storage[:first]+storage[last:]
   fixture=r'''set -Eeuo pipefail
 usuario=fixture
 CALLAS_RELEASE_DIR=/fixture

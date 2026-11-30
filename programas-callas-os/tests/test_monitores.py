@@ -172,7 +172,7 @@ if(ps[0].screen!==0 || !logs.includes('CALLAS_OK')) throw Error('panel');
 
         security = (ROOT / 'atualizador/callas-security.sh').read_text()
         install_helper = 'install -m 0755 "$stage/callas-kde-desligamento-login.sh" /usr/local/libexec/callas-kde-desligamento-login'
-        select_glass = '/usr/local/libexec/callas-appearance provision "$stage" --clean'
+        select_glass = 'install_appearance --clean'
         self.assertLess(security.index(install_helper), security.index(select_glass))
         monitor = (ROOT / 'monitores/callas-kde-desligamento-login.sh').read_text()
         self.assertIn('sddm blue --keep-palette --primary-output "$alvo"', monitor)

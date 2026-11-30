@@ -140,6 +140,17 @@ def provision_resources(stage, root):
                     'X-Plasma-API': '5.0'}
         atomic(style / 'metadata.json', json.dumps(metadata).encode())
         atomic(style / 'plasmarc', b'[Settings]\nFallbackTheme=breeze-dark\n')
+        package_id = f'org.callasos.glass.{theme}'
+        package = share / 'plasma/look-and-feel' / package_id
+        metadata['KPackageStructure'] = 'Plasma/LookAndFeel'
+        metadata['KPlugin']['Id'] = package_id
+        metadata.pop('X-Plasma-API', None)
+        atomic(package / 'metadata.json', json.dumps(metadata).encode())
+        defaults = (
+            f'[kdeglobals][General]\nColorScheme={identifier}\n'
+            f'\n[plasmarc][Theme]\nname={identifier}\n'
+        )
+        atomic(package / 'contents/defaults', defaults.encode())
     catalog = [
         {'id': theme, 'name': palette[0], 'desktop': str(wallpaper(ASSETS, theme, 'desktop'))}
         for theme, palette in THEMES.items()

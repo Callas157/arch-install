@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.28.1 — 2026-11-30
+
+- A Central e a coleção Glass são instaladas logo após a verificação dos arquivos no Callas OS Update. O log mostra quando a coleção já ficou disponível, mesmo se uma etapa posterior do sistema precisar de reparo.
+- As seis paletas também são registradas como temas globais do Plasma.
+
 ## 3.28.0 — 2026-11-30
 
 - A instalação limpa inclui Callas Blue, tela de login Glass, painel inferior, wallpapers da coleção e GRUB grafite. O Plasma aplica a paleta padrão na primeira sessão.

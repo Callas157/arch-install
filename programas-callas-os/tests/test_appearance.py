@@ -123,3 +123,7 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual((catalog / 'callas-glass').stat().st_mode & 0o777, 0o755)
         self.assertEqual((root / appearance.SDDM_CONFIG.relative_to('/')).read_bytes(),
                          appearance.SDDM_MANAGED)
+        packages = root / 'usr/local/share/plasma/look-and-feel'
+        self.assertEqual(len(list(packages.glob('*/metadata.json'))), 6)
+        self.assertIn('ColorScheme=Callas-blue',
+                      (packages / 'org.callasos.glass.blue/contents/defaults').read_text())

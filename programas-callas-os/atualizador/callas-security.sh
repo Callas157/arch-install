@@ -8,6 +8,20 @@ usuario=${SUDO_USER:-${1:-}}
 [[ -n $usuario && $usuario != root ]] && id "$usuario" >/dev/null || exit 1
 stage=${CALLAS_RELEASE_DIR:?Arquivos de atualização não preparados}
 [[ -d $stage && ! -L $stage && $(stat -c %u "$stage") == 0 ]] || exit 1
+
+install_appearance() {
+  install -d -m 0755 /usr/local/libexec
+  install -m 0755 "$stage/callas-appearance.py" /usr/local/libexec/callas-appearance
+  /usr/local/libexec/callas-appearance provision "$stage" "$@"
+}
+
+if [[ ${2:-} == --appearance-only ]]; then
+  install_appearance
+  python "$stage/callas-update-gui-install.py" --install-system "$usuario" \
+    --gui "$stage/callas-update-gui.py"
+  exit 0
+fi
+
 for name in callas-widget.py relogio-moderno.plasmoid callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh; do
   [[ -f $stage/$name && ! -L $stage/$name && $(stat -c %u "$stage/$name") == 0 ]] || {
     echo "Arquivo verificado ausente/inseguro: $name" >&2; exit 1;
@@ -471,10 +485,9 @@ SPOTIFY_HOOK
   python "$stage/callas-update-gui-install.py" --install-system "$usuario" \
     --gui "$stage/callas-update-gui.py"
   # CALLAS_GLASS_BEGIN
-  install -m 0755 "$stage/callas-appearance.py" /usr/local/libexec/callas-appearance
   if [[ ${2:-} == --installation ]]; then
     install -m 0755 "$stage/callas-kde-desligamento-login.sh" /usr/local/libexec/callas-kde-desligamento-login
-    /usr/local/libexec/callas-appearance provision "$stage" --clean
+    install_appearance --clean
     python "$stage/callas-kde-defaults.py" "$stage/callas-profile.png" --initial-user "$usuario"
     home_aparencia=$(getent passwd "$usuario" | cut -d: -f6)
     runuser -u "$usuario" -- env -i PATH=/usr/bin:/bin HOME="$home_aparencia" \
@@ -482,7 +495,6 @@ SPOTIFY_HOOK
     install -m 0644 "$stage/theme.txt" /boot/grub/themes/callas/theme.txt
     install -m 0644 "$stage/background-graphite.png" /boot/grub/themes/callas/background.png
   else
-    /usr/local/libexec/callas-appearance provision "$stage"
     python "$stage/callas-kde-defaults.py" "$stage/callas-profile.png"
   fi
   if [[ ${2:-} != --config-update ]]; then
