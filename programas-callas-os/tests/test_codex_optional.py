@@ -28,13 +28,22 @@ def bundle(name='installer.py', content=b'print("fixture")'):
 
 
 class OptionalCodexTests(unittest.TestCase):
-    def test_home_has_icon_button_without_downloading_or_installing(self):
-        with patch.object(gui.urllib.request, 'urlopen') as download, patch.object(gui.subprocess, 'Popen') as process:
+    def test_programs_has_codex_card_without_downloading_or_installing(self):
+        with patch.object(gui.urllib.request, 'urlopen') as download, \
+                patch.object(gui.subprocess, 'Popen') as process, \
+                patch.object(gui.NativeAppsDialog, 'run_helper') as helper:
             window = gui.Window()
-            button = next(b for b in window.buttons if b.text() == 'Codex')
-            self.assertFalse(button.icon().isNull())
-            download.assert_not_called(); process.assert_not_called()
-            window.close(); window.deleteLater()
+            window.navigate('apps')
+            page = window.active_page
+            helper.call_args.args[2](0, '[]', '')
+            row, card = page.card_widgets[0]
+            self.assertEqual(row['id'], 'codex')
+            self.assertTrue(any(label.pixmap() and not label.pixmap().isNull()
+                                for label in card.findChildren(gui.QLabel)))
+            download.assert_not_called()
+            process.assert_not_called()
+            window.close()
+            window.deleteLater()
         release = (ROOT/'atualizador/callas-release.py').read_text().split('FILES = (', 1)[1].split('\n)', 1)[0]
         self.assertNotIn('codex.tar.gz', release)
 

@@ -101,7 +101,8 @@ class CentralGlassTests(unittest.TestCase):
                 window = gui.Window()
                 self.addCleanup(window.deleteLater)
                 window.show()
-                window.native_apps()
+                with patch.object(gui.NativeAppsDialog, 'refresh'):
+                    window.native_apps()
                 APP.processEvents()
                 page = window.pages.currentWidget()
                 config = Path(temporary) / 'kdeglobals'

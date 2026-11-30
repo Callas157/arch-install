@@ -97,6 +97,28 @@ class DefaultsTests(unittest.TestCase):
             row = self.helper.metadata(self.haruna, {'native': {'haruna': '1.0'}, 'flatpak': {}})
         self.assertEqual(row['size'], '10 MiB'); self.assertEqual(row['version'], '1.0')
 
+    def test_targeted_update_respects_the_catalog_and_uses_only_the_selected_package(self):
+        with patch.object(self.helper, 'defaults', return_value=[self.haruna]), \
+                patch.object(self.helper, 'apps_module') as apps, \
+                patch.object(self.helper, 'metadata', return_value={'available': '2.0'}), \
+                patch.object(self.helper, 'query', return_value='1'):
+            with self.assertRaises(ValueError):
+                self.helper.update_one('fixture', 'native:linux')
+            apps.assert_not_called()
+            apps.return_value.inventory.side_effect = [
+                {'native': {'haruna': '1.0'}}, {'native': {'haruna': '2.0'}}]
+            self.helper.update_one('fixture', 'native:haruna')
+            apps.return_value.install.assert_called_once_with(self.haruna, 'fixture')
+
+    def test_targeted_update_skips_older_version(self):
+        with patch.object(self.helper, 'defaults', return_value=[self.haruna]), \
+                patch.object(self.helper, 'apps_module') as apps, \
+                patch.object(self.helper, 'metadata', return_value={'available': '1.0'}), \
+                patch.object(self.helper, 'query', return_value='-1'):
+            apps.return_value.inventory.return_value = {'native': {'haruna': '2.0'}}
+            self.helper.update_one('fixture', 'native:haruna')
+            apps.return_value.install.assert_not_called()
+
     def test_catalog_excludes_drivers_and_retired_apps(self):
         entries = self.helper.defaults()
         self.assertIn('spotify', [entry['name'] for entry in entries])

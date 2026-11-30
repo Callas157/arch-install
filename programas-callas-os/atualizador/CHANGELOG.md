@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.32.0 — 2026-11-30
+
+- Programas abre direto no catálogo com Codex integrado e cartões que se reorganizam em até três colunas. A ação Instalar muda para Abrir quando o aplicativo é detectado. O Relógio Moderno usa Configurar.
+- Cada aplicativo instalado tem atualização individual pela sua origem. Os atalhos de desinstalação, atualização nativa em lote e seleção de múltiplos aplicativos ficam na própria aba.
+
 ## 3.31.0 — 2026-11-30
 
 - A Central ganha cabeçalhos e cartões consistentes na Estação de trabalho, Aparência, Programas, Atualizações e painéis internos. Programas e Atualizações descrevem o alcance de cada ação.

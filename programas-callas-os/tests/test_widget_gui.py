@@ -23,21 +23,21 @@ class WidgetGuiTests(unittest.TestCase):
         for widget in APP.topLevelWidgets(): widget.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete); gc.collect()
 
-    def test_card_buttons_are_side_by_side_and_configuration_requires_install(self):
-        dialog = gui.NativeAppsDialog(); dialog.apps = [dict(ROW)]; dialog.render_cards()
-        dialog.show_defaults = lambda: None
-        dialog.catalog_panel.show(); dialog.resize(940,820); dialog.show(); APP.processEvents()
+    def test_clock_card_switches_from_install_to_configure(self):
+        dialog = gui.NativeAppsDialog()
+        dialog.apps = [dict(ROW)]
+        dialog.render_cards()
         card = dialog.card_widgets[0][1]
-        install = next(b for b in card.findChildren(gui.QPushButton) if b.text() == 'Instalado')
-        configure = next(b for b in card.findChildren(gui.QPushButton) if b.text() == 'Configurar')
-        self.assertEqual(install.geometry().y(), configure.geometry().y())
-        self.assertTrue(configure.isEnabled())
-        dialog.apps[0]['installed'] = False; dialog.render_cards()
-        configure = next(b for b in dialog.card_widgets[0][1].findChildren(gui.QPushButton) if b.text() == 'Configurar')
-        self.assertFalse(configure.isEnabled())
+        self.assertEqual([button.text() for button in card.findChildren(gui.QPushButton)], ['Configurar'])
+        dialog.apps[0]['installed'] = False
+        dialog.render_cards()
+        card = dialog.card_widgets[0][1]
+        self.assertEqual([button.text() for button in card.findChildren(gui.QPushButton)], ['Instalar'])
 
     def test_three_monitors_have_twelve_corner_buttons_and_back_stays_in_central(self):
-        window = gui.Window(); window.show(); window.native_apps()
+        window = gui.Window(); window.show()
+        with patch.object(gui.NativeAppsDialog, 'refresh'):
+            window.native_apps()
         dialog = window.active_page; dialog.apps = [dict(ROW)]; dialog.render_cards(); dialog.catalog_panel.show()
         screens = [dict(name=name, width=1920, height=1080) for name in ('DP-1','HDMI-1','DP-3')]
         with patch.object(dialog, 'run_helper') as run:

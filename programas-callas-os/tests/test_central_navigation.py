@@ -17,6 +17,8 @@ class NavigationTests(unittest.TestCase):
     def setUp(self):
         self.dialog_exec = patch.object(gui.QDialog, 'exec')
         self.dialog_exec.start(); self.addCleanup(self.dialog_exec.stop)
+        refresh = patch.object(gui.NativeAppsDialog, 'refresh')
+        refresh.start(); self.addCleanup(refresh.stop)
 
     def tearDown(self):
         for widget in APP.topLevelWidgets(): widget.deleteLater()
@@ -46,7 +48,7 @@ class NavigationTests(unittest.TestCase):
     def test_submenus_share_one_window_and_back_returns_home(self):
         window = gui.Window(); window.show()
         with patch.object(gui.QDialog, 'exec'), patch.object(gui.QTimer, 'singleShot'), patch.object(gui.MonitorDialog, 'detect'):
-            for open_page in (window.maintenance, window.native_apps, window.uninstall_apps, window.monitors):
+            for open_page in (window.maintenance, window.uninstall_apps, window.monitors):
                 open_page(); APP.processEvents()
                 page = window.pages.currentWidget()
                 self.assertIsNot(page, window.home_page)
@@ -55,23 +57,29 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual([w for w in APP.topLevelWidgets() if w.isVisible()], [window])
                 page.reject(); self.assertIs(window.pages.currentWidget(), window.home_page)
 
-    def test_native_apps_menu_stays_compact_and_catalog_has_its_own_view(self):
+    def test_programs_tab_opens_catalog_directly_and_cards_reflow(self):
         window = gui.Window(); window.show()
-        window.navigate('apps')
-        window.native_apps()
-        APP.processEvents()
+        window.navigation['apps'].click()
         page = window.active_page
-        self.assertLess(page.menu.geometry().top(), 180)
-        self.assertTrue(page.status.isHidden())
-        with patch.object(page, 'refresh'):
-            page.show_defaults()
-        self.assertTrue(page.menu.isHidden())
-        self.assertEqual(page.heading.text(), 'Aplicativos padrão')
-        page.go_back()
-        self.assertTrue(page.menu.isVisible())
-        page.go_back()
+        self.assertIsInstance(page, gui.NativeAppsDialog)
+        self.assertTrue(page.catalog_panel.isVisible())
+        page.apps = [dict(id=f'native:app{i}', title=f'App {i}', name=f'app{i}', icon='',
+                          description='Programa', source='repo', installed=i == 0,
+                          version='1', size='1 MiB', download='1 MiB') for i in range(4)]
+        page.render_cards()
+        for width, column in ((900, 2), (690, 0)):
+            window.resize(width, 770)
+            APP.processEvents()
+            self.assertEqual(page.grid.getItemPosition(page.grid.indexOf(page.card_widgets[2][1]))[1],
+                             column)
+        buttons = {button.text() for button in page.card_widgets[0][1].findChildren(gui.QPushButton)}
+        self.assertEqual(buttons, {'Abrir', 'Atualizar'})
+        with patch.object(gui.QTimer, 'singleShot'):
+            page.uninstall_button.click()
+            self.assertIsInstance(window.active_page, gui.UninstallDialog)
+            window.active_page.back.click()
+        self.assertIsInstance(window.active_page, gui.NativeAppsDialog)
         self.assertEqual(window.category, 'apps')
-        self.assertIs(window.pages.currentWidget(), window.home_page)
 
     def test_confirmation_is_inline_cancel_is_safe_and_accept_runs_once(self):
         window = gui.Window(); window.show(); calls = []

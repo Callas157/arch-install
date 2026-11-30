@@ -33,15 +33,14 @@ class DefaultsGuiTests(unittest.TestCase):
         for widget in APP.topLevelWidgets(): widget.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete); gc.collect()
 
-    def test_submenu_expands_in_same_window_and_selects_only_available(self):
+    def test_catalog_selects_only_available_packages(self):
         with tempfile.TemporaryDirectory() as temp:
             helper = Path(temp) / 'helper'; helper.write_text('#!/usr/bin/python3\nprint(' + repr(json.dumps(ROWS)) + ')\n'); helper.chmod(0o755)
             parent = gui.Window(); dialog = gui.NativeAppsDialog(parent); dialog.show(); APP.processEvents()
-            self.assertFalse(dialog.catalog_panel.isVisible())
             with patch.object(gui, 'DEFAULTS_HELPER', str(helper)):
-                dialog.defaults_button.click(); wait(dialog)
-            self.assertTrue(dialog.catalog_panel.isVisible()); self.assertEqual(dialog.size(), parent.size())
-            self.assertEqual(len(dialog.card_widgets), 2)
+                dialog.reload.click(); wait(dialog)
+            self.assertTrue(dialog.catalog_panel.isVisible())
+            self.assertEqual({row['id'] for row, _ in dialog.card_widgets}, {'native:spotify', 'native:haruna', 'codex'})
             dialog.select_available(True)
             self.assertEqual(dialog.selected_ids(), ['native:spotify'])
             self.assertFalse(dialog.checks['native:haruna'].isEnabled())
@@ -49,8 +48,6 @@ class DefaultsGuiTests(unittest.TestCase):
             with patch.object(dialog, 'install_ids') as install:
                 dialog.install_checked(); install.assert_called_once_with(['native:spotify'])
             dialog.select_available(False); self.assertEqual(dialog.selected_ids(), [])
-            dialog.go_back(); self.assertFalse(dialog.catalog_panel.isVisible())
-            dialog.show_defaults(); self.assertTrue(dialog.catalog_panel.isVisible())
             with patch.object(gui.QMessageBox, 'exec', return_value=gui.QMessageBox.No), patch.object(dialog, 'run_helper') as run:
                 dialog.install_ids(['native:spotify']); run.assert_not_called()
 
@@ -75,6 +72,17 @@ class DefaultsGuiTests(unittest.TestCase):
             dialog.reject(); reject.assert_not_called()
         self.assertFalse(dialog.update_button.isEnabled())
         dialog.set_busy(False)
+
+    def test_update_sends_only_the_installed_app_id_and_refreshes(self):
+        dialog = gui.NativeAppsDialog()
+        with patch.object(dialog, 'run_helper') as run, patch.object(dialog, 'refresh') as refresh:
+            dialog.change_program(ROWS[1], 'Atualizar', confirmed=True)
+            args, privileged, done = run.call_args.args
+            self.assertEqual(args[0], '--update')
+            self.assertEqual(args[2:], ['native:haruna'])
+            self.assertTrue(privileged)
+            done(0, 'Haruna: atualizado para 2.0.', '')
+            refresh.assert_called_once_with(message='Haruna: atualizado para 2.0.')
 
     def test_icons_available_when_app_not_installed(self):
         with patch.object(gui, 'DEFAULT_ICONS', UP.parent.parent / 'assets/central-callas-os/default-app-icons.json'):

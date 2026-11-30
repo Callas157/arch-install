@@ -76,7 +76,7 @@ def fields(text):
     return result
 
 
-def metadata(entry, installed):
+def metadata(entry, installed, *, local_only=False):
     kind, name = identity(entry).split(':', 1)
     if kind == 'plasmoid':
         widget = widget_module()
@@ -87,6 +87,8 @@ def metadata(entry, installed):
     row = dict(entry, id=identity(entry), installed=name in installed[kind],
                version=installed[kind].get(name) or 'Não informada', size='Não informado',
                download='Não informado', available='Não informada', notice='')
+    if local_only:
+        return row
     if row['installed'] and entry['source'] != 'flatpak':
         try:
             local = fields(query(['/usr/bin/pacman', '-Qi', '--', name]))
@@ -126,8 +128,10 @@ def metadata(entry, installed):
     return row
 
 
-def list_defaults():
+def list_defaults(*, local_only=False):
     entries = defaults(); installed = apps_module().inventory()
+    if local_only:
+        return [metadata(entry, installed, local_only=True) for entry in entries]
     with ThreadPoolExecutor(max_workers=4) as pool:
         return list(pool.map(lambda entry: metadata(entry, installed), entries))
 
@@ -160,15 +164,45 @@ def restore(user, ids):
     print('Aplicativos selecionados restaurados. Os demais foram preservados.', flush=True)
 
 
+def update_one(user, key):
+    entry = next((entry for entry in defaults() if identity(entry) == key), None)
+    if entry is None or entry['source'] == 'plasmoid':
+        raise ValueError('Aplicativo fora do catálogo de atualizações.')
+    apps = apps_module()
+    kind, name = key.split(':', 1)
+    installed = apps.inventory()
+    if name not in installed[kind]:
+        raise ValueError('Instale o aplicativo antes de atualizá-lo.')
+    if kind == 'flatpak':
+        apps.command(['/usr/bin/flatpak', 'update', '--system', '--noninteractive',
+                      '--assumeyes', '--', 'app/' + name])
+        print(f'{entry["title"]}: atualização verificada.', flush=True)
+        return
+    candidate = metadata(entry, installed)['available']
+    current = installed[kind][name]
+    if candidate == 'Não informada':
+        raise RuntimeError('Não foi possível consultar uma versão disponível.')
+    if int(query(['/usr/bin/vercmp', candidate, current])) <= 0:
+        print(f'{entry["title"]}: nenhuma versão mais recente disponível na fonte consultada.', flush=True)
+        return
+    apps.install(entry, user)
+    result = apps.inventory()[kind].get(name)
+    if not result or int(query(['/usr/bin/vercmp', result, current])) <= 0:
+        raise RuntimeError('Não foi possível confirmar a atualização do aplicativo.')
+    print(f'{entry["title"]}: atualizado para {result}.', flush=True)
+
+
 def main():
     os.environ.pop('CALLAS_KERNEL_UPDATE_CONTEXT', None)
-    if sys.argv[1:] == ['--list']:
+    if sys.argv[1:] in (['--list'], ['--list-local']):
         if os.geteuid() == 0: raise ValueError('Consulte os aplicativos como usuário normal.')
-        print(json.dumps(list_defaults(), ensure_ascii=False)); return
-    if len(sys.argv) > 3 and sys.argv[1] == '--restore':
-        user = sys.argv[2]
+        print(json.dumps(list_defaults(local_only=sys.argv[1] == '--list-local'), ensure_ascii=False)); return
+    if len(sys.argv) > 3 and sys.argv[1] in ('--restore', '--update'):
+        action, user, *ids = sys.argv[1:]
+        if action == '--update' and len(ids) != 1:
+            raise ValueError('Selecione um aplicativo para atualizar.')
         if os.geteuid() != 0:
-            if user != pwd.getpwuid(os.getuid()).pw_name or any(not key.startswith('plasmoid:') for key in sys.argv[3:]):
+            if action != '--restore' or user != pwd.getpwuid(os.getuid()).pw_name or any(not key.startswith('plasmoid:') for key in sys.argv[3:]):
                 raise ValueError('A instalação de pacotes requer autorização administrativa.')
             restore(user, sys.argv[3:]); return
         # Do not let a caller select an unrelated account as the AUR build user.
@@ -177,9 +211,13 @@ def main():
         with Path('/run/put-update.lock').open('a') as lock:
             try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError: raise RuntimeError('Outra operação da Central está em andamento. Aguarde e tente novamente.')
-            with apps_module().application_lock(): restore(user, sys.argv[3:])
+            with apps_module().application_lock():
+                if action == '--update':
+                    update_one(user, ids[0])
+                else:
+                    restore(user, ids)
         return
-    raise ValueError('Use --list ou --restore USUARIO ID...')
+    raise ValueError('Use --list, --list-local, --restore USUARIO ID... ou --update USUARIO ID')
 
 
 if __name__ == '__main__':
