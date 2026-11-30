@@ -6,6 +6,7 @@ import runpy
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'programas-callas-os/atualizador/callas-appearance.py'
@@ -153,6 +154,24 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(
             appearance.wallpaper(ROOT / 'assets', 'blue', 'login').read_bytes(),
             (ROOT / 'assets/login/background.png').read_bytes())
+
+    def test_login_palette_tracks_official_wallpapers_and_preserves_custom_wallpaper(self):
+        panel = self.state / 'theme'
+        panel.mkdir(parents=True)
+        (panel / 'Main.qml').touch()
+        selection = self.state / 'sddm.conf'
+        user_config = panel / 'theme.conf.user'
+        with patch.multiple(appearance, GREETER=panel, SDDM_CONFIG=selection, ASSETS=ROOT / 'assets'), \
+                patch.object(appearance.os, 'geteuid', return_value=0):
+            appearance.sddm('black', activate=True)
+            self.assertIn('greeter-black.jpg', user_config.read_text())
+            appearance.sddm('sunset')
+            self.assertIn('greeter-sunset.jpg', user_config.read_text())
+            user_config.write_text('[General]\nwallpaper=file:///personal.jpg\n')
+            appearance.sddm('violet')
+            self.assertIn('wallpaper=file:///personal.jpg', user_config.read_text())
+            appearance.sddm('violet', set_wallpaper=True, keep_palette=True)
+            self.assertIn('greeter-violet.jpg', user_config.read_text())
 
     def test_clean_provisioning_selects_login_and_keeps_resources_public(self):
         stage = self.state / 'stage'

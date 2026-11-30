@@ -220,15 +220,18 @@ def sddm(theme, *, set_wallpaper=False, keep_palette=False, activate=False, deac
     config.read(destination, encoding='utf-8')
     if not config.has_section('General'):
         config.add_section('General')
+    general = config['General']
     _, accent, base, _ = THEMES[theme]
+    official_backgrounds = {wallpaper(ASSETS, variant, 'login').as_uri() for variant in THEMES}
+    current_background = general.get('wallpaper', '')
     if not keep_palette:
-        config['General'].update(accent=accent, surface=base)
-    if set_wallpaper:
-        config['General']['wallpaper'] = wallpaper(ASSETS, theme, 'login').as_uri()
+        general.update(accent=accent, surface=base)
+    if set_wallpaper or (not keep_palette and (not current_background or current_background in official_backgrounds)):
+        general['wallpaper'] = wallpaper(ASSETS, theme, 'login').as_uri()
     if primary_output is not None:
         if primary_output and not re.fullmatch(r'[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)+', primary_output):
             raise ValueError('Saída de vídeo inválida para a tela de login.')
-        config['General']['primaryOutput'] = primary_output
+        general['primaryOutput'] = primary_output
     from io import StringIO
     output = StringIO()
     config.write(output, space_around_delimiters=False)

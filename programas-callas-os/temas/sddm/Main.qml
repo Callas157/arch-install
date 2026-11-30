@@ -1,54 +1,112 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
+import QtQuick.Controls.Basic
 import QtQuick.Effects
+import QtQuick.Layouts
+import QtQuick.Shapes
 import QtQuick.Window
 
 Item {
     id: root
-    property color accent: config.accent || "#3daee9"
-    property color surface: config.surface || "#1d242d"
-    palette.window: root.surface
-    palette.windowText: "#f5f5f5"
-    palette.base: Qt.darker(root.surface, 1.15)
-    palette.text: "#f5f5f5"
-    palette.placeholderText: "#b8c3cf"
-    palette.button: Qt.lighter(root.surface, 1.3)
-    palette.buttonText: "#f5f5f5"
-    palette.highlight: root.accent
-    palette.highlightedText: "#141416"
-    property string primaryOutput: config.primaryOutput || ""
-    property bool mainScreen: {
-        const outputs = Qt.application.screens
-        if (outputs.length < 2)
+
+    readonly property color accent: config.accent || "#3daee9"
+    readonly property color surface: config.surface || "#1d242d"
+    readonly property color ink: "#f5f5f5"
+    readonly property real unit: Math.min(width / 640, height / 850)
+    readonly property bool graphicsEffects: GraphicsInfo.api !== GraphicsInfo.Software
+    readonly property string primaryOutput: config.primaryOutput || ""
+    readonly property bool mainScreen: {
+        const screens = Qt.application.screens
+        if (screens.length < 2)
             return true
-        for (let i = 0; i < outputs.length; ++i)
-            if (primaryOutput && outputs[i].name === primaryOutput)
+        for (const screen of screens) {
+            if (primaryOutput && screen.name === primaryOutput)
                 return Screen.name === primaryOutput
-        return Screen.name === outputs[0].name
+        }
+        return Screen.name === screens[0].name
     }
     property bool authenticating: false
-    property string loginName: manualUser.visible ? manualUser.text : accounts.currentValue || ""
-    Repeater {
-        id: avatars
-        property int revision: 0
-        model: userModel
-        delegate: Item { required property string icon; visible: false }
-        onItemAdded: revision += 1
-        onItemRemoved: revision += 1
-    }
     property date now: new Date()
-    property var locale: Qt.locale("pt_BR")
+    readonly property var locale: Qt.locale("pt_BR")
+    readonly property string loginName: manualUser.visible ? manualUser.text.trim() : accounts.currentValue || ""
+    readonly property bool canLogin: !authenticating && loginName.length > 0 && sessions.currentIndex >= 0
 
-    Rectangle {
-        anchors.fill: parent
-        color: root.surface
+    palette.window: root.surface
+    palette.windowText: root.ink
+    palette.base: Qt.darker(root.surface, 1.4)
+    palette.text: root.ink
+    palette.placeholderText: "#bbbbc1"
+    palette.button: root.surface
+    palette.buttonText: root.ink
+    palette.highlight: root.accent
+    palette.highlightedText: "#151519"
+
+    function authenticate() {
+        if (!canLogin)
+            return
+        authenticating = true
+        message.text = ""
+        showPassword.checked = false
+        sddm.login(loginName, password.text, sessions.currentIndex)
     }
+
+    component Glyph: Item {
+        id: glyph
+        property color color: root.ink
+        required property string path
+        Shape {
+            width: 24
+            height: 24
+            transform: Scale { xScale: glyph.width / 24; yScale: glyph.height / 24 }
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: glyph.color
+                strokeWidth: 1.8
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathSvg { path: glyph.path }
+            }
+        }
+    }
+
+    component GlyphButton: Button {
+        id: control
+        required property string symbol
+        property real glyphSize: 24 * root.unit
+        Accessible.name: text
+        hoverEnabled: true
+        ToolTip.visible: hovered && text.length > 0
+        ToolTip.text: text
+        ToolTip.delay: 550
+        contentItem: Item {
+            Glyph {
+                anchors.centerIn: parent
+                width: control.glyphSize
+                height: width
+                path: control.symbol
+                color: control.enabled ? root.ink : "#8e8e94"
+            }
+        }
+        background: Rectangle {
+            radius: 7 * root.unit
+            color: control.down || control.hovered ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+            border.width: control.visualFocus ? 1 : 0
+            border.color: root.accent
+        }
+    }
+
+    readonly property string eye: "M2 12 Q12 0 22 12 Q12 24 2 12 Z M9 12 A3 3 0 1 0 15 12 A3 3 0 1 0 9 12"
+    readonly property string lock: "M5 10 H19 V21 H5 Z M8 10 V7 A4 4 0 0 1 16 7 V10 M12 14 V17"
+    readonly property string arrow: "M7 9 L12 14 L17 9"
+    readonly property string enter: "M13 4 H20 V20 H13 M3 12 H15 M11 8 L15 12 L11 16"
+
+    Rectangle { anchors.fill: parent; color: root.surface }
 
     Image {
+        id: wallpaper
         anchors.fill: parent
         source: config.wallpaper || "file:///usr/local/share/callas-os/glass/login/background.png"
         fillMode: Image.PreserveAspectCrop
+        verticalAlignment: Image.AlignTop
         asynchronous: true
     }
 
@@ -60,194 +118,348 @@ Item {
     }
 
     Column {
-        anchors {
-            right: parent.right
-            top: parent.top
-            margins: Math.min(parent.width, parent.height) * 0.045
-        }
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.topMargin: 17 * root.unit
+        anchors.rightMargin: 24 * root.unit
         visible: root.mainScreen
+
         Text {
-            text: root.now.toLocaleTimeString(root.locale, "hh:mm")
-            color: "white"
-            font.pixelSize: 42
-            horizontalAlignment: Text.AlignRight
             width: parent.width
+            text: root.now.toLocaleTimeString(root.locale, "hh:mm")
+            color: root.ink
+            font.pixelSize: 53 * root.unit
+            horizontalAlignment: Text.AlignRight
         }
         Text {
-            text: root.now.toLocaleDateString(root.locale, "dddd, d 'de' MMMM")
-            color: "white"
-            font.pixelSize: 16
+            text: root.now.toLocaleDateString(root.locale, "ddd, d 'de' MMMM 'de' yyyy")
+            color: root.ink
+            font.pixelSize: 17 * root.unit
         }
     }
 
-    Rectangle {
+    Repeater {
+        id: avatars
+        property int revision: 0
+        model: userModel
+        delegate: Item { required property string icon; visible: false }
+        onItemAdded: revision += 1
+        onItemRemoved: revision += 1
+    }
+
+    Item {
         id: card
+        objectName: "loginCard"
         anchors.centerIn: parent
         visible: root.mainScreen
-        width: Math.min(440, root.width - 38)
-        height: Math.min(form.implicitHeight + 44, root.height - 30)
-        radius: 22
-        border.color: root.accent
-        border.width: 2
-        color: Qt.rgba(root.surface.r, root.surface.g, root.surface.b, 0.92)
+        width: 402 * root.unit
+        height: form.implicitHeight + 38 * root.unit
+        readonly property real radius: 27 * root.unit
 
-        Flickable {
+        Loader {
             anchors.fill: parent
-            anchors.margins: 22
-            contentHeight: form.implicitHeight
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-
-            ColumnLayout {
-                id: form
-                width: card.width - 44
-                spacing: 10
-
+            active: root.graphicsEffects && card.visible && wallpaper.status === Image.Ready
+            sourceComponent: Item {
+                ShaderEffectSource {
+                    id: sampledWallpaper
+                    visible: false
+                    sourceItem: wallpaper
+                    sourceRect: Qt.rect(card.x, card.y, card.width, card.height)
+                }
                 Rectangle {
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: 88
-                    Layout.preferredHeight: 88
-                    radius: width / 2
-                    color: root.surface
-                    border.width: 2
-                    border.color: root.accent
+                    id: blurMask
+                    anchors.fill: parent
+                    radius: card.radius
+                    layer.enabled: true
+                    visible: false
+                }
+                MultiEffect {
+                    anchors.fill: parent
+                    source: sampledWallpaper
+                    autoPaddingEnabled: false
+                    blurEnabled: true
+                    blur: 0.9
+                    blurMax: 48
+                    maskEnabled: true
+                    maskSource: blurMask
+                }
+            }
+        }
 
-                    Image {
-                        id: avatar
+        Rectangle {
+            anchors.fill: parent
+            radius: card.radius
+            border.width: Math.max(1, root.unit * 1.5)
+            border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.76)
+            gradient: Gradient {
+                GradientStop {
+                    position: 0
+                    color: Qt.rgba(root.surface.r, root.surface.g, root.surface.b, root.graphicsEffects ? 0.84 : 0.96)
+                }
+                GradientStop {
+                    position: 1
+                    color: Qt.rgba(0.028, 0.028, 0.035, root.graphicsEffects ? 0.88 : 0.98)
+                }
+            }
+        }
+
+        ColumnLayout {
+            id: form
+            anchors.top: parent.top
+            anchors.topMargin: 18 * root.unit
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 34 * root.unit
+            anchors.rightMargin: 34 * root.unit
+            spacing: 10 * root.unit
+
+            Glyph {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: 43 * root.unit
+                Layout.preferredHeight: 43 * root.unit
+                color: Qt.lighter(root.accent, 1.5)
+                path: "M12 2 L21 5 Q21 17 12 22 Q3 17 3 5 Z M7 15 L12 7 L17 15 M10 12 H14"
+            }
+
+            Rectangle {
+                id: avatarFrame
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: 88 * root.unit
+                Layout.preferredHeight: 88 * root.unit
+                radius: width / 2
+                color: Qt.darker(root.surface, 1.25)
+                border.width: Math.max(1, 2 * root.unit)
+                border.color: Qt.lighter(root.accent, 1.25)
+
+                Glyph {
+                    anchors.centerIn: parent
+                    width: 49 * root.unit
+                    height: width
+                    visible: avatar.status !== Image.Ready
+                    path: "M8 7 A4 4 0 1 0 16 7 A4 4 0 1 0 8 7 M4 21 V18 Q4 13 12 13 Q20 13 20 18 V21 Z"
+                }
+                Image {
+                    id: avatar
+                    anchors.fill: parent
+                    anchors.margins: Math.max(2, 4 * root.unit)
+                    readonly property Item account: {
+                        const revision = avatars.revision
+                        return avatars.itemAt(accounts.currentIndex)
+                    }
+                    source: account && !manualUser.visible ? account.icon : ""
+                    fillMode: Image.PreserveAspectCrop
+                    visible: status === Image.Ready
+                    layer.enabled: visible && root.graphicsEffects
+                    layer.effect: MultiEffect { maskEnabled: true; maskSource: avatarMask }
+                    Rectangle {
+                        id: avatarMask
                         anchors.fill: parent
-                        anchors.margins: 4
-                        readonly property Item account: {
-                            const revision = avatars.revision;
-                            return avatars.itemAt(accounts.currentIndex);
-                        }
-                        source: account && !manualUser.visible ? account.icon : ""
-                        fillMode: Image.PreserveAspectCrop
-                        layer.enabled: status === Image.Ready && GraphicsInfo.api !== GraphicsInfo.Software
-                        layer.effect: MultiEffect {
-                            maskEnabled: true
-                            maskSource: avatarMask
-                        }
-                        Rectangle {
-                            id: avatarMask
-                            anchors.fill: parent
-                            radius: width / 2
-                            layer.enabled: true
-                            visible: false
-                        }
-                    }
-                    Text {
-                        anchors.centerIn: parent
-                        visible: avatar.status !== Image.Ready
-                        text: accounts.displayText.slice(0, 1).toUpperCase()
-                        color: "white"
-                        font.pixelSize: 32
-                    }
-                }
-
-                ComboBox {
-                    id: accounts
-                    Layout.fillWidth: true
-                    model: userModel
-                    textRole: "realName"
-                    valueRole: "name"
-                    displayText: currentText || currentValue || ""
-                    delegate: ItemDelegate {
-                        required property int index
-                        required property string realName
-                        required property string name
-                        text: realName || name
-                        width: accounts.width
-                        highlighted: accounts.highlightedIndex === index
-                    }
-                    currentIndex: userModel ? Math.max(0, userModel.lastIndex) : -1
-                    Accessible.name: "Usuário"
-                    visible: !manualUser.visible
-                    onActivated: password.clear()
-                }
-                TextField {
-                    id: manualUser
-                    Layout.fillWidth: true
-                    placeholderText: "Usuário"
-                    visible: userModel && (!userModel.containsAllUsers || userModel.count === 0)
-                    text: userModel ? userModel.lastUser : ""
-                    onAccepted: password.forceActiveFocus()
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-
-                    TextField {
-                        id: password
-                        Layout.fillWidth: true
-                        placeholderText: "Senha"
-                        echoMode: reveal.checked ? TextInput.Normal : TextInput.Password
-                        enabled: !root.authenticating
-                        focus: true
-                        onAccepted: submit.clicked()
-                    }
-                    Button {
-                        id: reveal
-                        text: checked ? "Ocultar" : "Mostrar"
-                        checkable: true
-                        Accessible.name: checked ? "Ocultar senha" : "Mostrar senha"
-                    }
-                }
-
-                Text {
-                    id: message
-                    Layout.fillWidth: true
-                    color: "#ffa9ab"
-                    wrapMode: Text.WordWrap
-                    visible: text.length > 0
-                    Accessible.name: text
-                }
-
-                Button {
-                    id: submit
-                    text: "Entrar"
-                    Layout.fillWidth: true
-                    enabled: !root.authenticating && root.loginName.length > 0 && sessions.currentIndex >= 0
-                    background: Rectangle {
-                        radius: 7
-                        color: root.accent
-                        opacity: submit.enabled ? 1 : 0.5
-                    }
-                    contentItem: Text {
-                        text: submit.text
-                        color: "#141416"
-                        font.bold: true
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    onClicked: {
-                        if (!enabled)
-                            return
-                        root.authenticating = true
-                        message.text = ""
-                        sddm.login(root.loginName, password.text, sessions.currentIndex)
-                    }
-                }
-
-                ComboBox {
-                    id: sessions
-                    Layout.fillWidth: true
-                    model: sessionModel
-                    textRole: "name"
-                    currentIndex: sessionModel ? Math.max(0, sessionModel.lastIndex) : -1
-                    Accessible.name: "Sessão"
-                }
-
-                RowLayout {
-                    Layout.alignment: Qt.AlignHCenter
-                    Button { text: "Desligar"; enabled: sddm && sddm.canPowerOff; onClicked: sddm.powerOff() }
-                    Button { text: "Reiniciar"; enabled: sddm && sddm.canReboot; onClicked: sddm.reboot() }
-                    Button {
-                        text: sddm && sddm.canSuspend ? "Suspender" : "Hibernar"
-                        enabled: sddm && (sddm.canSuspend || sddm.canHibernate)
-                        onClicked: sddm.canSuspend ? sddm.suspend() : sddm.hibernate()
+                        visible: false
+                        layer.enabled: root.graphicsEffects
+                        radius: width / 2
                     }
                 }
             }
+
+            ComboBox {
+                id: accounts
+                Layout.fillWidth: true
+                Layout.preferredHeight: 34 * root.unit
+                visible: !manualUser.visible
+                model: userModel
+                textRole: "realName"
+                valueRole: "name"
+                currentIndex: userModel && userModel.count > 0 ? Math.max(0, userModel.lastIndex) : -1
+                displayText: currentText || currentValue || ""
+                Accessible.name: "Usuário"
+                background: Rectangle {
+                    radius: 7 * root.unit
+                    color: accounts.visualFocus ? Qt.rgba(1, 1, 1, 0.11) : "transparent"
+                }
+                rightPadding: 0
+                leftPadding: 0
+                contentItem: Text {
+                    text: accounts.displayText
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    color: root.ink
+                    font.pixelSize: 23 * root.unit
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                indicator: Glyph {
+                    x: accounts.width - 42 * root.unit
+                    y: (accounts.height - height) / 2
+                    width: 21 * root.unit
+                    height: width
+                    path: root.arrow
+                    visible: accounts.count > 1
+                }
+                delegate: ItemDelegate {
+                    required property int index
+                    required property string realName
+                    required property string name
+                    text: realName || name
+                    width: accounts.width
+                    highlighted: accounts.highlightedIndex === index
+                }
+                onActivated: {
+                    password.clear()
+                    password.forceActiveFocus()
+                }
+            }
+
+            TextField {
+                id: manualUser
+                Layout.fillWidth: true
+                Layout.preferredHeight: 39 * root.unit
+                visible: userModel && (!userModel.containsAllUsers || userModel.count === 0)
+                placeholderText: "Usuário"
+                text: userModel ? userModel.lastUser : ""
+                font.pixelSize: 21 * root.unit
+                onAccepted: password.forceActiveFocus()
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 50 * root.unit
+                radius: 10 * root.unit
+                color: Qt.rgba(0, 0, 0, 0.56)
+                border.width: Math.max(1, root.unit)
+                border.color: password.activeFocus ? root.accent : "#737378"
+
+                Glyph {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 17 * root.unit
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 21 * root.unit
+                    height: width
+                    path: root.lock
+                }
+                TextField {
+                    id: password
+                    objectName: "loginPassword"
+                    anchors.fill: parent
+                    leftPadding: 49 * root.unit
+                    rightPadding: 53 * root.unit
+                    placeholderText: "Senha"
+                    Accessible.name: "Senha"
+                    echoMode: showPassword.checked ? TextInput.Normal : TextInput.Password
+                    enabled: !root.authenticating
+                    focus: true
+                    font.pixelSize: 22 * root.unit
+                    background: null
+                    onAccepted: root.authenticate()
+                }
+                GlyphButton {
+                    id: showPassword
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.rightMargin: 4 * root.unit
+                    width: 42 * root.unit
+                    height: 40 * root.unit
+                    glyphSize: 22 * root.unit
+                    text: checked ? "Ocultar senha" : "Mostrar senha"
+                    symbol: checked ? root.eye + " M3 3 L21 21" : root.eye
+                    checkable: true
+                    enabled: !root.authenticating
+                }
+            }
+
+            Text {
+                id: message
+                Layout.fillWidth: true
+                visible: text.length > 0
+                color: "#ffa9ab"
+                font.pixelSize: 18 * root.unit
+                wrapMode: Text.WordWrap
+                Accessible.name: text
+            }
+
+            Button {
+                id: submit
+                Layout.fillWidth: true
+                Layout.preferredHeight: 54 * root.unit
+                text: "Entrar"
+                enabled: root.canLogin
+                hoverEnabled: true
+                onClicked: root.authenticate()
+                background: Rectangle {
+                    radius: 10 * root.unit
+                    color: Qt.darker(root.accent, submit.down ? 1.75 : submit.hovered ? 1.27 : 1.48)
+                    opacity: submit.enabled ? 1 : 0.55
+                    border.width: Math.max(1, submit.visualFocus ? 2 : 1)
+                    border.color: Qt.lighter(root.accent, 1.18)
+                }
+                contentItem: Item {
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 9 * root.unit
+                        Glyph {
+                            width: 23 * root.unit
+                            height: width
+                            anchors.verticalCenter: parent.verticalCenter
+                            path: root.enter
+                        }
+                        Text {
+                            text: submit.text
+                            color: root.ink
+                            font.pixelSize: 24 * root.unit
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 29 * root.unit
+                GlyphButton {
+                    Layout.preferredWidth: 50 * root.unit
+                    Layout.preferredHeight: 47 * root.unit
+                    text: "Desligar"
+                    symbol: "M12 2 V12 M7 5 A8.4 8.4 0 1 0 17 5"
+                    enabled: sddm && sddm.canPowerOff
+                    onClicked: sddm.powerOff()
+                }
+                GlyphButton {
+                    Layout.preferredWidth: 50 * root.unit
+                    Layout.preferredHeight: 47 * root.unit
+                    text: "Reiniciar"
+                    symbol: "M20 4 V10 H14 M20 10 A8 8 0 1 0 20 15"
+                    enabled: sddm && sddm.canReboot
+                    onClicked: sddm.reboot()
+                }
+                GlyphButton {
+                    Layout.preferredWidth: 50 * root.unit
+                    Layout.preferredHeight: 47 * root.unit
+                    text: sddm && !sddm.canSuspend && sddm.canHibernate ? "Hibernar" : "Suspender"
+                    symbol: "M15 3 A9 9 0 1 0 21 16 Q9 18 15 3 Z"
+                    enabled: sddm && (sddm.canSuspend || sddm.canHibernate)
+                    onClicked: sddm.canSuspend ? sddm.suspend() : sddm.hibernate()
+                }
+            }
+        }
+    }
+
+    Shortcut {
+        sequence: "F4"
+        enabled: root.mainScreen && !root.authenticating && sessions.count > 1
+        onActivated: sessionDialog.open()
+    }
+    Dialog {
+        id: sessionDialog
+        anchors.centerIn: parent
+        title: "Sessão"
+        modal: true
+        standardButtons: Dialog.Ok
+        onClosed: password.forceActiveFocus()
+        ComboBox {
+            id: sessions
+            model: sessionModel
+            textRole: "name"
+            currentIndex: count ? Math.max(0, Math.min(sessionModel.lastIndex, count - 1)) : -1
+            Accessible.name: "Sessão"
         }
     }
 

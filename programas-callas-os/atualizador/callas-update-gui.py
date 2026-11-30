@@ -1667,11 +1667,14 @@ class AppearancePage(HelperPage):
         details = 'A tela de login é compartilhada por todas as contas. A alteração aparece no próximo login.'
         if not GLASS_SDDM.is_file():
             args.append('--activate')
-            details += '\nA primeira ativação seleciona o visual Glass e seu fundo oficial.'
+            details += '\nA primeira ativação seleciona o visual Glass.'
+        if colors:
+            details += '\nO wallpaper oficial do login acompanha a paleta selecionada.'
         if not colors:
             args.append('--keep-palette')
         if wallpapers:
             args.append('--wallpaper')
+            details += '\nO wallpaper do tema será aplicado à tela de login.'
         self.controller.confirm_action(
             f"Aplicar {selected['name']} ao login?",
             details,

@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.28.4 — 2026-11-30
+
+- As seis paletas do SDDM usam o mesmo cartão arredondado de vidro escuro com relógio, avatar e controles de energia. O SDDM usa a sessão lembrada. O seletor é acessível por F4 quando há mais de uma sessão.
+- A aplicação de uma paleta ao SDDM sincroniza seu wallpaper oficial. A troca de um wallpaper pessoal exige a opção de wallpapers.
+
 ## 3.28.3 — 2026-11-30
 
 - O painel e o Kickoff usam bordas contínuas, cantos arredondados e uma máscara de desfoque separada. O Sunset Glass usa vidro escuro, detalhes em âmbar e wallpapers em laranja acobreado.
