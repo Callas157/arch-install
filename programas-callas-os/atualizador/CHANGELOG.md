@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.33.0 — 2026-11-30
+
+- A Central prepara o catálogo em segundo plano ao abrir. Voltar a Programas preserva os cartões, a busca e a posição da lista durante a sessão.
+- Os botões laterais do mouse voltam e avançam no histórico das abas visitadas.
+
 ## 3.32.0 — 2026-11-30
 
 - Programas abre direto no catálogo com Codex integrado e cartões que se reorganizam em até três colunas. A ação Instalar muda para Abrir quando o aplicativo é detectado. O Relógio Moderno usa Configurar.

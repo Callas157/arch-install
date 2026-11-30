@@ -607,6 +607,8 @@ class NativeAppsDialog(QDialog):
         self.resize(900, 720)
         self.process = None; self.busy = False; self.apps = []; self.checks = {}; self.card_widgets = []
         self.columns = 0
+        self.refresh_pending = False
+        self.catalog_stale = True
         root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0)
         self.stack = QStackedWidget(); root.addWidget(self.stack)
         self.content = QWidget(); self.stack.addWidget(self.content); self.clock_page = None
@@ -690,7 +692,7 @@ class NativeAppsDialog(QDialog):
     def selection_changed(self):
         count = len(self.selected_ids())
         self.install_selected.setText(f'Instalar selecionados ({count})')
-        self.install_selected.setEnabled(count > 0 and not self.busy)
+        self.install_selected.setEnabled(count > 0 and not self.busy and not self.catalog_stale and self.process is None)
 
     def select_available(self, checked):
         if self.busy: return
@@ -837,7 +839,9 @@ class NativeAppsDialog(QDialog):
         self.busy = busy
         for widget in (self.cards, self.search, self.select_all, self.clear, self.reload,
                        self.uninstall_button, self.update_button): widget.setEnabled(not busy)
-        self.progress.setVisible(busy); self.selection_changed()
+        self.progress.setVisible(busy)
+        if not busy: self.set_catalog_controls()
+        self.selection_changed()
         if self.clock_page is not None: self.clock_page.setEnabled(not busy)
 
     def show_clock_config(self):
@@ -849,13 +853,17 @@ class NativeAppsDialog(QDialog):
     def close_clock_config(self):
         if not self.busy: self.stack.setCurrentWidget(self.content)
 
-    def run_helper(self, args, privileged, callback, *, helper=None, stream=False):
+    def run_helper(self, args, privileged, callback, *, helper=None, stream=False, background=False):
         if self.process is not None: return
         helper = helper or DEFAULTS_HELPER
         if not Path(helper).is_file():
             callback(1, '', 'Execute Callas OS Update para disponibilizar esta função.'); return
-        self.set_busy(True)
-        process = QProcess(self); self.process = process
+        process = QProcess(self)
+        self.process = process
+        if background:
+            self.set_catalog_controls()
+        else:
+            self.set_busy(True)
         output = bytearray(); error = bytearray(); finished_once = False
         env = QProcessEnvironment.systemEnvironment(); env.remove('CALLAS_KERNEL_UPDATE_CONTEXT')
         env.insert('PYTHONUNBUFFERED', '1')
@@ -872,7 +880,12 @@ class NativeAppsDialog(QDialog):
             nonlocal finished_once
             if finished_once: return
             finished_once = True; read_stdout(); read_stderr()
-            self.process = None; process.deleteLater(); self.set_busy(False)
+            self.process = None
+            process.deleteLater()
+            if background:
+                self.set_catalog_controls()
+            else:
+                self.set_busy(False)
             callback(code, output.decode('utf-8', 'replace'), error.decode('utf-8', 'replace'))
         process.finished.connect(finished)
         process.errorOccurred.connect(lambda value: finished(1) if value == QProcess.FailedToStart else None)
@@ -880,9 +893,28 @@ class NativeAppsDialog(QDialog):
         if privileged: argv = ['/usr/bin/sudo', '-A', '--', *argv]
         process.start(argv[0], argv[1:]); process.closeWriteChannel()
 
-    def refresh(self, *_ , message=''):
+    def set_catalog_controls(self):
+        available = self.process is None and not self.catalog_stale
+        for widget in (self.cards, self.select_all, self.clear):
+            widget.setEnabled(available)
+        self.reload.setEnabled(self.process is None)
+        self.selection_changed()
+
+    def stop_catalog_query(self):
+        if self.process is not None and not self.busy:
+            process = self.process
+            self.process = None
+            process.blockSignals(True)
+            process.kill()
+            process.waitForFinished(250)
+            process.deleteLater()
+
+    def refresh(self, *_, message=''):
         if self.busy: return
-        self.status.setText('Consultando programas instalados…')
+        if self.process is not None:
+            self.refresh_pending = True
+            return
+        self.status.setText('Atualizando a lista…' if self.apps else 'Consultando programas instalados…')
         self.status.show()
         def loaded(code, output, error):
             try:
@@ -895,23 +927,28 @@ class NativeAppsDialog(QDialog):
                 codex = dict(id='codex', name='codex', title='Codex', icon='codex', source='codex',
                              description='Cliente Codex para Linux', installed=installed,
                              version='.'.join(map(str, version)) if version else '')
-                self.apps = [*apps, codex]
-                self.apps.sort(key=lambda app: app['title'].casefold())
-                self.render_cards()
+                rows = sorted([*apps, codex], key=lambda app: app['title'].casefold())
+                if rows != self.apps:
+                    self.apps = rows
+                    self.render_cards()
+                self.catalog_stale = False
                 self.status.setText(message)
                 self.status.setVisible(bool(message))
             except (ValueError, RuntimeError) as exc:
                 self.status.setText(str(exc))
-                # Stale metadata never authorizes a new installation after failure.
-                self.apps = []; self.render_cards()
+                self.catalog_stale = True
+            self.set_catalog_controls()
+            if self.refresh_pending:
+                self.refresh_pending = False
+                self.refresh(message=message)
 
         def local_loaded(code, output, error):
             if code and 'Use --list ou --restore' in error:
-                self.run_helper(['--list'], False, loaded)
+                self.run_helper(['--list'], False, loaded, background=True)
             else:
                 loaded(code, output, error)
 
-        self.run_helper(['--list-local'], False, local_loaded)
+        self.run_helper(['--list-local'], False, local_loaded, background=True)
 
     def install_checked(self): self.install_ids(self.selected_ids())
 
@@ -1132,7 +1169,9 @@ class UninstallDialog(QDialog):
                 self.status.setText('Desinstalação não concluída. A autorização pode ter sido cancelada. Veja os detalhes.')
                 if not getattr(self, 'controller', None):
                     QMessageBox.warning(self, 'Desinstalação não concluída', error or output or 'Não foi possível iniciar a operação.')
-            else:
+            if getattr(self, 'controller', None):
+                self.controller.refresh_programs()
+            if not code:
                 self.refresh(message=app['name'] + ' desinstalado. Dados pessoais preservados.')
         self.run_helper(['--remove', app['kind'], app['id']], admin, removed)
 
@@ -2026,6 +2065,9 @@ class Window(QWidget):
     def __init__(self):
         super().__init__()
         self.active_page = None
+        self.programs_page = None
+        self.tab_history = ['home']
+        self.tab_index = 0
         self.pending_confirmation = None
         self.process = None
         self.monitor_dialog = None
@@ -2243,6 +2285,7 @@ class Window(QWidget):
         self.restart_panel.hide(); card_layout.addWidget(self.restart_panel)
         layout.addStretch()
         self.timer = QTimer(self); self.timer.setInterval(150); self.timer.timeout.connect(self.poll)
+        QApplication.instance().installEventFilter(self)
 
     def toggle_maximized(self):
         if self.isMaximized():
@@ -2251,6 +2294,12 @@ class Window(QWidget):
             self.showMaximized()
 
     def eventFilter(self, watched, event):
+        if (event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease)
+                and isinstance(watched, QWidget) and watched.window() is self
+                and event.button() in (Qt.BackButton, Qt.ForwardButton)):
+            if event.type() == QEvent.MouseButtonRelease:
+                self.browse_tabs(-1 if event.button() == Qt.BackButton else 1)
+            return True
         if watched is getattr(self, 'frame', None) and event.type() == QEvent.Enter:
             self.unsetCursor()
         if watched is getattr(self, 'titlebar', None):
@@ -2346,11 +2395,11 @@ class Window(QWidget):
                 self.home_grid.addWidget(card, count // 2, count % 2)
                 count += 1
 
-    def navigate(self, category):
+    def navigate(self, category, *, from_history=False):
         if self.operation_busy() or self.pending_confirmation:
             current = 'appearance' if isinstance(self.active_page, AppearancePage) else self.category
             self.navigation[current].setChecked(True)
-            return
+            return False
         if category == 'appearance':
             if self.open_page(AppearancePage) is not None:
                 self.navigation[category].setChecked(True)
@@ -2359,6 +2408,21 @@ class Window(QWidget):
         else:
             self.return_home()
             self.show_category(category)
+        if not from_history:
+            self.remember_tab(category)
+        return True
+
+    def remember_tab(self, category):
+        if self.tab_history[self.tab_index] != category:
+            del self.tab_history[self.tab_index + 1:]
+            self.tab_history.append(category)
+            self.tab_index += 1
+
+    def browse_tabs(self, step):
+        position = self.tab_index + step
+        if 0 <= position < len(self.tab_history):
+            if self.navigate(self.tab_history[position], from_history=True):
+                self.tab_index = position
 
     def button(self, text, icon, slot):
         button = QPushButton(option_icon(icon), text)
@@ -2398,17 +2462,28 @@ class Window(QWidget):
         if self.active_page is not None:
             if isinstance(self.active_page, page_type): return self.active_page
             self.return_home(self.active_page)
+        if page_type is NativeAppsDialog:
+            self.preload_programs()
+            page = self.programs_page
+        else:
+            page = self.build_page(page_type)
+        self.active_page = page
+        self.pages.setCurrentWidget(page)
+        return page
+
+    def build_page(self, page_type):
         page = page_type(self)
         page.controller = self
         page.setWindowFlags(Qt.Widget)
         page.setMinimumSize(0, 0)
         page.accepted.connect(lambda: self.return_home(page))
-        if page_type is UninstallDialog and self.category == 'apps':
+        if page_type is NativeAppsDialog:
+            page.rejected.connect(lambda: self.navigate('home'))
+        elif page_type is UninstallDialog and self.category == 'apps':
             page.rejected.connect(self.native_apps)
         else:
             page.rejected.connect(lambda: self.return_home(page))
-        self.pages.addWidget(page); self.active_page = page
-        self.pages.setCurrentWidget(page)
+        self.pages.addWidget(page)
         return page
 
     def return_home(self, page=None):
@@ -2419,7 +2494,7 @@ class Window(QWidget):
         self.navigation[self.category].setChecked(True)
         if self.category == 'home': self.home_heading.setText(version_label())
         self.monitor_dialog = None
-        if page is not None:
+        if page is not None and page is not self.programs_page:
             self.pages.removeWidget(page); page.deleteLater()
 
     def confirm_action(self, title, text, callback, affirmative='Continuar'):
@@ -2442,13 +2517,18 @@ class Window(QWidget):
         page = self.open_page(MonitorDialog)
         if page is not None: self.monitor_dialog = page
 
+    def preload_programs(self):
+        if self.programs_page is None:
+            self.programs_page = self.build_page(NativeAppsDialog)
+            self.programs_page.refresh()
+
+    def refresh_programs(self):
+        if self.programs_page is not None:
+            self.programs_page.refresh()
+
     def native_apps(self):
-        previous = self.active_page
-        page = self.open_page(NativeAppsDialog)
-        if page is not None:
+        if self.open_page(NativeAppsDialog) is not None:
             self.show_category('apps')
-            if page is not previous:
-                page.refresh()
 
     def g920(self): self.open_page(G920Dialog)
 
@@ -2493,6 +2573,7 @@ class Window(QWidget):
         self.return_home()
         if self.category == 'apps':
             self.show_category('updates')
+            self.remember_tab('updates')
         command = action_command(action)
         if not Path(command[0]).is_file():
             self.stage.setText('Função indisponível'); self.status.setText('O auxiliar desta função não está instalado: ' + command[0]); return
@@ -2589,6 +2670,8 @@ class Window(QWidget):
         os.close(self.master); self.master = None; self.process = None
         for button in self.buttons: button.setEnabled(True)
         self.input_row.hide(); self.bar.setRange(0, 100)
+        if self.action in ('sistema', 'nativos', 'callas', 'flatpaks', 'codex'):
+            self.refresh_programs()
         if code == 0:
             self.bar.setValue(100); self.stage.setText('Concluído com sucesso')
             self.status.setText('Codex instalado. Abra pelo menu KDE ou pelo botão Codex.' if self.action == 'codex' else
@@ -2649,7 +2732,10 @@ class Window(QWidget):
         if self.operation_busy():
             self.status.setText('Aguarde a operação terminar antes de fechar a Central.')
             event.ignore()
-        else: event.accept()
+        else:
+            if self.programs_page is not None:
+                self.programs_page.stop_catalog_query()
+            event.accept()
 
 def main():
     app = QApplication(sys.argv)
@@ -2688,6 +2774,7 @@ def main():
         window.showNormal(); window.raise_(); window.activateWindow()
     server.newConnection.connect(activate)
     window.show()
+    QTimer.singleShot(0, window, window.preload_programs)
     if '--monitors' in sys.argv[1:]: QTimer.singleShot(0, window.monitors)
     return app.exec()
 

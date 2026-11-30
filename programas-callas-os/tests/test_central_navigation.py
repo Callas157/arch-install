@@ -11,6 +11,7 @@ UP = Path(__file__).resolve().parents[1] / 'atualizador'
 spec = importlib.util.spec_from_file_location('central_navigation', UP / 'callas-update-gui.py')
 gui = importlib.util.module_from_spec(spec); spec.loader.exec_module(gui)
 from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtTest import QTest
 APP = gui.QApplication.instance() or gui.QApplication([])
 
 class NavigationTests(unittest.TestCase):
@@ -80,6 +81,36 @@ class NavigationTests(unittest.TestCase):
             window.active_page.back.click()
         self.assertIsInstance(window.active_page, gui.NativeAppsDialog)
         self.assertEqual(window.category, 'apps')
+
+    def test_catalog_survives_leaving_and_reentering_programs(self):
+        window = gui.Window()
+        window.show()
+        window.preload_programs()
+        self.assertIs(window.pages.currentWidget(), window.home_page)
+        gui.NativeAppsDialog.refresh.assert_called_once()
+        window.navigation['apps'].click()
+        page = window.active_page
+        page.search.setText('Spotify')
+        window.navigation['home'].click()
+        window.navigation['apps'].click()
+        self.assertIs(window.active_page, page)
+        self.assertEqual(page.search.text(), 'Spotify')
+        gui.NativeAppsDialog.refresh.assert_called_once()
+
+    def test_mouse_side_buttons_follow_tab_history_from_child_widgets(self):
+        window = gui.Window()
+        window.show()
+        window.navigation['apps'].click()
+        catalog = window.active_page
+        window.navigation['updates'].click()
+        QTest.mouseClick(window.navigation['updates'], gui.Qt.BackButton)
+        self.assertIs(window.active_page, catalog)
+        QTest.mouseClick(catalog.search, gui.Qt.BackButton)
+        self.assertEqual(window.category, 'home')
+        QTest.mouseClick(window.navigation['home'], gui.Qt.ForwardButton)
+        self.assertIs(window.active_page, catalog)
+        QTest.mouseClick(catalog.search, gui.Qt.ForwardButton)
+        self.assertEqual(window.category, 'updates')
 
     def test_confirmation_is_inline_cancel_is_safe_and_accept_runs_once(self):
         window = gui.Window(); window.show(); calls = []
