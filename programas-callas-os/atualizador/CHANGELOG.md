@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.33.1 — 2026-11-30
+
+- Atualizações mostra a versão instalada e reúne Callas OS Update e a atualização geral do Arch em linhas compactas, com ações explícitas. O atalho de logs fica no cabeçalho de Atividade.
+
 ## 3.33.0 — 2026-11-30
 
 - A Central prepara o catálogo em segundo plano ao abrir. Voltar a Programas preserva os cartões, a busca e a posição da lista durante a sessão.

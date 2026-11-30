@@ -40,11 +40,27 @@ class NavigationTests(unittest.TestCase):
         tabs['updates'].click()
         self.assertFalse(window.hardware_panel.isVisible())
         self.assertFalse(window.maintenance_panel.isVisible())
-        self.assertEqual({button.text() for button in window.entries if button.isVisible()},
-                         {'Callas OS Update', 'Atualizar geral'})
+        self.assertTrue(window.updates_panel.isVisible())
+        self.assertEqual({button.text() for button in window.updates_panel.findChildren(gui.QPushButton)},
+                         {'Aplicar atualização', 'Atualizar geral'})
         tabs['home'].click()
         self.assertTrue(window.hardware_panel.isVisible())
         self.assertTrue(window.maintenance_panel.isVisible())
+
+    def test_update_options_stay_compact_when_window_grows(self):
+        window = gui.Window()
+        window.show()
+        window.navigate('updates')
+        for width, height in ((690, 620), (1590, 830)):
+            window.resize(width, height)
+            APP.processEvents()
+            panel = window.updates_panel
+            self.assertLess(panel.height(), 200)
+            self.assertEqual(len(panel.findChildren(gui.QPushButton)), 2)
+        with patch.object(window, 'start') as start:
+            for button, action in zip(panel.findChildren(gui.QPushButton), ('callas', 'sistema')):
+                button.click()
+                start.assert_called_with(action)
 
     def test_submenus_share_one_window_and_back_returns_home(self):
         window = gui.Window(); window.show()

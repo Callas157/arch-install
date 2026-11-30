@@ -335,21 +335,6 @@ def panel_layout(parent):
     return layout
 
 
-def action_card(button, description):
-    frame = QFrame(objectName='actionCard')
-    layout = QVBoxLayout(frame)
-    layout.setContentsMargins(12, 10, 12, 13)
-    layout.setSpacing(5)
-    button.setObjectName('sectionAction')
-    button.setIconSize(QSize(23, 23))
-    layout.addWidget(button)
-    note = QLabel(description, objectName='subtitle')
-    note.setWordWrap(True)
-    layout.addWidget(note)
-    layout.addStretch()
-    return frame
-
-
 class MonitorDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1664,13 +1649,7 @@ CENTRAL_STYLE = '''
     QFrame#navigation { background: #151f32; border-bottom: 1px solid #2b3c55; }
     QLabel#headingIcon { background: #1d3856; border: 1px solid #365b7d; border-radius: 12px; }
     QLabel#feedback { color: #c3d7ef; }
-    QFrame#actionCard { background: #18263b; border: 1px solid #324763; border-radius: 13px; }
-    QFrame#actionCard:hover { border-color: #5783ac; }
-    QPushButton#sectionAction { font-size: 15px; font-weight: 650; padding: 7px 4px;
-        background: transparent; border-color: transparent; }
-    QPushButton#sectionAction:focus { border-color: #67c7ff; }
-    QPushButton#sectionAction:hover { color: #9bdcff; }
-    QPushButton#sectionAction:disabled { color: #8799b7; }
+    QFrame#updateDivider { background: #324763; }
     QPushButton#quiet { background: transparent; }
     QPushButton#quiet:checked { color: #9bdcff; border-color: #5783ac; }
     QFrame#workstationBanner { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
@@ -2211,32 +2190,22 @@ class Window(QWidget):
         maintenance.addStretch()
         layout.addWidget(self.workstation)
 
-        self.home = QWidget()
-        grid = QGridLayout(self.home)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(12)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        self.entries = {}
-        self.entry_cards = {}
-        self.category = 'home'
-        entries = (
-            ('updates', 'Callas OS Update', 'system-upgrade',
-             'Aplica as mudanças publicadas do Callas OS em aplicativos e configurações.',
-             lambda: self.start('callas')),
-            ('updates', 'Atualizar geral', 'system-software-update',
-             'Atualiza o Arch e os aplicativos. Pode atualizar o kernel e os headers.',
-             lambda: self.start('sistema')),
-        )
-        self.home_grid = grid
-        for category, label, icon, description, callback in entries:
-            button = self.button(label, icon, callback)
-            self.entry_cards[button] = action_card(button, description)
-            self.entry_cards[button].setParent(self.home)
-            self.entries[button] = category
-            self.buttons.append(button)
-        layout.addWidget(self.home)
+        self.updates_panel = QFrame(objectName='card')
+        updates = QVBoxLayout(self.updates_panel)
+        updates.setContentsMargins(16, 12, 16, 12)
+        updates.setSpacing(10)
+        self.add_update_option(
+            updates, 'Callas OS Update', 'system-upgrade',
+            'Aplica mudanças do Callas OS em aplicativos e configurações. Preserva o kernel e o driver NVIDIA.',
+            'Aplicar atualização', 'callas', primary=True)
+        divider = QFrame(objectName='updateDivider')
+        divider.setFixedHeight(1)
+        updates.addWidget(divider)
+        self.add_update_option(
+            updates, 'Sistema Arch', 'system-software-update',
+            'Atualiza o Arch e os aplicativos. Pode incluir uma nova versão do kernel e dos headers.',
+            'Atualizar geral', 'sistema')
+        layout.addWidget(self.updates_panel, alignment=Qt.AlignTop)
         self.show_category('home')
 
         card = QFrame(objectName='card')
@@ -2249,14 +2218,23 @@ class Window(QWidget):
         self.bar = QProgressBar()
         self.bar.setRange(0, 100); self.bar.setValue(0); self.bar.setTextVisible(False)
         self.bar.hide()
-        card_layout.addWidget(self.stage); card_layout.addWidget(self.status); card_layout.addWidget(self.bar)
+        activity = QHBoxLayout()
+        activity.addWidget(self.stage, 1)
+        logs = self.button('Abrir logs', 'folder-open', self.open_logs)
+        logs.setObjectName('quiet')
+        activity.addWidget(logs)
+        card_layout.addLayout(activity)
+        card_layout.addWidget(self.status)
+        card_layout.addWidget(self.bar)
         card_layout.setSpacing(8)
         layout.addWidget(card)
         self.details_button = self.button('Mostrar detalhes', 'view-list-details', self.toggle_details)
         actions = QHBoxLayout()
         actions.addWidget(self.details_button)
-        actions.addWidget(self.button('Copiar detalhes', 'copy', self.copy_details))
-        actions.addWidget(self.button('Abrir logs', 'folder-open', self.open_logs))
+        self.details_button.setObjectName('quiet')
+        copy = self.button('Copiar detalhes', 'copy', self.copy_details)
+        copy.setObjectName('quiet')
+        actions.addWidget(copy)
         actions.addStretch()
         card_layout.addLayout(actions)
         self.details = QPlainTextEdit()
@@ -2375,25 +2353,41 @@ class Window(QWidget):
         layout.addWidget(button)
         self.buttons.append(button)
 
+    def add_update_option(self, layout, title, icon, description, label, action, *, primary=False):
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        glyph = QLabel(objectName='headingIcon')
+        glyph.setPixmap(option_icon(icon).pixmap(24, 24))
+        glyph.setFixedSize(42, 42)
+        glyph.setAlignment(Qt.AlignCenter)
+        row.addWidget(glyph)
+
+        text = QVBoxLayout()
+        text.setSpacing(3)
+        text.addWidget(QLabel(title, objectName='stage'))
+        scope = QLabel(description, objectName='subtitle')
+        scope.setWordWrap(True)
+        text.addWidget(scope)
+        row.addLayout(text, 1)
+
+        button = QPushButton(label)
+        button.setMinimumWidth(158)
+        if primary:
+            button.setObjectName('primary')
+        button.clicked.connect(lambda: self.start(action))
+        row.addWidget(button)
+        layout.addLayout(row)
+        self.buttons.append(button)
+
     def show_category(self, category):
         self.category = category
         self.navigation[category].setChecked(True)
         self.home_title.setText({'home': 'Estação de trabalho', 'apps': 'Programas',
                                  'updates': 'Atualizações'}[category])
-        self.home_heading.setText(version_label() if category == 'home' else
-                                  'Instalação e remoção de aplicativos' if category == 'apps' else
-                                  'Atualizações manuais do Callas OS e do Arch')
+        self.home_heading.setText(f'{version_label()} · Atualizações manuais' if category == 'updates'
+                                  else version_label())
         self.workstation.setVisible(category == 'home')
-        self.home.setVisible(category != 'home')
-        count = 0
-        for button, section in self.entries.items():
-            active = section == category
-            card = self.entry_cards[button]
-            self.home_grid.removeWidget(card)
-            card.setVisible(active)
-            if active:
-                self.home_grid.addWidget(card, count // 2, count % 2)
-                count += 1
+        self.updates_panel.setVisible(category == 'updates')
 
     def navigate(self, category, *, from_history=False):
         if self.operation_busy() or self.pending_confirmation:
@@ -2492,7 +2486,10 @@ class Window(QWidget):
         page = self.active_page
         self.pages.setCurrentWidget(self.home_page); self.active_page = None
         self.navigation[self.category].setChecked(True)
-        if self.category == 'home': self.home_heading.setText(version_label())
+        if self.category == 'home':
+            self.home_heading.setText(version_label())
+        elif self.category == 'updates':
+            self.home_heading.setText(f'{version_label()} · Atualizações manuais')
         self.monitor_dialog = None
         if page is not None and page is not self.programs_page:
             self.pages.removeWidget(page); page.deleteLater()
@@ -2672,6 +2669,8 @@ class Window(QWidget):
         self.input_row.hide(); self.bar.setRange(0, 100)
         if self.action in ('sistema', 'nativos', 'callas', 'flatpaks', 'codex'):
             self.refresh_programs()
+        if self.action == 'callas' and self.category == 'updates':
+            self.home_heading.setText(f'{version_label()} · Atualizações manuais')
         if code == 0:
             self.bar.setValue(100); self.stage.setText('Concluído com sucesso')
             self.status.setText('Codex instalado. Abra pelo menu KDE ou pelo botão Codex.' if self.action == 'codex' else
