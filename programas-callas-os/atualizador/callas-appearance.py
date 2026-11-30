@@ -13,11 +13,12 @@ import secrets
 import stat
 import subprocess
 import tempfile
+import time
 
 
 THEMES = {
     'blue': ('Callas Blue', '#3daee9', '#1d242d', '#88caff'),
-    'sunset': ('Sunset Glass', '#f59e0b', '#252329', '#ffbd63'),
+    'sunset': ('Sunset Glass', '#f59e0b', '#1c181c', '#ffbd63'),
     'violet': ('Violet Glass', '#a879f5', '#27232e', '#c5a5ff'),
     'emerald': ('Emerald Glass', '#10b981', '#172923', '#6ee7b7'),
     'crimson': ('Crimson Glass', '#ef4444', '#2c1d21', '#fca5a5'),
@@ -29,7 +30,9 @@ ASSETS = Path('/usr/local/share/callas-os/glass')
 GREETER = Path('/usr/share/sddm/themes/callas-glass')
 SDDM_CONFIG = Path('/etc/sddm.conf.d/90-callas-glass.conf')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
-VISUAL_REVISION = 2
+VISUAL_REVISION = 3
+ICON_DIR = Path('/usr/local/share/icons')
+CENTRAL_ENTRY = 'io.github.Callas157.AtualizadorDoSistema.desktop'
 LAYOUT_SCRIPT = """
 const existing = panels();
 const bottom = existing.filter(panel => panel.location === 'bottom');
@@ -161,7 +164,7 @@ def provision_resources(stage, root):
     catalog = [
         {'id': theme, 'name': name, 'desktop': str(wallpaper(ASSETS, theme, 'desktop')),
          'accent': accent, 'background': background, 'highlight': highlight,
-         'surface': mix(background, accent, .18)}
+         'surface': mix(background, accent, .04)}
         for theme, (name, accent, background, highlight) in THEMES.items()
     ]
     atomic(resources / 'catalog.json', json.dumps(catalog, ensure_ascii=False).encode())
@@ -259,11 +262,26 @@ containers.forEach(desktop => {
 """ % json.dumps(image.as_uri())
 
 
+def branding_script(icon):
+    return """
+panels().forEach(panel => panel.widgets('org.kde.plasma.kickoff').forEach(menu => {
+    menu.currentConfigGroup = ['General'];
+    const oldIcon = String(menu.readConfig('icon', ''));
+    if (!oldIcon || oldIcon === 'callas-plasma-icon' || oldIcon === 'start-here-kde'
+        || oldIcon.endsWith('/apps/callas-plasma-icon.png')) {
+        menu.writeConfig('icon', %s);
+        menu.reloadConfig();
+    }
+}));
+""" % json.dumps(str(icon))
+
+
 class Session:
-    def __init__(self, config, state, assets=ASSETS, *, run=command):
+    def __init__(self, config, state, assets=ASSETS, *, data=None, run=command):
         self.config = config
         self.directory = state
         self.assets = assets
+        self.data = data
         self.run = run
 
     @property
@@ -286,27 +304,49 @@ class Session:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
             yield
 
-    def set_rotation(self, enabled, wallpaper_enabled):
+    def set_rotation(self, enabled, wallpaper_enabled, *, boot_id=None):
         with self.lock():
             state = self.read()
+            if enabled and not state.get('rotation') and boot_id:
+                state['skip_boot'] = boot_id
+            state.pop('error', None)
             state.update(rotation=enabled, rotate_wallpaper=wallpaper_enabled)
             self.write(state)
 
-    def apply(self, theme, *, colors=False, layout=False, desktop=False, lock=False):
+    def apply(self, theme, *, colors=False, layout=False, desktop=False, lock=False, boot_id=None):
         with self.lock():
             state = self.read()
+            if colors and boot_id:
+                state['skip_boot'] = boot_id
             self._apply(theme, state, colors=colors, layout=layout, desktop=desktop, lock=lock)
+
+    def apply_branding(self, identifier):
+        directory = ICON_DIR / identifier / 'scalable/apps'
+        self.run(plasma(branding_script(directory / 'callas-plasma-icon.png')))
+        entry = self.data / 'applications' / CENTRAL_ENTRY
+        if not entry.is_file() or entry.is_symlink():
+            return
+        text = entry.read_text(encoding='utf-8')
+        current = re.search(r'(?m)^Icon=(.+)$', text)
+        if not current:
+            return
+        managed = re.fullmatch(
+            r'(?:callas-update|/usr/local/share/icons/(?:hicolor|Callas-[a-z]+)/scalable/apps/callas-update\.svg)',
+            current[1],
+        )
+        if managed:
+            replacement = f'Icon={directory / "callas-update.svg"}'
+            updated = text[:current.start()] + replacement + text[current.end():]
+            if updated != text:
+                atomic(entry, updated.encode(), stat.S_IMODE(entry.stat().st_mode))
+                try:
+                    self.run(['kbuildsycoca6', '--noincremental'])
+                except (OSError, subprocess.SubprocessError):
+                    print('O menu do KDE atualizará o ícone no próximo login.', flush=True)
 
     def apply_surfaces(self, identifier):
         self.run(['plasma-apply-desktoptheme', identifier])
-        self.run(['plasma-changeicons', identifier])
-        self.run(['kwriteconfig6', '--file', 'breezerc',
-                  '--group', 'Common', '--key', 'RoundedCorners', 'true'])
-        try:
-            self.run(['gdbus', 'call', '--session', '--dest', 'org.kde.KWin',
-                      '--object-path', '/KWin', '--method', 'org.kde.KWin.reconfigure'])
-        except (OSError, subprocess.SubprocessError):
-            print('O Breeze carregará os cantos arredondados no próximo login.', flush=True)
+        self.run(['/usr/lib/plasma-changeicons', identifier])
 
     def _apply(self, theme, state, *, colors=False, layout=False, desktop=False, lock=False):
         if theme not in THEMES:
@@ -315,16 +355,20 @@ class Session:
             return
         files = set()
         if colors:
-            files.update(('kdeglobals', 'plasmarc', 'breezerc'))
-        if layout or desktop:
+            files.update(('kdeglobals', 'plasmarc'))
+        if layout or desktop or (colors and self.data is not None):
             files.add('plasma-org.kde.plasma.desktop-appletsrc')
         if layout:
             files.add('plasmashellrc')
         if lock:
             files.add('kscreenlockerrc')
+        paths = [self.config / name for name in sorted(files)]
+        if colors and self.data is not None:
+            entry = self.data / 'applications' / CENTRAL_ENTRY
+            if entry.is_file() and not entry.is_symlink():
+                paths.append(entry)
         backup = {}
-        for name in sorted(files):
-            path = self.config / name
+        for path in paths:
             if path.is_symlink():
                 raise ValueError(f'Configuração do KDE com link simbólico: {path}')
             backup[path] = (path.read_bytes(), stat.S_IMODE(path.stat().st_mode)) if path.exists() else None
@@ -333,8 +377,19 @@ class Session:
                 raise ValueError(f'Wallpaper do tema indisponível: {role}.')
         try:
             if colors:
-                self.run(['plasma-apply-colorscheme', f'Callas-{theme}'])
-                self.apply_surfaces(f'Callas-{theme}')
+                identifier = f'Callas-{theme}'
+                config = ConfigParser(interpolation=None, strict=False)
+                try:
+                    config.read(self.config / 'kdeglobals', encoding='utf-8')
+                    current = config.get('General', 'ColorScheme', fallback='')
+                except (OSError, ConfigError, UnicodeError):
+                    current = ''
+                if current == identifier:
+                    # Plasma skips opening the updated scheme when its existing ID matches.
+                    self.run(['kwriteconfig6', '--file', 'kdeglobals', '--group', 'General',
+                              '--key', 'ColorScheme', ''])
+                self.run(['plasma-apply-colorscheme', identifier])
+                self.apply_surfaces(identifier)
             if lock:
                 self.run(['kwriteconfig6', '--file', 'kscreenlockerrc', '--group', 'Greeter',
                           '--key', 'WallpaperPlugin', 'org.kde.image'])
@@ -346,6 +401,8 @@ class Session:
                 if desktop:
                     script += desktop_script(wallpaper(self.assets, theme, 'desktop'))
                 self.run(plasma(script))
+            if colors and self.data is not None:
+                self.apply_branding(f'Callas-{theme}')
             state.pop('error', None)
             if colors:
                 state.update(active=theme, migrated=True, visual_revision=VISUAL_REVISION)
@@ -362,10 +419,9 @@ class Session:
     def rotate(self, boot_id):
         with self.lock():
             state = self.read()
-            if not state.get('rotation') or state.get('attempted_boot') == boot_id:
+            if (not state.get('rotation') or state.get('success_boot') == boot_id
+                    or state.get('skip_boot') == boot_id):
                 return
-            state['attempted_boot'] = boot_id
-            self.write(state)
             config = ConfigParser(interpolation=None, strict=False)
             try:
                 config.read(self.config / 'kdeglobals', encoding='utf-8')
@@ -373,12 +429,16 @@ class Session:
             except (OSError, ConfigError, UnicodeError):
                 current = ''
             last = current if current in THEMES else state.get('active', 'blue')
-            selected = secrets.choice([theme for theme in THEMES if theme != last])
+            selected = state.get('planned_theme') if state.get('planned_boot') == boot_id else None
+            if selected not in THEMES:
+                selected = secrets.choice([theme for theme in THEMES if theme != last])
+            state.update(planned_boot=boot_id, planned_theme=selected)
+            self.write(state)
             try:
                 self._apply(selected, {**state, 'success_boot': boot_id},
                             colors=True, desktop=bool(state.get('rotate_wallpaper')))
             except Exception as error:
-                state['error'] = str(error)
+                state['error'] = (getattr(error, 'stderr', None) or str(error)).strip()
                 self.write(state)
                 raise
 
@@ -410,7 +470,7 @@ class Session:
             state = self.read()
             if not state.get('migrated'):
                 if state.get('clean'):
-                    self._apply('blue', {**state, 'clean': False}, colors=True, lock=True)
+                    self._apply('blue', {**state, 'clean': False}, colors=True, layout=True, lock=True)
                 elif self.stock_profile():
                     self._apply('blue', state, colors=True)
                 else:
@@ -426,9 +486,28 @@ class Session:
                 selected = identifier.removeprefix('Callas-')
                 if (identifier.startswith('Callas-') and selected in THEMES
                         and (icons in ('breeze', 'breeze-dark') or icons.startswith('Callas-'))):
-                    self.apply_surfaces(identifier)
-                self.write({**state, 'visual_revision': VISUAL_REVISION})
+                    self._apply(selected, state, colors=True)
+                else:
+                    self.write({**state, 'visual_revision': VISUAL_REVISION})
         self.rotate(boot_id)
+
+    def startup_when_ready(self, boot_id):
+        for delay in (0, 2, 4, 8, 12):
+            if delay:
+                time.sleep(delay)
+            try:
+                self.run(plasma(''))
+                self.startup(boot_id)
+                return
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                last_error = error
+        with self.lock():
+            state = self.read()
+            if (state.get('rotation') and state.get('success_boot') != boot_id
+                    and state.get('skip_boot') != boot_id):
+                state['error'] = (getattr(last_error, 'stderr', None) or str(last_error)).strip()
+                self.write(state)
+        raise last_error
 
 
 def main():
@@ -469,13 +548,16 @@ def main():
             raise ValueError('Use a conta da sessão gráfica para alterar a aparência.')
         config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
         state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'callas-appearance'
-        session = Session(config, state)
+        data = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+        session = Session(config, state, data=data)
+        boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         if args.command == 'apply':
-            session.apply(args.theme, colors=args.colors, layout=args.layout, desktop=args.desktop, lock=args.lock)
+            session.apply(args.theme, colors=args.colors, layout=args.layout, desktop=args.desktop,
+                          lock=args.lock, boot_id=boot_id)
         elif args.command == 'rotation':
-            session.set_rotation(args.enabled == 'on', args.wallpaper == 'on')
+            session.set_rotation(args.enabled == 'on', args.wallpaper == 'on', boot_id=boot_id)
         elif args.command == 'startup':
-            session.startup(Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+            session.startup_when_ready(boot_id)
         elif args.command == 'mark-clean':
             with session.lock():
                 session.write({**session.read(), 'clean': True})

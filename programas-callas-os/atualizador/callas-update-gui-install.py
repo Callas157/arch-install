@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import pwd
+import re
 import shutil
 import subprocess
 import tempfile
@@ -60,7 +61,13 @@ def deploy(source, prefix):
 def configure_user(home, entry, gui, documents=None):
     home = Path(home)
     # Same desktop ID shadows the system entry, never a second menu application.
-    atomic(home / '.local/share/applications' / ID, entry)
+    shortcut = home / '.local/share/applications' / ID
+    menu_entry = entry
+    if shortcut.is_file() and not shortcut.is_symlink():
+        icon = re.search(rb'(?m)^Icon=[^\r\n]+', shortcut.read_bytes())
+        if icon:
+            menu_entry = entry.replace(b'\nIcon=callas-update\n', b'\n' + icon[0] + b'\n')
+    atomic(shortcut, menu_entry)
     docs = Path(documents) if documents else home / 'Documentos'
     target = docs / 'Callas OS'
     if target.is_symlink(): raise ValueError('Pasta Callas OS simbólica')

@@ -1,16 +1,19 @@
 """Native Plasma frame slices and matching icon theme resources."""
 
-FRAME = {
-    'center': ('M12 12H24V24H12Z', ''),
-    'top': ('M12 2H24V12H12Z', 'M12 2.5H24'),
-    'bottom': ('M12 24H24V34H12Z', 'M12 33.5H24'),
-    'left': ('M2 12H12V24H2Z', 'M2.5 12V24'),
-    'right': ('M24 12H34V24H24Z', 'M33.5 12V24'),
-    'topleft': ('M2 12A10 10 0 0 1 12 2V12Z', 'M2.5 12A9.5 9.5 0 0 1 12 2.5'),
-    'topright': ('M24 2A10 10 0 0 1 34 12H24Z', 'M24 2.5A9.5 9.5 0 0 1 33.5 12'),
-    'bottomleft': ('M12 34A10 10 0 0 1 2 24H12Z', 'M12 33.5A9.5 9.5 0 0 1 2.5 24'),
-    'bottomright': ('M34 24A10 10 0 0 1 24 34V24Z', 'M33.5 24A9.5 9.5 0 0 1 24 33.5'),
+EDGES = {
+    'top': ('M16 0H18V16H16Z', 'M16 0H18V1H16Z'),
+    'bottom': ('M16 18H18V34H16Z', 'M16 33H18V34H16Z'),
+    'left': ('M0 16H16V18H0Z', 'M0 16H1V18H0Z'),
+    'right': ('M18 16H34V18H18Z', 'M33 16H34V18H33Z'),
 }
+CORNERS = {
+    'topleft': '',
+    'topright': 'translate(34 0) scale(-1 1)',
+    'bottomleft': 'translate(0 34) scale(1 -1)',
+    'bottomright': 'translate(34 34) scale(-1 -1)',
+}
+CORNER = 'M0 16A16 16 0 0 1 16 0V16Z'
+CORNER_EDGE = 'M0 16A16 16 0 0 1 16 0V1A15 15 0 0 0 1 16Z'
 
 FOLDERS = {
     'folder': '',
@@ -32,17 +35,21 @@ def svg(body, size):
 
 
 def frame(surface, accent, opacity):
-    # KSvg stretches these nine pieces independently. A separate opaque mask
-    # keeps the compositor blur inside the same rounded silhouette.
-    elements = []
-    for name, (area, outline) in FRAME.items():
-        elements.append(f'<g id="{name}"><path d="{area}" fill="{surface}" fill-opacity="{opacity}"/>')
-        if outline:
-            elements.append(f'<path d="{outline}" fill="none" stroke="{accent}" stroke-opacity=".65"/>')
-        elements.append(f'</g><path id="mask-{name}" d="{area}" fill="#000"/>')
-    for edge in ('left', 'right', 'top', 'bottom'):
-        elements.append(f'<rect id="hint-{edge}-margin" x="1" y="1" width="10" height="10" fill="none"/>')
-    return svg(''.join(elements), 36)
+    # Integer boundaries and filled edge strips avoid repeating antialiased
+    # stroke ends. KSVG stretches the four borders and keeps the corner radius.
+    parts = [('center', 'M16 16H18V18H16Z', '', ''),
+             *((name, area, border, '') for name, (area, border) in EDGES.items()),
+             *((name, CORNER, CORNER_EDGE, transform) for name, transform in CORNERS.items())]
+    elements = ['<rect id="hint-stretch-borders" width="1" height="1" opacity="0"/>']
+    for name, area, border, transform in parts:
+        position = f' transform="{transform}"' if transform else ''
+        elements.append(f'<g id="{name}"{position}><path d="{area}" fill="{surface}" fill-opacity="{opacity}"/>')
+        if border:
+            elements.append(f'<path d="{border}" fill="{accent}" fill-opacity=".46"/>')
+        elements.append(f'</g><path id="mask-{name}"{position} d="{area}" fill="#000"/>')
+    for edge in EDGES:
+        elements.append(f'<rect id="hint-{edge}-margin" width="16" height="16" opacity="0"/>')
+    return svg(''.join(elements), 34)
 
 
 def folder(accent, highlight, glyph):
@@ -73,8 +80,8 @@ def install(stage, share, theme, palette, *, write, blend):
     name, accent, background, highlight = palette
     identifier = f'Callas-{theme}'
     style = share / 'plasma/desktoptheme' / identifier
-    surface = blend(background, accent, .18)
-    for folder_name, opacity in (('', '0.76'), ('translucent', '0.76'), ('opaque', '1'), ('solid', '1')):
+    surface = blend(background, accent, .04)
+    for folder_name, opacity in (('', '0.72'), ('translucent', '0.72'), ('opaque', '1'), ('solid', '1')):
         base = style / folder_name
         write(base / 'dialogs/background.svg', frame(surface, accent, opacity))
         write(base / 'widgets/panel-background.svg', frame(surface, accent, opacity))

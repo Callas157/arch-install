@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.28.3 — 2026-11-30
+
+- O painel e o Kickoff usam bordas contínuas, cantos arredondados e uma máscara de desfoque separada. O Sunset Glass usa vidro escuro, detalhes em âmbar e wallpapers em laranja acobreado.
+- O Dolphin usa uma base fosca com transparência no fundo e seleção na cor da paleta. Os ícones gerenciados do lançador e da Central acompanham as seis paletas.
+- A Central salva a rotação ao marcar a caixa. Na primeira sessão do boot, a troca tenta novamente se o Plasma ainda estiver iniciando e só registra sucesso depois de aplicar o tema.
+
 ## 3.28.2 — 2026-11-30
 
 - O painel e o Kickoff usam superfícies arredondadas com máscara de blur do Plasma. As seis paletas fornecem pastas, escudo do lançador e ícone da Central.

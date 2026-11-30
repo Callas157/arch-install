@@ -2,6 +2,7 @@ import importlib.util
 import itertools
 import os
 from pathlib import Path
+import runpy
 import shutil
 import tempfile
 import unittest
@@ -21,7 +22,51 @@ class AppearanceTests(unittest.TestCase):
         self.config.mkdir()
         self.state = Path(temporary.name) / 'state'
         self.calls = []
+        self.data = Path(temporary.name) / 'data'
         self.backend = appearance.Session(self.config, self.state, ROOT / 'assets', run=self.calls.append)
+
+    def test_rotation_retries_a_failed_boot_and_never_repeats_after_success(self):
+        self.backend.set_rotation(True, False)
+        def unavailable(_):
+            raise OSError('Plasma ainda iniciando')
+
+        self.backend.run = unavailable
+        with self.assertRaises(OSError):
+            self.backend.rotate('boot-2')
+        self.assertNotEqual(self.backend.read().get('success_boot'), 'boot-2')
+        self.backend.run = self.calls.append
+        self.backend.rotate('boot-2')
+        self.assertEqual(self.backend.read()['success_boot'], 'boot-2')
+        self.calls.clear()
+        self.backend.rotate('boot-2')
+        self.assertFalse(self.calls)
+
+    def test_glass_border_uses_stretched_solid_edges_and_separate_mask(self):
+        art = runpy.run_path(str(ROOT / 'programas-callas-os/temas/glass-art.py'))
+        frame = art['frame']('#13151c', '#f59e0b', '.72').decode()
+        self.assertIn('id="hint-stretch-borders"', frame)
+        self.assertIn('id="mask-bottomright"', frame)
+        self.assertNotIn('stroke=', frame)
+
+    def test_managed_icons_follow_theme_and_custom_central_icon_is_preserved(self):
+        profile = self.data / 'applications/io.github.Callas157.AtualizadorDoSistema.desktop'
+        profile.parent.mkdir(parents=True)
+        profile.write_text('[Desktop Entry]\nIcon=callas-update\n')
+        self.backend.data = self.data
+        self.backend.apply('sunset', colors=True)
+        self.assertIn('/icons/Callas-sunset/scalable/apps/callas-update.svg', profile.read_text())
+        self.assertTrue(any('Callas-sunset/scalable/apps/callas-plasma-icon.png' in cmd[-1] for cmd in self.calls))
+        profile.write_text('[Desktop Entry]\nIcon=/home/user/personal.svg\n')
+        self.backend.apply('blue', colors=True)
+        self.assertIn('Icon=/home/user/personal.svg', profile.read_text())
+
+    def test_reapplying_an_active_scheme_refreshes_colors_and_uses_arch_icon_utility(self):
+        (self.config / 'kdeglobals').write_text('[General]\nColorScheme=Callas-sunset\n')
+        self.backend.apply('sunset', colors=True)
+        self.assertEqual(self.calls[0], ['kwriteconfig6', '--file', 'kdeglobals', '--group', 'General',
+                                         '--key', 'ColorScheme', ''])
+        self.assertEqual(self.calls[1], ['plasma-apply-colorscheme', 'Callas-sunset'])
+        self.assertIn(['/usr/lib/plasma-changeicons', 'Callas-sunset'], self.calls)
 
     def test_independent_apply_options(self):
         for colors, layout, wallpapers in itertools.product((False, True), repeat=3):
@@ -74,8 +119,7 @@ class AppearanceTests(unittest.TestCase):
         self.backend.startup('boot-1')
         self.assertEqual(self.backend.read()['active'], 'blue')
         self.assertEqual([command[0] for command in self.calls],
-                         ['plasma-apply-colorscheme', 'plasma-apply-desktoptheme',
-                          'plasma-changeicons', 'kwriteconfig6', 'gdbus'])
+                         ['plasma-apply-colorscheme', 'plasma-apply-desktoptheme', '/usr/lib/plasma-changeicons'])
         self.calls.clear()
         self.backend.startup('boot-2')
         self.assertEqual(self.calls, [])
@@ -88,6 +132,13 @@ class AppearanceTests(unittest.TestCase):
         self.assertTrue(self.backend.read()['offer_migration'])
         self.assertEqual(file.read_text(), personal)
         self.assertEqual(self.calls, [])
+
+    def test_clean_first_start_configures_the_floating_glass_panel(self):
+        self.backend.write({'clean': True})
+        self.backend.startup('boot-1')
+        self.assertEqual(self.backend.read()['active'], 'blue')
+        self.assertFalse(self.backend.read()['clean'])
+        self.assertTrue(any('panel.floating = true' in command[-1] for command in self.calls))
 
     def test_all_mapped_assets_exist_and_blue_retains_original_bytes(self):
         for theme in appearance.THEMES:
@@ -139,7 +190,7 @@ class AppearanceTests(unittest.TestCase):
         style = root / 'usr/local/share/plasma/desktoptheme/Callas-sunset'
         dialog = (style / 'translucent/dialogs/background.svg').read_text()
         self.assertIn('id="mask-topleft"', dialog)
-        self.assertIn('fill-opacity="0.76"', dialog)
+        self.assertIn('fill-opacity="0.72"', dialog)
         icons = root / 'usr/local/share/icons/Callas-sunset'
         self.assertTrue((icons / 'scalable/apps/callas-plasma-icon.png').is_file())
         self.assertIn('#f59e0b', (icons / 'scalable/places/folder-documents.svg').read_text())

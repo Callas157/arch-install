@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
@@ -23,6 +24,21 @@ APP = QApplication.instance() or QApplication([])
 
 
 class CentralGlassTests(unittest.TestCase):
+    def test_rotation_switch_saves_without_an_extra_button(self):
+        window = gui.Window()
+        self.addCleanup(window.deleteLater)
+        window.navigate('appearance')
+        page = window.active_page
+        page.run = Mock()
+        page.loaded('{"rotation": false, "rotate_wallpaper": false}')
+        page.run.assert_not_called()
+        page.rotate.setChecked(True)
+        self.assertEqual(page.run.call_args.args[0],
+                         [gui.APPEARANCE_HELPER, 'rotation', 'on', 'off'])
+        page.rotate_wallpaper.setChecked(True)
+        self.assertEqual(page.run.call_args.args[0],
+                         [gui.APPEARANCE_HELPER, 'rotation', 'on', 'on'])
+
     def test_all_schemes_update_open_page_without_losing_navigation(self):
         window = gui.Window()
         self.addCleanup(window.deleteLater)

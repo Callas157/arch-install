@@ -124,6 +124,19 @@ class UpdaterGuiTests(unittest.TestCase):
             self.assertIn(str(target), (home / 'Documentos/Callas OS/atualizador-do-sistema.sh').read_text())
             self.assertEqual((target.parent / 'callas-update-askpass').stat().st_mode & 0o777, 0o755)
 
+    def test_redeploy_keeps_the_current_central_icon(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            target = home / '.local/lib/callas-update/callas-update-gui.py'
+            entry = installer.desktop(target)
+            installer.configure_user(home, entry, target)
+            shortcut = home / '.local/share/applications' / installer.ID
+            tinted = b'Icon=/usr/local/share/icons/Callas-sunset/scalable/apps/callas-update.svg'
+            shortcut.write_bytes(entry.replace(b'Icon=callas-update', tinted))
+            changed = entry.replace(b'Atualiza\xc3\xa7\xc3\xb5es', b'Manutencao')
+            installer.configure_user(home, changed, target)
+            self.assertEqual(shortcut.read_bytes(), changed.replace(b'Icon=callas-update', tinted))
+
     def test_monitor_choices_show_all_outputs_and_current_primary(self):
         with patch.object(gui.MonitorDialog, 'detect'):
             dialog = gui.MonitorDialog()

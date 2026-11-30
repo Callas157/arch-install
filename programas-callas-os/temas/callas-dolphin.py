@@ -12,7 +12,8 @@ import tempfile
 
 
 DOLPHIN = '/usr/bin/dolphin'
-KDELIVE = Path('/usr/share/Kvantum/KvCurves3d1')
+TEMPLATE_NAME = 'KvArcDark'
+TEMPLATE = Path('/usr/share/Kvantum') / TEMPLATE_NAME
 CATALOG = Path('/usr/local/share/callas-os/glass/catalog.json')
 THEME = 'CallasOSGlassDolphin'
 
@@ -38,34 +39,84 @@ def write(path, data):
             temporary.unlink(missing_ok=True)
 
 
-def configure(kvantum, palette, *, template=KDELIVE):
+def blend(base, color, fraction):
+    base_rgb = bytes.fromhex(base[1:])
+    color_rgb = bytes.fromhex(color[1:])
+    return '#' + bytes(round(a + (b - a) * fraction) for a, b in zip(base_rgb, color_rgb)).hex()
+
+
+def applies_to_dolphin(value):
+    for pattern in value.split(','):
+        pattern = pattern.strip().strip('"')
+        if re.fullmatch(r'[\w-]+', pattern):
+            if pattern.lower() == 'dolphin':
+                return True
+        elif pattern:
+            try:
+                if re.search(pattern, 'dolphin', re.IGNORECASE):
+                    return True
+            except re.error:
+                continue
+    return False
+
+
+def configure(kvantum, palette, *, template=TEMPLATE):
     config_path = kvantum / 'kvantum.kvconfig'
     applications = settings(config_path)
     for key, value in applications.items('Applications') if applications.has_section('Applications') else ():
-        if key != THEME and 'dolphin' in {name.strip().lower() for name in value.split(',')}:
+        if key != THEME and applies_to_dolphin(value):
             return False
 
-    config = settings(template / 'KvCurves3d1.kvconfig')
-    config['%General'].update(composite='true', translucent_windows='true', blurring='true',
-                              reduce_window_opacity='0')
-    config['Hacks']['transparent_dolphin_view'] = 'true'
-    config['GeneralColors'].update({
-        'window.color': palette['surface'], 'base.color': palette['background'],
-        'alt.base.color': palette['surface'], 'button.color': palette['surface'],
-        'highlight.color': palette['accent'], 'highlight.text.color': '#15151a',
-        'link.color': palette['highlight'],
-    })
-    svg = (template / 'KvCurves3d1.svg').read_text(encoding='utf-8')
-    svg, changed = re.subn(
-        r'(<path\b(?=[^<>]*\bid="window-normal")[^<>]*\bstyle=")[^"]*(")',
-        lambda match: f'{match[1]}opacity:.76;fill:{palette["surface"]}{match[2]}', svg,
-    )
-    if changed != 1:
+    background, accent, highlight = (palette[key] for key in ('background', 'accent', 'highlight'))
+    if not all(re.fullmatch(r'#[0-9a-fA-F]{6}', value) for value in (background, accent, highlight)):
         return False
+    button = blend(background, '#ffffff', .05)
+    hover = blend(background, '#ffffff', .11)
+    border = blend(background, '#ffffff', .15)
+    shadow = blend(background, '#000000', .20)
+
+    # Derive locally from the flat Arc Dark theme installed by Arch's Kvantum package.
+    config = settings(template / f'{TEMPLATE_NAME}.kvconfig')
+    config['%General'].update(composite='true', translucent_windows='true', blurring='true',
+                              reduce_window_opacity='0', no_window_pattern='true')
+    config['Hacks']['transparent_dolphin_view'] = 'true'
+    for group in ('Window', 'Dialog'):
+        config[group] = {'interior': 'false'}
+        config[group + 'Translucent'] = {'interior': 'true', 'interior.element': 'callas-window'}
+    for section in config.values():
+        for key, value in section.items():
+            if 'text' in key.split('.') and re.fullmatch(r'#[0-9a-fA-F]{8}', value):
+                section[key] = blend(background, value[:7], int(value[7:], 16) / 255)
+    config['GeneralColors'].update({
+        'window.color': background, 'base.color': shadow,
+        'alt.base.color': button, 'button.color': button,
+        'text.color': '#f5f5f5', 'window.text.color': '#f5f5f5', 'button.text.color': '#f5f5f5',
+        'highlight.color': accent, 'inactive.highlight.color': accent, 'highlight.text.color': '#15151a',
+        'link.color': highlight, 'link.visited.color': highlight,
+    })
+    config['ItemView'].update({'text.normal.color': '#f5f5f5', 'text.press.color': '#15151a',
+                               'text.toggle.color': '#15151a'})
+
+    svg = (template / f'{TEMPLATE_NAME}.svg').read_text(encoding='utf-8')
+    artwork, close, tail = svg.rpartition('</svg>')
+    if not close:
+        return False
+    # Arc Dark paints its selection and some controls in the SVG, independently of QPalette.
+    colors = {
+        '#5294e2': accent, '#58acff': highlight, '#4693e6': accent,
+        '#383c4a': background, '#343844': background, '#363c48': background,
+        '#3c404e': button, '#404552': button, '#444a58': button,
+        '#474d5d': hover, '#505666': hover, '#4d5367': border,
+        '#2f343f': border, '#22252e': shadow, '#2d303b': shadow,
+    }
+    artwork = re.sub(r'#[0-9a-fA-F]{6}(?![0-9a-fA-F])',
+                     lambda match: colors.get(match[0].lower(), match[0]), artwork)
+    # Keep only this SVG surface translucent, leaving Qt's window opacity at 100%.
+    glass = f'<rect id="callas-window-normal" width="32" height="32" fill="{background}" fill-opacity=".72"/>\n'
     output = StringIO()
     config.write(output, space_around_delimiters=False)
     write(kvantum / THEME / f'{THEME}.kvconfig', output.getvalue())
-    write(kvantum / THEME / f'{THEME}.svg', svg)
+    write(kvantum / THEME / f'{THEME}.svg', artwork + glass + close + tail)
     subprocess.run(['kwriteconfig6', '--file', str(config_path), '--group', 'Applications',
                     '--key', THEME, 'dolphin'], check=True, timeout=8)
     return True
@@ -80,7 +131,7 @@ def blur_available():
 
 
 def style_arguments():
-    if not (KDELIVE / 'KvCurves3d1.kvconfig').is_file() or not blur_available():
+    if not (TEMPLATE / f'{TEMPLATE_NAME}.kvconfig').is_file() or not blur_available():
         return []
     config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
     scheme = settings(config / 'kdeglobals').get('General', 'ColorScheme', fallback='')
@@ -93,7 +144,7 @@ def style_arguments():
 
 def main():
     try:
-        flags = [] if any(arg in ('-style', '--style') or arg.startswith('-style=')
+        flags = [] if any(arg in ('-style', '--style') or arg.startswith(('-style=', '--style='))
                           for arg in sys.argv[1:]) else style_arguments()
     except (OSError, ValueError, KeyError, ConfigError, subprocess.SubprocessError) as error:
         print(f'Dolphin: fundo sólido ({error}).', file=sys.stderr)

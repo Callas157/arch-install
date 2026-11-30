@@ -1429,6 +1429,14 @@ def version_label():
     return f'Callas OS {version}{status}'
 
 
+def central_icon(identifier=''):
+    if re.fullmatch(r'Callas-(?:blue|sunset|violet|emerald|crimson|black)', identifier):
+        path = Path('/usr/local/share/icons') / identifier / 'scalable/apps/callas-update.svg'
+        if path.is_file():
+            return QIcon(str(path))
+    return QIcon.fromTheme('callas-update', option_icon('system-software-update'))
+
+
 def refresh_palette(app, path):
     config = ConfigParser(interpolation=None, strict=False)
     try:
@@ -1440,7 +1448,7 @@ def refresh_palette(app, path):
         QIcon.setThemeName(icon_theme)
     for widget in app.topLevelWidgets():
         if isinstance(widget, Window):
-            widget.setWindowIcon(QIcon.fromTheme('callas-update', option_icon('system-software-update')))
+            widget.setWindowIcon(central_icon(config.get('General', 'ColorScheme', fallback='')))
     tokens = {
         QPalette.Window: ('Colors:Window', 'BackgroundNormal', '#1d242d'),
         QPalette.WindowText: ('Colors:Window', 'ForegroundNormal', '#f5f5f5'),
@@ -1521,7 +1529,8 @@ class HelperPage(QDialog):
         env = QProcessEnvironment.systemEnvironment()
         env.insert('SUDO_ASKPASS', str(Path(__file__).resolve().with_name('callas-update-askpass')))
         worker.setProcessEnvironment(env)
-        for control in self.controls:
+        available = [(control, control.isEnabled()) for control in self.controls]
+        for control, _ in available:
             control.setEnabled(False)
         self.feedback.setText('Operação em andamento…')
 
@@ -1532,8 +1541,8 @@ class HelperPage(QDialog):
             error = bytes(worker.readAllStandardError()).decode(errors='replace').strip()
             self.worker = None
             worker.deleteLater()
-            for control in self.controls:
-                control.setEnabled(True)
+            for control, was_enabled in available:
+                control.setEnabled(was_enabled)
             if code:
                 self.feedback.setText(error or 'Não foi possível executar a operação.')
             else:
@@ -1573,15 +1582,15 @@ class AppearancePage(HelperPage):
         self.rotate = QCheckBox('Alternar tema automaticamente ao ligar/reiniciar o computador')
         self.rotate_wallpaper = QCheckBox('Alterar também o wallpaper da área de trabalho')
         self.rotate.toggled.connect(self.rotate_wallpaper.setEnabled)
+        self.rotation_loaded = False
+        self.rotate.toggled.connect(self.save_rotation)
+        self.rotate_wallpaper.toggled.connect(self.save_rotation)
         self.rotate_wallpaper.setEnabled(False)
         self.content.addWidget(self.rotate)
         self.content.addWidget(self.rotate_wallpaper)
-        save = QPushButton('Salvar rotação')
-        save.clicked.connect(self.save_rotation)
-        self.content.addWidget(save)
         self.content.addStretch()
         self.controls = [self.selection, self.colors, self.layout_choice, self.wallpapers,
-                         apply, login, self.rotate, save]
+                         apply, login, self.rotate, self.rotate_wallpaper]
         for theme in read_json_file(THEME_CATALOG, []):
             self.selection.addItem(theme['name'], theme)
         self.selection.currentIndexChanged.connect(self.show_preview)
@@ -1596,8 +1605,11 @@ class AppearancePage(HelperPage):
 
     def loaded(self, output):
         settings = json.loads(output)
+        self.rotation_loaded = False
         self.rotate.setChecked(bool(settings.get('rotation')))
         self.rotate_wallpaper.setChecked(bool(settings.get('rotate_wallpaper')))
+        self.rotate_wallpaper.setEnabled(self.rotate.isChecked())
+        self.rotation_loaded = True
         config = ConfigParser(interpolation=None, strict=False)
         try:
             config.read(kde_config(), encoding='utf-8')
@@ -1610,6 +1622,8 @@ class AppearancePage(HelperPage):
                 break
         if settings.get('error'):
             self.feedback.setText('A última rotação falhou: ' + settings['error'])
+        elif self.rotate.isChecked():
+            self.feedback.setText('Rotação ativa. A próxima troca acontece no primeiro login após reiniciar.')
         elif settings.get('offer_migration'):
             self.feedback.setText('Sua aparência atual foi preservada. Selecione um tema para experimentar a coleção.')
 
@@ -1635,10 +1649,13 @@ class AppearancePage(HelperPage):
             )
 
     def save_rotation(self):
+        if not self.rotation_loaded:
+            return
         enabled = 'on' if self.rotate.isChecked() else 'off'
         wallpaper = 'on' if self.rotate_wallpaper.isChecked() else 'off'
         self.run([APPEARANCE_HELPER, 'rotation', enabled, wallpaper],
-                 lambda _: self.feedback.setText('Preferências de rotação salvas.'))
+                 lambda _: self.feedback.setText(
+                     'Rotação ativa para o próximo boot.' if enabled == 'on' else 'Rotação desativada.'))
 
     def apply_login(self):
         selected = self.selection.currentData()
@@ -1678,7 +1695,7 @@ class Window(QWidget):
         self.pending = ''
         self.reboot_pending = False
         self.setWindowTitle('Central Callas OS')
-        self.setWindowIcon(QIcon.fromTheme('callas-update', option_icon('system-software-update')))
+        self.setWindowIcon(central_icon())
         self.resize(900, 770)
         self.setMinimumSize(690, 620)
         self.setStyleSheet(CENTRAL_STYLE)
