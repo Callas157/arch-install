@@ -33,7 +33,7 @@ O Callas OS é instalado a partir da **ISO oficial do Arch Linux**. O comando ab
 2. No terminal da ISO, como `root`, copie e execute:
 
 ```bash
-curl -fL https://is.gd/archcallas157 -o instalar-arch.sh && bash instalar-arch.sh
+curl -fL https://bit.ly/archcallas157 -o instalar-arch.sh && bash instalar-arch.sh
 ```
 
 Se o link curto estiver indisponível, use o endereço direto:
@@ -49,6 +49,8 @@ curl -fL https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-
 O instalador usa auxiliares compartilhados de `programas-callas-os/`, obtidos de um mesmo commit da `main` e verificados antes do uso. Ele não executa a interface do Callas OS Update durante a instalação. Correções nos auxiliares também atendem instalações novas, mesmo quando o arquivo principal não muda.
 
 A instalação pública usa o fluxo legado. Acompanhe releases em [GitHub Releases](https://github.com/Callas157/arch-install/releases) e consulte o [guia dos canais e recuperação](programas-callas-os/instrucoes/distribuicao.md) para homologar os snapshots assinados.
+
+Em uma instalação limpa da V7, o Callas Blue é aplicado no primeiro login do Plasma. O instalador prepara o painel inferior e o wallpaper padrão. A tela de login do SDDM usa a configuração existente até que o tema Glass seja ativado por um administrador.
 
 ## Aplicativos
 
