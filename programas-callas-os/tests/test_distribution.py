@@ -24,7 +24,7 @@ class DistributionTests(unittest.TestCase):
         subprocess.run(['openssl', 'pkey', '-in', self.private, '-pubout', '-out', self.public], check=True)
         self.store = dist.Store(self.base / 'store', self.public)
 
-    def release(self, tag, content=b'# Callas OS\n', *, extra=None):
+    def release(self, tag, content=b'# Callas OS\n', *, extra=None, runtime_protocol=dist.RUNTIME_PROTOCOL):
         source = self.base / tag
         source.mkdir()
         bundle = source / dist.BUNDLE
@@ -34,7 +34,7 @@ class DistributionTests(unittest.TestCase):
                 archive.writestr(extra, b'outside')
         test = '-test.' in tag
         manifest = {
-            'schema': 1,
+            'schema': 1, 'runtime_protocol': runtime_protocol,
             'channel': 'teste' if test else 'oficial',
             'tag': tag,
             'commit': hashlib.sha1(tag.encode()).hexdigest(),
@@ -164,7 +164,10 @@ class DistributionTests(unittest.TestCase):
         first = self.release('v3.28.0-test.1', b'first')
         second = self.release('v3.28.0-test.2', b'second')
         with patch.object(dist, 'project_runtime', project):
-            store.apply(first, 'teste')
+            with self.assertRaisesRegex(ValueError, 'fora do controle'):
+                store.apply(first, 'teste')
+            self.assertEqual(live.read_bytes(), b'legacy')
+            store.apply(first, 'teste', replace_existing=True)
             self.assertEqual(live.read_bytes(), b'first')
             self.assertEqual(live.stat().st_mode & 0o777, 0o755)
             with patch.object(store, 'write_state', side_effect=OSError('disco cheio')):
@@ -208,12 +211,12 @@ class DistributionTests(unittest.TestCase):
 
         with patch.object(dist, 'project_runtime', project):
             dist.register_installation(bundle, manifest, self.public, target)
-        key = target / dist.KEY_PATH.relative_to('/')
+        key = target / dist.CHANNEL_KEYS['teste'].relative_to('/')
         store = dist.Store(target / dist.STORE_PATH.relative_to('/'), key, target=target)
         self.assertEqual(key.read_bytes(), self.public.read_bytes())
         self.assertEqual(store.state()['installed']['tag'], 'v3.28.0-test.1')
         self.assertEqual((target / 'installed').read_bytes(), b'# Callas OS\n')
-        self.assertTrue(store.check_snapshot(manifest['commit'], manifest['bundle']['sha256']))
+        self.assertTrue(store.check_snapshot(manifest['tag'], manifest['commit'], manifest['bundle']['sha256']))
 
     def test_channel_adoption_rejects_silent_legacy_downgrade(self):
         target = self.base / 'system'
@@ -224,3 +227,43 @@ class DistributionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'anterior'):
             store.apply(self.release('v3.28.0-test.22'), 'teste')
         self.assertIsNone(store.state()['installed'])
+
+    def test_old_pilot_bundle_cannot_replace_the_signed_update_dispatcher(self):
+        pilot = self.release('v3.28.0-test.1', runtime_protocol=None)
+        self.store.apply(pilot, 'teste')
+        target = self.base / 'system'
+        target.mkdir()
+        store = dist.Store(self.base / 'store', self.public, target=target)
+        active = self.release('v3.28.0-test.2')
+
+        def project(payload, destination):
+            destination.mkdir()
+            (destination / 'installed').write_bytes((payload / 'instalar-arch.sh').read_bytes())
+
+        with patch.object(dist, 'project_runtime', project):
+            store.apply(active, 'teste')
+            with self.assertRaisesRegex(ValueError, 'compatível'):
+                store.rollback('v3.28.0-test.1')
+        self.assertEqual(store.state()['installed']['tag'], 'v3.28.0-test.2')
+
+    def test_promoted_bundle_requires_the_official_anchor_even_with_same_payload(self):
+        test = self.release('v3.28.0-test.22')
+        manifest = dist.verify_manifest(test, self.public)
+        official_private = self.base / 'official.pem'
+        official_public = self.base / 'official.pub'
+        subprocess.run(['openssl', 'genpkey', '-algorithm', 'Ed25519', '-out', official_private], check=True)
+        subprocess.run(['openssl', 'pkey', '-in', official_private, '-pubout', '-out', official_public], check=True)
+        store = dist.Store(self.base / 'store', None)
+        with patch.object(dist, 'CHANNEL_KEYS', {'teste': self.public, 'oficial': official_public}):
+            store.apply(test, 'teste')
+            packaging.promote(test, self.public, 'v3.28.0', manifest['tag'], manifest['commit'], 'approval')
+            packaging.sign(test, self.private)
+            with self.assertRaisesRegex(ValueError, 'Assinatura'):
+                store.apply(test, 'oficial', switch=True)
+            packaging.sign(test, official_private)
+            store.apply(test, 'oficial', switch=True)
+            installed = store.state()['installed']
+            self.assertEqual(installed['channel'], 'oficial')
+            self.assertEqual(installed['sha256'], manifest['bundle']['sha256'])
+            self.assertEqual(store.check_snapshot(installed['tag'], installed['commit'], installed['sha256'])['channel'],
+                             'oficial')

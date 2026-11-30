@@ -26,6 +26,24 @@ como_usuario() {
   runuser -u "$usuario" -- env -i PATH=/usr/bin:/bin HOME="$home" USER="$usuario" LOGNAME="$usuario" LANG=C.UTF-8 "$@"
 }
 
+lock_legacy_update() {
+  exec 8>/run/put-update.lock
+  if ! flock -n -x 8; then
+    printf 'Outra atualização está em andamento; aguardando sua conclusão...\n'
+    flock -x 8
+  fi
+  if [[ -f /var/lib/callas-os/distribution/pending.json ]]; then
+    erro 'Recupere a atualização em Canais e recuperação antes de continuar.'
+  fi
+  if [[ -f /var/lib/callas-os/distribution/state.json ]]; then
+    signed=$(python -c 'import json; print(bool(json.load(open("/var/lib/callas-os/distribution/state.json")).get("managed")))') ||
+      erro 'Estado de distribuição inválido. Consulte Canais e recuperação.'
+    [[ $signed == False ]] || erro 'Esta instalação usa um canal assinado. Abra Canais e recuperação na Central.'
+  fi
+}
+lock_legacy_update
+export CALLAS_UPDATE_LOCK_HELD=1
+
 # Legacy clients bootstrap once through their existing trusted URL. Subsequent
 # launches use the installed root-owned staging runner and one immutable commit.
 if [[ -z ${CALLAS_RELEASE_DIR:-} ]]; then
@@ -49,6 +67,8 @@ module.stage_files(sys.argv[1], sys.argv[2])
 STAGE
   export CALLAS_RELEASE_REF CALLAS_RELEASE_DIR
   # Restart using the exact staged version, preserving the cleanup trap.
+  flock -u 8
+  exec 8>&-
   /usr/bin/bash "$CALLAS_RELEASE_DIR/callas-config-update.sh" "$@"
   exit $?
 fi
@@ -124,20 +144,6 @@ module.stage_files(sys.argv[1], sys.argv[2])
 EXPAND_STAGE
 fi
 
-exec 8>/run/put-update.lock
-if ! flock -n -x 8; then
-  printf 'Outra atualização está em andamento; aguardando sua conclusão...\n'
-  flock -x 8
-fi
-export CALLAS_UPDATE_LOCK_HELD=1
-if [[ -f /var/lib/callas-os/distribution/pending.json ]]; then
-  erro 'Recupere a atualização em Canais e recuperação antes de continuar.'
-fi
-if [[ -f /var/lib/callas-os/distribution/state.json ]]; then
-  signed=$(python -c 'import json; print(bool(json.load(open("/var/lib/callas-os/distribution/state.json")).get("managed")))') ||
-    erro 'Estado de distribuição inválido. Consulte Canais e recuperação.'
-  [[ $signed == False ]] || erro 'Esta instalação usa um canal assinado. Abra Canais e recuperação na Central.'
-fi
 python "$CALLAS_RELEASE_DIR/callas-version.py" --begin "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
 migration_active=1
 forcar=0

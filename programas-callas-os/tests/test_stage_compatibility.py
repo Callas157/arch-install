@@ -244,7 +244,9 @@ def request(url):
             (stage/'update-assets.json').write_text('{}');(stage/'update-assets.json').chmod(0o600)
             if unsafe:(stage/'callas-game-logs.py').symlink_to(stage/'VERSION')
             updater=(UP/'callas-config-update.sh').read_text()
-            block=updater[updater.index('if python - "$CALLAS_RELEASE_DIR" <<\'CHECK_STAGE\''):updater.index('\nexec 8>/run/put-update.lock')]
+            start = updater.index('if python - "$CALLAS_RELEASE_DIR" <<\'CHECK_STAGE\'')
+            end = updater.index('\npython "$CALLAS_RELEASE_DIR/callas-version.py" --begin', start)
+            block = updater[start:end]
             code='set -Eeuo pipefail\nerro(){ echo "$*" >&2; exit 2; }\n'+block
             env=dict(os.environ,CALLAS_RELEASE_DIR=str(stage),CALLAS_RELEASE_REF=ref)
             result=subprocess.run(['bash','-c',code],env=env,capture_output=True,text=True)

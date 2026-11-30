@@ -55,8 +55,8 @@ jobs:
       - name: Publicar candidato Teste assinado
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGNING_KEY: ${{ secrets.CALLAS_RELEASE_SIGNING_KEY }}
-          PUBLIC_KEY: ${{ vars.CALLAS_RELEASE_PUBLIC_KEY }}
+          SIGNING_KEY: ${{ secrets.CALLAS_TESTE_SIGNING_KEY }}
+          PUBLIC_KEY: ${{ vars.CALLAS_TESTE_PUBLIC_KEY }}
         run: |
           if [[ -z "$SIGNING_KEY" ]]; then
             echo "::error::Canal Teste aguardando a chave de assinatura do mantenedor."

@@ -11,7 +11,8 @@ import tarfile
 import tempfile
 import zipfile
 
-from distribution import BUNDLE, MANIFEST, SIGNATURE, digest, extract, safe_path, verify_file, verify_manifest, version
+from distribution import (BUNDLE, MANIFEST, RUNTIME_PROTOCOL, SIGNATURE, digest, extract,
+                          require_runtime, safe_path, verify_file, verify_manifest, version)
 
 
 VERSION = 'programas-callas-os/atualizador/VERSION'
@@ -53,7 +54,7 @@ def build(commit, number, output):
             inventory[name] = {'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
     notes = git('log', '-1', '--format=%B', sha).decode().strip()
     manifest = {
-        'schema': 1, 'channel': 'teste', 'tag': tag, 'commit': sha,
+        'schema': 1, 'runtime_protocol': RUNTIME_PROTOCOL, 'channel': 'teste', 'tag': tag, 'commit': sha,
         'notes': notes[:32000], 'bundle': {'size': bundle.stat().st_size, 'sha256': digest(bundle)},
         'files': inventory,
     }
@@ -73,6 +74,7 @@ def sign(directory, key):
 def promote(directory, public_key, tag, candidate, commit, evidence):
     version(tag, 'oficial')
     manifest = verify_manifest(directory, public_key)
+    require_runtime(manifest)
     if (manifest['channel'] != 'teste' or manifest['tag'] != candidate
             or manifest['commit'] != commit):
         raise ValueError('O candidato assinado não corresponde à versão testada.')
@@ -110,6 +112,7 @@ def main():
         sign(args.directory, args.key)
     elif args.command == 'verify':
         manifest = verify_manifest(args.directory, args.public_key)
+        require_runtime(manifest)
         with tempfile.TemporaryDirectory() as stage:
             extract(args.directory, Path(stage), manifest)
     else:

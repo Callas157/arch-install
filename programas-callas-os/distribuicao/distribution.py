@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Verified release snapshots and an atomic activation pointer for Callas OS."""
 import argparse
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -13,6 +13,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import urllib.error
 from urllib.parse import quote, urlsplit
 import urllib.request
 import zipfile
@@ -25,8 +26,10 @@ MANIFEST = 'callas-manifest.json'
 SIGNATURE = 'callas-manifest.sig'
 ASSETS = {MANIFEST: 1024 * 1024, SIGNATURE: 64, BUNDLE: 128 * 1024 * 1024}
 CHANNELS = ('oficial', 'teste')
+RUNTIME_PROTOCOL = 1
 STORE_PATH = Path('/var/lib/callas-os/distribution')
 KEY_PATH = Path('/etc/callas-os/distribution.pub')
+CHANNEL_KEYS = {'oficial': KEY_PATH, 'teste': KEY_PATH.with_name('distribution-teste.pub')}
 TAG = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-test\.([1-9][0-9]*))?')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 SHA1 = re.compile(r'[0-9a-f]{40}')
@@ -168,6 +171,12 @@ def verify_manifest(source, public_key):
     return data
 
 
+def require_runtime(manifest):
+    protocol = manifest.get('runtime_protocol')
+    if type(protocol) is not int or protocol != RUNTIME_PROTOCOL:
+        raise ValueError('A versão assinada não é compatível com a ativação de componentes deste cliente.')
+
+
 def extract(source, target, manifest):
     bundle = source / BUNDLE
     verify_file(bundle, manifest['bundle'])
@@ -265,10 +274,11 @@ def metadata(path):
 
 
 class Store:
-    def __init__(self, root, public_key, *, target=None):
+    def __init__(self, root, public_key, *, target=None, install_key=False):
         self.root = root
         self.key = public_key
         self.target = target
+        self.install_key = install_key
         self.index = root / 'state.json'
         self.journal = root / 'pending.json'
         self.snapshots = root / 'snapshots'
@@ -307,7 +317,7 @@ class Store:
     def current(self):
         installed = self.state()['installed']
         if installed:
-            return self.snapshot_path(installed['commit'], installed['sha256']) / 'payload'
+            return self.snapshot_path(installed['tag'], installed['commit'], installed['sha256']) / 'payload'
         return None
 
     def finish_pending(self):
@@ -327,7 +337,7 @@ class Store:
         state = self.state()
         installed = state['installed']
         if installed is not None:
-            self.check_snapshot(installed['commit'], installed['sha256'])
+            self.check_snapshot(installed['tag'], installed['commit'], installed['sha256'])
         files = journal.get('files', {})
         if files and self.target is None:
             raise ValueError('A recuperação requer acesso ao sistema instalado.')
@@ -374,15 +384,21 @@ class Store:
             if metadata(live) != desired:
                 raise ValueError(f'Verificação de arquivo ativo falhou: {live}')
 
-    def snapshot_path(self, commit, sha):
+    def key_for(self, channel):
+        return self.key or CHANNEL_KEYS[channel]
+
+    def snapshot_path(self, tag, commit, sha):
+        version(tag, 'teste' if '-test.' in tag else 'oficial')
         if not SHA1.fullmatch(commit) or not SHA256.fullmatch(sha):
             raise ValueError('Snapshot local inválido.')
-        return self.snapshots / f'{commit}-{sha}'
+        return self.snapshots / f'{tag}-{commit}-{sha}'
 
-    def check_snapshot(self, commit, sha):
-        directory = self.snapshot_path(commit, sha)
-        manifest = verify_manifest(directory, self.key)
-        if manifest['commit'] != commit or manifest['bundle']['sha256'] != sha:
+    def check_snapshot(self, tag, commit, sha):
+        directory = self.snapshot_path(tag, commit, sha)
+        channel = 'teste' if '-test.' in tag else 'oficial'
+        manifest = verify_manifest(directory, self.key_for(channel))
+        if (manifest['tag'] != tag or manifest['channel'] != channel or manifest['commit'] != commit
+                or manifest['bundle']['sha256'] != sha):
             raise ValueError('Snapshot local diferente do manifesto.')
         payload = directory / 'payload'
         observed = {str(path.relative_to(payload)) for path in payload.rglob('*')
@@ -393,7 +409,7 @@ class Store:
             verify_file(payload / name, description)
         return manifest
 
-    def apply(self, source, channel, *, switch=False, expected_tag=None):
+    def apply(self, source, channel, *, switch=False, expected_tag=None, replace_existing=False):
         with self.lock(), tempfile.TemporaryDirectory(prefix='.stage-', dir=self.snapshots) as scratch:
             if self.pending():
                 raise ValueError('Existe uma operação pendente. Execute recover.')
@@ -401,7 +417,9 @@ class Store:
             stage.mkdir()
             for name in (MANIFEST, SIGNATURE):
                 self.copy_asset(source, stage, name, ASSETS[name])
-            manifest = verify_manifest(stage, self.key)
+            manifest = verify_manifest(stage, self.key_for(channel))
+            if self.target is not None:
+                require_runtime(manifest)
             tag = manifest['tag']
             if manifest['channel'] != channel or (expected_tag is not None and tag != expected_tag):
                 raise ValueError('A versão assinada diverge da versão solicitada.')
@@ -416,12 +434,12 @@ class Store:
             if installed and installed['channel'] == channel and version(tag, channel) < version(installed['tag'], channel):
                 raise ValueError('Use rollback para instalar uma versão anterior do mesmo canal.')
             sha = manifest['bundle']['sha256']
-            snapshot = self.snapshot_path(manifest['commit'], sha)
+            snapshot = self.snapshot_path(tag, manifest['commit'], sha)
             known = state['history'].get(tag)
             if known and (known['sha256'] != sha or known['commit'] != manifest['commit']):
                 raise ValueError('Uma versão conhecida foi alterada na origem.')
             if snapshot.exists():
-                cached = self.check_snapshot(manifest['commit'], sha)
+                cached = self.check_snapshot(tag, manifest['commit'], sha)
                 if cached['commit'] != manifest['commit'] or cached['files'] != manifest['files']:
                     raise ValueError('O bundle local diverge do manifesto assinado.')
             else:
@@ -438,7 +456,8 @@ class Store:
             record = {'tag': tag, 'channel': channel, 'commit': manifest['commit'],
                       'sha256': sha, 'notes': manifest['notes']}
             if record != installed or (self.target is not None and not state.get('managed')):
-                self.commit(state, record, paused=state['paused'] if installed and installed['channel'] == channel else None)
+                self.commit(state, record, paused=state['paused'] if installed and installed['channel'] == channel else None,
+                            replace_existing=replace_existing and not state.get('managed'))
             elif self.target is not None:
                 for relative, expected in state['managed'].items():
                     if metadata(self.live_path(relative)) != expected:
@@ -463,7 +482,7 @@ class Store:
             output.flush()
             os.fsync(output.fileno())
 
-    def commit(self, state, record, *, paused):
+    def commit(self, state, record, *, paused, replace_existing=False):
         history = {**state['history'], record['tag']: record}
         next_state = {'installed': record, 'history': history, 'paused': paused,
                       'last_success': datetime.now(timezone.utc).isoformat()}
@@ -477,11 +496,25 @@ class Store:
         with tempfile.TemporaryDirectory(prefix='.runtime-', dir=self.root) as scratch:
             pending = Path(scratch)
             runtime = pending / 'files'
-            payload = self.snapshot_path(record['commit'], record['sha256']) / 'payload'
+            payload = self.snapshot_path(record['tag'], record['commit'], record['sha256']) / 'payload'
             project_runtime(payload, runtime)
             managed = {str(path.relative_to(runtime)): metadata(path) for path in runtime.rglob('*')
                        if path.is_symlink() or not path.is_dir()}
-            changes = self.prepare_changes(pending / 'recovery', state.get('managed', {}), managed)
+            projection = managed.copy()
+            key_destination = None
+            if self.install_key:
+                key_destination = str(CHANNEL_KEYS[record['channel']].relative_to('/'))
+                relative = key_destination
+                live = self.live_path(relative)
+                existing = metadata(live)
+                if existing is not None and existing['sha256'] != digest(self.key):
+                    raise ValueError('A instalação já tem uma chave de distribuição diferente.')
+                staged_key = runtime / relative
+                staged_key.parent.mkdir(parents=True, exist_ok=True)
+                write_file(self.key, staged_key, 0o644)
+                projection[relative] = metadata(staged_key)
+            changes = self.prepare_changes(pending / 'recovery', state.get('managed', {}), projection,
+                                           replace_existing=replace_existing, key_destination=key_destination)
             next_state['managed'] = managed
             journal.update(files=changes, managed=managed)
             write_json(self.journal, journal)
@@ -497,7 +530,7 @@ class Store:
                 raise
             self.finish_pending()
 
-    def prepare_changes(self, backup, previous, managed):
+    def prepare_changes(self, backup, previous, managed, *, replace_existing, key_destination):
         changes = {}
         backup.mkdir(mode=0o700)
         for relative in sorted(previous.keys() | managed.keys()):
@@ -507,6 +540,9 @@ class Store:
                 continue
             if relative in previous and before != previous[relative]:
                 raise ValueError(f'Arquivo gerenciado modificado localmente: {relative}')
+            if (before is not None and relative not in previous and not replace_existing
+                    and relative != key_destination):
+                raise ValueError(f'Arquivo existente fora do controle deste canal: {relative}')
             if before is not None:
                 original = backup / relative
                 original.parent.mkdir(parents=True, exist_ok=True)
@@ -532,7 +568,9 @@ class Store:
             if (not installed or not target or target['channel'] != installed['channel']
                     or version(tag, installed['channel']) >= version(installed['tag'], installed['channel'])):
                 raise ValueError('Escolha uma versão anterior em cache do canal instalado.')
-            self.check_snapshot(target['commit'], target['sha256'])
+            manifest = self.check_snapshot(target['tag'], target['commit'], target['sha256'])
+            if self.target is not None:
+                require_runtime(manifest)
             self.commit(state, target, paused=installed['tag'])
 
     def resume(self):
@@ -550,10 +588,7 @@ def prepare_release(channel, tag, directory, public_key, *, commit=None, sha256=
     version(tag, channel)
     if tag not in {entry['tag_name'] for entry in releases(channel)}:
         raise ValueError('A versão não está publicada no canal selecionado.')
-    download(tag, directory, (MANIFEST, SIGNATURE))
-    manifest = verify_manifest(directory, public_key)
-    if manifest['tag'] != tag or manifest['channel'] != channel:
-        raise ValueError('O manifesto assinado pertence a outra versão.')
+    manifest = fetch_manifest(channel, tag, directory, public_key)
     if ((commit is not None and manifest['commit'] != commit)
             or (sha256 is not None and manifest['bundle']['sha256'] != sha256)):
         raise ValueError('A release mudou após a confirmação. Verifique a versão novamente.')
@@ -561,20 +596,42 @@ def prepare_release(channel, tag, directory, public_key, *, commit=None, sha256=
     return manifest
 
 
+def fetch_manifest(channel, tag, directory, public_key):
+    download(tag, directory, (MANIFEST, SIGNATURE))
+    manifest = verify_manifest(directory, public_key)
+    require_runtime(manifest)
+    if manifest['tag'] != tag or manifest['channel'] != channel:
+        raise ValueError('O manifesto assinado pertence a outra versão.')
+    return manifest
+
+
+def verified_releases(channel, public_key, *, newer_than=None, paused=None):
+    if not public_key.is_file():
+        raise ValueError('Chave pública do Callas OS indisponível.')
+    with tempfile.TemporaryDirectory(prefix='callas-manifests-') as scratch:
+        for release in releases(channel):
+            tag = release['tag_name']
+            if tag == paused or (newer_than is not None and version(tag, channel) <= newer_than):
+                continue
+            try:
+                yield fetch_manifest(channel, tag, Path(scratch), public_key)
+            except ValueError:
+                continue
+            except urllib.error.HTTPError as error:
+                if error.code not in (404, 410):
+                    raise
+
+
 def register_installation(source, manifest, public_key, target):
     installed = json.loads((target / 'etc/callas-os/release.json').read_bytes())
     if installed.get('status') != 'complete' or installed.get('release') != manifest['commit']:
         raise ValueError('O instalador não confirmou o commit da versão selecionada.')
-    store = Store(target / STORE_PATH.relative_to('/'), public_key, target=target)
-    key = store.live_path(str(KEY_PATH.relative_to('/')))
-    if metadata(key) is not None and digest(key) != digest(public_key):
-        raise ValueError('A instalação já tem uma chave de distribuição diferente.')
-    if metadata(key) is None:
-        write_file(public_key, key, 0o644)
+    store = Store(target / STORE_PATH.relative_to('/'), public_key, target=target, install_key=True)
     store.apply(source, manifest['channel'], expected_tag=manifest['tag'])
 
 
 def bootstrap(source, manifest, *, check_only, public_key=None):
+    require_runtime(manifest)
     tree = source / 'tree'
     extract(source, tree, manifest)
     print(f"Canal {manifest['channel']} · {manifest['tag']} · {manifest['commit']}", flush=True)
@@ -609,18 +666,19 @@ def update_current(store):
     if not installed or not state.get('managed'):
         raise ValueError('Selecione um canal na Central antes de atualizar.')
     channel = installed['channel']
-    candidates = [
-        release['tag_name'] for release in releases(channel)
-        if release['tag_name'] != state['paused']
-        and version(release['tag_name'], channel) > version(installed['tag'], channel)
-    ]
-    if not candidates:
+    key = store.key_for(channel)
+    candidates = verified_releases(channel, key, newer_than=version(installed['tag'], channel),
+                                   paused=state['paused'])
+    with closing(candidates):
+        candidate = next(candidates, None)
+    if candidate is None:
         print(f"Sem atualização no canal {channel} para {installed['tag']}.")
         return
-    tag = candidates[0]
+    tag = candidate['tag']
     with tempfile.TemporaryDirectory(prefix='callas-verified-') as scratch:
         directory = Path(scratch)
-        prepare_release(channel, tag, directory, store.key)
+        prepare_release(channel, tag, directory, key, commit=candidate['commit'],
+                        sha256=candidate['bundle']['sha256'])
         store.apply(directory, channel, expected_tag=tag)
     print(f'Atualização concluída: {tag} · {channel}.')
 
@@ -628,7 +686,7 @@ def update_current(store):
 def main():
     parser = argparse.ArgumentParser(description='Distribuição versionada do Callas OS.')
     parser.add_argument('--store', type=Path, default=STORE_PATH)
-    parser.add_argument('--key', type=Path, default=KEY_PATH)
+    parser.add_argument('--key', type=Path, help='Chave pública confiável para homologar o canal escolhido')
     commands = parser.add_subparsers(dest='command', required=True)
     for command in ('status', 'current', 'recover', 'resume', 'update-current'):
         commands.add_parser(command)
@@ -639,6 +697,8 @@ def main():
             child.add_argument('tag', help='Tag exata confirmada')
             child.add_argument('--commit', help='Commit exibido ao confirmar')
             child.add_argument('--sha256', help='Hash do bundle exibido ao confirmar')
+            child.add_argument('--replace-existing', action='store_true',
+                               help='Autorizar substituição de arquivos do Callas OS na primeira adesão')
     install = commands.add_parser('bootstrap', help='Abrir o instalador do bundle assinado.')
     install.add_argument('tag', help='Tag publicada e confirmada')
     install.add_argument('--canal', default='oficial', choices=CHANNELS)
@@ -647,26 +707,15 @@ def main():
     local.add_argument('channel', choices=CHANNELS)
     local.add_argument('directory', type=Path)
     local.add_argument('--switch', action='store_true')
+    local.add_argument('--replace-existing', action='store_true')
     rollback = commands.add_parser('rollback')
     rollback.add_argument('tag')
     args = parser.parse_args()
     store = Store(args.store, args.key, target=Path('/'))
     try:
         if args.command == 'list':
-            if not args.key.is_file():
-                raise ValueError('Chave pública do Callas OS indisponível.')
-            result = []
-            with tempfile.TemporaryDirectory() as scratch:
-                for release in releases(args.channel):
-                    tag = release['tag_name']
-                    directory = Path(scratch)
-                    try:
-                        download(tag, directory, (MANIFEST, SIGNATURE))
-                        manifest = verify_manifest(directory, args.key)
-                        if manifest['channel'] == args.channel and manifest['tag'] == tag:
-                            result.append({name: manifest[name] for name in ('tag', 'channel', 'commit', 'notes', 'bundle')})
-                    except ValueError:
-                        continue  # An invalid candidate cannot hide an earlier valid build.
+            result = [{name: manifest[name] for name in ('tag', 'channel', 'commit', 'notes', 'bundle')}
+                      for manifest in verified_releases(args.channel, store.key_for(args.channel))]
             print(json.dumps(result, ensure_ascii=False))
         elif args.command == 'status':
             print(json.dumps({**store.state(), 'pending': store.pending()}, ensure_ascii=False))
@@ -679,15 +728,22 @@ def main():
             channel = args.canal if args.command == 'bootstrap' else args.channel
             with tempfile.TemporaryDirectory(prefix='callas-verified-') as scratch:
                 directory = Path(scratch)
+                key = store.key_for(channel)
+                if args.command == 'bootstrap':
+                    trusted = directory / 'trusted.pub'
+                    with key.open('rb') as original, trusted.open('xb') as pinned:
+                        copy_limit(original, pinned, 16 * 1024)
+                    key = trusted
                 manifest = prepare_release(
-                    channel, args.tag, directory, args.key,
+                    channel, args.tag, directory, key,
                     commit=getattr(args, 'commit', None), sha256=getattr(args, 'sha256', None),
                 )
                 if args.command == 'bootstrap':
-                    return bootstrap(directory, manifest, check_only=args.check_only, public_key=args.key)
-                store.apply(directory, channel, switch=args.command == 'switch', expected_tag=args.tag)
+                    return bootstrap(directory, manifest, check_only=args.check_only, public_key=key)
+                store.apply(directory, channel, switch=args.command == 'switch', expected_tag=args.tag,
+                            replace_existing=args.replace_existing)
         elif args.command == 'apply-local':
-            store.apply(args.directory, args.channel, switch=args.switch)
+            store.apply(args.directory, args.channel, switch=args.switch, replace_existing=args.replace_existing)
         elif args.command == 'rollback':
             store.rollback(args.tag)
         elif args.command == 'recover':

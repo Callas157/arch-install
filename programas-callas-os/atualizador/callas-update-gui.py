@@ -38,7 +38,10 @@ DISTRIBUTION_HELPER = Path('/usr/local/libexec/callas-distribution')
 THEME_CATALOG = Path('/usr/local/share/callas-os/glass/catalog.json')
 GLASS_SDDM = Path('/etc/sddm.conf.d/90-callas-glass.conf')
 LEGACY_RELEASE = Path('/etc/callas-os/release.json')
-DISTRIBUTION_KEY = Path('/etc/callas-os/distribution.pub')
+DISTRIBUTION_KEYS = {
+    'oficial': Path('/etc/callas-os/distribution.pub'),
+    'teste': Path('/etc/callas-os/distribution-teste.pub'),
+}
 DISTRIBUTION_STATE = Path('/var/lib/callas-os/distribution/state.json')
 DISTRIBUTION_PENDING = DISTRIBUTION_STATE.with_name('pending.json')
 DEFAULT_ICONS = Path('/usr/local/share/callas-os/default-app-icons.json')
@@ -1438,7 +1441,10 @@ def installed_label():
     if state.get('managed') and state.get('installed'):
         release = state['installed']
         channel = {'oficial': 'Oficial', 'teste': 'Teste'}[release['channel']]
-        return f"Callas OS {release['tag']} · {channel}"
+        base = read_json_file(LEGACY_RELEASE, {})
+        if release['commit'] == base.get('release'):
+            return f"Callas OS {release['tag']} · {channel}"
+        return f"Callas OS {base.get('version', '—')} · componentes {release['tag']} ({channel})"
     return legacy_label()
 
 
@@ -1733,8 +1739,8 @@ class DistributionPage(HelperPage):
             lines.append('Recuperação de atualização pendente')
         if self.local.get('paused'):
             lines.append(f"Versão pausada {self.local['paused']}")
-        if not DISTRIBUTION_KEY.is_file():
-            lines.append('Canais assinados aguardando a chave pública do projeto.')
+        if not any(key.is_file() for key in DISTRIBUTION_KEYS.values()):
+            lines.append('Canais assinados aguardando as chaves públicas do projeto.')
         self.status.setText('\n'.join(lines))
         self.controller.home_heading.setText(installed_label())
 
@@ -1771,10 +1777,16 @@ class DistributionPage(HelperPage):
         text = f"{tag}\n{release['commit']}\n\nA alteração atualiza os componentes gerenciados do Callas OS."
         if channel == 'teste':
             text += '\nO canal Teste pode conter bugs.'
+        adoption = []
+        if not self.local.get('managed'):
+            text += ('\n\nA primeira adesão substitui os arquivos de programa e de tema gerenciados '
+                     'pelo Callas OS que já estiverem instalados. Configurações pessoais ficam preservadas.')
+            adoption.append('--replace-existing')
         text += '\n\nSHA-256 ' + release['bundle']['sha256']
         self.controller.confirm_action(title, text, lambda: self.mutate(
             'switch' if switch else 'update', channel, tag,
             '--commit', release['commit'], '--sha256', release['bundle']['sha256'],
+            *adoption,
         ))
 
     def rollback(self):

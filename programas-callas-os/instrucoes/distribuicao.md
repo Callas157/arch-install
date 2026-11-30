@@ -6,15 +6,15 @@ O número 3.28.0 identifica o código em revisão. A publicação usa tags está
 
 ## Assinatura e CI
 
-1. Em uma máquina do mantenedor, gere um par Ed25519 com `openssl genpkey -algorithm Ed25519 -out release.pem` e extraia a parte pública com `openssl pkey -in release.pem -pubout -out distribution.pub`. Proteja o arquivo privado e distribua a chave pública por um caminho já confiável antes de usar o motor.
-2. Configure o secret `CALLAS_RELEASE_SIGNING_KEY` com o PEM privado e a variável `CALLAS_RELEASE_PUBLIC_KEY` com o PEM público. Proteja o ambiente `callas-oficial` para a main e exija revisão quando a configuração do repositório permitir.
+1. Em uma máquina do mantenedor, gere dois pares Ed25519. Use `openssl genpkey -algorithm Ed25519 -out release.pem` e `openssl pkey -in release.pem -pubout -out distribution.pub` com nomes diferentes para cada canal. Proteja os arquivos privados e distribua as chaves públicas por um caminho já confiável antes de usar o motor.
+2. Configure o secret de repositório `CALLAS_TESTE_SIGNING_KEY` e a variável `CALLAS_TESTE_PUBLIC_KEY`. Restrinja a chave privada `CALLAS_OFICIAL_SIGNING_KEY` ao ambiente `callas-oficial` e configure `CALLAS_OFICIAL_PUBLIC_KEY` nesse ambiente. Proteja o ambiente para a main e exija revisão quando a configuração do repositório permitir.
 3. Uma execução bem-sucedida do CI na main com a chave disponível publica uma pré-release Teste. Depois de configurar a assinatura, também é possível executar **Callas OS CI** manualmente na main. Registre em VM a tag, o SHA completo, o resultado de instalação e atualização e os testes de tema, monitores, login e rollback. Registre o teste em hardware quando aplicável.
-4. Em um comentário do mantenedor registre `Aprovo oficialmente TAG SHA` e uma linha `VM:` com as evidências. Acione **Aprovar e publicar Callas OS Oficial** com a tag, o SHA e o ID numérico do comentário. O workflow compara as referências, confere assinatura e hash e promove o mesmo arquivo ZIP.
+4. Em um comentário do mantenedor registre `Aprovo oficialmente TAG SHA`, uma linha `SHA256: HASH_DO_BUNDLE` e uma linha `VM:` com as evidências. Acione **Aprovar e publicar Callas OS Oficial** com a tag, o SHA e o ID numérico do comentário. O workflow verifica o candidato com a chave Teste e assina o manifesto Oficial para o mesmo arquivo ZIP.
 5. Verifique a tag estável e os assets na [página de releases](https://github.com/Callas157/arch-install/releases). Em uma rotação de chave, distribua primeiro a nova âncora por mecanismo administrativo confiável. Preserve a chave pública anterior em backup para verificar os snapshots que assinou, até preparar suporte a múltiplas chaves.
 
 ## Cliente e recuperação
 
-O comando instalado é `/usr/local/libexec/callas-distribution`. Ele usa a chave pública em `/etc/callas-os/distribution.pub`. Depois da adesão a um canal, a Central e o NekoFetch mostram a versão ativa registrada em `/var/lib/callas-os/distribution/state.json`. Instalações que ainda usam o atualizador anterior mostram a identidade legada de `/etc/callas-os/release.json`.
+O comando instalado é `/usr/local/libexec/callas-distribution`. As chaves públicas ficam em `/etc/callas-os/distribution.pub` para o Oficial e `/etc/callas-os/distribution-teste.pub` para o Teste. Instale a chave pública do canal de destino por uma origem confiável antes de trocar de canal. Depois da adesão, a Central e o NekoFetch leem a versão dos componentes ativos em `/var/lib/callas-os/distribution/state.json`. A versão registrada pelo instalador ou pelo atualizador legado fica em `/etc/callas-os/release.json`.
 
 ```bash
 /usr/local/libexec/callas-distribution list teste

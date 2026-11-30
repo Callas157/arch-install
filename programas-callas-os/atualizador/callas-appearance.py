@@ -252,6 +252,8 @@ class Session:
             files.update(('kdeglobals', 'plasmarc'))
         if layout or desktop:
             files.add('plasma-org.kde.plasma.desktop-appletsrc')
+        if layout:
+            files.add('plasmashellrc')
         if lock:
             files.add('kscreenlockerrc')
         backup = {}
