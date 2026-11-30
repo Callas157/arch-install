@@ -251,6 +251,15 @@ def main():
         raise SystemExit("Não consegui identificar o usuário normal.")
     if len(sys.argv) > 2 or (len(sys.argv) == 2 and sys.argv[1] != "--force"):
         raise SystemExit("Argumento inválido")
+    distribution = Path('/var/lib/callas-os/distribution')
+    if (distribution / 'pending.json').exists():
+        raise SystemExit('Há uma transação pendente. Execute: sudo /usr/local/libexec/callas-distribution recover')
+    try:
+        active = json.loads((distribution / 'state.json').read_bytes())
+    except FileNotFoundError:
+        active = {}
+    if active.get('installed') and active.get('managed'):
+        return subprocess.run(['/usr/local/libexec/callas-distribution', 'update-current'], check=False).returncode
     os.umask(0o077)
     try:
         print('Callas OS Update: verificando atualizações no GitHub...', flush=True)

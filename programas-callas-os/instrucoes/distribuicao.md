@@ -8,13 +8,13 @@ O número 3.28.0 identifica o código em revisão. A publicação usa tags está
 
 1. Em uma máquina do mantenedor, gere um par Ed25519 com `openssl genpkey -algorithm Ed25519 -out release.pem` e extraia a parte pública com `openssl pkey -in release.pem -pubout -out distribution.pub`. Proteja o arquivo privado e distribua a chave pública por um caminho já confiável antes de usar o motor.
 2. Configure o secret `CALLAS_RELEASE_SIGNING_KEY` com o PEM privado e a variável `CALLAS_RELEASE_PUBLIC_KEY` com o PEM público. Proteja o ambiente `callas-oficial` para a main e exija revisão quando a configuração do repositório permitir.
-3. Uma execução bem-sucedida do CI na main com a chave disponível publica uma pré-release Teste. Registre em VM a tag, o SHA completo, o resultado de instalação e atualização e os testes de tema, monitores, login e rollback. Registre o teste em hardware quando aplicável.
+3. Uma execução bem-sucedida do CI na main com a chave disponível publica uma pré-release Teste. Depois de configurar a assinatura, também é possível executar **Callas OS CI** manualmente na main. Registre em VM a tag, o SHA completo, o resultado de instalação e atualização e os testes de tema, monitores, login e rollback. Registre o teste em hardware quando aplicável.
 4. Em um comentário do mantenedor registre `Aprovo oficialmente TAG SHA` e uma linha `VM:` com as evidências. Acione **Aprovar e publicar Callas OS Oficial** com a tag, o SHA e o ID numérico do comentário. O workflow compara as referências, confere assinatura e hash e promove o mesmo arquivo ZIP.
 5. Verifique a tag estável e os assets na [página de releases](https://github.com/Callas157/arch-install/releases). Em uma rotação de chave, distribua primeiro a nova âncora por mecanismo administrativo confiável. Preserve a chave pública anterior em backup para verificar os snapshots que assinou, até preparar suporte a múltiplas chaves.
 
 ## Cliente e recuperação
 
-O comando instalado é `/usr/local/libexec/callas-distribution`. Ele usa a chave pública em `/etc/callas-os/distribution.pub`. A Central mostra a versão do sistema legado e, quando existir, o snapshot ativo. O estado do snapshot não substitui a identidade em `/etc/callas-os/release.json`.
+O comando instalado é `/usr/local/libexec/callas-distribution`. Ele usa a chave pública em `/etc/callas-os/distribution.pub`. Depois da adesão a um canal, a Central e o NekoFetch mostram a versão ativa registrada em `/var/lib/callas-os/distribution/state.json`. Instalações que ainda usam o atualizador anterior mostram a identidade legada de `/etc/callas-os/release.json`.
 
 ```bash
 /usr/local/libexec/callas-distribution list teste
@@ -22,15 +22,19 @@ O comando instalado é `/usr/local/libexec/callas-distribution`. Ele usa a chave
 sudo /usr/local/libexec/callas-distribution recover
 ```
 
-`rollback TAG` exige um snapshot do mesmo canal em cache. O motor verifica os arquivos e pausa a tag substituída. `resume` libera a tag para uma nova instalação. Se `recover` falhar, entre por TTY e preserve `/var/lib/callas-os/distribution/` para diagnóstico. O rollback abrange o snapshot do Callas OS. A ponte para migrar configurações de máquina legadas e ativar o motor no fluxo principal depende dos testes em Arch e da primeira release Oficial.
+O motor atualiza a Central, seus utilitários de aparência, atualização e identidade e os recursos da Glass Collection. Ele guarda cópias dos arquivos alterados até consolidar a versão e restaura a cópia se a transação falhar. Após uma interrupção, o comando `recover` usa esse registro sem depender da rede. O rollback usa os arquivos do snapshot assinado anterior. Alterações locais em arquivos já gerenciados interrompem a operação e são preservadas. Configurações de sessão, pacotes do Arch, serviços do sistema e recursos de boot ficam fora dessa restauração.
 
-Para validar o bootstrap quando houver release e chave pública, copie o utilitário revisado e a âncora por canal confiável para a ISO. O comando `python3 distribution.py --key distribution.pub bootstrap TAG --canal teste --check-only` baixa, valida e extrai em diretório temporário. Em uma VM descartável, repita sem `--check-only` e confira a confirmação de canal, versão e disco. O parâmetro de canal é opcional para releases Oficiais. Uma instalação piloto ainda grava a identidade legada no sistema instalado. Use o bootstrap assinado apenas em VM até integrar o registro persistente de canal e a rota de atualização. O link de instalação em produção segue o fluxo legado enquanto a ponte está em revisão.
+`rollback TAG` exige um snapshot anterior do mesmo canal em cache. `resume` volta a oferecer a versão que ficou pausada após uma restauração. Se `recover` falhar, entre por TTY e preserve `/var/lib/callas-os/distribution/` para diagnóstico.
+
+Para validar o bootstrap quando houver release e chave pública, copie o utilitário revisado e a âncora por canal confiável para a ISO. O comando `python3 distribution.py --key distribution.pub bootstrap TAG --canal teste --check-only` baixa, valida e extrai em diretório temporário. Em uma VM descartável, repita sem `--check-only` e confira canal, versão e disco. Após o instalador confirmar o commit no volume de destino, o bootstrap grava a chave pública, a versão inicial e o snapshot de recuperação. O parâmetro de canal é opcional para releases Oficiais.
+
+A primeira adesão de uma instalação legada a um canal assinado exige confirmação na Central e verifica se há migração legada pendente ou se a versão selecionada é mais antiga. Depois, a opção **Callas OS Update** aponta ao canal instalado. A homologação em Arch e a primeira publicação Oficial precedem a ativação do bootstrap assinado no link público.
 
 ## Aparência
 
 Na Central, abra **Aparência**. A configuração de aparência, o ajuste de painel e os wallpapers são independentes. O painel continua nativo e os widgets existentes são mantidos. A rotação roda no primeiro login KDE de cada boot e guarda sua preferência individual. Quando autorizada, altera apenas o wallpaper de desktop. O bloqueador KDE usa a interface nativa com o wallpaper escolhido.
 
-O SDDM é compartilhado. Para validar o pacote Glass em VM, mantenha uma TTY disponível. Use `sudo /usr/local/libexec/callas-appearance sddm blue --activate --wallpaper` e valide no próximo login. `sudo /usr/local/libexec/callas-appearance sddm blue --deactivate` remove a seleção gerenciada e deixa o SDDM voltar à configuração anterior. Preserve a seleção de tema do sistema até testar autenticação, múltiplos monitores e interação com os ajustes de login existentes. O ajuste do SDDM é manual na etapa atual. A rotação não antecipa a cor do greeter. O ajuste legado de monitor do SDDM espera o Breeze. Desative o tema piloto antes de reaplicar esse ajuste.
+O SDDM é compartilhado. Para validar o pacote Glass em VM, mantenha uma TTY disponível. Use `sudo /usr/local/libexec/callas-appearance sddm blue --activate --wallpaper` e valide no próximo login. Com o tema ativo, a opção **Aplicar também à tela de login** pede confirmação e senha administrativa. As caixas de aparência e wallpapers controlam o que será sincronizado. `sudo /usr/local/libexec/callas-appearance sddm blue --deactivate` restaura a seleção anterior. A rotação aplica a escolha da sessão KDE depois do login. O ajuste legado de monitor do SDDM espera o Breeze. Desative o tema piloto antes de reaplicar esse ajuste.
 
 As paletas usam o Breeze como base visual. Transparência em conteúdo Qt, decoração personalizada do Dolphin, sincronização do SDDM, personalização da geometria do bloqueador e validação de fontes PF2 do GRUB continuam pendentes. Valide em Plasma 6 Wayland com dois monitores, preferências existentes e GPU NVIDIA antes de promover.
 
@@ -44,4 +48,4 @@ As paletas usam o Breeze como base visual. Transparência em conteúdo Qt, decor
 | Limpeza, diagnóstico, reparos e logs | Manutenção e detalhes da operação | `test_maintenance.py`, `test_central_navigation.py` |
 | Monitores, G920, GPU, kernel e armazenamento | Hardware | `test_monitores.py`, `test_g920.py`, `test_update_gui.py`, `test_kernel_policy.py`, `test_automount.py` |
 | Aparência e rotação | Aparência | `test_appearance.py`, `test_central_glass.py` |
-| Histórico e restauração dos snapshots | Atualizações → Canais e recuperação | `test_distribution.py` |
+| Histórico, troca de canal e restauração de componentes | Atualizações → Canais e recuperação | `test_distribution.py` |

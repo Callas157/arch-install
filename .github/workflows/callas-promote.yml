@@ -65,8 +65,11 @@ jobs:
           evidence_url="$(jq -er .html_url "$staging/evidence")"
           gh release view "$CANDIDATE" --json targetCommitish,isPrerelease,isDraft \
             | jq -e --arg sha "$COMMIT" '.targetCommitish == $sha and .isPrerelease and (.isDraft | not)'
-          gh run list --workflow callas-ci.yml --commit "$COMMIT" --event push --branch main \
-            --limit 50 --json conclusion,headSha | jq -e --arg sha "$COMMIT" 'any(.[]; .headSha == $sha and .conclusion == "success")'
+          gh run list --workflow callas-ci.yml --commit "$COMMIT" --branch main \
+            --limit 50 --json conclusion,event,headSha | jq -e --arg sha "$COMMIT" '
+              any(.[]; .headSha == $sha and .conclusion == "success"
+                and (.event == "push" or .event == "workflow_dispatch"))
+            '
           mkdir "$staging/release"
           gh release download "$CANDIDATE" --dir "$staging/release" \
             --pattern 'callas-os.zip' --pattern 'callas-manifest.json' --pattern 'callas-manifest.sig'

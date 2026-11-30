@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Verified release snapshots and an atomic activation pointer for Callas OS."""
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -25,11 +25,20 @@ MANIFEST = 'callas-manifest.json'
 SIGNATURE = 'callas-manifest.sig'
 ASSETS = {MANIFEST: 1024 * 1024, SIGNATURE: 64, BUNDLE: 128 * 1024 * 1024}
 CHANNELS = ('oficial', 'teste')
+STORE_PATH = Path('/var/lib/callas-os/distribution')
+KEY_PATH = Path('/etc/callas-os/distribution.pub')
 TAG = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-test\.([1-9][0-9]*))?')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 SHA1 = re.compile(r'[0-9a-f]{40}')
 ALLOWED_HOSTS = {'api.github.com', 'github.com', 'release-assets.githubusercontent.com',
                  'objects.githubusercontent.com'}
+UPDATER = 'programas-callas-os/atualizador'
+RUNTIME = {
+    f'{UPDATER}/callas-update-gui.py': 'usr/local/lib/callas-update/callas-update-gui.py',
+    f'{UPDATER}/callas-appearance.py': 'usr/local/libexec/callas-appearance',
+    f'{UPDATER}/callas-release.py': 'usr/local/libexec/callas-release',
+    f'{UPDATER}/callas-version.py': 'usr/local/libexec/callas-version',
+}
 
 
 def version(tag, channel):
@@ -205,13 +214,65 @@ def write_json(path, data, mode=0o600):
         Path(temporary).unlink(missing_ok=True)
 
 
+def write_file(source, path, mode):
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.callas-')
+    try:
+        with os.fdopen(fd, 'wb') as output, source.open('rb') as original:
+            shutil.copyfileobj(original, output)
+            output.flush()
+            os.fchmod(output.fileno(), mode)
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        fsync_dir(path.parent)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def project_runtime(payload, destination):
+    """Prepare the files this protocol can activate reversibly."""
+    for name, relative in RUNTIME.items():
+        source = payload / name
+        compile(source.read_bytes(), name, 'exec')
+        path = destination / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_file(source, path, 0o755)
+    # Generate the exact same resources as the installer, under staging only.
+    with tempfile.TemporaryDirectory(prefix='callas-glass-', dir=destination.parent) as scratch:
+        stage = Path(scratch)
+        for pattern in ('assets/callas-glass/*.jpg',
+                        'assets/wallpapers/callas-wallpaper-14-mountains-moon.jpg',
+                        'assets/login/background.png',
+                        'programas-callas-os/temas/sddm/*'):
+            for path in payload.glob(pattern):
+                if path.is_file():
+                    shutil.copyfile(path, stage / path.name)
+        subprocess.run([
+            '/usr/bin/python3', '-IBc',
+            'import runpy, sys; from pathlib import Path; '
+            'runpy.run_path(sys.argv[1])["provision"](Path(sys.argv[2]), root=Path(sys.argv[3]))',
+            payload / f'{UPDATER}/callas-appearance.py', stage, destination,
+        ], check=True)
+
+
+def metadata(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o7022:
+        raise ValueError(f'Arquivo de sistema sem proteção local: {path}')
+    return {'sha256': digest(path), 'mode': stat.S_IMODE(info.st_mode)}
+
+
 class Store:
-    def __init__(self, root, public_key):
+    def __init__(self, root, public_key, *, target=None):
         self.root = root
         self.key = public_key
+        self.target = target
         self.index = root / 'state.json'
         self.journal = root / 'pending.json'
         self.snapshots = root / 'snapshots'
+        self.backup = root / 'recovery'
 
     def state(self):
         try:
@@ -232,9 +293,13 @@ class Store:
         for directory in (self.root, self.snapshots):
             if directory.is_symlink() or directory.stat().st_uid != os.geteuid() or directory.stat().st_mode & 0o022:
                 raise ValueError('Diretório de distribuição sem proteção local.')
-        with (self.root / 'lock').open('a') as lock:
+        with ExitStack() as stack:
+            locks = [stack.enter_context((self.root / 'lock').open('a'))]
+            if self.target == Path('/'):
+                locks.append(stack.enter_context(Path('/run/put-update.lock').open('a')))
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                for lock in locks:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise ValueError('Outra operação Callas OS está em andamento.') from error
             yield
@@ -248,15 +313,66 @@ class Store:
     def finish_pending(self):
         self.journal.unlink()
         fsync_dir(self.root)
+        if self.backup.exists():
+            shutil.rmtree(self.backup)
 
     def recover(self):
         with self.lock():
             if not self.pending():
                 return
-            installed = self.state()['installed']
-            if installed is not None:
-                self.check_snapshot(installed['commit'], installed['sha256'])
-            self.finish_pending()
+            self.recover_pending()
+
+    def recover_pending(self):
+        journal = json.loads(self.journal.read_bytes())
+        state = self.state()
+        installed = state['installed']
+        if installed is not None:
+            self.check_snapshot(installed['commit'], installed['sha256'])
+        files = journal.get('files', {})
+        if files and self.target is None:
+            raise ValueError('A recuperação requer acesso ao sistema instalado.')
+        committed = (installed, state.get('managed', {})) == (journal['to'], journal.get('managed', {}))
+        for relative, change in files.items():
+            live = self.live_path(relative)
+            active = metadata(live)
+            if committed:
+                if active != change['after']:
+                    raise ValueError(f'Arquivo modificado após a transação: {relative}')
+                continue
+            before = change['before']
+            if active == before:
+                continue
+            if active != change['after']:
+                raise ValueError(f'Arquivo modificado durante a transação: {relative}')
+            original = self.backup / relative
+            if before is not None and metadata(original) != before:
+                raise ValueError(f'Cópia de recuperação inválida: {relative}')
+            self.replace_live(live, original, before)
+        self.finish_pending()
+
+    def live_path(self, relative):
+        path = safe_path(relative)
+        parent = self.target
+        for part in path.parts[:-1]:
+            parent /= part
+            try:
+                info = parent.lstat()
+            except FileNotFoundError:
+                break
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise ValueError(f'Diretório de sistema sem proteção local: {parent}')
+        return self.target / path
+
+    @staticmethod
+    def replace_live(live, source, desired):
+        if desired is None:
+            live.unlink()
+            fsync_dir(live.parent)
+        else:
+            live.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            write_file(source, live, desired['mode'])
+            if metadata(live) != desired:
+                raise ValueError(f'Verificação de arquivo ativo falhou: {live}')
 
     def snapshot_path(self, commit, sha):
         if not SHA1.fullmatch(commit) or not SHA256.fullmatch(sha):
@@ -291,6 +407,8 @@ class Store:
                 raise ValueError('A versão assinada diverge da versão solicitada.')
             state = self.state()
             installed = state['installed']
+            if self.target is not None and not state.get('managed'):
+                self.check_legacy_version(tag, channel)
             if tag == state['paused']:
                 raise ValueError('Esta versão está pausada após restauração. Execute resume para reativá-la.')
             if installed and installed['channel'] != channel and not switch:
@@ -319,9 +437,24 @@ class Store:
                 fsync_dir(self.snapshots)
             record = {'tag': tag, 'channel': channel, 'commit': manifest['commit'],
                       'sha256': sha, 'notes': manifest['notes']}
-            if record != installed:
+            if record != installed or (self.target is not None and not state.get('managed')):
                 self.commit(state, record, paused=state['paused'] if installed and installed['channel'] == channel else None)
+            elif self.target is not None:
+                for relative, expected in state['managed'].items():
+                    if metadata(self.live_path(relative)) != expected:
+                        raise ValueError(f'Arquivo gerenciado modificado localmente: {relative}')
             return self.state()
+
+    def check_legacy_version(self, tag, channel):
+        try:
+            release = json.loads((self.target / 'etc/callas-os/release.json').read_bytes())
+        except FileNotFoundError:
+            return
+        if release.get('status') != 'complete':
+            raise ValueError('Conclua ou recupere a atualização legada antes de aderir a um canal.')
+        previous = version(f"v{release['version']}", 'oficial')
+        if version(tag, channel)[:3] < previous[:3]:
+            raise ValueError('A versão selecionada é anterior à instalação legada.')
 
     @staticmethod
     def copy_asset(source, stage, name, limit):
@@ -331,11 +464,63 @@ class Store:
             os.fsync(output.fileno())
 
     def commit(self, state, record, *, paused):
-        write_json(self.journal, {'from': state['installed'], 'to': record})
         history = {**state['history'], record['tag']: record}
-        self.write_state({'installed': record, 'history': history, 'paused': paused,
-                          'last_success': datetime.now(timezone.utc).isoformat()})
-        self.finish_pending()
+        next_state = {'installed': record, 'history': history, 'paused': paused,
+                      'last_success': datetime.now(timezone.utc).isoformat()}
+        journal = {'from': state['installed'], 'to': record}
+        if self.target is None:
+            write_json(self.journal, journal)
+            self.write_state(next_state)
+            self.finish_pending()
+            return
+
+        with tempfile.TemporaryDirectory(prefix='.runtime-', dir=self.root) as scratch:
+            pending = Path(scratch)
+            runtime = pending / 'files'
+            payload = self.snapshot_path(record['commit'], record['sha256']) / 'payload'
+            project_runtime(payload, runtime)
+            managed = {str(path.relative_to(runtime)): metadata(path) for path in runtime.rglob('*')
+                       if path.is_symlink() or not path.is_dir()}
+            changes = self.prepare_changes(pending / 'recovery', state.get('managed', {}), managed)
+            next_state['managed'] = managed
+            journal.update(files=changes, managed=managed)
+            write_json(self.journal, journal)
+            try:
+                for relative, change in changes.items():
+                    live = self.live_path(relative)
+                    if metadata(live) != change['before']:
+                        raise ValueError(f'Arquivo modificado durante a atualização: {relative}')
+                    self.replace_live(live, runtime / relative, change['after'])
+                self.write_state(next_state)
+            except Exception:
+                self.recover_pending()
+                raise
+            self.finish_pending()
+
+    def prepare_changes(self, backup, previous, managed):
+        changes = {}
+        backup.mkdir(mode=0o700)
+        for relative in sorted(previous.keys() | managed.keys()):
+            live = self.live_path(relative)
+            before, after = metadata(live), managed.get(relative)
+            if before == after:
+                continue
+            if relative in previous and before != previous[relative]:
+                raise ValueError(f'Arquivo gerenciado modificado localmente: {relative}')
+            if before is not None:
+                original = backup / relative
+                original.parent.mkdir(parents=True, exist_ok=True)
+                write_file(live, original, before['mode'])
+                if metadata(original) != before:
+                    raise ValueError(f'Arquivo modificado durante o backup: {relative}')
+            changes[relative] = {'before': before, 'after': after}
+        for directory, _, _ in os.walk(backup, topdown=False):
+            fsync_dir(directory)
+        if self.backup.exists():
+            shutil.rmtree(self.backup)
+        backup.rename(self.backup)
+        fsync_dir(self.root)
+        return changes
 
     def rollback(self, tag):
         with self.lock():
@@ -376,7 +561,20 @@ def prepare_release(channel, tag, directory, public_key, *, commit=None, sha256=
     return manifest
 
 
-def bootstrap(source, manifest, *, check_only):
+def register_installation(source, manifest, public_key, target):
+    installed = json.loads((target / 'etc/callas-os/release.json').read_bytes())
+    if installed.get('status') != 'complete' or installed.get('release') != manifest['commit']:
+        raise ValueError('O instalador não confirmou o commit da versão selecionada.')
+    store = Store(target / STORE_PATH.relative_to('/'), public_key, target=target)
+    key = store.live_path(str(KEY_PATH.relative_to('/')))
+    if metadata(key) is not None and digest(key) != digest(public_key):
+        raise ValueError('A instalação já tem uma chave de distribuição diferente.')
+    if metadata(key) is None:
+        write_file(public_key, key, 0o644)
+    store.apply(source, manifest['channel'], expected_tag=manifest['tag'])
+
+
+def bootstrap(source, manifest, *, check_only, public_key=None):
     tree = source / 'tree'
     extract(source, tree, manifest)
     print(f"Canal {manifest['channel']} · {manifest['tag']} · {manifest['commit']}", flush=True)
@@ -392,15 +590,47 @@ def bootstrap(source, manifest, *, check_only):
     if input('Digite INSTALAR para abrir o instalador e escolher o disco: ').strip() != 'INSTALAR':
         raise ValueError('Instalação cancelada.')
     env = {**os.environ, 'CALLAS_BUNDLE_TREE': str(tree), 'CALLAS_ASSET_REF': manifest['commit']}
-    return subprocess.run(['/usr/bin/bash', tree / 'instalar-arch.sh'], env=env).returncode
+    result = subprocess.run(['/usr/bin/bash', tree / 'instalar-arch.sh'], env=env)
+    if result.returncode:
+        return result.returncode
+    target = Path('/mnt')
+    if not target.is_mount():
+        raise ValueError('O sistema instalado precisa estar montado em /mnt para registrar o canal.')
+    register_installation(source, manifest, public_key, target)
+    print(f"Canal registrado: {manifest['channel']} · {manifest['tag']}", flush=True)
+    return 0
+
+
+def update_current(store):
+    state = store.state()
+    if store.pending():
+        raise ValueError('Existe uma operação pendente. Execute recover.')
+    installed = state['installed']
+    if not installed or not state.get('managed'):
+        raise ValueError('Selecione um canal na Central antes de atualizar.')
+    channel = installed['channel']
+    candidates = [
+        release['tag_name'] for release in releases(channel)
+        if release['tag_name'] != state['paused']
+        and version(release['tag_name'], channel) > version(installed['tag'], channel)
+    ]
+    if not candidates:
+        print(f"Sem atualização no canal {channel} para {installed['tag']}.")
+        return
+    tag = candidates[0]
+    with tempfile.TemporaryDirectory(prefix='callas-verified-') as scratch:
+        directory = Path(scratch)
+        prepare_release(channel, tag, directory, store.key)
+        store.apply(directory, channel, expected_tag=tag)
+    print(f'Atualização concluída: {tag} · {channel}.')
 
 
 def main():
     parser = argparse.ArgumentParser(description='Distribuição versionada do Callas OS.')
-    parser.add_argument('--store', type=Path, default=Path('/var/lib/callas-os/distribution'))
-    parser.add_argument('--key', type=Path, default=Path('/etc/callas-os/distribution.pub'))
+    parser.add_argument('--store', type=Path, default=STORE_PATH)
+    parser.add_argument('--key', type=Path, default=KEY_PATH)
     commands = parser.add_subparsers(dest='command', required=True)
-    for command in ('status', 'current', 'recover', 'resume'):
+    for command in ('status', 'current', 'recover', 'resume', 'update-current'):
         commands.add_parser(command)
     for command in ('list', 'update', 'switch'):
         child = commands.add_parser(command)
@@ -420,7 +650,7 @@ def main():
     rollback = commands.add_parser('rollback')
     rollback.add_argument('tag')
     args = parser.parse_args()
-    store = Store(args.store, args.key)
+    store = Store(args.store, args.key, target=Path('/'))
     try:
         if args.command == 'list':
             if not args.key.is_file():
@@ -454,7 +684,7 @@ def main():
                     commit=getattr(args, 'commit', None), sha256=getattr(args, 'sha256', None),
                 )
                 if args.command == 'bootstrap':
-                    return bootstrap(directory, manifest, check_only=args.check_only)
+                    return bootstrap(directory, manifest, check_only=args.check_only, public_key=args.key)
                 store.apply(directory, channel, switch=args.command == 'switch', expected_tag=args.tag)
         elif args.command == 'apply-local':
             store.apply(args.directory, args.channel, switch=args.switch)
@@ -464,7 +694,9 @@ def main():
             store.recover()
         elif args.command == 'resume':
             store.resume()
-    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as error:
+        elif args.command == 'update-current':
+            update_current(store)
+    except (OSError, ValueError, KeyError, EOFError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         parser.exit(1, f'Erro: {error}\n')
 
 

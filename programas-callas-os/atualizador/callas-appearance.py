@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import stat
 import subprocess
 import tempfile
@@ -149,7 +148,7 @@ NoDisplay=true
     atomic(root / 'etc/xdg/autostart/callas-appearance.desktop', entry)
 
 
-def sddm(theme, *, set_wallpaper=False, activate=False, deactivate=False):
+def sddm(theme, *, set_wallpaper=False, keep_palette=False, activate=False, deactivate=False):
     if os.geteuid() != 0:
         raise ValueError('O greeter é compartilhado e requer autorização administrativa.')
     if SDDM_CONFIG.exists() and SDDM_CONFIG.read_bytes() != SDDM_MANAGED:
@@ -168,7 +167,8 @@ def sddm(theme, *, set_wallpaper=False, activate=False, deactivate=False):
     if not config.has_section('General'):
         config.add_section('General')
     _, accent, base, _ = THEMES[theme]
-    config['General'].update(accent=accent, surface=base)
+    if not keep_palette:
+        config['General'].update(accent=accent, surface=base)
     if set_wallpaper:
         config['General']['wallpaper'] = wallpaper(ASSETS, theme, 'login').as_uri()
     from io import StringIO
@@ -180,17 +180,22 @@ def sddm(theme, *, set_wallpaper=False, activate=False, deactivate=False):
 
 
 def command(argv):
-    subprocess.run(argv, check=True, timeout=25, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    result = subprocess.run(argv, check=True, timeout=25, text=True, capture_output=True)
+    if argv[0] == 'gdbus' and 'CALLAS_APPLIED' not in result.stdout:
+        raise ValueError('O Plasma não confirmou a aplicação: ' + result.stdout.strip())
 
 
 def plasma(script):
-    cli = next((name for name in ('qdbus6', 'qdbus-qt6', 'qdbus') if shutil.which(name)), 'qdbus6')
-    return [cli, 'org.kde.plasmashell', '/PlasmaShell', 'org.kde.PlasmaShell.evaluateScript', script]
+    return ['gdbus', 'call', '--session', '--dest', 'org.kde.plasmashell',
+            '--object-path', '/PlasmaShell', '--method', 'org.kde.PlasmaShell.evaluateScript',
+            script + '\nprint("CALLAS_APPLIED");']
 
 
 def desktop_script(image):
     return """
-desktops().forEach(desktop => {
+const containers = desktops();
+if (!containers.length) throw new Error('Não encontrei áreas de trabalho.');
+containers.forEach(desktop => {
     desktop.wallpaperPlugin = 'org.kde.image';
     desktop.currentConfigGroup = ['Wallpaper', 'org.kde.image', 'General'];
     desktop.writeConfig('Image', %s);
@@ -264,6 +269,8 @@ class Session:
                 self.run(['plasma-apply-desktoptheme', f'Callas-{theme}'])
             if lock:
                 self.run(['kwriteconfig6', '--file', 'kscreenlockerrc', '--group', 'Greeter',
+                          '--key', 'WallpaperPlugin', 'org.kde.image'])
+                self.run(['kwriteconfig6', '--file', 'kscreenlockerrc', '--group', 'Greeter',
                           '--group', 'Wallpaper', '--group', 'org.kde.image', '--group', 'General',
                           '--key', 'Image', wallpaper(self.assets, theme, 'lock').as_uri()])
             if layout or desktop:
@@ -274,6 +281,7 @@ class Session:
             state.pop('error', None)
             if colors:
                 state.update(active=theme, migrated=True)
+                state.pop('offer_migration', None)
             self.write(state)
         except Exception:
             for path, stored in backup.items():
@@ -290,7 +298,13 @@ class Session:
                 return
             state['attempted_boot'] = boot_id
             self.write(state)
-            last = state.get('active', 'blue')
+            config = ConfigParser(interpolation=None, strict=False)
+            try:
+                config.read(self.config / 'kdeglobals', encoding='utf-8')
+                current = config.get('General', 'ColorScheme', fallback='').removeprefix('Callas-')
+            except (OSError, ConfigError, UnicodeError):
+                current = ''
+            last = current if current in THEMES else state.get('active', 'blue')
             selected = secrets.choice([theme for theme in THEMES if theme != last])
             try:
                 self._apply(selected, {**state, 'success_boot': boot_id},
@@ -351,6 +365,7 @@ def main():
     greeter = commands.add_parser('sddm', help='Configurar o tema compartilhado de login.')
     greeter.add_argument('theme', choices=THEMES)
     greeter.add_argument('--wallpaper', action='store_true')
+    greeter.add_argument('--keep-palette', action='store_true')
     activation = greeter.add_mutually_exclusive_group()
     activation.add_argument('--activate', action='store_true')
     activation.add_argument('--deactivate', action='store_true')
@@ -359,7 +374,8 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == 'sddm':
-            sddm(args.theme, set_wallpaper=args.wallpaper, activate=args.activate, deactivate=args.deactivate)
+            sddm(args.theme, set_wallpaper=args.wallpaper, keep_palette=args.keep_palette,
+                 activate=args.activate, deactivate=args.deactivate)
             return
         if args.command == 'provision':
             if os.geteuid() != 0:

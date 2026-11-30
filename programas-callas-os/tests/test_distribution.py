@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import zipfile
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'distribuicao'))
 import distribution as dist
@@ -145,3 +146,81 @@ class DistributionTests(unittest.TestCase):
         self.store.recover()
         self.assertFalse(self.store.pending())
         self.assertEqual((self.store.current() / 'instalar-arch.sh').read_bytes(), b'# Callas OS\n')
+
+    def test_managed_files_are_activated_restored_and_protected_from_conflicts(self):
+        root = self.base / 'system'
+        root.mkdir()
+        live = root / 'usr/local/libexec/example'
+        live.parent.mkdir(parents=True)
+        live.write_bytes(b'legacy')
+        store = dist.Store(self.base / 'store', self.public, target=root)
+
+        def project(payload, destination):
+            path = destination / live.relative_to(root)
+            path.parent.mkdir(parents=True)
+            path.write_bytes((payload / 'instalar-arch.sh').read_bytes())
+            path.chmod(0o755)
+
+        first = self.release('v3.28.0-test.1', b'first')
+        second = self.release('v3.28.0-test.2', b'second')
+        with patch.object(dist, 'project_runtime', project):
+            store.apply(first, 'teste')
+            self.assertEqual(live.read_bytes(), b'first')
+            self.assertEqual(live.stat().st_mode & 0o777, 0o755)
+            with patch.object(store, 'write_state', side_effect=OSError('disco cheio')):
+                with self.assertRaises(OSError):
+                    store.apply(second, 'teste')
+            self.assertFalse(store.pending())
+            self.assertEqual(live.read_bytes(), b'first')
+            with patch.object(store, 'write_state', side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    store.apply(second, 'teste')
+            self.assertTrue(store.pending())
+            self.assertEqual(live.read_bytes(), b'second')
+            store.recover()
+            self.assertEqual(live.read_bytes(), b'first')
+            self.assertEqual(store.state()['installed']['tag'], 'v3.28.0-test.1')
+            store.apply(second, 'teste')
+            self.assertEqual(live.read_bytes(), b'second')
+            live.write_bytes(b'local change')
+            with self.assertRaisesRegex(ValueError, 'modificado'):
+                store.rollback('v3.28.0-test.1')
+            self.assertEqual(live.read_bytes(), b'local change')
+            live.write_bytes(b'second')
+            store.rollback('v3.28.0-test.1')
+            self.assertEqual(live.read_bytes(), b'first')
+            self.assertEqual(store.state()['paused'], 'v3.28.0-test.2')
+
+    def test_clean_registration_requires_installer_identity_and_seeds_rollback_cache(self):
+        target = self.base / 'system'
+        identity = target / 'etc/callas-os/release.json'
+        identity.parent.mkdir(parents=True)
+        bundle = self.release('v3.28.0-test.1')
+        manifest = dist.verify_manifest(bundle, self.public)
+        identity.write_text(json.dumps({'status': 'complete', 'version': '3.28.0', 'release': 'a' * 40}))
+        with self.assertRaisesRegex(ValueError, 'commit'):
+            dist.register_installation(bundle, manifest, self.public, target)
+        identity.write_text(json.dumps({'status': 'complete', 'version': '3.28.0', 'release': manifest['commit']}))
+
+        def project(payload, destination):
+            destination.mkdir()
+            (destination / 'installed').write_bytes((payload / 'instalar-arch.sh').read_bytes())
+
+        with patch.object(dist, 'project_runtime', project):
+            dist.register_installation(bundle, manifest, self.public, target)
+        key = target / dist.KEY_PATH.relative_to('/')
+        store = dist.Store(target / dist.STORE_PATH.relative_to('/'), key, target=target)
+        self.assertEqual(key.read_bytes(), self.public.read_bytes())
+        self.assertEqual(store.state()['installed']['tag'], 'v3.28.0-test.1')
+        self.assertEqual((target / 'installed').read_bytes(), b'# Callas OS\n')
+        self.assertTrue(store.check_snapshot(manifest['commit'], manifest['bundle']['sha256']))
+
+    def test_channel_adoption_rejects_silent_legacy_downgrade(self):
+        target = self.base / 'system'
+        identity = target / 'etc/callas-os/release.json'
+        identity.parent.mkdir(parents=True)
+        identity.write_text(json.dumps({'status': 'complete', 'version': '3.29.0'}))
+        store = dist.Store(self.base / 'store', self.public, target=target)
+        with self.assertRaisesRegex(ValueError, 'anterior'):
+            store.apply(self.release('v3.28.0-test.22'), 'teste')
+        self.assertIsNone(store.state()['installed'])

@@ -36,8 +36,11 @@ HD500_HELPER = '/usr/local/libexec/callas-hd500-reparar'
 APPEARANCE_HELPER = Path('/usr/local/libexec/callas-appearance')
 DISTRIBUTION_HELPER = Path('/usr/local/libexec/callas-distribution')
 THEME_CATALOG = Path('/usr/local/share/callas-os/glass/catalog.json')
+GLASS_SDDM = Path('/etc/sddm.conf.d/90-callas-glass.conf')
 LEGACY_RELEASE = Path('/etc/callas-os/release.json')
 DISTRIBUTION_KEY = Path('/etc/callas-os/distribution.pub')
+DISTRIBUTION_STATE = Path('/var/lib/callas-os/distribution/state.json')
+DISTRIBUTION_PENDING = DISTRIBUTION_STATE.with_name('pending.json')
 DEFAULT_ICONS = Path('/usr/local/share/callas-os/default-app-icons.json')
 ID = 'io.github.Callas157.AtualizadorDoSistema'
 CRITICAL = ('linux', 'linux-lts', 'linux-zen', 'linux-hardened', 'systemd', 'glibc',
@@ -1430,6 +1433,19 @@ def legacy_label():
     return f'Callas OS {version} · distribuição legada{status}'
 
 
+def installed_label():
+    state = read_json_file(DISTRIBUTION_STATE, {})
+    if state.get('managed') and state.get('installed'):
+        release = state['installed']
+        channel = {'oficial': 'Oficial', 'teste': 'Teste'}[release['channel']]
+        return f"Callas OS {release['tag']} · {channel}"
+    return legacy_label()
+
+
+def release_order(tag):
+    return tuple(int(part) for part in re.split(r'\.|-test\.', tag[1:]))
+
+
 def refresh_palette(app, path):
     config = ConfigParser(interpolation=None, strict=False)
     try:
@@ -1562,6 +1578,11 @@ class AppearancePage(HelperPage):
         apply.setObjectName('primary')
         apply.clicked.connect(self.apply)
         self.content.addWidget(apply)
+        login = QPushButton('Aplicar também à tela de login')
+        login.clicked.connect(self.apply_login)
+        self.content.addWidget(login)
+        login.setToolTip('Disponível após ativar o tema Glass compartilhado no SDDM.')
+        login.setEnabled(GLASS_SDDM.is_file())
         self.rotate = QCheckBox('Alternar tema automaticamente ao ligar/reiniciar o computador')
         self.rotate_wallpaper = QCheckBox('Alterar também o wallpaper da área de trabalho')
         self.rotate.toggled.connect(self.rotate_wallpaper.setEnabled)
@@ -1573,6 +1594,8 @@ class AppearancePage(HelperPage):
         self.content.addWidget(save)
         self.content.addStretch()
         self.controls = [self.selection, self.colors, self.layout_choice, self.wallpapers, apply, self.rotate, save]
+        if GLASS_SDDM.is_file():
+            self.controls.append(login)
         for theme in read_json_file(THEME_CATALOG, []):
             self.selection.addItem(theme['name'], theme)
         self.selection.currentIndexChanged.connect(self.show_preview)
@@ -1601,6 +1624,8 @@ class AppearancePage(HelperPage):
                 break
         if settings.get('error'):
             self.feedback.setText('A última rotação falhou: ' + settings['error'])
+        elif settings.get('offer_migration'):
+            self.feedback.setText('Sua aparência atual foi preservada. Selecione um tema para experimentar a coleção.')
 
     def apply(self):
         selected = self.selection.currentData()
@@ -1612,8 +1637,16 @@ class AppearancePage(HelperPage):
             ('--desktop', self.wallpapers.isChecked()), ('--lock', self.wallpapers.isChecked()),
         ) if enabled]
         if options:
-            self.run([APPEARANCE_HELPER, 'apply', selected['id'], *options],
-                     lambda _: self.feedback.setText('Aparência aplicada nesta sessão.'))
+            labels = [label for flag, label in (
+                ('--colors', 'Aparência'), ('--layout', 'Layout do painel'),
+                ('--desktop', 'Wallpapers da área de trabalho e do bloqueio'),
+            ) if flag in options]
+            self.controller.confirm_action(
+                f"Aplicar {selected['name']}?", '\n'.join(labels),
+                lambda: self.run([APPEARANCE_HELPER, 'apply', selected['id'], *options],
+                                 lambda _: self.feedback.setText('Aparência aplicada nesta sessão.')),
+                'Aplicar',
+            )
 
     def save_rotation(self):
         enabled = 'on' if self.rotate.isChecked() else 'off'
@@ -1621,13 +1654,31 @@ class AppearancePage(HelperPage):
         self.run([APPEARANCE_HELPER, 'rotation', enabled, wallpaper],
                  lambda _: self.feedback.setText('Preferências de rotação salvas.'))
 
+    def apply_login(self):
+        selected = self.selection.currentData()
+        colors, wallpapers = self.colors.isChecked(), self.wallpapers.isChecked()
+        if not selected or not (colors or wallpapers):
+            self.feedback.setText('Selecione um tema e marque aparência ou wallpapers.')
+            return
+        args = [APPEARANCE_HELPER, 'sddm', selected['id']]
+        if not colors:
+            args.append('--keep-palette')
+        if wallpapers:
+            args.append('--wallpaper')
+        self.controller.confirm_action(
+            f"Aplicar {selected['name']} ao login?",
+            'A tela de login é compartilhada por todas as contas. A alteração aparece no próximo login.',
+            lambda: self.run(args, lambda _: self.feedback.setText('Tela de login atualizada.'), root=True),
+            'Aplicar ao login',
+        )
+
 
 class DistributionPage(HelperPage):
     def __init__(self, parent):
         super().__init__('Canais e recuperação', parent)
         self.current = None
         self.local = {}
-        self.status = QLabel(legacy_label())
+        self.status = QLabel(installed_label())
         self.status.setWordWrap(True)
         self.content.addWidget(self.status)
         self.channel = QComboBox()
@@ -1644,7 +1695,7 @@ class DistributionPage(HelperPage):
         self.history.setPlaceholderText('Selecione uma restauração em cache')
         self.content.addWidget(self.history)
         actions = (
-            ('Verificar atualizações', self.check), ('Aplicar snapshot', self.apply),
+            ('Verificar atualizações', self.check), ('Aplicar versão', self.apply),
             ('Restaurar versão', self.rollback), ('Recuperar operação', lambda: self.mutate('recover')),
             ('Retomar versão pausada', lambda: self.mutate('resume')),
         )
@@ -1667,20 +1718,25 @@ class DistributionPage(HelperPage):
         self.local = json.loads(output)
         self.current = self.local.get('installed')
         self.history.clear()
-        lines = [legacy_label()]
+        lines = [installed_label()]
         if self.current:
-            lines.append(f"Snapshot ativo {self.current['tag']} · {self.current['channel']}")
+            lines.append(f"Commit {self.current['commit']}")
+            if not self.local.get('managed'):
+                lines.append(f"Snapshot piloto {self.current['tag']}")
             self.channel.setCurrentIndex(self.channel.findData(self.current['channel']))
-            for release in reversed(tuple(self.local['history'].values())):
-                if release['channel'] == self.current['channel'] and release != self.current:
+            history = sorted(self.local['history'].values(), key=lambda item: release_order(item['tag']), reverse=True)
+            for release in history:
+                if (release['channel'] == self.current['channel']
+                        and release_order(release['tag']) < release_order(self.current['tag'])):
                     self.history.addItem(release['tag'], release)
         if self.local.get('pending'):
-            lines.append('Recuperação de snapshot pendente')
+            lines.append('Recuperação de atualização pendente')
         if self.local.get('paused'):
             lines.append(f"Versão pausada {self.local['paused']}")
         if not DISTRIBUTION_KEY.is_file():
             lines.append('Canais assinados aguardando a chave pública do projeto.')
         self.status.setText('\n'.join(lines))
+        self.controller.home_heading.setText(installed_label())
 
     def check(self):
         self.run([DISTRIBUTION_HELPER, 'list', self.channel.currentData()], self.checked)
@@ -1711,8 +1767,8 @@ class DistributionPage(HelperPage):
             return
         channel, tag = release['channel'], release['tag']
         switch = bool(self.current and self.current['channel'] != channel)
-        title = 'Trocar canal do snapshot' if switch else 'Aplicar snapshot verificado'
-        text = f"{tag}\n{release['commit']}\n\nA alteração se aplica ao snapshot do Callas OS."
+        title = 'Trocar canal' if switch else 'Aplicar versão verificada'
+        text = f"{tag}\n{release['commit']}\n\nA alteração atualiza os componentes gerenciados do Callas OS."
         if channel == 'teste':
             text += '\nO canal Teste pode conter bugs.'
         text += '\n\nSHA-256 ' + release['bundle']['sha256']
@@ -1724,7 +1780,7 @@ class DistributionPage(HelperPage):
     def rollback(self):
         release = self.history.currentData()
         if release:
-            self.controller.confirm_action('Restaurar snapshot', f"Restaurar {release['tag']}?\n{release['commit']}",
+            self.controller.confirm_action('Restaurar versão', f"Restaurar {release['tag']}?\n{release['commit']}",
                                            lambda: self.mutate('rollback', release['tag']), 'Restaurar')
 
     def mutate(self, *args):
@@ -1818,7 +1874,7 @@ class Window(QWidget):
         self.buttons = []
         self.entries = {}
         self.category = 'home'
-        self.home_heading = QLabel(legacy_label(), objectName='subtitle')
+        self.home_heading = QLabel(installed_label(), objectName='subtitle')
         self.home_heading.setWordWrap(True)
         layout.addWidget(self.home_heading)
         entries = (
@@ -1901,7 +1957,7 @@ class Window(QWidget):
     def show_category(self, category):
         self.category = category
         self.navigation[category].setChecked(True)
-        self.home_heading.setText(legacy_label())
+        self.home_heading.setText(installed_label())
         count = 0
         for button, section in self.entries.items():
             active = section == category or (category == 'home' and section in ('updates', 'apps', 'maintenance'))
@@ -1976,7 +2032,7 @@ class Window(QWidget):
         page = self.active_page
         self.pages.setCurrentWidget(self.home_page); self.active_page = None
         self.navigation[self.category].setChecked(True)
-        self.home_heading.setText(legacy_label())
+        self.home_heading.setText(installed_label())
         self.monitor_dialog = None
         if page is not None:
             self.pages.removeWidget(page); page.deleteLater()
@@ -2043,6 +2099,10 @@ class Window(QWidget):
 
     def start(self, action, confirmed=False):
         if self.operation_busy() or self.pending_confirmation: return
+        if action == 'callas' and (DISTRIBUTION_PENDING.exists()
+                                  or read_json_file(DISTRIBUTION_STATE, {}).get('managed')):
+            self.open_page(DistributionPage)
+            return
         self.return_home()
         command = action_command(action)
         if not Path(command[0]).is_file():

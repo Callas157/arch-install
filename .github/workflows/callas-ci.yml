@@ -1,6 +1,7 @@
 name: Callas OS CI
 on:
   pull_request:
+  workflow_dispatch:
   push:
     branches: [main]
 permissions:
@@ -40,7 +41,7 @@ jobs:
 
   publish-test:
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     concurrency:
       group: callas-publish-test
@@ -58,8 +59,8 @@ jobs:
           PUBLIC_KEY: ${{ vars.CALLAS_RELEASE_PUBLIC_KEY }}
         run: |
           if [[ -z "$SIGNING_KEY" ]]; then
-            echo "::notice::Canal Teste aguardando a chave de assinatura do mantenedor."
-            exit 0
+            echo "::error::Canal Teste aguardando a chave de assinatura do mantenedor."
+            exit 1
           fi
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || exit 0
           umask 077
@@ -91,4 +92,5 @@ jobs:
             gh release create "$tag" "$staging/release/"* --target "$GITHUB_SHA" --draft --prerelease \
               --title "Callas OS Teste $tag" --notes-file "$staging/notes"
           fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || exit 0
           gh release edit "$tag" --draft=false --prerelease --latest=false

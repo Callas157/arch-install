@@ -130,6 +130,14 @@ if ! flock -n -x 8; then
   flock -x 8
 fi
 export CALLAS_UPDATE_LOCK_HELD=1
+if [[ -f /var/lib/callas-os/distribution/pending.json ]]; then
+  erro 'Recupere a atualização em Canais e recuperação antes de continuar.'
+fi
+if [[ -f /var/lib/callas-os/distribution/state.json ]]; then
+  signed=$(python -c 'import json; print(bool(json.load(open("/var/lib/callas-os/distribution/state.json")).get("managed")))') ||
+    erro 'Estado de distribuição inválido. Consulte Canais e recuperação.'
+  [[ $signed == False ]] || erro 'Esta instalação usa um canal assinado. Abra Canais e recuperação na Central.'
+fi
 python "$CALLAS_RELEASE_DIR/callas-version.py" --begin "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
 migration_active=1
 forcar=0
