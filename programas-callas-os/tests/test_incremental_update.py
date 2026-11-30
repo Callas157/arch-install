@@ -317,10 +317,10 @@ pacman() { [[ $1 != -Syu ]] || exit 88; return 0; }
   text=(UP/'callas-config-update.sh').read_text()
   phase=text.split('# CALLAS_PHASE_BEGIN boot\n',1)[1].split('# CALLAS_PHASE_END boot\n',1)[0]
   copy=text[text.index('copy_changed() {'):text.index('# CALLAS_PHASE_BEGIN security')]
-  for changed,fail,expected_init,expected_grub in (('',False,0,0),('grub/background-graphite.png',False,0,1),('plymouth/callas/background.jpg',False,1,0),('plymouth/callas/background.jpg','init',1,0),('grub/background-graphite.png','grub',0,1),('pending-grub',False,0,1),('pending-initramfs',False,1,0)):
+  for changed,fail,expected_init,expected_grub in (('',False,0,0),('grub/background-graphite.png',False,0,1),('plymouth/callas/splash.png',False,1,0),('plymouth/callas/splash.png','init',1,0),('grub/background-graphite.png','grub',0,1),('pending-grub',False,0,1),('pending-initramfs',False,1,0)):
    with self.subTest(changed=changed,fail=fail),tempfile.TemporaryDirectory() as temp:
     root=Path(temp)
-    for path in ('boot/grub/themes/callas','usr/share/plymouth/themes/callas','usr/share/plymouth/themes/script','usr/local/libexec','etc/plymouth','stage','logs','bin'):(root/path).mkdir(parents=True,exist_ok=True)
+    for path in ('boot/grub/themes/callas','usr/share/plymouth/themes/callas','usr/local/libexec','etc/plymouth','stage','logs','bin'):(root/path).mkdir(parents=True,exist_ok=True)
     shutil.copy2(UP/'callas-boot-theme.py',root/'stage/callas-boot-theme.py')
     spec=importlib.util.spec_from_file_location('boot_fixture',UP/'callas-boot-theme.py')
     boot=importlib.util.module_from_spec(spec);spec.loader.exec_module(boot)
@@ -331,9 +331,7 @@ pacman() { [[ $1 != -Syu ]] || exit 88; return 0; }
     for name in ('callas.script','callas.plymouth'):
      (root/'stage'/name).write_text('theme')
      (root/'usr/share/plymouth/themes/callas'/name).write_text('theme')
-    for name in ('progress_box.png','progress_bar.png'):
-     (root/'usr/share/plymouth/themes/script'/name).write_text('image')
-     (root/'usr/share/plymouth/themes/callas'/name).write_text('image')
+    (root/'usr/share/plymouth/themes/callas/splash.png').write_text('image')
     (root/'etc/plymouth/plymouthd.conf').write_text('[Daemon]\nTheme=callas\nShowDelay=0\nUseFirmwareBackground=false\n')
     (root/'boot/grub/grub.cfg').write_text('menuentry Callas\nlinux /vmlinuz-linux root=x\nlinux /vmlinuz-linux-lts root=x\n')
     for name in ('initramfs-linux.img','initramfs-linux-lts.img'):(root/'boot'/name).write_text('initramfs')

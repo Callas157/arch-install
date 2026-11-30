@@ -1,93 +1,44 @@
 # Callas OS Plymouth
-# Tema baseado apenas em recursos PNG e no plugin script do Plymouth.
+Window.SetBackgroundTopColor(0.004, 0.012, 0.028);
+Window.SetBackgroundBottomColor(0.004, 0.012, 0.028);
 
-Window.SetBackgroundTopColor(0.004, 0.015, 0.035);
-Window.SetBackgroundBottomColor(0.010, 0.060, 0.120);
+splash.image = Image("splash.png");
+splash.sprite = Sprite();
 
-logo.image = Image("logo.png");
-logo.sprite = Sprite(logo.image);
-
-title.image = Image.Text("Callas OS", 0.92, 0.97, 1.00);
-title.sprite = Sprite(title.image);
-
-dots.image = Image.Text("•", 0.05, 0.78, 1.00);
-dots.first = Sprite(dots.image);
-dots.second = Sprite(dots.image);
-dots.third = Sprite(dots.image);
-animation.phase = 0;
-
-subtitle.image = Image.Text("Carregando o sistema...", 0.76, 0.86, 0.94);
-subtitle.sprite = Sprite(subtitle.image);
-
-progress_box.image = Image("progress_box.png");
-progress_box.sprite = Sprite(progress_box.image);
-
-progress_bar.original_image = Image("progress_bar.png");
-progress_bar.image = progress_bar.original_image.Scale(1, progress_bar.original_image.GetHeight());
-progress_bar.sprite = Sprite(progress_bar.image);
-
-percent.image = Image.Text("0%", 0.92, 0.97, 1.00);
-percent.sprite = Sprite(percent.image);
-
-fun position_all() {
-    center_x = Window.GetX() + Window.GetWidth() / 2;
-
-    logo.sprite.SetX(center_x - logo.image.GetWidth() / 2);
-    logo.sprite.SetY(Window.GetY() + Window.GetHeight() * 0.23);
-
-    title.sprite.SetX(center_x - title.image.GetWidth() / 2);
-    title.sprite.SetY(Window.GetY() + Window.GetHeight() * 0.56);
-
-    dots.y = Window.GetY() + Window.GetHeight() * 0.62;
-    dots.first.SetPosition(center_x - 28 - dots.image.GetWidth() / 2, dots.y, 2);
-    dots.second.SetPosition(center_x - dots.image.GetWidth() / 2, dots.y, 2);
-    dots.third.SetPosition(center_x + 28 - dots.image.GetWidth() / 2, dots.y, 2);
-
-    progress_box.x = center_x - progress_box.image.GetWidth() / 2;
-    progress_box.y = Window.GetY() + Window.GetHeight() * 0.70;
-    progress_box.sprite.SetPosition(progress_box.x, progress_box.y, 0);
-
-    progress_bar.x = center_x - progress_bar.original_image.GetWidth() / 2;
-    progress_bar.y = progress_box.y +
-        (progress_box.image.GetHeight() - progress_bar.original_image.GetHeight()) / 2;
-    progress_bar.sprite.SetPosition(progress_bar.x, progress_bar.y, 1);
-
-    subtitle.sprite.SetX(center_x - subtitle.image.GetWidth() / 2);
-    subtitle.sprite.SetY(Window.GetY() + Window.GetHeight() * 0.76);
-
-    percent.sprite.SetX(center_x - percent.image.GetWidth() / 2);
-    percent.sprite.SetY(Window.GetY() + Window.GetHeight() * 0.81);
-}
-
-fun progress_callback(duration, progress) {
-    width = Math.Int(progress_bar.original_image.GetWidth() * progress);
-    if (width < 1) {
-        width = 1;
+fun layout_splash() {
+    width = Window.GetWidth();
+    height = Window.GetHeight();
+    if (width < 1 || height < 1) {
+        return;
     }
 
-    progress_bar.image = progress_bar.original_image.Scale(
-        width,
-        progress_bar.original_image.GetHeight()
+    if (splash.window_width != width || splash.window_height != height) {
+        image_width = splash.image.GetWidth();
+        image_height = splash.image.GetHeight();
+        if (width * image_height < height * image_width) {
+            scaled_width = width;
+            scaled_height = Math.Int(width * image_height / image_width);
+        } else {
+            scaled_width = Math.Int(height * image_width / image_height);
+            scaled_height = height;
+        }
+        if (scaled_width < 1 || scaled_height < 1) {
+            return;
+        }
+
+        splash.sprite.SetImage(splash.image.Scale(scaled_width, scaled_height));
+        splash.window_width = width;
+        splash.window_height = height;
+        splash.width = scaled_width;
+        splash.height = scaled_height;
+    }
+
+    splash.sprite.SetPosition(
+        Window.GetX() + (width - splash.width) / 2,
+        Window.GetY() + (height - splash.height) / 2,
+        0
     );
-    progress_bar.sprite.SetImage(progress_bar.image);
-
-    value = Math.Int(progress * 100);
-    percent.image = Image.Text(value + "%", 0.92, 0.97, 1.00);
-    percent.sprite.SetImage(percent.image);
-
-    position_all();
 }
 
-# O callback de refresh continua ativo mesmo quando o progresso não muda.
-# Nada aqui retarda o boot ou simula porcentagens de leitura do kernel.
-fun refresh_callback() {
-    animation.phase += 0.09;
-    dots.first.SetOpacity(0.25 + 0.75 * (Math.Sin(animation.phase) + 1) / 2);
-    dots.second.SetOpacity(0.25 + 0.75 * (Math.Sin(animation.phase - 1.2) + 1) / 2);
-    dots.third.SetOpacity(0.25 + 0.75 * (Math.Sin(animation.phase - 2.4) + 1) / 2);
-    position_all();
-}
-
-position_all();
-Plymouth.SetRefreshFunction(refresh_callback);
-Plymouth.SetBootProgressFunction(progress_callback);
+layout_splash();
+Plymouth.SetRefreshFunction(layout_splash);

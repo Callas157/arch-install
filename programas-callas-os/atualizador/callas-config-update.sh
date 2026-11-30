@@ -431,22 +431,10 @@ grub_visual_pending=0
 plymouth_dir=/usr/share/plymouth/themes/callas
 install -d "$plymouth_dir"
 
+asset plymouth/callas/splash.png "$plymouth_dir/splash.png"
+(( asset_changed == 0 )) || initramfs_changed=1
 copy_changed "$CALLAS_RELEASE_DIR/callas.plymouth" "$plymouth_dir/callas.plymouth"
 copy_changed "$CALLAS_RELEASE_DIR/callas.script" "$plymouth_dir/callas.script"
-asset logo/callas-plasma-icon.png "$plymouth_dir/logo.png"
-(( asset_changed == 0 )) || initramfs_changed=1
-asset plymouth/callas/background.jpg "$plymouth_dir/background.jpg"
-(( asset_changed == 0 )) || initramfs_changed=1
-
-# Usa os assets PNG oficiais do tema script instalado pelo pacote Plymouth.
-[[ -f /usr/share/plymouth/themes/script/progress_box.png ]] ||
-  erro "progress_box.png do Plymouth não foi encontrado."
-[[ -f /usr/share/plymouth/themes/script/progress_bar.png ]] ||
-  erro "progress_bar.png do Plymouth não foi encontrado."
-copy_changed /usr/share/plymouth/themes/script/progress_box.png \
-  "$plymouth_dir/progress_box.png"
-copy_changed /usr/share/plymouth/themes/script/progress_bar.png \
-  "$plymouth_dir/progress_bar.png"
 
 cat > "$logstage/plymouthd.conf" <<'PLYMOUTH_CONF'
 [Daemon]

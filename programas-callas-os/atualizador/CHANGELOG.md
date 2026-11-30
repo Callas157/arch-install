@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.33.3 — 2026-11-30
+
+- O Plymouth mostra o brasão prateado do Callas OS sobre um horizonte azul, sem barra ou porcentagem. A arte mantém sua proporção na tela e aparece assim que o Plymouth inicia.
+
 ## 3.33.2 — 2026-11-30
 
 - Atividade ocupa uma faixa compacta quando está ociosa. O progresso e os detalhes aparecem ao executar uma operação, e a ação de copiar acompanha a saída expandida.
