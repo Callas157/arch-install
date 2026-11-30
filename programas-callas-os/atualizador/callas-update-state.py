@@ -16,7 +16,7 @@ STATE=Path('/var/lib/callas-os')
 DEPENDENCIES={
     'appearance': ('callas-appearance.py', 'callas-security.sh', 'callas-update-gui.py',
                    'callas-update-gui-install.py', 'background.png', 'callas-wallpaper-14-mountains-moon.jpg',
-                   'Main.qml', 'metadata.desktop'),
+                   'Main.qml', 'metadata.desktop', 'glass-art.py', 'callas-dolphin.py', 'callas-plasma-icon.png'),
     'storage':('callas-automount.py','callas-steam-libraries.py','callas-steam-libraries.desktop','callas-autostart.py'),
     'security':('callas-browser.py','callas-defaults.py','default-app-icons.json','callas-uninstall.py','callas-apps.py','callas-apps.json','callas-update-gui.py','callas-update-gui-install.py','callas-baterias-install.py','callas-baterias.tar.gz','callas-security.sh','callas-game-logs.py','callas-native.py','callas-kernel-policy.py','callas-nvidia-prepare.py','callas-hd500-reparar.sh'),
     'apps':('callas-apps.py','callas-apps.json','callas-spotify-permissions.sh','callas-aur-install.py','callas-native.py','callas-kernel-check.sh'),
@@ -62,9 +62,22 @@ DEPENDENCIES['appearance'] += tuple(
     for role in ('desktop', 'greeter')
     for theme in ('black', 'crimson', 'emerald', 'sunset', 'violet')
 )
+DEPENDENCIES['appearance'] += tuple(
+    f'logo-{theme}.png' for theme in ('black', 'crimson', 'emerald', 'sunset', 'violet')
+)
 REQUIRED['appearance'] += tuple(
     f'/usr/local/share/plasma/look-and-feel/org.callasos.glass.{theme}/metadata.json'
     for theme in ('blue', 'black', 'crimson', 'emerald', 'sunset', 'violet')
+)
+REQUIRED['appearance'] += tuple(
+    f'/usr/local/share/{relative.format(theme=theme)}'
+    for theme in ('blue', 'black', 'crimson', 'emerald', 'sunset', 'violet')
+    for relative in (
+        'plasma/desktoptheme/Callas-{theme}/dialogs/background.svg',
+        'plasma/desktoptheme/Callas-{theme}/widgets/panel-background.svg',
+        'icons/Callas-{theme}/index.theme',
+        'icons/Callas-{theme}/scalable/apps/callas-plasma-icon.png',
+    )
 )
 DEPENDENCIES['tools'] += ('callas-discord.py',)
 REQUIRED['security'] += (

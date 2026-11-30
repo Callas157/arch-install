@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import secrets
 import stat
 import subprocess
@@ -28,6 +29,7 @@ ASSETS = Path('/usr/local/share/callas-os/glass')
 GREETER = Path('/usr/share/sddm/themes/callas-glass')
 SDDM_CONFIG = Path('/etc/sddm.conf.d/90-callas-glass.conf')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
+VISUAL_REVISION = 2
 LAYOUT_SCRIPT = """
 const existing = panels();
 const bottom = existing.filter(panel => panel.location === 'bottom');
@@ -37,6 +39,7 @@ selected.forEach(panel => {
     panel.location = 'bottom';
     panel.height = 60;
     panel.opacity = 'translucent';
+    panel.floating = true;
 });
 """
 
@@ -127,6 +130,7 @@ def provision(stage, root=Path('/'), *, clean=False):
 
 def provision_resources(stage, root):
     resources = root / ASSETS.relative_to('/')
+    art = runpy.run_path(str(stage / 'glass-art.py'))
     for theme in THEMES:
         for role in ('desktop', 'login'):
             name = source_wallpaper(theme, role)
@@ -140,6 +144,8 @@ def provision_resources(stage, root):
                     'X-Plasma-API': '5.0'}
         atomic(style / 'metadata.json', json.dumps(metadata).encode())
         atomic(style / 'plasmarc', b'[Settings]\nFallbackTheme=breeze-dark\n')
+        atomic(style / 'colors', scheme(theme).encode())
+        art['install'](stage, share, theme, THEMES[theme], write=atomic, blend=mix)
         package_id = f'org.callasos.glass.{theme}'
         package = share / 'plasma/look-and-feel' / package_id
         metadata['KPackageStructure'] = 'Plasma/LookAndFeel'
@@ -148,14 +154,18 @@ def provision_resources(stage, root):
         atomic(package / 'metadata.json', json.dumps(metadata).encode())
         defaults = (
             f'[kdeglobals][General]\nColorScheme={identifier}\n'
+            f'\n[kdeglobals][Icons]\nTheme={identifier}\n'
             f'\n[plasmarc][Theme]\nname={identifier}\n'
         )
         atomic(package / 'contents/defaults', defaults.encode())
     catalog = [
-        {'id': theme, 'name': palette[0], 'desktop': str(wallpaper(ASSETS, theme, 'desktop'))}
-        for theme, palette in THEMES.items()
+        {'id': theme, 'name': name, 'desktop': str(wallpaper(ASSETS, theme, 'desktop')),
+         'accent': accent, 'background': background, 'highlight': highlight,
+         'surface': mix(background, accent, .18)}
+        for theme, (name, accent, background, highlight) in THEMES.items()
     ]
     atomic(resources / 'catalog.json', json.dumps(catalog, ensure_ascii=False).encode())
+    provision_dolphin(stage, root)
     greeter = root / GREETER.relative_to('/')
     for name in ('Main.qml', 'metadata.desktop'):
         atomic(greeter / name, (stage / name).read_bytes())
@@ -170,6 +180,23 @@ Exec=/usr/local/libexec/callas-appearance startup
 NoDisplay=true
 '''
     atomic(root / 'etc/xdg/autostart/callas-appearance.desktop', entry)
+
+
+def provision_dolphin(stage, root):
+    source = root / 'usr/share/applications/org.kde.dolphin.desktop'
+    if not source.is_file():
+        return
+    launcher = '/usr/local/libexec/callas-dolphin'
+    atomic(root / launcher.lstrip('/'), (stage / 'callas-dolphin.py').read_bytes(), 0o755)
+    entry = root / 'usr/local/share/applications/org.kde.dolphin.desktop'
+    marker = '# Gerenciado pelo Callas OS Glass\n'
+    if entry.is_symlink() or (entry.is_file() and not entry.read_text(encoding='utf-8').startswith(marker)):
+        return
+    text = source.read_text(encoding='utf-8')
+    text, changed = re.subn(r'(?m)^Exec=(?:/usr/bin/)?dolphin(?=\s|$)', f'Exec={launcher}', text)
+    if changed:
+        text = re.sub(r'(?mi)^DBusActivatable=true$', 'DBusActivatable=false', text)
+        atomic(entry, (marker + text).encode())
 
 
 def sddm(theme, *, set_wallpaper=False, keep_palette=False, activate=False, deactivate=False, primary_output=None):
@@ -209,7 +236,7 @@ def sddm(theme, *, set_wallpaper=False, keep_palette=False, activate=False, deac
 
 def command(argv):
     result = subprocess.run(argv, check=True, timeout=25, text=True, capture_output=True)
-    if argv[0] == 'gdbus' and 'CALLAS_APPLIED' not in result.stdout:
+    if 'org.kde.PlasmaShell.evaluateScript' in argv and 'CALLAS_APPLIED' not in result.stdout:
         raise ValueError('O Plasma não confirmou a aplicação: ' + result.stdout.strip())
 
 
@@ -270,6 +297,17 @@ class Session:
             state = self.read()
             self._apply(theme, state, colors=colors, layout=layout, desktop=desktop, lock=lock)
 
+    def apply_surfaces(self, identifier):
+        self.run(['plasma-apply-desktoptheme', identifier])
+        self.run(['plasma-changeicons', identifier])
+        self.run(['kwriteconfig6', '--file', 'breezerc',
+                  '--group', 'Common', '--key', 'RoundedCorners', 'true'])
+        try:
+            self.run(['gdbus', 'call', '--session', '--dest', 'org.kde.KWin',
+                      '--object-path', '/KWin', '--method', 'org.kde.KWin.reconfigure'])
+        except (OSError, subprocess.SubprocessError):
+            print('O Breeze carregará os cantos arredondados no próximo login.', flush=True)
+
     def _apply(self, theme, state, *, colors=False, layout=False, desktop=False, lock=False):
         if theme not in THEMES:
             raise ValueError('Tema fora da Glass Collection.')
@@ -277,7 +315,7 @@ class Session:
             return
         files = set()
         if colors:
-            files.update(('kdeglobals', 'plasmarc'))
+            files.update(('kdeglobals', 'plasmarc', 'breezerc'))
         if layout or desktop:
             files.add('plasma-org.kde.plasma.desktop-appletsrc')
         if layout:
@@ -296,7 +334,7 @@ class Session:
         try:
             if colors:
                 self.run(['plasma-apply-colorscheme', f'Callas-{theme}'])
-                self.run(['plasma-apply-desktoptheme', f'Callas-{theme}'])
+                self.apply_surfaces(f'Callas-{theme}')
             if lock:
                 self.run(['kwriteconfig6', '--file', 'kscreenlockerrc', '--group', 'Greeter',
                           '--key', 'WallpaperPlugin', 'org.kde.image'])
@@ -310,7 +348,7 @@ class Session:
                 self.run(plasma(script))
             state.pop('error', None)
             if colors:
-                state.update(active=theme, migrated=True)
+                state.update(active=theme, migrated=True, visual_revision=VISUAL_REVISION)
                 state.pop('offer_migration', None)
             self.write(state)
         except Exception:
@@ -377,6 +415,19 @@ class Session:
                     self._apply('blue', state, colors=True)
                 else:
                     self.write({**state, 'migrated': True, 'offer_migration': True})
+            elif state.get('visual_revision', 0) < VISUAL_REVISION:
+                current = ConfigParser(interpolation=None, strict=False)
+                try:
+                    current.read(self.config / 'kdeglobals', encoding='utf-8')
+                    identifier = current.get('General', 'ColorScheme', fallback='')
+                    icons = current.get('Icons', 'Theme', fallback='breeze')
+                except (OSError, ConfigError, UnicodeError):
+                    identifier, icons = '', ''
+                selected = identifier.removeprefix('Callas-')
+                if (identifier.startswith('Callas-') and selected in THEMES
+                        and (icons in ('breeze', 'breeze-dark') or icons.startswith('Callas-'))):
+                    self.apply_surfaces(identifier)
+                self.write({**state, 'visual_revision': VISUAL_REVISION})
         self.rotate(boot_id)
 
 

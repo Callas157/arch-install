@@ -1435,6 +1435,12 @@ def refresh_palette(app, path):
         config.read(path, encoding='utf-8')
     except (ConfigError, UnicodeError):
         config.clear()
+    icon_theme = config.get('Icons', 'Theme', fallback='')
+    if icon_theme and QIcon.themeName() != icon_theme:
+        QIcon.setThemeName(icon_theme)
+    for widget in app.topLevelWidgets():
+        if isinstance(widget, Window):
+            widget.setWindowIcon(QIcon.fromTheme('callas-update', option_icon('system-software-update')))
     tokens = {
         QPalette.Window: ('Colors:Window', 'BackgroundNormal', '#1d242d'),
         QPalette.WindowText: ('Colors:Window', 'ForegroundNormal', '#f5f5f5'),
@@ -1672,7 +1678,7 @@ class Window(QWidget):
         self.pending = ''
         self.reboot_pending = False
         self.setWindowTitle('Central Callas OS')
-        self.setWindowIcon(option_icon('system-software-update'))
+        self.setWindowIcon(QIcon.fromTheme('callas-update', option_icon('system-software-update')))
         self.resize(900, 770)
         self.setMinimumSize(690, 620)
         self.setStyleSheet(CENTRAL_STYLE)

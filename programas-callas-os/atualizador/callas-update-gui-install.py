@@ -22,14 +22,14 @@ def atomic(path, data, mode=0o644):
         os.replace(temporary, path)
     finally: Path(temporary).unlink(missing_ok=True)
 
-def desktop(gui, icon):
+def desktop(gui):
     return f'''[Desktop Entry]
 Type=Application
 Name=Central Callas OS
 Comment=Atualizações, manutenção e monitor principal
 Exec=/usr/bin/python3 "{gui}"
 TryExec=/usr/bin/python3
-Icon={icon}
+Icon=callas-update
 Terminal=false
 Categories=System;
 Keywords=atualizador;atualização;Arch;pacman;Flatpak;monitores;telas;central;
@@ -53,7 +53,7 @@ def deploy(source, prefix):
     atomic(folder / 'callas-update-askpass', helper, 0o755)
     icon = Path(prefix) / 'share/icons/hicolor/scalable/apps/callas-update.svg'
     atomic(icon, ICON.encode())
-    entry = desktop(gui, icon)
+    entry = desktop(gui)
     atomic(Path(prefix) / 'share/applications' / ID, entry)
     return entry, gui
 

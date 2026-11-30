@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.28.2 — 2026-11-30
+
+- O painel e o Kickoff usam superfícies arredondadas com máscara de blur do Plasma. As seis paletas fornecem pastas, escudo do lançador e ícone da Central.
+- O atalho padrão do Dolphin usa Kvantum no KDE com blur ativo. Apenas o fundo recebe transparência. Quando o compositor ou o estilo está indisponível, o Dolphin abre com o visual sólido.
+- O contorno das janelas flutuantes usa os cantos nativos do Breeze. Depois de trocar de tema, reabra o Dolphin para carregar a nova paleta.
+
 ## 3.28.1 — 2026-11-30
 
 - A Central e a coleção Glass são instaladas logo após a verificação dos arquivos no Callas OS Update. O log mostra quando a coleção já ficou disponível, mesmo se uma etapa posterior do sistema precisar de reparo.

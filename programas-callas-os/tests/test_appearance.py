@@ -74,7 +74,8 @@ class AppearanceTests(unittest.TestCase):
         self.backend.startup('boot-1')
         self.assertEqual(self.backend.read()['active'], 'blue')
         self.assertEqual([command[0] for command in self.calls],
-                         ['plasma-apply-colorscheme', 'plasma-apply-desktoptheme'])
+                         ['plasma-apply-colorscheme', 'plasma-apply-desktoptheme',
+                          'plasma-changeicons', 'kwriteconfig6', 'gdbus'])
         self.calls.clear()
         self.backend.startup('boot-2')
         self.assertEqual(self.calls, [])
@@ -111,7 +112,15 @@ class AppearanceTests(unittest.TestCase):
                 shutil.copyfile(source, stage / source.name)
         for name in ('Main.qml', 'metadata.desktop'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas/sddm' / name, stage / name)
+        for name in ('glass-art.py', 'callas-dolphin.py'):
+            shutil.copyfile(ROOT / 'programas-callas-os/temas' / name, stage / name)
+        shutil.copyfile(ROOT / 'assets/logo/callas-plasma-icon.png', stage / 'callas-plasma-icon.png')
+        for logo in (ROOT / 'assets/callas-glass').glob('logo-*.png'):
+            shutil.copyfile(logo, stage / logo.name)
         root = self.state / 'system'
+        desktop = root / 'usr/share/applications/org.kde.dolphin.desktop'
+        desktop.parent.mkdir(parents=True)
+        desktop.write_text('[Desktop Entry]\nType=Application\nName=Dolphin\nExec=dolphin %u\n')
         previous = os.umask(0o077)
         try:
             appearance.provision(stage, root=root, clean=True)
@@ -127,3 +136,13 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(len(list(packages.glob('*/metadata.json'))), 6)
         self.assertIn('ColorScheme=Callas-blue',
                       (packages / 'org.callasos.glass.blue/contents/defaults').read_text())
+        style = root / 'usr/local/share/plasma/desktoptheme/Callas-sunset'
+        dialog = (style / 'translucent/dialogs/background.svg').read_text()
+        self.assertIn('id="mask-topleft"', dialog)
+        self.assertIn('fill-opacity="0.76"', dialog)
+        icons = root / 'usr/local/share/icons/Callas-sunset'
+        self.assertTrue((icons / 'scalable/apps/callas-plasma-icon.png').is_file())
+        self.assertIn('#f59e0b', (icons / 'scalable/places/folder-documents.svg').read_text())
+        override = root / 'usr/local/share/applications/org.kde.dolphin.desktop'
+        self.assertIn('Exec=/usr/local/libexec/callas-dolphin %u', override.read_text())
+        self.assertEqual((root / 'usr/local/libexec/callas-dolphin').stat().st_mode & 0o777, 0o755)

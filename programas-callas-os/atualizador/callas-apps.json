@@ -2,6 +2,12 @@
   "schema": 1,
   "applications": [
     {
+      "name": "kvantum",
+      "source": "repo",
+      "state": "present",
+      "phase": "security"
+    },
+    {
       "name": "python-evdev",
       "source": "repo",
       "state": "present",

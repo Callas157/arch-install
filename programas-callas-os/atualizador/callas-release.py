@@ -19,6 +19,14 @@ import urllib.request
 API = "https://api.github.com/repos/Callas157/arch-install"
 RAW = "https://raw.githubusercontent.com/Callas157/arch-install"
 FILES = (
+    "programas-callas-os/temas/glass-art.py",
+    "programas-callas-os/temas/callas-dolphin.py",
+    "assets/logo/callas-plasma-icon.png",
+    "assets/callas-glass/logo-black.png",
+    "assets/callas-glass/logo-crimson.png",
+    "assets/callas-glass/logo-emerald.png",
+    "assets/callas-glass/logo-sunset.png",
+    "assets/callas-glass/logo-violet.png",
     "programas-callas-os/temas/sddm/Main.qml",
     "programas-callas-os/temas/sddm/metadata.desktop",
     "programas-callas-os/atualizador/callas-appearance.py",
