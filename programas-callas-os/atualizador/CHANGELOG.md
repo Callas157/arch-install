@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.29.0 — 2026-11-30
+
+- A Central abre na Estação de trabalho, com abas no topo e os painéis Hardware e Manutenção lado a lado.
+- Hardware mostra o processador, a memória e o espaço livre da partição raiz da máquina. Os atalhos reutilizam as ferramentas da Central.
+- A Central mantém sua paleta azul, ciano e violeta ao trocar o tema do KDE. A aba Aparência continua aplicando temas ao sistema.
+
 ## 3.28.6 — 2026-11-30
 
 - O ícone do Dolphin no painel usa uma pasta sem o desenho do golfinho e continua acompanhando a cor das seis paletas Glass.

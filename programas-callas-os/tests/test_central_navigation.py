@@ -22,6 +22,27 @@ class NavigationTests(unittest.TestCase):
         for widget in APP.topLevelWidgets(): widget.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete); gc.collect()
 
+    def test_workstation_has_top_tabs_and_both_panels_at_minimum_width(self):
+        window = gui.Window()
+        window.resize(window.minimumSize())
+        window.show()
+        APP.processEvents()
+        tabs = window.navigation
+        self.assertEqual(list(tabs), ['home', 'appearance', 'apps', 'updates'])
+        self.assertLess(tabs['home'].geometry().x(), tabs['updates'].geometry().x())
+        self.assertLessEqual(tabs['updates'].geometry().right(), tabs['updates'].parentWidget().width())
+        self.assertTrue(window.hardware_panel.isVisible())
+        self.assertTrue(window.maintenance_panel.isVisible())
+        self.assertLess(window.hardware_panel.geometry().right(), window.maintenance_panel.geometry().left())
+        tabs['updates'].click()
+        self.assertFalse(window.hardware_panel.isVisible())
+        self.assertFalse(window.maintenance_panel.isVisible())
+        self.assertEqual({button.text() for button in window.entries if button.isVisible()},
+                         {'Callas OS Update', 'Atualizar geral'})
+        tabs['home'].click()
+        self.assertTrue(window.hardware_panel.isVisible())
+        self.assertTrue(window.maintenance_panel.isVisible())
+
     def test_submenus_share_one_window_and_back_returns_home(self):
         window = gui.Window(); window.show()
         with patch.object(gui.QDialog, 'exec'), patch.object(gui.QTimer, 'singleShot'), patch.object(gui.MonitorDialog, 'detect'):

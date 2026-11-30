@@ -106,7 +106,7 @@ Explore também a [coleção de wallpapers](assets/wallpapers/).
 
 Abra **Central Callas OS** nos **Favoritos do menu de aplicativos do KDE**. A interface mostra o progresso das operações e solicita a senha do sistema quando precisa de autorização administrativa.
 
-As funções disponíveis são:
+A Estação de trabalho reúne Hardware e Manutenção. Use as abas no topo para acessar Aparência, Programas e Atualizações.
 
 | Opção | O que faz |
 | --- | --- |
@@ -129,13 +129,9 @@ Depois de uma atualização geral concluída, você pode **reiniciar ou deixar p
 
 Feche o Brave antes da opção 5 para permitir a aplicação das preferências visuais. Antes de atualizar o GNOME Boxes, desligue as VMs e feche o aplicativo. Na migração do Flatpak para o pacote nativo, os dados em `~/.var/app/org.gnome.Boxes/` são preservados, mas as VMs podem precisar de importação manual.
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Callas157/arch-install/23ed49658c648c69493bcb99dc3e86c27a833d91/assets/central-callas-os/central-callas-os.png" alt="Central Callas OS com as opções Limpeza e manutenção, Aplicativos nativos, Monitores, Atualizar geral, Callas OS Update, Codex e Desinstalar aplicativos" width="900">
-</p>
-
 ---
 
-**Versão atual: 3.28.2** · [VERSION](programas-callas-os/atualizador/VERSION) · [Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)
+**Versão atual: 3.29.0** · [VERSION](programas-callas-os/atualizador/VERSION) · [Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)
 
 Projeto em desenvolvimento. Mantenha seus backups em dia.
 

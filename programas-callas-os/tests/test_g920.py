@@ -98,7 +98,7 @@ udevadm() { printf '%s\\n' "$*" >> "$TEST_ROOT/reloads"; }
         methods = {node.name for node in dialog.body if isinstance(node, ast.FunctionDef)}
         self.assertTrue({'discover', 'arm', 'read_device', 'close_devices'} <= methods)
         self.assertIn('self.open_page(G920Dialog)', gui)
-        self.assertIn("('hardware', 'Volante G920 e câmbio', 'input-gaming', self.g920)", gui)
+        self.assertIn("('Volante G920 e câmbio', 'input-gaming', self.g920)", gui)
         self.assertIn('device.info.vendor, device.info.product', gui)
         self.assertIn('(0x046d, 0xc262)', gui)
         self.assertIn('ecodes.EV_KEY and event.value == 1', gui)

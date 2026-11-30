@@ -19,7 +19,6 @@ def load(name, filename):
 
 
 gui = load('central_glass_gui', 'callas-update-gui.py')
-appearance = load('central_glass_appearance', 'callas-appearance.py')
 APP = QApplication.instance() or QApplication([])
 
 
@@ -54,24 +53,26 @@ class CentralGlassTests(unittest.TestCase):
         self.assertEqual(page.run.call_args.args[0],
                          [gui.APPEARANCE_HELPER, 'rotation', 'on', 'on'])
 
-    def test_all_schemes_update_open_page_without_losing_navigation(self):
-        window = gui.Window()
-        self.addCleanup(window.deleteLater)
-        window.show()
-        window.native_apps()
-        APP.processEvents()
-        page = window.pages.currentWidget()
-        default = APP.palette()
-        self.addCleanup(APP.setPalette, default)
+    def test_desktop_palette_changes_leave_the_open_central_page_unchanged(self):
+        original = APP.palette()
+        self.addCleanup(APP.setPalette, original)
+        APP.setPalette(gui.central_palette())
         with tempfile.TemporaryDirectory() as temporary:
-            config = Path(temporary) / 'kdeglobals'
-            for theme, (_, accent, background, _) in appearance.THEMES.items():
-                with self.subTest(theme=theme):
-                    config.write_text(appearance.scheme(theme))
-                    gui.refresh_palette(APP, config)
+            with patch.dict(gui.os.environ, {'XDG_CONFIG_HOME': temporary}):
+                window = gui.Window()
+                self.addCleanup(window.deleteLater)
+                window.show()
+                window.native_apps()
+                APP.processEvents()
+                page = window.pages.currentWidget()
+                config = Path(temporary) / 'kdeglobals'
+                for background, accent in (('255,242,221', '167,46,15'),
+                                           ('33,18,41', '219,140,255')):
+                    config.write_text(f'[General]\nAccentColor={accent}\n'
+                                      f'[Colors:Window]\nBackgroundNormal={background}\n')
                     APP.processEvents()
-                    self.assertEqual(window.palette().color(QPalette.Highlight).name(), accent)
-                    self.assertEqual(page.palette().color(QPalette.Window).name(), background)
+                    self.assertEqual(window.palette().color(QPalette.Highlight).name(), '#67c7ff')
+                    self.assertEqual(page.palette().color(QPalette.Window).name(), '#10192d')
                     self.assertIs(window.pages.currentWidget(), page)
 
     def test_appearance_defaults_require_explicit_wallpaper_choice(self):

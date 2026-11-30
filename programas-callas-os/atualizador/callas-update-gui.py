@@ -16,10 +16,11 @@ from pathlib import Path
 import pty
 import pwd
 import re
+import shutil
 import subprocess
 import sys
 
-from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QProcess, QProcessEnvironment, QFileSystemWatcher
+from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QProcess, QProcessEnvironment
 from PySide6.QtGui import QIcon, QPalette, QColor, QFont, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
@@ -285,6 +286,13 @@ def option_icon(name):
         'folder-open': '<path d="M2 19V5h7l2 3h11l-3 11zM2 19l4-8h16"/>',
         'system-reboot': '<path d="M12 2v9M6 5a9 9 0 1 0 12 0"/>',
         'appointment-soon': '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 3"/>',
+        'go-home': '<path d="m3 11 9-8 9 8M5 10v11h14V10M10 21v-6h4v6"/>',
+        'preferences-desktop-theme': '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4 2 2 0 0 1 1-3h3a3 3 0 0 0 3-3 9 9 0 0 0-9-8zM7 11h.1m3-4h.1m5 0h.1m3 3h.1"/>',
+        'computer': '<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8m-4-5v5"/>',
+        'tools-wizard': '<path d="m3 19 13-13 3 3L6 22zM13 9l3 3M18 2v3m-1-2h3M21 13v3m-2-2h4"/>',
+        'drive-harddisk': '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 14h18m-13 3h.1m4 0h.1"/>',
+        'input-gaming': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M3 10h7m4 0h7m-9 4v7"/>',
+        'copy': '<rect x="7" y="7" width="14" height="14" rx="2"/><path d="M3 17V3h14"/>',
         'go-next': '<path d="M3 12h18m-7-7 7 7-7 7"/>',
     }
     if name not in paths: return QIcon.fromTheme(name)
@@ -1359,6 +1367,17 @@ class G920Dialog(QDialog):
                     f'Volante/pedais: eixo {event.code} = {event.value}')
 
 
+MAINTENANCE_ACTIONS = (
+    ('Limpeza segura', 'edit-clear', 'clean'),
+    ('Espaço, backups e VMs', 'folder-open', 'report'),
+    ('Verificar pacotes órfãos', 'applications-all', 'orphans'),
+    ('HD500G: verificar e recriar', 'drive-harddisk', 'hd500'),
+    ('Reaplicar modo manual', 'appointment-soon', 'repair'),
+    ('Diagnóstico de jogo', 'view-list-details', 'games'),
+    ('Atualizar Flatpaks', 'system-software-update', 'flatpaks'),
+)
+
+
 class MaintenanceDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1366,14 +1385,7 @@ class MaintenanceDialog(QDialog):
         layout.addWidget(QLabel('Limpeza e manutenção', objectName='title'))
         layout.addWidget(QLabel('Escolha a função de manutenção'))
         grid = QGridLayout(); layout.addLayout(grid)
-        options = [('Limpeza segura', 'edit-clear', 'clean'),
-            ('Espaço, backups e VMs', 'folder-open', 'report'),
-            ('Verificar pacotes órfãos', 'applications-all', 'orphans'),
-            ('HD500G: verificar e recriar', 'drive-harddisk', 'hd500'),
-            ('Reaplicar modo manual', 'appointment-soon', 'repair'),
-            ('Diagnóstico de jogo', 'view-list-details', 'games'),
-            ('Atualizar Flatpaks', 'system-software-update', 'flatpaks')]
-        for i, (title, icon, action) in enumerate(options):
+        for i, (title, icon, action) in enumerate(MAINTENANCE_ACTIONS):
             button = QPushButton(option_icon(icon), title); button.setMinimumHeight(68)
             button.clicked.connect(lambda checked=False, a=action: self.choose(a))
             grid.addWidget(button, i // 2, i % 2)
@@ -1388,7 +1400,16 @@ class MaintenanceDialog(QDialog):
 
 CENTRAL_STYLE = '''
     QWidget { font-size: 14px; }
-    QFrame#navigation { background: palette(base); border-right: 1px solid palette(mid); }
+    QFrame#navigation { background: palette(base); border-bottom: 1px solid palette(mid); }
+    QFrame#workstationBanner { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+        stop:0 #14213e, stop:0.58 #123350, stop:1 #332653);
+        border: 1px solid palette(mid);
+        border-radius: 14px; }
+    QLabel#panelTitle { font-size: 19px; font-weight: 680; }
+    QPushButton#workstationAction { background: palette(base); padding: 7px 10px; }
+    QPushButton#workstationAction:hover, QPushButton#workstationAction:focus {
+        border-color: palette(highlight); }
+    QPushButton#navItem:checked { border-bottom: 3px solid palette(highlight); }
     QLabel#title { font-size: 27px; font-weight: 680; }
     QLabel#subtitle { color: palette(placeholder-text); }
     QLabel#stage { font-size: 17px; font-weight: 600; }
@@ -1429,74 +1450,36 @@ def version_label():
     return f'Callas OS {version}{status}'
 
 
-def central_icon(identifier=''):
-    if re.fullmatch(r'Callas-(?:blue|sunset|violet|emerald|crimson|black)', identifier):
-        path = Path('/usr/local/share/icons') / identifier / 'scalable/apps/callas-update.svg'
-        if path.is_file():
-            return QIcon(str(path))
-    return QIcon.fromTheme('callas-update', option_icon('system-software-update'))
+def central_icon():
+    path = Path('/usr/local/share/icons/Callas-blue/scalable/apps/callas-update.svg')
+    if not path.is_file():
+        path = Path('/usr/local/share/icons/hicolor/scalable/apps/callas-update.svg')
+    return QIcon(str(path)) if path.is_file() else option_icon('system-software-update')
 
 
-def refresh_palette(app, path):
-    config = ConfigParser(interpolation=None, strict=False)
-    try:
-        config.read(path, encoding='utf-8')
-    except (ConfigError, UnicodeError):
-        config.clear()
-    icon_theme = config.get('Icons', 'Theme', fallback='')
-    if icon_theme and QIcon.themeName() != icon_theme:
-        QIcon.setThemeName(icon_theme)
-    for widget in app.topLevelWidgets():
-        if isinstance(widget, Window):
-            widget.setWindowIcon(central_icon(config.get('General', 'ColorScheme', fallback='')))
-    tokens = {
-        QPalette.Window: ('Colors:Window', 'BackgroundNormal', '#1d242d'),
-        QPalette.WindowText: ('Colors:Window', 'ForegroundNormal', '#f5f5f5'),
-        QPalette.Base: ('Colors:View', 'BackgroundNormal', '#161c23'),
-        QPalette.Text: ('Colors:View', 'ForegroundNormal', '#f5f5f5'),
-        QPalette.Button: ('Colors:Button', 'BackgroundNormal', '#2a3440'),
-        QPalette.ButtonText: ('Colors:Button', 'ForegroundNormal', '#f5f5f5'),
-        QPalette.Highlight: ('Colors:Selection', 'BackgroundNormal', '#3daee9'),
-        QPalette.HighlightedText: ('Colors:Selection', 'ForegroundNormal', '#141416'),
-        QPalette.Link: ('Colors:View', 'ForegroundLink', '#88caff'),
-        QPalette.PlaceholderText: ('Colors:Window', 'ForegroundInactive', '#aebac7'),
-        QPalette.ToolTipBase: ('Colors:Tooltip', 'BackgroundNormal', '#242e3a'),
-        QPalette.ToolTipText: ('Colors:Tooltip', 'ForegroundNormal', '#f5f5f5'),
+def central_palette():
+    palette = QPalette()
+    colors = {
+        QPalette.Window: '#10192d',
+        QPalette.WindowText: '#f1f6ff',
+        QPalette.Base: '#121f37',
+        QPalette.AlternateBase: '#182741',
+        QPalette.Text: '#f1f6ff',
+        QPalette.Button: '#1d2d4d',
+        QPalette.ButtonText: '#f1f6ff',
+        QPalette.Highlight: '#67c7ff',
+        QPalette.HighlightedText: '#10192d',
+        QPalette.Link: '#9ed5ff',
+        QPalette.Mid: '#405676',
+        QPalette.PlaceholderText: '#b4c3dc',
+        QPalette.ToolTipBase: '#202e4a',
+        QPalette.ToolTipText: '#f1f6ff',
     }
-    current = app.palette()
-    for role, (group, name, default) in tokens.items():
-        value = config.get(group, name, fallback='')
-        if role == QPalette.Highlight:
-            value = config.get('General', 'AccentColor', fallback=value)
-        match = re.fullmatch(r'(\d{1,3}),(\d{1,3}),(\d{1,3})(?:,\d{1,3})?', value)
-        color = QColor(default)
-        if match and all(0 <= int(item) <= 255 for item in match.groups()):
-            color = QColor(*(int(item) for item in match.groups()))
-        current.setColor(role, color)
-    current.setColor(QPalette.Mid, QColor('#59636d') if current.color(QPalette.Window).lightness() < 128
-                     else QColor('#a5a8ab'))
-    if current == app.palette():
-        return
-    app.setPalette(current)
-    for widget in app.topLevelWidgets():
-        if isinstance(widget, Window):
-            # Rebuild the Qt stylesheet cache for already open embedded pages.
-            widget.setStyleSheet('')
-            widget.setStyleSheet(CENTRAL_STYLE)
-
-
-def watch_palette(app):
-    path = kde_config()
-    watcher = QFileSystemWatcher(app)
-    if path.parent.is_dir():
-        watcher.addPath(str(path.parent))
-    def update(*_):
-        if path.is_file() and str(path) not in watcher.files():
-            watcher.addPath(str(path))
-        refresh_palette(app, path)
-    watcher.fileChanged.connect(update)
-    watcher.directoryChanged.connect(update)
-    update()
+    for role, color in colors.items():
+        palette.setColor(role, QColor(color))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        palette.setColor(QPalette.Disabled, role, QColor('#8799b7'))
+    return palette
 
 
 class HelperPage(QDialog):
@@ -1685,6 +1668,28 @@ class AppearancePage(HelperPage):
         )
 
 
+def hardware_summary():
+    try:
+        cpuinfo = Path('/proc/cpuinfo').read_text(encoding='utf-8', errors='replace')
+        processor = re.search(r'^model name\s*:\s*(.+)$', cpuinfo, re.MULTILINE)
+        if processor:
+            yield 'Processador', processor.group(1)
+    except OSError:
+        pass
+    try:
+        meminfo = Path('/proc/meminfo').read_text(encoding='utf-8')
+        memory = re.search(r'^MemTotal:\s*(\d+) kB', meminfo, re.MULTILINE)
+        if memory:
+            yield 'Memória', f'{int(memory.group(1)) / 1024**2:.1f} GiB'.replace('.', ',')
+    except OSError:
+        pass
+    try:
+        disk = shutil.disk_usage('/')
+        yield 'Espaço livre em /', f'{disk.free // 1024**3} GiB'
+    except OSError:
+        pass
+
+
 class Window(QWidget):
     def __init__(self):
         super().__init__()
@@ -1699,29 +1704,28 @@ class Window(QWidget):
         self.action = None
         self.pending = ''
         self.reboot_pending = False
+        self.setPalette(central_palette())
         self.setWindowTitle('Central Callas OS')
         self.setWindowIcon(central_icon())
         self.resize(900, 770)
         self.setMinimumSize(690, 620)
         self.setStyleSheet(CENTRAL_STYLE)
-        root = QHBoxLayout(self)
+        root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        rail = QFrame(objectName='navigation')
-        rail.setFixedWidth(175)
-        navigation = QVBoxLayout(rail)
-        navigation.setContentsMargins(12, 22, 12, 14)
-        navigation.setSpacing(6)
-        root.addWidget(rail)
+        toolbar = QFrame(objectName='navigation')
+        navigation = QHBoxLayout(toolbar)
+        navigation.setContentsMargins(20, 10, 20, 10)
+        navigation.setSpacing(8)
+        root.addWidget(toolbar)
         self.pages = QStackedWidget()
         root.addWidget(self.pages, 1)
         self.navigation = {}
         for title, icon, category in (
-                ('Início', 'go-home', 'home'), ('Atualizações', 'system-software-update', 'updates'),
+                ('Estação de trabalho', 'go-home', 'home'),
                 ('Aparência', 'preferences-desktop-theme', 'appearance'),
                 ('Programas', 'applications-all', 'apps'),
-                ('Manutenção', 'tools-wizard', 'maintenance'),
-                ('Hardware', 'computer', 'hardware')):
+                ('Atualizações', 'system-software-update', 'updates')):
             button = self.button(title, icon, lambda checked=False, key=category: self.navigate(key))
             button.setObjectName('navItem')
             button.setCheckable(True)
@@ -1751,16 +1755,52 @@ class Window(QWidget):
         content = QWidget()
         self.home_scroll.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(28, 20, 28, 20)
-        layout.setSpacing(14)
-        header = QHBoxLayout()
-        header.setSpacing(12)
+        layout.setContentsMargins(24, 16, 24, 16)
+        layout.setSpacing(12)
+        banner = QFrame(objectName='workstationBanner')
+        header = QHBoxLayout(banner)
+        header.setContentsMargins(18, 14, 18, 14)
+        header.setSpacing(14)
         emblem = QLabel()
-        emblem.setPixmap(option_icon('system-software-update').pixmap(32, 32))
+        logo = QPixmap('/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png')
+        emblem.setPixmap(self.windowIcon().pixmap(48, 48) if logo.isNull()
+                         else logo.scaled(48, 48, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         header.addWidget(emblem)
-        header.addWidget(QLabel('Central Callas OS', objectName='title'))
-        header.addStretch()
-        layout.addLayout(header)
+        branding = QVBoxLayout()
+        branding.setSpacing(1)
+        branding.addWidget(QLabel('Central Callas OS', objectName='title'))
+        self.home_heading = QLabel(version_label(), objectName='subtitle')
+        self.home_heading.setWordWrap(True)
+        branding.addWidget(self.home_heading)
+        header.addLayout(branding, 1)
+        layout.addWidget(banner)
+
+        self.workstation = QWidget()
+        panels = QHBoxLayout(self.workstation)
+        panels.setContentsMargins(0, 0, 0, 0)
+        panels.setSpacing(14)
+        self.hardware_panel, hardware = self.workstation_panel('Hardware', 'computer')
+        self.maintenance_panel, maintenance = self.workstation_panel('Manutenção', 'tools-wizard')
+        panels.addWidget(self.hardware_panel, 1)
+        panels.addWidget(self.maintenance_panel, 1)
+        for name, value in hardware_summary():
+            label = QLabel(f'{name} · {value}')
+            label.setWordWrap(True)
+            hardware.addWidget(label)
+        self.buttons = []
+        for title, icon, callback in (
+                ('Monitores', 'video-display', self.monitors),
+                ('Volante G920 e câmbio', 'input-gaming', self.g920),
+                *self.graphics_entries(),
+                ('Armazenamento', 'drive-harddisk', lambda: self.open_page(DisksDialog)),
+                ('Kernel Linux', 'system-software-update', self.kernel)):
+            self.add_workstation_action(hardware, title, icon, callback)
+        for title, icon, action in MAINTENANCE_ACTIONS:
+            self.add_workstation_action(
+                maintenance, title, icon, lambda checked=False, key=action: self.start(key))
+        hardware.addStretch()
+        maintenance.addStretch()
+        layout.addWidget(self.workstation)
 
         self.home = QWidget()
         grid = QGridLayout(self.home)
@@ -1769,24 +1809,14 @@ class Window(QWidget):
         grid.setVerticalSpacing(12)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
-        self.buttons = []
         self.entries = {}
         self.category = 'home'
-        self.home_heading = QLabel(version_label(), objectName='subtitle')
-        self.home_heading.setWordWrap(True)
-        layout.addWidget(self.home_heading)
         entries = (
             ('updates', 'Callas OS Update', 'system-upgrade', lambda: self.start('callas')),
             ('updates', 'Atualizar geral', 'system-software-update', lambda: self.start('sistema')),
             ('apps', 'Aplicativos nativos', 'applications-all', self.native_apps),
             ('apps', 'Desinstalar aplicativos', 'edit-delete', self.uninstall_apps),
             ('apps', 'Codex', 'codex', self.codex),
-            ('maintenance', 'Limpeza e manutenção', 'edit-clear', self.maintenance),
-            ('hardware', 'Monitores', 'video-display', self.monitors),
-            ('hardware', 'Volante G920 e câmbio', 'input-gaming', self.g920),
-            *(('hardware', *entry) for entry in self.graphics_entries()),
-            ('hardware', 'Armazenamento', 'drive-harddisk', lambda: self.open_page(DisksDialog)),
-            ('hardware', 'Kernel Linux', 'system-software-update', self.kernel),
         )
         self.home_grid = grid
         for category, label, icon, callback in entries:
@@ -1796,12 +1826,12 @@ class Window(QWidget):
             button.setMinimumHeight(54)
             self.entries[button] = category
             self.buttons.append(button)
-        self.show_category('home')
         layout.addWidget(self.home)
+        self.show_category('home')
 
         card = QFrame(objectName='card')
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(20, 18, 20, 18)
+        card_layout.setContentsMargins(18, 12, 18, 12)
         self.stage = QLabel('Pronto para atualizar', objectName='stage')
         self.stage.setWordWrap(True)
         self.status = QLabel('Escolha uma função acima. A autorização será solicitada quando necessário.')
@@ -1809,7 +1839,7 @@ class Window(QWidget):
         self.bar = QProgressBar()
         self.bar.setRange(0, 100); self.bar.setValue(0); self.bar.setTextVisible(False)
         card_layout.addWidget(self.stage); card_layout.addWidget(self.status); card_layout.addWidget(self.bar)
-        card_layout.setSpacing(10)
+        card_layout.setSpacing(8)
         layout.addWidget(card)
         self.details_button = self.button('Mostrar detalhes', 'view-list-details', self.toggle_details)
         actions = QHBoxLayout()
@@ -1851,13 +1881,35 @@ class Window(QWidget):
         layout.addLayout(footer)
         self.timer = QTimer(self); self.timer.setInterval(150); self.timer.timeout.connect(self.poll)
 
+    def workstation_panel(self, title, icon):
+        panel = QFrame(objectName='card')
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(6)
+        heading = QHBoxLayout()
+        glyph = QLabel()
+        glyph.setPixmap(option_icon(icon).pixmap(24, 24))
+        heading.addWidget(glyph)
+        heading.addWidget(QLabel(title, objectName='panelTitle'), 1)
+        layout.addLayout(heading)
+        return panel, layout
+
+    def add_workstation_action(self, layout, title, icon, callback):
+        button = self.button(title, icon, callback)
+        button.setObjectName('workstationAction')
+        button.setIconSize(QSize(20, 20))
+        layout.addWidget(button)
+        self.buttons.append(button)
+
     def show_category(self, category):
         self.category = category
         self.navigation[category].setChecked(True)
         self.home_heading.setText(version_label())
+        self.workstation.setVisible(category == 'home')
+        self.home.setVisible(category != 'home')
         count = 0
         for button, section in self.entries.items():
-            active = section == category or (category == 'home' and section in ('updates', 'apps', 'maintenance'))
+            active = section == category
             self.home_grid.removeWidget(button)
             button.setVisible(active)
             if active:
@@ -2156,6 +2208,10 @@ class Window(QWidget):
 
 def main():
     app = QApplication(sys.argv)
+    app.setStyle('Fusion')
+    app.setFont(QFont('Noto Sans', 10))
+    app.setPalette(central_palette())
+    QIcon.setThemeName('breeze-dark')
     app.setApplicationName('Central Callas OS'); app.setDesktopFileName(ID)
     if sys.argv[1:] == ['--askpass']:
         value, ok = QInputDialog.getText(None, 'Autorizar operação', 'Senha de administrador:', QLineEdit.Password)
@@ -2175,7 +2231,6 @@ def main():
         return 0
     QLocalServer.removeServer(name)
     server = QLocalServer(); server.listen(name)
-    watch_palette(app)
     window = Window()
     def activate():
         connection = server.nextPendingConnection()
