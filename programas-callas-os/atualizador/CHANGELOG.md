@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.28.6 — 2026-11-30
+
+- O ícone do Dolphin no painel usa uma pasta sem o desenho do golfinho e continua acompanhando a cor das seis paletas Glass.
+
 ## 3.28.5 — 2026-11-30
 
 - O painel reserva mais espaço para o escudo. A busca do Kickoff e o avatar acompanham a nova altura, e os fundos do painel e do menu deixam aparecer mais do wallpaper.

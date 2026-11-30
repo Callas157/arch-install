@@ -117,7 +117,6 @@ def install(stage, share, theme, palette, *, write, blend, search=None):
     logo = 'callas-plasma-icon.png' if theme == 'blue' else f'logo-{theme}.png'
     write(icons / 'scalable/apps/callas-plasma-icon.png', (stage / logo).read_bytes())
     write(icons / 'scalable/apps/callas-update.svg', central(accent, highlight, surface))
-    write(icons / 'scalable/apps/org.kde.dolphin.svg', folder(
-        accent, highlight, 'M21 41c7-1 9-13 20-11l5 3-7 2c-4 1-5 7-10 7l-5 4v-4l-3-1z'))
+    write(icons / 'scalable/apps/org.kde.dolphin.svg', folder(accent, highlight, FOLDERS['folder']))
     for icon, glyph in FOLDERS.items():
         write(icons / 'scalable/places' / f'{icon}.svg', folder(accent, highlight, glyph))

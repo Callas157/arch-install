@@ -228,6 +228,12 @@ class AppearanceTests(unittest.TestCase):
         self.assertIn('id="hint-top-margin" width="12" height="6"', panel)
         icons = root / 'usr/local/share/icons/Callas-sunset'
         self.assertTrue((icons / 'scalable/apps/callas-plasma-icon.png').is_file())
+        for theme in appearance.THEMES:
+            with self.subTest(theme=theme):
+                palette = icons.parent / f'Callas-{theme}'
+                launcher = (palette / 'scalable/apps/org.kde.dolphin.svg').read_bytes()
+                plain_folder = (palette / 'scalable/places/folder.svg').read_bytes()
+                self.assertEqual(launcher, plain_folder)
         self.assertIn('#f59e0b', (icons / 'scalable/apps/org.kde.dolphin.svg').read_text())
         self.assertIn('#f59e0b', (icons / 'scalable/places/folder-documents.svg').read_text())
         override = root / 'usr/local/share/applications/org.kde.dolphin.desktop'
