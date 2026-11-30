@@ -21,7 +21,7 @@ class GraphicalUpdaterIntegrationTests(unittest.TestCase):
     def shared_block(self):
         source = (UP / 'callas-security.sh').read_text()
         start = source.index('  if [[ ${2:-} == --config-update ]]; then\n    /usr/local/libexec/put-update')
-        end = source.index('  if [[ ${2:-} != --config-update ]]; then', start)
+        end = source.index('  # CALLAS_GLASS_BEGIN', start)
         return source[start:end]
 
     def test_both_modes_deploy_the_same_staged_gui_after_the_backend(self):

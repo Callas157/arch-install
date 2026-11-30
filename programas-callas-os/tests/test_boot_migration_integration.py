@@ -37,7 +37,7 @@ asset() {
 grub-mkconfig() { sh "$FIXTURE_ENTRIES" > "$2"; }
 grub-script-check() { [[ $FIXTURE_FAIL != 1 ]]; }
 '''
-        env=dict(os.environ,CALLAS_RELEASE_DIR=str(UP),FIXTURE_ROOT=str(root),FIXTURE_ENTRIES=str(entries),FIXTURE_FAIL='1' if fail else '0')
+        env=dict(os.environ,CALLAS_RELEASE_DIR=str(UP),FIXTURE_ROOT=str(root),FIXTURE_ENTRIES=str(entries),logstage=str(root/'logs'),FIXTURE_FAIL='1' if fail else '0')
         return subprocess.run(['bash','-c',prelude+block],env=env,capture_output=True,text=True)
 
     def test_intel_legacy_entry_upgrade_and_retry_after_grub_validation_failure(self):

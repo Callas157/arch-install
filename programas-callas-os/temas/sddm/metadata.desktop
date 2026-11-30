@@ -1,0 +1,10 @@
+[SddmGreeterTheme]
+Name=Callas OS Glass
+Description=Login do Callas OS
+Type=sddm-theme
+Version=1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=callas-glass
+Theme-API=2.0
+QtVersion=6

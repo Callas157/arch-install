@@ -161,15 +161,21 @@ if(ps[0].screen!==0 || !logs.includes('CALLAS_OK')) throw Error('panel');
         self.assertNotIn('windowList', js)
         self.assertNotIn('remove()', js)
 
-    def test_installer_helpers_match_update_sources(self):
+    def test_installer_uses_canonical_helpers_for_installed_session(self):
         installer = (REPO / 'instalar-arch.sh').read_text()
-        for name, delim in [('callas-inicio-kde', 'CALLAS_KDE_START'), ('callas-kde-desligamento-login', 'CALLAS_KDE_LOGIN')]:
-            embedded = installer.split("<<'"+delim+"'\n", 1)[1].split('\n'+delim+'\n', 1)[0]+'\n'
-            self.assertEqual(embedded, (ROOT / ('sessao' if name == 'callas-inicio-kde' else 'monitores') / (name+'.sh')).read_text())
+        embedded = installer.split("<<'CALLAS_KDE_START'\n", 1)[1].split('\nCALLAS_KDE_START\n', 1)[0]+'\n'
         startup = (ROOT / 'sessao/callas-inicio-kde.sh').read_text()
+        self.assertEqual(embedded, startup)
         self.assertIn('"emptySession"', startup)
         self.assertNotIn('--start-minimized', startup)
         self.assertNotIn('or outro_app_do_usuario', startup)
+
+        security = (ROOT / 'atualizador/callas-security.sh').read_text()
+        install_helper = 'install -m 0755 "$stage/callas-kde-desligamento-login.sh" /usr/local/libexec/callas-kde-desligamento-login'
+        select_glass = '/usr/local/libexec/callas-appearance provision "$stage" --clean'
+        self.assertLess(security.index(install_helper), security.index(select_glass))
+        monitor = (ROOT / 'monitores/callas-kde-desligamento-login.sh').read_text()
+        self.assertIn('sddm blue --keep-palette --primary-output "$alvo"', monitor)
 
     def test_mirrored_configuration_aborts_before_sudo(self):
         with patch.object(m, 'outputs', return_value=[{'id': 2, 'name': 'DP-3', 'replicationSource': 1}]), \

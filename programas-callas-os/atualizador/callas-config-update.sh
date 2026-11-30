@@ -64,6 +64,17 @@ finalizar() {
   local codigo=$?
   local log_failed=0
   trap - EXIT
+  if [[ ${grub_visual_pending:-0} == 1 ]]; then
+    local recurso
+    for recurso in theme.txt background.png loading.cfg; do
+      if [[ -f "$logstage/grub-anterior/$recurso" ]]; then
+        cp -p -- "$logstage/grub-anterior/$recurso" "/boot/grub/themes/callas/$recurso" ||
+          { aviso "Não consegui restaurar $recurso. Cópia em $logstage/grub-anterior."; log_failed=1; }
+      else
+        rm -f -- "/boot/grub/themes/callas/$recurso" || log_failed=1
+      fi
+    done
+  fi
   exec 1>&3 2>&4
   if [[ ${migration_active:-0} == 1 && ${migration_closed:-0} != 1 ]]; then
     python "$CALLAS_RELEASE_DIR/callas-version.py" --fail "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF" || :
@@ -361,9 +372,16 @@ grub_changed=0
 initramfs_changed=0
 [[ ! -e /boot/grub/.callas-theme-pending ]] || grub_changed=1
 [[ ! -e /boot/.callas-initramfs-pending ]] || initramfs_changed=1
+mkdir -p "$logstage/grub-anterior"
+for recurso in theme.txt background.png loading.cfg; do
+  if [[ -f /boot/grub/themes/callas/$recurso ]]; then
+    cp -p -- "/boot/grub/themes/callas/$recurso" "$logstage/grub-anterior/$recurso"
+  fi
+done
+grub_visual_pending=1
 asset grub/theme.txt /boot/grub/themes/callas/theme.txt
 (( asset_changed == 0 )) || { grub_changed=1; touch /boot/grub/.callas-theme-pending; }
-asset grub/background.png /boot/grub/themes/callas/background.png
+asset grub/background-graphite.png /boot/grub/themes/callas/background.png
 (( asset_changed == 0 )) || { grub_changed=1; touch /boot/grub/.callas-theme-pending; }
 asset grub/loading.cfg /boot/grub/themes/callas/loading.cfg
 (( asset_changed == 0 )) || { grub_changed=1; touch /boot/grub/.callas-theme-pending; }
@@ -396,6 +414,7 @@ else
 fi
 
 fi
+grub_visual_pending=0
 
 # Plymouth do Callas OS.
 # Atualização segura: troca apenas os arquivos do tema e reconstrói o initramfs.

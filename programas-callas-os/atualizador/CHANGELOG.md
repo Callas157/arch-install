@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.28.0 — 2026-11-30
+
+- A instalação limpa inclui Callas Blue, tela de login Glass, painel inferior, wallpapers da coleção e GRUB grafite. O Plasma aplica a paleta padrão na primeira sessão.
+- A Central reúne as opções existentes em seções e acompanha a paleta ativa do KDE. **Aparência** oferece Callas Blue, Sunset, Violet, Emerald, Crimson e Black. A rotação da sessão e a troca do wallpaper da área de trabalho são opcionais.
+- O Callas OS Update instala a coleção em máquinas existentes. Preferências pessoais e o tema de login escolhido ficam preservados. A tela de login é compartilhada e pode voltar à anterior com `sudo /usr/local/libexec/callas-appearance sddm blue --deactivate`.
+
 ## 3.27.0 — 2026-11-25
 
 - A Central identifica as placas AMD, Intel e NVIDIA pelo PCI. Em máquinas híbridas, exibe um botão por fabricante detectado. Os painéis AMD e Intel permitem instalar os pacotes Vulkan oficiais compatíveis com o Mesa instalado e selecionar RADV, ANV ou Lavapipe conforme a placa e a aplicação. A seleção da NVIDIA Open DKMS continua no próprio painel.

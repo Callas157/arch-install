@@ -19,6 +19,23 @@ import urllib.request
 API = "https://api.github.com/repos/Callas157/arch-install"
 RAW = "https://raw.githubusercontent.com/Callas157/arch-install"
 FILES = (
+    "programas-callas-os/temas/sddm/Main.qml",
+    "programas-callas-os/temas/sddm/metadata.desktop",
+    "programas-callas-os/atualizador/callas-appearance.py",
+    "assets/login/background.png",
+    "assets/wallpapers/callas-wallpaper-14-mountains-moon.jpg",
+    "assets/callas-glass/desktop-black.jpg",
+    "assets/callas-glass/desktop-crimson.jpg",
+    "assets/callas-glass/desktop-emerald.jpg",
+    "assets/callas-glass/desktop-sunset.jpg",
+    "assets/callas-glass/desktop-violet.jpg",
+    "assets/callas-glass/greeter-black.jpg",
+    "assets/callas-glass/greeter-crimson.jpg",
+    "assets/callas-glass/greeter-emerald.jpg",
+    "assets/callas-glass/greeter-sunset.jpg",
+    "assets/callas-glass/greeter-violet.jpg",
+    "assets/grub/theme.txt",
+    "assets/grub/background-graphite.png",
     "programas-callas-os/janelas/callas-discord.py",
     "programas-callas-os/atualizador/callas-widget.py",
     "programas-callas-os/relogio/relogio-moderno.plasmoid",

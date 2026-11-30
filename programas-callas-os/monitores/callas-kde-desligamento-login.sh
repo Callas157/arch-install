@@ -227,6 +227,10 @@ ajustar_tema_sddm() {
 instalar_tema_sddm() {
     local alvo=$1 tema pasta arquivo anterior selecionar_breeze=0
     tema=$(ler_sddm Theme Current '')
+    if [[ $tema == callas-glass ]]; then
+        /usr/local/libexec/callas-appearance sddm blue --keep-palette --primary-output "$alvo"
+        return
+    fi
     pasta=$(ler_sddm Theme ThemeDir /usr/share/sddm/themes)
     if [[ -z $tema ]]; then
         tema=breeze

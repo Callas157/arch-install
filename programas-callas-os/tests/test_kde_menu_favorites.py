@@ -9,11 +9,11 @@ UPDATER = ROOT / 'programas-callas-os/atualizador'
 AVATAR = ROOT / 'assets/profile-pictures/callas-profile.png'
 HELPER = UPDATER / 'callas-kde-defaults.py'
 EXPECTED = [
-    'io.github.Callas157.AtualizadorDoSistema.desktop',
     'steam.desktop',
     'discord.desktop',
+    'com.vysp3r.ProtonPlus.desktop',
+    'io.github.Callas157.AtualizadorDoSistema.desktop',
     'systemsettings.desktop',
-    'org.kde.konsole.desktop',
 ]
 
 
@@ -32,7 +32,13 @@ class KdeDefaultsTests(unittest.TestCase):
         spec.loader.exec_module(defaults)
         defaults.provision(AVATAR, root=self.root, initial_user=initial_user)
 
-    def test_defaults_include_system_settings_and_konsole(self):
+    def test_defaults_include_only_installed_desktop_entries_in_approved_order(self):
+        for identifier in (*EXPECTED, 'org.kde.konsole.desktop', 'org.kde.dolphin.desktop'):
+            directory = ('var/lib/flatpak/exports/share/applications'
+                         if identifier.startswith('com.vysp3r') else 'usr/share/applications')
+            path = self.root / directory / identifier
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('[Desktop Entry]\nType=Application\nExec=fixture\n')
         self.provision()
         lines = (self.root / 'etc/xdg/kicker-extra-favoritesrc').read_text().splitlines()
         self.assertEqual(lines, ['[General]', 'IgnoreDefaults=true', 'Prepend=' + ';'.join(EXPECTED) + ';'])
