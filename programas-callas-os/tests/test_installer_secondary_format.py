@@ -23,6 +23,23 @@ def format_body():
 
 
 class InstallerSecondaryFormatTests(unittest.TestCase):
+    def test_disk_identity_passes_device_directly_to_blockdev(self):
+        function = source().split("identidade_disco() {", 1)[1].split("\n}", 1)[0]
+        stub = """set -euo pipefail
+lsblk() {
+  [[ $# == 3 && $1 == -dnro && $2 == MAJ:MIN && $3 == /dev/nvme0n1 ]] || return 1
+  printf '259:0\\n'
+}
+blockdev() {
+  [[ $# == 2 && $1 == --getdiskseq && $2 == /dev/nvme0n1 ]] || return 1
+  printf '42\\n'
+}
+"""
+        code = stub + "identidade_disco() {" + function + "\n}\nidentidade_disco /dev/nvme0n1\n"
+        result = subprocess.run(["bash", "-c", code], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "259:0/42")
+
     def run_selection(self, answers, eligible='/dev/sdb'):
         fake = """set -Eeuo pipefail
 DISCO=/dev/sda

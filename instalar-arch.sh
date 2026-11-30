@@ -201,7 +201,7 @@ validar_disco_principal() {
 identidade_disco() {
   local numero sequencia
   numero=$(lsblk -dnro MAJ:MIN "$1") &&
-    sequencia=$(blockdev --getdiskseq -- "$1") &&
+    sequencia=$(blockdev --getdiskseq "$1") &&
     [[ $numero =~ ^[0-9]+:[0-9]+$ && $sequencia =~ ^[0-9]+$ ]] &&
     printf '%s/%s' "$numero" "$sequencia"
 }
