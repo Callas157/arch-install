@@ -81,15 +81,19 @@ class UpdaterGuiTests(unittest.TestCase):
             dialog = gui.MonitorDialog()
         dialog.detected(0, '[{"name":"DP-1","priority":1},{"name":"HDMI-1","priority":2}]', '')
         dialog.resize(894, 786); dialog.show(); APP.processEvents()
-        title = dialog.findChild(gui.QLabel, 'stage')
+        title = dialog.findChild(gui.QLabel, 'title')
         first = dialog.choices.itemAt(0).widget()
         last = dialog.choices.itemAt(1).widget()
-        self.assertLess(title.geometry().bottom(), first.geometry().top())
-        self.assertLess(last.geometry().bottom(), dialog.message.geometry().top())
-        self.assertLess(first.geometry().top() - title.geometry().bottom(), 30)
-        self.assertLess(dialog.message.geometry().top() - last.geometry().bottom(), 30)
-        self.assertGreater(dialog.refresh.geometry().top(), dialog.height() - 190)
-        self.assertGreater(dialog.back.geometry().bottom(), dialog.height() - 25)
+
+        def top(widget):
+            return widget.mapTo(dialog, widget.rect().topLeft()).y()
+
+        self.assertLess(top(title) + title.height(), top(first))
+        self.assertLess(top(last) + last.height(), top(dialog.message))
+        self.assertLess(top(first), 160)
+        self.assertLess(top(dialog.message) - top(last) - last.height(), 30)
+        self.assertGreater(top(dialog.refresh), dialog.height() - 90)
+        self.assertGreater(top(dialog.back) + dialog.back.height(), dialog.height() - 25)
         dialog.close(); dialog.deleteLater()
 
     def test_real_progress_and_unknown_totals(self):

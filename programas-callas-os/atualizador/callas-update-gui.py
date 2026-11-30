@@ -300,6 +300,56 @@ def option_icon(name):
     pixmap = QPixmap(); pixmap.loadFromData(svg.encode(), 'SVG')
     return QIcon(pixmap)
 
+def page_heading(layout, title, icon, description='', *, back=None):
+    banner = QFrame(objectName='workstationBanner')
+    row = QHBoxLayout(banner)
+    row.setContentsMargins(16, 12, 16, 12)
+    row.setSpacing(12)
+    glyph = QLabel(objectName='headingIcon')
+    glyph.setPixmap(option_icon(icon).pixmap(26, 26))
+    glyph.setAlignment(Qt.AlignCenter)
+    glyph.setFixedSize(44, 44)
+    row.addWidget(glyph)
+    text = QVBoxLayout()
+    text.setSpacing(3)
+    heading = QLabel(title, objectName='title')
+    heading.setWordWrap(True)
+    text.addWidget(heading)
+    if description:
+        subtitle = QLabel(description, objectName='subtitle')
+        subtitle.setWordWrap(True)
+        text.addWidget(subtitle)
+    row.addLayout(text, 1)
+    if back is not None:
+        row.addWidget(back)
+    layout.addWidget(banner)
+    return heading
+
+
+def panel_layout(parent):
+    panel = QFrame(objectName='card')
+    layout = QVBoxLayout(panel)
+    layout.setContentsMargins(16, 14, 16, 14)
+    layout.setSpacing(9)
+    parent.addWidget(panel)
+    return layout
+
+
+def action_card(button, description):
+    frame = QFrame(objectName='actionCard')
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(12, 10, 12, 13)
+    layout.setSpacing(5)
+    button.setObjectName('sectionAction')
+    button.setIconSize(QSize(23, 23))
+    layout.addWidget(button)
+    note = QLabel(description, objectName='subtitle')
+    note.setWordWrap(True)
+    layout.addWidget(note)
+    layout.addStretch()
+    return frame
+
+
 class MonitorDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -308,22 +358,28 @@ class MonitorDialog(QDialog):
         self.worker = None
         self.snapshot = []
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel('Definir monitor principal', objectName='stage'))
+        layout.setContentsMargins(24, 18, 24, 20)
+        layout.setSpacing(12)
+        page_heading(layout, 'Monitores', 'video-display', 'Escolha a tela principal da sessão.')
+        controls = panel_layout(layout)
         self.message = QLabel('Detectando monitores…')
         self.message.setWordWrap(True)
         self.choices = QVBoxLayout()
-        layout.addLayout(self.choices)
-        layout.addWidget(self.message)
+        controls.addLayout(self.choices)
+        controls.addWidget(self.message)
         layout.addStretch()
+        actions = QHBoxLayout()
         self.refresh = QPushButton('Atualizar lista')
         self.refresh.clicked.connect(self.detect)
-        layout.addWidget(self.refresh)
+        actions.addWidget(self.refresh)
         settings = QPushButton('Configurações de telas do KDE')
         settings.clicked.connect(lambda: subprocess.Popen(['systemsettings', 'kcm_kscreen']))
-        layout.addWidget(settings)
+        actions.addWidget(settings)
+        actions.addStretch()
         self.back = QPushButton('Voltar')
         self.back.clicked.connect(self.reject)
-        layout.addWidget(self.back)
+        actions.addWidget(self.back)
+        layout.addLayout(actions)
         self.detect()
 
     def execute(self, args, callback):
@@ -449,7 +505,7 @@ class ClockConfigPage(QWidget):
         super().__init__(owner)
         self.owner = owner; self.corner_buttons = {}
         layout = QVBoxLayout(self); layout.setContentsMargins(26, 24, 26, 24)
-        layout.addWidget(QLabel('Configurar Relógio Moderno', objectName='title'))
+        page_heading(layout, 'Relógio Moderno', 'appointment-soon', 'Posição na área de trabalho')
         intro = QLabel('Clique em um dos quatro cantos do monitor desejado para mover o relógio.\n'
                        'Você também pode arrastar e redimensionar livremente pelo modo de edição da área de trabalho.')
         intro.setWordWrap(True); layout.addWidget(intro)
@@ -531,13 +587,20 @@ class NativeAppsDialog(QDialog):
         self.stack = QStackedWidget(); root.addWidget(self.stack)
         self.content = QWidget(); self.stack.addWidget(self.content); self.clock_page = None
         layout = QVBoxLayout(self.content); layout.setContentsMargins(26, 24, 26, 24); layout.setSpacing(14)
-        layout.addWidget(QLabel('Aplicativos nativos', objectName='title'))
+        self.back = QPushButton('Voltar', objectName='quiet')
+        self.back.clicked.connect(self.go_back)
+        self.heading = page_heading(layout, 'Aplicativos nativos', 'applications-all', back=self.back)
         self.menu = QWidget(); menu = QHBoxLayout(self.menu); menu.setContentsMargins(0, 0, 0, 0)
         self.defaults_button = QPushButton(option_icon('applications-all'), 'Aplicativos padrão Callas OS')
         self.update_button = QPushButton(option_icon('system-software-update'), 'Atualizar aplicativos')
-        for button in (self.defaults_button, self.update_button): button.setMinimumHeight(78); menu.addWidget(button)
+        menu.setSpacing(12)
+        menu.addWidget(action_card(self.defaults_button, 'Consulte versões e escolha o que instalar.'), 1)
+        menu.addWidget(action_card(self.update_button, 'Atualize os aplicativos nativos já instalados.'), 1)
+        self.menu_space = QWidget()
+        self.menu_space.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
         self.defaults_button.clicked.connect(self.show_defaults); self.update_button.clicked.connect(self.update_apps)
         layout.addWidget(self.menu)
+        layout.addWidget(self.menu_space, 1)
         self.catalog_panel = QWidget(); panel = QVBoxLayout(self.catalog_panel); panel.setContentsMargins(0, 0, 0, 0)
         intro = QLabel('Restaure somente os aplicativos que você escolher. Desmarcar não desinstala.\n'
                        'Tamanhos não incluem todas as dependências; configurações e dados pessoais são preservados.')
@@ -555,7 +618,7 @@ class NativeAppsDialog(QDialog):
         selection.addWidget(self.select_all); selection.addWidget(self.clear); selection.addStretch(); selection.addWidget(self.install_selected)
         panel.addLayout(selection)
         self.catalog_panel.hide(); layout.addWidget(self.catalog_panel, 1)
-        self.status = QLabel('Escolha os aplicativos padrão ou atualize os aplicativos já instalados.')
+        self.status = QLabel(objectName='feedback'); self.status.hide()
         self.status.setWordWrap(True); self.status.setTextFormat(Qt.PlainText); layout.addWidget(self.status)
         self.progress = QProgressBar(); self.progress.setRange(0, 0); self.progress.setTextVisible(False); self.progress.hide()
         layout.addWidget(self.progress)
@@ -563,18 +626,15 @@ class NativeAppsDialog(QDialog):
         self.details.setMaximumHeight(125); self.details.hide(); layout.addWidget(self.details)
         footer = QHBoxLayout()
         self.reload = QPushButton('Consultar versões e tamanhos'); self.reload.clicked.connect(self.refresh); self.reload.hide()
-        self.back = QPushButton('Voltar'); self.back.clicked.connect(self.go_back)
-        footer.addWidget(self.reload); footer.addStretch(); footer.addWidget(self.back); layout.addLayout(footer)
-        self.setStyleSheet('QPushButton#install { background: #23824d; border: 1px solid #47b978; color: white; }'
-                           'QPushButton#install:hover { background: #2d995e; }'
-                           'QPushButton#install:disabled { background: #303945; color: #9ca8b5; border-color: #46515f; }'
-                           'QCheckBox::indicator { width: 18px; height: 18px; border: 1px solid #91a4b7; border-radius: 3px; }'
-                           'QCheckBox::indicator:checked { background: #39a967; border-color: #71df9b; }')
+        footer.addWidget(self.reload); footer.addStretch(); layout.addLayout(footer)
 
     def show_defaults(self):
         if self.busy: return
-        self.catalog_panel.show(); self.reload.show()
-        self.resize(self.parentWidget().size() if self.parentWidget() else QSize(940, 820))
+        self.heading.setText('Aplicativos padrão')
+        self.menu.hide(); self.menu_space.hide()
+        self.catalog_panel.show(); self.reload.show(); self.status.show()
+        if self.isWindow():
+            self.resize(self.parentWidget().size() if self.parentWidget() else QSize(940, 820))
         if not self.catalog_loaded: self.refresh()
 
     def update_apps(self):
@@ -588,8 +648,9 @@ class NativeAppsDialog(QDialog):
         if self.clock_page is not None and self.stack.currentWidget() is self.clock_page:
             self.close_clock_config(); return
         if self.catalog_panel.isVisible():
-            self.catalog_panel.hide(); self.reload.hide(); self.details.hide(); self.resize(760, 360)
-            self.status.setText('Escolha os aplicativos padrão ou atualize os aplicativos já instalados.')
+            self.catalog_panel.hide(); self.reload.hide(); self.details.hide(); self.status.hide()
+            self.heading.setText('Aplicativos nativos')
+            self.menu.show(); self.menu_space.show()
         else: self.reject()
 
     def selected_ids(self): return [key for key, check in self.checks.items() if check.isChecked()]
@@ -623,7 +684,9 @@ class NativeAppsDialog(QDialog):
             header = QHBoxLayout()
             icon = QLabel(); icon.setPixmap(default_app_icon(app['icon']).pixmap(44, 44)); header.addWidget(icon)
             title = QLabel(app['title']); title.setTextFormat(Qt.PlainText)
-            title.setStyleSheet('font-size: 17px; font-weight: 600;'); header.addWidget(title, 1)
+            title.setObjectName('stage')
+            title.setWordWrap(True)
+            header.addWidget(title, 1)
             check = QCheckBox(); check.setAccessibleName('Selecionar ' + app['title'])
             check.setEnabled(not app['installed']); check.setChecked(app['id'] in selected and not app['installed'])
             self.checks[app['id']] = check; check.toggled.connect(self.selection_changed); header.addWidget(check); box.addLayout(header)
@@ -632,7 +695,7 @@ class NativeAppsDialog(QDialog):
             size_label = 'Instalado' if app['installed'] else 'Após instalar'
             info = QLabel(f"{source} · {'Instalado' if app['installed'] else 'Disponível para instalar'}\n"
                           f"Versão: {app['version']}\n{size_label}: {app['size']} · Download: {app['download']}")
-            info.setTextFormat(Qt.PlainText); info.setWordWrap(True); box.addWidget(info)
+            info.setTextFormat(Qt.PlainText); info.setWordWrap(True); info.setObjectName('subtitle'); box.addWidget(info)
             if app.get('notice'):
                 note = QLabel(app['notice']); note.setWordWrap(True); note.setTextFormat(Qt.PlainText)
                 note.setStyleSheet('color: palette(placeholder-text); font-size: 12px;'); box.addWidget(note)
@@ -773,7 +836,7 @@ class UninstallDialog(QDialog):
         self._error = bytearray()
         self.busy = False
         layout = QVBoxLayout(self); layout.setContentsMargins(28, 25, 28, 24); layout.setSpacing(14)
-        layout.addWidget(QLabel('Desinstalar aplicativos', objectName='title'))
+        page_heading(layout, 'Desinstalar aplicativos', 'edit-delete')
         intro = QLabel('Escolha um aplicativo para remover. Seus arquivos pessoais serão preservados.\n'
                        'Componentes essenciais ficam protegidos; dependências não são removidas em cascata.')
         intro.setWordWrap(True); layout.addWidget(intro)
@@ -782,6 +845,8 @@ class UninstallDialog(QDialog):
         self.protected = QCheckBox('Mostrar componentes protegidos (somente consulta)')
         self.protected.toggled.connect(self.filter_apps); layout.addWidget(self.protected)
         self.table = QTableWidget(0, 4)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
         self.table.setIconSize(QSize(32, 32)); self.table.verticalHeader().setDefaultSectionSize(44)
         self.table.setHorizontalHeaderLabels(['Aplicativo', 'Origem', 'Versão', 'Situação'])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -804,7 +869,7 @@ class UninstallDialog(QDialog):
         row = QHBoxLayout()
         self.reload = QPushButton('Atualizar lista'); self.reload.clicked.connect(self.refresh)
         self.back = QPushButton('Voltar'); self.back.clicked.connect(self.reject)
-        self.remove = QPushButton('Desinstalar'); self.remove.setObjectName('primary')
+        self.remove = QPushButton('Desinstalar'); self.remove.setObjectName('danger')
         self.remove.setIcon(option_icon('edit-delete')); self.remove.clicked.connect(self.uninstall)
         row.addWidget(self.reload); row.addStretch(); row.addWidget(self.back); row.addWidget(self.remove)
         layout.addLayout(row)
@@ -951,17 +1016,18 @@ class NvidiaDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 25, 28, 24)
         layout.setSpacing(14)
-        layout.addWidget(QLabel('Driver NVIDIA', objectName='title'))
+        page_heading(layout, 'Driver NVIDIA', 'video-display', 'Seleção de versão Open DKMS')
+        form = panel_layout(layout)
         self.status = QLabel()
         self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-        layout.addWidget(QLabel('Versões com pacotes Open DKMS no arquivo oficial do Arch'))
+        form.addWidget(self.status)
+        form.addWidget(QLabel('Versões com pacotes Open DKMS no arquivo oficial do Arch'))
         self.versions = QComboBox()
         self.versions.setEditable(True)
         self.versions.setInsertPolicy(QComboBox.NoInsert)
         self.versions.editTextChanged.connect(self.update_button)
-        layout.addWidget(self.versions)
+        form.addWidget(self.versions)
         layout.addStretch()
         row = QHBoxLayout()
         self.reload = QPushButton('Atualizar lista')
@@ -1064,20 +1130,23 @@ class MesaDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f'Driver {self.vendor or "gráfico"}', objectName='title'))
+        layout.setContentsMargins(24, 18, 24, 20)
+        layout.setSpacing(12)
+        page_heading(layout, f'Driver {self.vendor or "gráfico"}', 'video-display', 'Perfil Vulkan')
+        form = panel_layout(layout)
         note = QLabel('O kernel seleciona o módulo da placa. Escolha o driver Vulkan para um jogo ou aplicativo.')
         note.setWordWrap(True)
-        layout.addWidget(note)
+        form.addWidget(note)
         self.options = QComboBox()
         for profile in (self.hardware, 'lavapipe'):
             if profile:
                 self.options.addItem(GRAPHICS_PROFILES[profile][0], profile)
-        layout.addWidget(self.options)
+        form.addWidget(self.options)
         self.status = QLabel()
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        form.addWidget(self.status)
         layout.addStretch()
-        self.apply = QPushButton()
+        self.apply = QPushButton(objectName='primary')
         self.apply.clicked.connect(self.choose)
         back = QPushButton('Voltar')
         back.clicked.connect(self.reject)
@@ -1126,21 +1195,24 @@ class DisksDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel('Armazenamento', objectName='title'))
+        layout.setContentsMargins(24, 18, 24, 20)
+        layout.setSpacing(12)
+        page_heading(layout, 'Armazenamento', 'drive-harddisk', 'Discos internos e montagem no boot')
+        form = panel_layout(layout)
         note = QLabel('Ative a montagem no boot para discos internos novos ou formatados. Use o gerenciador de partições para mudar o formato, depois volte aqui para registrar a montagem.')
         note.setWordWrap(True)
-        layout.addWidget(note)
+        form.addWidget(note)
         mount = QPushButton('Configurar montagem automática')
         mount.clicked.connect(lambda: self.controller.start('disks', True))
-        layout.addWidget(mount)
+        form.addWidget(mount)
         partitions = QPushButton('Abrir Discos')
         partitions.setEnabled(Path('/usr/bin/gnome-disks').is_file())
         partitions.clicked.connect(lambda: QProcess.startDetached('/usr/bin/gnome-disks', []))
-        layout.addWidget(partitions)
+        form.addWidget(partitions)
         layout.addStretch()
         back = QPushButton('Voltar')
         back.clicked.connect(self.reject)
-        layout.addWidget(back)
+        layout.addWidget(back, alignment=Qt.AlignRight)
 
 
 class KernelDialog(QDialog):
@@ -1151,17 +1223,18 @@ class KernelDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 25, 28, 24)
         layout.setSpacing(14)
-        layout.addWidget(QLabel('Kernel Linux', objectName='title'))
+        page_heading(layout, 'Kernel Linux', 'system-software-update', 'Seleção do kernel principal')
+        form = panel_layout(layout)
         self.status = QLabel()
         self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-        layout.addWidget(QLabel('Versão do kernel principal'))
+        form.addWidget(self.status)
+        form.addWidget(QLabel('Versão do kernel principal'))
         self.versions = QComboBox()
         self.versions.setEditable(True)
         self.versions.setInsertPolicy(QComboBox.NoInsert)
         self.versions.editTextChanged.connect(self.update_button)
-        layout.addWidget(self.versions)
+        form.addWidget(self.versions)
         layout.addStretch()
         row = QHBoxLayout()
         self.reload = QPushButton('Atualizar lista')
@@ -1244,17 +1317,18 @@ class G920Dialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 25, 28, 24)
         layout.setSpacing(12)
-        layout.addWidget(QLabel('Logitech G920 — volante, pedais e câmbio', objectName='title'))
+        page_heading(layout, 'Logitech G920', 'input-gaming', 'Diagnóstico do volante, pedais e câmbio')
+        tests = panel_layout(layout)
         self.status = QLabel('Procurando volante USB...')
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        tests.addWidget(self.status)
         guide = QLabel(
             'O Driving Force Shifter liga na base do G920; não aparece como USB separado. '
             'Deixe o câmbio em neutro, clique em uma marcha e então engate-a. '
             'Volte ao neutro antes da próxima. O teste apenas lê sinais; '
             'não altera drivers, Steam ou configurações do volante.')
         guide.setWordWrap(True)
-        layout.addWidget(guide)
+        tests.addWidget(guide)
         grid = QGridLayout()
         self.gear_buttons = {}
         for index, gear in enumerate(self.GEARS):
@@ -1262,13 +1336,13 @@ class G920Dialog(QDialog):
             button.clicked.connect(lambda _=False, g=gear: self.arm(g))
             grid.addWidget(button, index // 4, index % 4)
             self.gear_buttons[gear] = button
-        layout.addLayout(grid)
+        tests.addLayout(grid)
         self.result = QLabel('Selecione uma marcha para começar.')
         self.result.setWordWrap(True)
-        layout.addWidget(self.result)
+        tests.addWidget(self.result)
         self.axis_status = QLabel('Volante e pedais: aguardando movimento...')
         self.axis_status.setWordWrap(True)
-        layout.addWidget(self.axis_status)
+        tests.addWidget(self.axis_status)
         self.readout = QPlainTextEdit()
         self.readout.setReadOnly(True)
         self.readout.setMaximumBlockCount(80)
@@ -1382,9 +1456,9 @@ class MaintenanceDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self); layout.setContentsMargins(28, 25, 28, 24); layout.setSpacing(16)
-        layout.addWidget(QLabel('Limpeza e manutenção', objectName='title'))
-        layout.addWidget(QLabel('Escolha a função de manutenção'))
-        grid = QGridLayout(); layout.addLayout(grid)
+        page_heading(layout, 'Limpeza e manutenção', 'tools-wizard')
+        tools = panel_layout(layout)
+        grid = QGridLayout(); tools.addLayout(grid)
         for i, (title, icon, action) in enumerate(MAINTENANCE_ACTIONS):
             button = QPushButton(option_icon(icon), title); button.setMinimumHeight(68)
             button.clicked.connect(lambda checked=False, a=action: self.choose(a))
@@ -1408,7 +1482,18 @@ CENTRAL_STYLE = '''
         border-radius: 8px; padding: 4px; color: #f1f6ff; font-size: 12px; }
     QToolButton#themeTile:hover, QToolButton#themeTile:focus { border-color: #67c7ff; }
     QToolButton#themeTile:checked { border: 2px solid #67c7ff; background: #203d5a; }
-    QFrame#navigation { background: palette(base); border-bottom: 1px solid palette(mid); }
+    QFrame#navigation { background: #151f32; border-bottom: 1px solid #2b3c55; }
+    QLabel#headingIcon { background: #1d3856; border: 1px solid #365b7d; border-radius: 12px; }
+    QLabel#feedback { color: #c3d7ef; }
+    QFrame#actionCard { background: #18263b; border: 1px solid #324763; border-radius: 13px; }
+    QFrame#actionCard:hover { border-color: #5783ac; }
+    QPushButton#sectionAction { font-size: 15px; font-weight: 650; padding: 7px 4px;
+        background: transparent; border-color: transparent; }
+    QPushButton#sectionAction:focus { border-color: #67c7ff; }
+    QPushButton#sectionAction:hover { color: #9bdcff; }
+    QPushButton#sectionAction:disabled { color: #8799b7; }
+    QPushButton#quiet { background: transparent; }
+    QPushButton#quiet:checked { color: #9bdcff; border-color: #5783ac; }
     QFrame#workstationBanner { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
         stop:0 #14213e, stop:0.58 #123350, stop:1 #332653);
         border: 1px solid palette(mid);
@@ -1417,7 +1502,6 @@ CENTRAL_STYLE = '''
     QPushButton#workstationAction { background: palette(base); padding: 7px 10px; }
     QPushButton#workstationAction:hover, QPushButton#workstationAction:focus {
         border-color: palette(highlight); }
-    QPushButton#navItem:checked { border-bottom: 3px solid palette(highlight); }
     QLabel#title { font-size: 27px; font-weight: 680; }
     QLabel#subtitle { color: palette(placeholder-text); }
     QLabel#stage { font-size: 17px; font-weight: 600; }
@@ -1426,15 +1510,29 @@ CENTRAL_STYLE = '''
     QPushButton:hover, QPushButton:focus { border-color: palette(highlight); }
     QPushButton:disabled { color: palette(placeholder-text); background: palette(window); }
     QPushButton#navItem { background: transparent; border-color: transparent; }
-    QPushButton#navItem:hover, QPushButton#navItem:focus, QPushButton#navItem:checked {
-        background: palette(button); border-color: palette(highlight); }
-    QPushButton#primary { background: palette(highlight); color: palette(highlighted-text); }
+    QPushButton#navItem:hover, QPushButton#navItem:focus { border-color: #5683ac; }
+    QPushButton#navItem:checked { background: #203b59; border-color: #5683ac; color: #c5e8ff; }
+    QPushButton#primary, QPushButton#install { background: #8bd4ff; color: #0d2035;
+        border-color: #8bd4ff; font-weight: 650; text-align: center; }
+    QPushButton#primary:hover, QPushButton#install:hover { background: #b6e4ff; }
+    QPushButton#danger { background: #542736; color: #ffe4e8; border-color: #9b5767; }
+    QPushButton#danger:hover { background: #743649; }
+    QPushButton#primary:disabled, QPushButton#install:disabled, QPushButton#danger:disabled {
+        background: #243046; color: #a0b1c9; border-color: #37485f; }
+    QComboBox { padding: 7px 10px; border: 1px solid #405676;
+        border-radius: 8px; background: #121f37; min-height: 23px; }
+    QComboBox:focus, QLineEdit:focus, QTableWidget:focus { border-color: #67c7ff; }
+    QTableWidget { background: #121f37; alternate-background-color: #182741;
+        border: 1px solid #405676; border-radius: 8px; selection-background-color: #2a5278;
+        selection-color: #f1f6ff; }
+    QHeaderView::section { background: #243851; color: #d5e5f7; border: none; padding: 9px; }
+    QCheckBox { spacing: 8px; }
     QScrollArea { border: none; }
-    QProgressBar { border: none; background: palette(button); border-radius: 5px; height: 13px; }
+    QProgressBar { border: none; background: #243851; border-radius: 5px; max-height: 10px; }
     QProgressBar::chunk { background: palette(highlight); border-radius: 5px; }
     QPlainTextEdit, QLineEdit { background: palette(base); border: 1px solid palette(mid);
         border-radius: 7px; padding: 7px; }
-    QFrame#card { background: palette(button); border: 1px solid palette(mid); border-radius: 12px; }
+    QFrame#card { background: #18263b; border: 1px solid #324763; border-radius: 12px; }
 '''
 
 
@@ -1509,7 +1607,8 @@ class HelperPage(QDialog):
             back = QPushButton('Voltar')
             back.clicked.connect(self.reject)
             self.content.addWidget(back, alignment=Qt.AlignLeft)
-        self.content.addWidget(QLabel(title, objectName='title'))
+        page_heading(self.content, title, 'preferences-desktop-theme',
+                     'Prévia e configuração dos temas Glass.')
         self.feedback = QLabel()
         self.feedback.setTextFormat(Qt.PlainText)
         self.feedback.setWordWrap(True)
@@ -1643,7 +1742,9 @@ class AppearancePage(HelperPage):
             tile.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             tiles.addWidget(tile, 1)
             self.theme_buttons.addButton(tile, index)
-        self.content.addLayout(tiles)
+        themes = panel_layout(self.content)
+        themes.addWidget(QLabel('Temas Glass', objectName='panelTitle'))
+        themes.addLayout(tiles)
         self.theme_buttons.idToggled.connect(lambda index, checked: self.show_preview(index) if checked else None)
         if self.themes:
             self.theme_buttons.button(0).setChecked(True)
@@ -1651,25 +1752,26 @@ class AppearancePage(HelperPage):
         self.apply_button = QPushButton('Aplicar tema', objectName='primary')
         self.apply_button.setEnabled(bool(self.themes))
         self.apply_button.clicked.connect(self.apply)
-        action = QVBoxLayout()
-        action.addWidget(self.apply_button, alignment=Qt.AlignHCenter)
-        action.addWidget(QLabel('Área de trabalho, bloqueio e login'), alignment=Qt.AlignHCenter)
+        preferences = panel_layout(self.content)
+        preferences.addWidget(QLabel('Aplicação do tema', objectName='panelTitle'))
+        action = QHBoxLayout()
         self.wallpapers = QCheckBox('Trocar wallpapers do desktop, bloqueio e login')
         self.wallpapers.setChecked(True)
-        action.addWidget(self.wallpapers, alignment=Qt.AlignHCenter)
-        self.content.addLayout(action)
-        advanced = QPushButton('Opções avançadas')
+        action.addWidget(self.wallpapers, 1)
+        action.addWidget(self.apply_button)
+        preferences.addLayout(action)
+        advanced = QPushButton('Opções avançadas', objectName='quiet')
         advanced.setCheckable(True)
-        self.content.addWidget(advanced)
+        preferences.addWidget(advanced, alignment=Qt.AlignLeft)
         self.advanced_options = QWidget()
         options = QVBoxLayout(self.advanced_options)
-        options.setContentsMargins(12, 0, 0, 0)
+        options.setContentsMargins(0, 0, 0, 0)
         self.layout_choice = QCheckBox('Aplicar layout do painel')
         self.rotate = QCheckBox('Alternar tema ao iniciar o computador')
         self.rotate_wallpaper = QCheckBox('Trocar também o wallpaper do desktop na rotação')
         for choice in (self.layout_choice, self.rotate, self.rotate_wallpaper):
             options.addWidget(choice)
-        self.content.addWidget(self.advanced_options)
+        preferences.addWidget(self.advanced_options)
         self.advanced_options.hide()
         advanced.toggled.connect(self.advanced_options.setVisible)
         self.rotate.toggled.connect(self.rotate_wallpaper.setEnabled)
@@ -1802,7 +1904,8 @@ class Window(QWidget):
         self.setWindowIcon(central_icon())
         self.resize(900, 770)
         self.setMinimumSize(690, 620)
-        self.setStyleSheet(CENTRAL_STYLE)
+        if QApplication.instance().styleSheet() != CENTRAL_STYLE:
+            self.setStyleSheet(CENTRAL_STYLE)
         self.outer_layout = QVBoxLayout(self)
         self.outer_layout.setContentsMargins(5, 5, 5, 5)
         self.frame = QFrame(objectName='windowFrame')
@@ -1859,7 +1962,10 @@ class Window(QWidget):
         confirmation.setContentsMargins(32, 28, 32, 28); confirmation.setSpacing(20)
         self.confirm_title = QLabel('', objectName='title'); self.confirm_title.setWordWrap(True)
         self.confirm_text = QLabel(''); self.confirm_text.setTextFormat(Qt.PlainText); self.confirm_text.setWordWrap(True)
-        confirmation.addWidget(self.confirm_title); confirmation.addWidget(self.confirm_text); confirmation.addStretch()
+        review = panel_layout(confirmation)
+        review.addWidget(self.confirm_title)
+        review.addWidget(self.confirm_text)
+        confirmation.addStretch()
         row = QHBoxLayout(); row.addStretch()
         self.confirm_cancel = QPushButton('Cancelar'); self.confirm_cancel.clicked.connect(lambda: self.finish_confirmation(False))
         self.confirm_yes = QPushButton('Continuar'); self.confirm_yes.setObjectName('primary')
@@ -1888,7 +1994,8 @@ class Window(QWidget):
         header.addWidget(emblem)
         branding = QVBoxLayout()
         branding.setSpacing(1)
-        branding.addWidget(QLabel('Central Callas OS', objectName='title'))
+        self.home_title = QLabel(objectName='title')
+        branding.addWidget(self.home_title)
         self.home_heading = QLabel(version_label(), objectName='subtitle')
         self.home_heading.setWordWrap(True)
         branding.addWidget(self.home_heading)
@@ -1930,20 +2037,27 @@ class Window(QWidget):
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         self.entries = {}
+        self.entry_cards = {}
         self.category = 'home'
         entries = (
-            ('updates', 'Callas OS Update', 'system-upgrade', lambda: self.start('callas')),
-            ('updates', 'Atualizar geral', 'system-software-update', lambda: self.start('sistema')),
-            ('apps', 'Aplicativos nativos', 'applications-all', self.native_apps),
-            ('apps', 'Desinstalar aplicativos', 'edit-delete', self.uninstall_apps),
-            ('apps', 'Codex', 'codex', self.codex),
+            ('updates', 'Callas OS Update', 'system-upgrade',
+             'Aplica as mudanças publicadas do Callas OS em aplicativos e configurações.',
+             lambda: self.start('callas')),
+            ('updates', 'Atualizar geral', 'system-software-update',
+             'Atualiza o Arch e os aplicativos. Pode atualizar o kernel e os headers.',
+             lambda: self.start('sistema')),
+            ('apps', 'Aplicativos nativos', 'applications-all',
+             'Instale aplicativos do catálogo e atualize os pacotes nativos.', self.native_apps),
+            ('apps', 'Desinstalar aplicativos', 'edit-delete',
+             'Consulte os aplicativos instalados e escolha qual remover.', self.uninstall_apps),
+            ('apps', 'Codex', 'codex',
+             'Instale ou abra o cliente Codex no seu perfil.', self.codex),
         )
         self.home_grid = grid
-        for category, label, icon, callback in entries:
+        for category, label, icon, description, callback in entries:
             button = self.button(label, icon, callback)
-            button.setParent(self.home)
-            button.setObjectName('homeAction')
-            button.setMinimumHeight(54)
+            self.entry_cards[button] = action_card(button, description)
+            self.entry_cards[button].setParent(self.home)
             self.entries[button] = category
             self.buttons.append(button)
         layout.addWidget(self.home)
@@ -1952,12 +2066,13 @@ class Window(QWidget):
         card = QFrame(objectName='card')
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(18, 12, 18, 12)
-        self.stage = QLabel('Pronto para atualizar', objectName='stage')
+        self.stage = QLabel('Atividade', objectName='stage')
         self.stage.setWordWrap(True)
-        self.status = QLabel('Escolha uma função acima. A autorização será solicitada quando necessário.')
+        self.status = QLabel('Nenhuma operação em andamento.', objectName='subtitle')
         self.status.setWordWrap(True)
         self.bar = QProgressBar()
         self.bar.setRange(0, 100); self.bar.setValue(0); self.bar.setTextVisible(False)
+        self.bar.hide()
         card_layout.addWidget(self.stage); card_layout.addWidget(self.status); card_layout.addWidget(self.bar)
         card_layout.setSpacing(8)
         layout.addWidget(card)
@@ -1993,12 +2108,6 @@ class Window(QWidget):
         rl.addLayout(rr)
         self.restart_panel.hide(); card_layout.addWidget(self.restart_panel)
         layout.addStretch()
-        footer = QHBoxLayout()
-        footer.addStretch()
-        exit_button = self.button('Sair', 'application-exit', self.close)
-        footer.addWidget(exit_button)
-        self.buttons.append(exit_button)
-        layout.addLayout(footer)
         self.timer = QTimer(self); self.timer.setInterval(150); self.timer.timeout.connect(self.poll)
 
     def toggle_maximized(self):
@@ -2086,16 +2195,21 @@ class Window(QWidget):
     def show_category(self, category):
         self.category = category
         self.navigation[category].setChecked(True)
-        self.home_heading.setText(version_label())
+        self.home_title.setText({'home': 'Estação de trabalho', 'apps': 'Programas',
+                                 'updates': 'Atualizações'}[category])
+        self.home_heading.setText(version_label() if category == 'home' else
+                                  'Instalação e remoção de aplicativos' if category == 'apps' else
+                                  'Atualizações manuais do Callas OS e do Arch')
         self.workstation.setVisible(category == 'home')
         self.home.setVisible(category != 'home')
         count = 0
         for button, section in self.entries.items():
             active = section == category
-            self.home_grid.removeWidget(button)
-            button.setVisible(active)
+            card = self.entry_cards[button]
+            self.home_grid.removeWidget(card)
+            card.setVisible(active)
             if active:
-                self.home_grid.addWidget(button, count // 2, count % 2)
+                self.home_grid.addWidget(card, count // 2, count % 2)
                 count += 1
 
     def navigate(self, category):
@@ -2151,6 +2265,7 @@ class Window(QWidget):
         page = page_type(self)
         page.controller = self
         page.setWindowFlags(Qt.Widget)
+        page.setMinimumSize(0, 0)
         page.accepted.connect(lambda: self.return_home(page))
         page.rejected.connect(lambda: self.return_home(page))
         self.pages.addWidget(page); self.active_page = page
@@ -2163,7 +2278,7 @@ class Window(QWidget):
         page = self.active_page
         self.pages.setCurrentWidget(self.home_page); self.active_page = None
         self.navigation[self.category].setChecked(True)
-        self.home_heading.setText(version_label())
+        if self.category == 'home': self.home_heading.setText(version_label())
         self.monitor_dialog = None
         if page is not None:
             self.pages.removeWidget(page); page.deleteLater()
@@ -2258,6 +2373,7 @@ class Window(QWidget):
                            'Preparando atualização' if action not in ('report', 'games', 'orphans') else 'Preparando diagnóstico')
         self.status.setText('Aguardando autorização. Depois, acompanhe as etapas abaixo.')
         self.bar.setRange(0, 0)
+        self.bar.show()
         env = os.environ.copy()
         env['SUDO_ASKPASS'] = str(Path(__file__).resolve().with_name('callas-update-askpass'))
         env['PYTHONUNBUFFERED'] = '1'
@@ -2401,6 +2517,7 @@ def main():
         return 1
     if os.geteuid() == 0:
         QMessageBox.warning(None, 'Atualizador', 'Abra o atualizador com seu usuário normal.'); return 1
+    app.setStyleSheet(CENTRAL_STYLE)
     # A per-user lock prevents races; the socket activates the existing window.
     runtime = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/' + str(os.getuid())))
     lock = open(runtime / 'callas-update-gui.lock', 'a')

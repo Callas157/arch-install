@@ -55,6 +55,24 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual([w for w in APP.topLevelWidgets() if w.isVisible()], [window])
                 page.reject(); self.assertIs(window.pages.currentWidget(), window.home_page)
 
+    def test_native_apps_menu_stays_compact_and_catalog_has_its_own_view(self):
+        window = gui.Window(); window.show()
+        window.navigate('apps')
+        window.native_apps()
+        APP.processEvents()
+        page = window.active_page
+        self.assertLess(page.menu.geometry().top(), 180)
+        self.assertTrue(page.status.isHidden())
+        with patch.object(page, 'refresh'):
+            page.show_defaults()
+        self.assertTrue(page.menu.isHidden())
+        self.assertEqual(page.heading.text(), 'Aplicativos padrão')
+        page.go_back()
+        self.assertTrue(page.menu.isVisible())
+        page.go_back()
+        self.assertEqual(window.category, 'apps')
+        self.assertIs(window.pages.currentWidget(), window.home_page)
+
     def test_confirmation_is_inline_cancel_is_safe_and_accept_runs_once(self):
         window = gui.Window(); window.show(); calls = []
         with patch.object(gui.QMessageBox, 'exec') as modal:

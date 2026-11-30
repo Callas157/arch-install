@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.31.0 — 2026-11-30
+
+- A Central ganha cabeçalhos e cartões consistentes na Estação de trabalho, Aparência, Programas, Atualizações e painéis internos. Programas e Atualizações descrevem o alcance de cada ação.
+- Aplicativos nativos abre com ações compactas junto ao título. O catálogo de aplicativos padrão ocupa sua própria tela, com busca, seleção e retorno ao menu.
+- Monitores, armazenamento, kernel, drivers, G920, manutenção e desinstalação agrupam controles e informações em painéis com a mesma identidade visual.
+
 ## 3.30.3 — 2026-11-30
 
 - Os wallpapers de desktop Sunset, Violet, Emerald e Crimson Glass ganham tons mais suaves e menos brilho na lua e no lago.
