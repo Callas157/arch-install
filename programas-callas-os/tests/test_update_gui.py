@@ -187,6 +187,8 @@ class UpdaterGuiTests(unittest.TestCase):
              patch.object(gui, 'package_state', return_value={}), \
              patch.object(gui.subprocess, 'Popen', side_effect=safe_process):
             window.start('nativos')
+        self.assertFalse(window.bar.isHidden())
+        self.assertFalse(window.details_button.isHidden())
         deadline = time.monotonic() + 5
         sent = False
         while window.process is not None and time.monotonic() < deadline:
@@ -195,6 +197,7 @@ class UpdaterGuiTests(unittest.TestCase):
                 window.response.setText('sim'); window.send_response(); sent = True
             time.sleep(0.01)
         self.assertIsNone(window.process)
+        self.assertTrue(window.bar.isHidden())
         self.assertIn('recebido:sim', window.details.toPlainText())
         self.assertEqual(window.stage.text(), 'Concluído com sucesso')
         window.close(); window.deleteLater()

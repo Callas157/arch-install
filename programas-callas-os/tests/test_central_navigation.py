@@ -62,6 +62,19 @@ class NavigationTests(unittest.TestCase):
                 button.click()
                 start.assert_called_with(action)
 
+    def test_idle_activity_stays_compact_and_copy_follows_details(self):
+        window = gui.Window()
+        window.show()
+        window.navigate('updates')
+        APP.processEvents()
+        self.assertLess(window.stage.parentWidget().height(), 90)
+        self.assertTrue(window.details_button.isHidden())
+        window.set_details_visible(True)
+        self.assertTrue(window.details_button.isVisible())
+        self.assertTrue(window.copy_button.isVisible())
+        window.set_details_visible(False)
+        self.assertTrue(window.copy_button.isHidden())
+
     def test_submenus_share_one_window_and_back_returns_home(self):
         window = gui.Window(); window.show()
         with patch.object(gui.QDialog, 'exec'), patch.object(gui.QTimer, 'singleShot'), patch.object(gui.MonitorDialog, 'detect'):

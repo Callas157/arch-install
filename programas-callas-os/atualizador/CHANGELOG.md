@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.33.2 — 2026-11-30
+
+- Atividade ocupa uma faixa compacta quando está ociosa. O progresso e os detalhes aparecem ao executar uma operação, e a ação de copiar acompanha a saída expandida.
+
 ## 3.33.1 — 2026-11-30
 
 - Atualizações mostra a versão instalada e reúne Callas OS Update e a atualização geral do Arch em linhas compactas, com ações explícitas. O atalho de logs fica no cabeçalho de Atividade.
