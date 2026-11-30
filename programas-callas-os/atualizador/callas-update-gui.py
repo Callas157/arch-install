@@ -20,13 +20,13 @@ import shutil
 import subprocess
 import sys
 
-from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QProcess, QProcessEnvironment
-from PySide6.QtGui import QIcon, QPalette, QColor, QFont, QPixmap
+from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QRectF, QEvent, QProcess, QProcessEnvironment
+from PySide6.QtGui import QIcon, QPalette, QColor, QFont, QPixmap, QPainter, QPainterPath
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
     QGridLayout, QPushButton, QComboBox, QLabel, QProgressBar, QPlainTextEdit, QFrame,
     QLineEdit, QMessageBox, QInputDialog, QStyle, QDialog, QCheckBox,
-    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QScrollArea, QStackedWidget)
+    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QScrollArea, QStackedWidget, QToolButton, QButtonGroup, QSizePolicy)
 
 BACKEND = '/usr/local/libexec/put-update'
 KERNEL_POLICY = '/usr/local/libexec/callas-kernel-policy'
@@ -1400,6 +1400,14 @@ class MaintenanceDialog(QDialog):
 
 CENTRAL_STYLE = '''
     QWidget { font-size: 14px; }
+    QFrame#windowFrame { background: #10192d; border: 1px solid #405676; border-radius: 15px; }
+    QFrame#windowFrame[maximized="true"] { border-radius: 0px; }
+    QPushButton#windowControl { padding: 3px; border: none; background: transparent; text-align: center; }
+    QPushButton#windowControl:hover { background: #263951; }
+    QToolButton#themeTile { background: #1d2d4d; border: 1px solid #405676;
+        border-radius: 8px; padding: 4px; color: #f1f6ff; font-size: 12px; }
+    QToolButton#themeTile:hover, QToolButton#themeTile:focus { border-color: #67c7ff; }
+    QToolButton#themeTile:checked { border: 2px solid #67c7ff; background: #203d5a; }
     QFrame#navigation { background: palette(base); border-bottom: 1px solid palette(mid); }
     QFrame#workstationBanner { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
         stop:0 #14213e, stop:0.58 #123350, stop:1 #332653);
@@ -1483,27 +1491,37 @@ def central_palette():
 
 
 class HelperPage(QDialog):
-    def __init__(self, title, parent):
+    def __init__(self, title, parent, *, show_back=True):
         super().__init__(parent)
         self.worker = None
-        self.content = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        surface = QWidget()
+        scroll.setWidget(surface)
+        outer.addWidget(scroll)
+        self.content = QVBoxLayout(surface)
         self.content.setContentsMargins(26, 20, 26, 20)
         self.content.setSpacing(12)
-        back = QPushButton('Voltar')
-        back.clicked.connect(self.reject)
-        self.content.addWidget(back, alignment=Qt.AlignLeft)
+        if show_back:
+            back = QPushButton('Voltar')
+            back.clicked.connect(self.reject)
+            self.content.addWidget(back, alignment=Qt.AlignLeft)
         self.content.addWidget(QLabel(title, objectName='title'))
         self.feedback = QLabel()
         self.feedback.setTextFormat(Qt.PlainText)
         self.feedback.setWordWrap(True)
+        self.feedback.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self.content.addWidget(self.feedback)
         self.controls = []
 
-    def run(self, command, callback, *, root=False):
+    def run(self, command, callback, *, root=False, failure_prefix=''):
         if self.worker is not None:
             return
         if not command[0].is_file():
-            self.feedback.setText('O componente necessário ainda não está instalado.')
+            self.feedback.setText(failure_prefix + 'O componente necessário ainda não está instalado.')
             return
         argv = [str(item) for item in command]
         if root:
@@ -1527,7 +1545,7 @@ class HelperPage(QDialog):
             for control, was_enabled in available:
                 control.setEnabled(was_enabled)
             if code:
-                self.feedback.setText(error or 'Não foi possível executar a operação.')
+                self.feedback.setText(failure_prefix + (error or 'Não foi possível executar a operação.'))
             else:
                 self.feedback.clear()
                 callback(output)
@@ -1540,51 +1558,130 @@ class HelperPage(QDialog):
             super().reject()
 
 
+class ThemePreview(QWidget):
+    def __init__(self, *, login=False):
+        super().__init__()
+        self.login = login
+        self.image = QPixmap()
+        self.accent = QColor('#67c7ff')
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setMinimumHeight(150)
+        self.setMaximumHeight(285)
+
+    def set_theme(self, filename, accent):
+        self.image = QPixmap(filename)
+        self.accent = QColor(accent)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        area = QRectF(self.rect())
+        shape = QPainterPath()
+        shape.addRoundedRect(area, 8, 8)
+        painter.setClipPath(shape)
+        painter.fillRect(area, QColor('#10192d'))
+        if not self.image.isNull():
+            scale = min(self.image.width() / area.width(), self.image.height() / area.height())
+            width, height = area.width() * scale, area.height() * scale
+            source = QRectF((self.image.width() - width) / 2, (self.image.height() - height) / 2,
+                            width, height)
+            painter.drawPixmap(area, self.image, source)
+        painter.setPen(QColor('#f1f6ff'))
+        if self.login:
+            card = QRectF(area.center().x() - 74, area.center().y() - 60, 148, 120)
+            painter.setBrush(QColor(16, 25, 45, 220))
+            painter.setPen(self.accent)
+            painter.drawRoundedRect(card, 12, 12)
+            painter.setPen(QColor('#f1f6ff'))
+            font = painter.font()
+            font.setPointSize(21)
+            painter.setFont(font)
+            painter.drawText(card.adjusted(0, 9, 0, -69), Qt.AlignCenter, '14:27')
+            font.setPointSize(11)
+            painter.setFont(font)
+            painter.drawText(card.adjusted(0, 55, 0, -12), Qt.AlignCenter, 'Callas OS\n● ● ● ● ● ●')
+        else:
+            panel = QRectF(12, area.height() - 36, area.width() - 24, 27)
+            painter.setBrush(QColor(16, 25, 45, 225))
+            painter.setPen(self.accent)
+            painter.drawRoundedRect(panel, 8, 8)
+            painter.setPen(QColor('#f1f6ff'))
+            painter.drawText(panel.adjusted(10, 0, -10, 0), Qt.AlignVCenter, '◈   ▣   ▤')
+            painter.drawText(panel.adjusted(10, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter, '14:27')
+
+
 class AppearancePage(HelperPage):
     def __init__(self, parent):
-        super().__init__('Aparência', parent)
-        self.selection = QComboBox()
-        self.preview = QLabel(alignment=Qt.AlignCenter)
-        self.preview.setMinimumHeight(140)
-        self.preview.setMaximumHeight(160)
-        self.content.addWidget(self.selection)
-        self.content.addWidget(self.preview)
-        self.colors = QCheckBox('Aplicar configurações de aparência')
-        self.colors.setChecked(True)
+        super().__init__('Aparência', parent, show_back=False)
+        self.themes = read_json_file(THEME_CATALOG, [])
+        self.theme_buttons = QButtonGroup(self)
+        self.desktop_preview = ThemePreview()
+        self.login_preview = ThemePreview(login=True)
+        previews = QHBoxLayout()
+        for label, preview in (('Área de trabalho', self.desktop_preview),
+                               ('Tela de login', self.login_preview)):
+            card = QFrame(objectName='card')
+            layout = QVBoxLayout(card)
+            layout.setContentsMargins(8, 8, 8, 8)
+            layout.addWidget(QLabel(label))
+            layout.addWidget(preview, 1)
+            previews.addWidget(card, 1)
+        self.content.addLayout(previews, 1)
+
+        tiles = QHBoxLayout()
+        for index, theme in enumerate(self.themes):
+            tile = QToolButton(objectName='themeTile')
+            tile.setText(theme['name'])
+            tile.setCheckable(True)
+            tile.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            tile.setIcon(QIcon(theme['desktop']))
+            tile.setIconSize(QSize(80, 43))
+            tile.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            tiles.addWidget(tile, 1)
+            self.theme_buttons.addButton(tile, index)
+        self.content.addLayout(tiles)
+        self.theme_buttons.idToggled.connect(lambda index, checked: self.show_preview(index) if checked else None)
+        if self.themes:
+            self.theme_buttons.button(0).setChecked(True)
+
+        self.apply_button = QPushButton('Aplicar tema', objectName='primary')
+        self.apply_button.setEnabled(bool(self.themes))
+        self.apply_button.clicked.connect(self.apply)
+        action = QVBoxLayout()
+        action.addWidget(self.apply_button, alignment=Qt.AlignHCenter)
+        action.addWidget(QLabel('Área de trabalho e tela de login'), alignment=Qt.AlignHCenter)
+        self.content.addLayout(action)
+        advanced = QPushButton('Opções avançadas')
+        advanced.setCheckable(True)
+        self.content.addWidget(advanced)
+        self.advanced_options = QWidget()
+        options = QVBoxLayout(self.advanced_options)
+        options.setContentsMargins(12, 0, 0, 0)
         self.layout_choice = QCheckBox('Aplicar layout do painel')
-        self.wallpapers = QCheckBox('Aplicar wallpapers de desktop e bloqueio')
-        for choice in (self.colors, self.layout_choice, self.wallpapers):
-            self.content.addWidget(choice)
-        apply = QPushButton('Aplicar tema')
-        apply.setObjectName('primary')
-        apply.clicked.connect(self.apply)
-        self.content.addWidget(apply)
-        login = QPushButton('Aplicar também à tela de login')
-        login.clicked.connect(self.apply_login)
-        self.content.addWidget(login)
-        self.rotate = QCheckBox('Alternar tema automaticamente ao ligar/reiniciar o computador')
-        self.rotate_wallpaper = QCheckBox('Alterar também o wallpaper da área de trabalho')
+        self.wallpapers = QCheckBox('Aplicar wallpapers do desktop, bloqueio e login')
+        self.rotate = QCheckBox('Alternar tema ao iniciar o computador')
+        self.rotate_wallpaper = QCheckBox('Trocar também o wallpaper do desktop na rotação')
+        for choice in (self.layout_choice, self.wallpapers, self.rotate, self.rotate_wallpaper):
+            options.addWidget(choice)
+        self.content.addWidget(self.advanced_options)
+        self.advanced_options.hide()
+        advanced.toggled.connect(self.advanced_options.setVisible)
         self.rotate.toggled.connect(self.rotate_wallpaper.setEnabled)
         self.rotation_loaded = False
         self.rotate.toggled.connect(self.save_rotation)
         self.rotate_wallpaper.toggled.connect(self.save_rotation)
         self.rotate_wallpaper.setEnabled(False)
-        self.content.addWidget(self.rotate)
-        self.content.addWidget(self.rotate_wallpaper)
-        self.content.addStretch()
-        self.controls = [self.selection, self.colors, self.layout_choice, self.wallpapers,
-                         apply, login, self.rotate, self.rotate_wallpaper]
-        for theme in read_json_file(THEME_CATALOG, []):
-            self.selection.addItem(theme['name'], theme)
-        self.selection.currentIndexChanged.connect(self.show_preview)
-        self.show_preview()
+        self.controls = [*self.theme_buttons.buttons(), self.layout_choice, self.wallpapers,
+                         self.apply_button, self.rotate, self.rotate_wallpaper]
         QTimer.singleShot(0, self, lambda: self.run([APPEARANCE_HELPER, 'status'], self.loaded))
 
-    def show_preview(self):
-        data = self.selection.currentData()
-        if data:
-            preview = QPixmap(data['desktop'])
-            self.preview.setPixmap(preview.scaled(420, 156, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+    def show_preview(self, index):
+        theme = self.themes[index]
+        desktop = theme['desktop']
+        accent = theme.get('accent', '#67c7ff')
+        self.desktop_preview.set_theme(desktop, accent)
+        self.login_preview.set_theme(theme.get('login') or desktop, accent)
 
     def loaded(self, output):
         settings = json.loads(output)
@@ -1599,9 +1696,9 @@ class AppearancePage(HelperPage):
             active = config.get('General', 'ColorScheme', fallback='').removeprefix('Callas-')
         except ConfigError:
             active = settings.get('active')
-        for index in range(self.selection.count()):
-            if self.selection.itemData(index)['id'] == active:
-                self.selection.setCurrentIndex(index)
+        for index, theme in enumerate(self.themes):
+            if theme['id'] == active:
+                self.theme_buttons.button(index).setChecked(True)
                 break
         if settings.get('error'):
             self.feedback.setText('A última rotação falhou: ' + settings['error'])
@@ -1611,25 +1708,35 @@ class AppearancePage(HelperPage):
             self.feedback.setText('Sua aparência atual foi preservada. Selecione um tema para experimentar a coleção.')
 
     def apply(self):
-        selected = self.selection.currentData()
-        if not selected:
-            self.feedback.setText('Os recursos da Glass Collection ainda não estão instalados.')
+        index = self.theme_buttons.checkedId()
+        if index < 0 or self.worker is not None:
             return
-        options = [flag for flag, enabled in (
-            ('--colors', self.colors.isChecked()), ('--layout', self.layout_choice.isChecked()),
-            ('--desktop', self.wallpapers.isChecked()), ('--lock', self.wallpapers.isChecked()),
-        ) if enabled]
-        if options:
-            labels = [label for flag, label in (
-                ('--colors', 'Aparência'), ('--layout', 'Layout do painel'),
-                ('--desktop', 'Wallpapers da área de trabalho e do bloqueio'),
-            ) if flag in options]
+        theme = self.themes[index]
+        desktop = [APPEARANCE_HELPER, 'apply', theme['id'], '--colors']
+        login = [APPEARANCE_HELPER, 'sddm', theme['id']]
+        activate = not GLASS_SDDM.is_file()
+        if activate:
+            login.append('--activate')
+        if self.layout_choice.isChecked():
+            desktop.append('--layout')
+        if self.wallpapers.isChecked():
+            desktop.extend(('--desktop', '--lock'))
+            login.append('--wallpaper')
+
+        def sync_login(_):
+            self.run(login, lambda _: self.feedback.setText('Tema aplicado à área de trabalho e à tela de login.'),
+                     root=True, failure_prefix='Área de trabalho atualizada. Tela de login: ')
+
+        def apply_both():
+            self.run(desktop, sync_login)
+
+        if activate:
             self.controller.confirm_action(
-                f"Aplicar {selected['name']}?", '\n'.join(labels),
-                lambda: self.run([APPEARANCE_HELPER, 'apply', selected['id'], *options],
-                                 lambda _: self.feedback.setText('Aparência aplicada nesta sessão.')),
-                'Aplicar',
-            )
+                f"Aplicar {theme['name']}?",
+                'A tela de login é compartilhada por todas as contas. A alteração aparece no próximo login.',
+                apply_both, 'Aplicar tema')
+        else:
+            apply_both()
 
     def save_rotation(self):
         if not self.rotation_loaded:
@@ -1639,33 +1746,6 @@ class AppearancePage(HelperPage):
         self.run([APPEARANCE_HELPER, 'rotation', enabled, wallpaper],
                  lambda _: self.feedback.setText(
                      'Rotação ativa para o próximo boot.' if enabled == 'on' else 'Rotação desativada.'))
-
-    def apply_login(self):
-        selected = self.selection.currentData()
-        colors, wallpapers = self.colors.isChecked(), self.wallpapers.isChecked()
-        if not selected or not (colors or wallpapers):
-            self.feedback.setText('Selecione um tema e marque aparência ou wallpapers.')
-            return
-        args = [APPEARANCE_HELPER, 'sddm', selected['id']]
-        activate = not GLASS_SDDM.is_file()
-        if activate:
-            args.append('--activate')
-        if not colors:
-            args.append('--keep-palette')
-        if wallpapers:
-            args.append('--wallpaper')
-        def apply():
-            self.run(args, lambda _: self.feedback.setText('Tela de login atualizada.'), root=True)
-
-        if not activate:
-            apply()
-            return
-        details = 'A tela de login é compartilhada por todas as contas. A alteração aparece no próximo login.'
-        if wallpapers:
-            details += '\nO wallpaper do tema será aplicado à tela de login.'
-        self.controller.confirm_action(
-            f"Ativar {selected['name']} no login?", details, apply, 'Ativar no login',
-        )
 
 
 def hardware_summary():
@@ -1704,15 +1784,45 @@ class Window(QWidget):
         self.action = None
         self.pending = ''
         self.reboot_pending = False
+        self.setWindowFlag(Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setMouseTracking(True)
         self.setPalette(central_palette())
         self.setWindowTitle('Central Callas OS')
         self.setWindowIcon(central_icon())
         self.resize(900, 770)
         self.setMinimumSize(690, 620)
         self.setStyleSheet(CENTRAL_STYLE)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
+        self.outer_layout = QVBoxLayout(self)
+        self.outer_layout.setContentsMargins(5, 5, 5, 5)
+        self.frame = QFrame(objectName='windowFrame')
+        self.frame.installEventFilter(self)
+        self.outer_layout.addWidget(self.frame)
+        root = QVBoxLayout(self.frame)
+        root.setContentsMargins(1, 1, 1, 9)
         root.setSpacing(0)
+        titlebar = QWidget()
+        titlebar.installEventFilter(self)
+        title = QHBoxLayout(titlebar)
+        title.setContentsMargins(14, 4, 9, 3)
+        logo = QLabel()
+        logo.setPixmap(self.windowIcon().pixmap(17, 17))
+        caption = QLabel(self.windowTitle())
+        for label in (logo, caption):
+            label.setAttribute(Qt.WA_TransparentForMouseEvents)
+            title.addWidget(label)
+        title.addStretch()
+        for glyph, name, action in (('−', 'Minimizar', self.showMinimized),
+                                    ('□', 'Maximizar ou restaurar', self.toggle_maximized),
+                                    ('×', 'Fechar', self.close)):
+            control = QPushButton(glyph, objectName='windowControl')
+            control.setFixedSize(29, 25)
+            control.setAccessibleName(name)
+            control.setToolTip(name)
+            control.clicked.connect(action)
+            title.addWidget(control)
+        self.titlebar = titlebar
+        root.addWidget(titlebar)
         toolbar = QFrame(objectName='navigation')
         navigation = QHBoxLayout(toolbar)
         navigation.setContentsMargins(20, 10, 20, 10)
@@ -1880,6 +1990,68 @@ class Window(QWidget):
         self.buttons.append(exit_button)
         layout.addLayout(footer)
         self.timer = QTimer(self); self.timer.setInterval(150); self.timer.timeout.connect(self.poll)
+
+    def toggle_maximized(self):
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+
+    def eventFilter(self, watched, event):
+        if watched is getattr(self, 'frame', None) and event.type() == QEvent.Enter:
+            self.unsetCursor()
+        if watched is getattr(self, 'titlebar', None):
+            if event.type() == QEvent.MouseButtonDblClick and event.button() == Qt.LeftButton:
+                self.toggle_maximized()
+                return True
+            if event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+                return self.windowHandle().startSystemMove()
+        return super().eventFilter(watched, event)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange:
+            maximized = self.isMaximized() or self.isFullScreen()
+            margin = 0 if maximized else 5
+            self.outer_layout.setContentsMargins(margin, margin, margin, margin)
+            self.frame.setProperty('maximized', maximized)
+            self.frame.style().unpolish(self.frame)
+            self.frame.style().polish(self.frame)
+
+    def resize_edges(self, point):
+        edges = Qt.Edge(0)
+        if self.isMaximized() or self.isFullScreen():
+            return edges
+        if point.x() < 5:
+            edges |= Qt.LeftEdge
+        elif point.x() >= self.width() - 5:
+            edges |= Qt.RightEdge
+        if point.y() < 5:
+            edges |= Qt.TopEdge
+        elif point.y() >= self.height() - 5:
+            edges |= Qt.BottomEdge
+        return edges
+
+    def mouseMoveEvent(self, event):
+        edges = self.resize_edges(event.position())
+        if edges in (Qt.LeftEdge | Qt.TopEdge, Qt.RightEdge | Qt.BottomEdge):
+            self.setCursor(Qt.SizeFDiagCursor)
+        elif edges in (Qt.RightEdge | Qt.TopEdge, Qt.LeftEdge | Qt.BottomEdge):
+            self.setCursor(Qt.SizeBDiagCursor)
+        elif edges & (Qt.LeftEdge | Qt.RightEdge):
+            self.setCursor(Qt.SizeHorCursor)
+        elif edges:
+            self.setCursor(Qt.SizeVerCursor)
+        else:
+            self.unsetCursor()
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        edges = self.resize_edges(event.position())
+        if event.button() == Qt.LeftButton and edges and self.windowHandle().startSystemResize(edges):
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
     def workstation_panel(self, title, icon):
         panel = QFrame(objectName='card')

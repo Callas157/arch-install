@@ -166,6 +166,7 @@ def provision_resources(stage, root):
         atomic(package / 'contents/defaults', defaults.encode())
     catalog = [
         {'id': theme, 'name': name, 'desktop': str(wallpaper(ASSETS, theme, 'desktop')),
+         'login': str(wallpaper(ASSETS, theme, 'login')),
          'accent': accent, 'background': background, 'highlight': highlight,
          'surface': mix(background, accent, .04)}
         for theme, (name, accent, background, highlight) in THEMES.items()

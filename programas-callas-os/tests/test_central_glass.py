@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -23,20 +23,59 @@ APP = QApplication.instance() or QApplication([])
 
 
 class CentralGlassTests(unittest.TestCase):
-    def test_changing_an_active_login_theme_does_not_open_another_confirmation(self):
+    def test_apply_theme_updates_desktop_then_requests_login_once(self):
         window = gui.Window()
         self.addCleanup(window.deleteLater)
-        window.navigate('appearance')
+        theme = {'id': 'sunset', 'name': 'Sunset Glass', 'desktop': ''}
+        with patch.object(gui, 'read_json_file', return_value=[theme]):
+            window.navigate('appearance')
         page = window.active_page
-        page.selection.addItem('Sunset Glass', {'id': 'sunset', 'name': 'Sunset Glass', 'desktop': ''})
-        page.selection.setCurrentIndex(page.selection.count() - 1)
         page.run = Mock()
         window.confirm_action = Mock()
         with patch.object(gui, 'GLASS_SDDM', Mock(is_file=Mock(return_value=True))):
-            page.apply_login()
+            page.apply_button.click()
         window.confirm_action.assert_not_called()
+        args, finished = page.run.call_args.args
+        self.assertEqual(args, [gui.APPEARANCE_HELPER, 'apply', 'sunset', '--colors'])
+        self.assertEqual(page.run.call_count, 1)
+        finished('')
         self.assertEqual(page.run.call_args.args[0], [gui.APPEARANCE_HELPER, 'sddm', 'sunset'])
         self.assertTrue(page.run.call_args.kwargs['root'])
+        self.assertEqual(page.run.call_count, 2)
+
+    def test_first_login_activation_has_one_confirmation_and_cancel_changes_nothing(self):
+        window = gui.Window()
+        self.addCleanup(window.deleteLater)
+        theme = {'id': 'black', 'name': 'Black Glass', 'desktop': ''}
+        with patch.object(gui, 'read_json_file', return_value=[theme]):
+            window.navigate('appearance')
+        page = window.active_page
+        page.run = Mock()
+        page.wallpapers.setChecked(True)
+        with patch.object(gui, 'GLASS_SDDM', Mock(is_file=Mock(return_value=False))):
+            page.apply_button.click()
+            self.assertIs(window.pages.currentWidget(), window.confirm_page)
+            window.finish_confirmation(False)
+            page.run.assert_not_called()
+            page.apply_button.click()
+            window.finish_confirmation(True)
+        args, finished = page.run.call_args.args
+        self.assertEqual(args, [gui.APPEARANCE_HELPER, 'apply', 'black', '--colors', '--desktop', '--lock'])
+        finished('')
+        self.assertEqual(page.run.call_args.args[0],
+                         [gui.APPEARANCE_HELPER, 'sddm', 'black', '--activate', '--wallpaper'])
+
+    def test_previews_are_side_by_side_and_frame_is_rounded(self):
+        window = gui.Window()
+        self.addCleanup(window.deleteLater)
+        window.show()
+        window.navigate('appearance')
+        APP.processEvents()
+        page = window.active_page
+        self.assertLess(page.desktop_preview.mapTo(page, QPoint()).x(),
+                        page.login_preview.mapTo(page, QPoint()).x())
+        self.assertTrue(window.testAttribute(Qt.WA_TranslucentBackground))
+        self.assertEqual(window.grab().toImage().pixelColor(5, 5).alpha(), 0)
 
     def test_rotation_switch_saves_without_an_extra_button(self):
         window = gui.Window()
@@ -81,7 +120,7 @@ class CentralGlassTests(unittest.TestCase):
         window.navigate('appearance')
         page = window.active_page
         self.assertIsInstance(page, gui.AppearancePage)
-        self.assertTrue(page.colors.isChecked())
+        self.assertTrue(page.advanced_options.isHidden())
         self.assertFalse(page.layout_choice.isChecked())
         self.assertFalse(page.wallpapers.isChecked())
         self.assertFalse(page.rotate.isChecked())

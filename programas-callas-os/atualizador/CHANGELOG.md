@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.30.0 — 2026-11-30
+
+- A aba Aparência apresenta prévias lado a lado do desktop e da tela de login. Um botão aplica o tema aos dois, com os ajustes adicionais recolhidos em Opções avançadas.
+- A janela da Central usa cantos externos arredondados no modo restaurado.
+
 ## 3.29.0 — 2026-11-30
 
 - A Central abre na Estação de trabalho, com abas no topo e os painéis Hardware e Manutenção lado a lado.
