@@ -5,9 +5,9 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import socket
 import sys
 import tempfile
+import time
 
 STATE=Path(os.environ.get('XDG_STATE_HOME',str(Path.home()/'.local/state')))/'callas-os/discord-window.json'
 SERVICE='io.github.Callas157.DiscordPlacement'
@@ -159,14 +159,6 @@ callDBus(SERVICE,'/Placement',SERVICE,'ready',bootId);
 })();'''.replace('INITIAL',json.dumps(saved)).replace('BOOT',json.dumps(boot_id)).replace('LEGACY',json.dumps(legacy))
 
 
-def notify_ready():
-    address=os.environ.get('NOTIFY_SOCKET')
-    if address:
-        with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as sock:
-            sock.connect('\0'+address[1:] if address.startswith('@') else address)
-            sock.sendall(b'READY=1\nSTATUS=Memoria persistente do Discord ativa')
-
-
 def watch_discord():
     if os.geteuid()==0:raise ValueError('A memória do Discord deve rodar como usuário normal.')
     saved=read_state()
@@ -191,7 +183,7 @@ def watch_discord():
             @dbus.service.method(SERVICE,in_signature='s',out_signature='b',sender_keyword='sender')
             def ready(self,boot_id,sender=None):
                 if sender!=session.get_name_owner('org.kde.KWin'):raise ValueError('Confirmação fora do KWin.')
-                ready['confirmed']=True;notify_ready();return True
+                ready['confirmed']=True;return True
         receiver=Receiver(owner,'/Placement')
         api=dbus.Interface(session.get_object('org.kde.KWin','/Scripting'),'org.kde.kwin.Scripting')
         name='callas-discord-memory'
@@ -200,9 +192,10 @@ def watch_discord():
             if api.isScriptLoaded(name) and not api.unloadScript(name):raise RuntimeError('Não foi possível substituir a memória anterior do Discord.')
             code=memory_script(saved,Path('/proc/sys/kernel/random/boot_id').read_text().strip(),None if saved else legacy_rule())
             path.write_text(code);path.chmod(0o600)
-            number=int(api.loadScript(str(path),name,signature='ss'))
-            if number<0:raise RuntimeError('KWin não carregou a memória do Discord.')
-            dbus.Interface(session.get_object('org.kde.KWin','/Scripting/Script'+str(number)),'org.kde.kwin.Script').run()
+            if api.loadScript(str(path), name, signature='ss') < 0:
+                raise RuntimeError('KWin não carregou a memória do Discord.')
+            # KWin can reuse a numeric D-Bus path when another script was unloaded.
+            api.start()
             def startup_timeout():
                 if not ready['confirmed']:loop.quit()
                 return False
@@ -210,16 +203,32 @@ def watch_discord():
             initial_owner=session.get_name_owner('org.kde.KWin')
             owner_watch=session.watch_name_owner('org.kde.KWin',lambda current:loop.quit() if str(current)!=str(initial_owner) else None)
             loop.run()
-            raise RuntimeError('KWin encerrou ou não confirmou a memória do Discord; o serviço tentará novamente.')
+            if not ready['confirmed']:
+                raise RuntimeError('KWin não confirmou a memória do Discord.')
         finally:
             try:api.unloadScript(name)
             finally:
                 receiver.remove_from_connection();del receiver;del owner;session.close()
 
 
+def run_watch():
+    failures = 0
+    while True:
+        try:
+            watch_discord()
+        except Exception as error:
+            failures += 1
+            if failures == 3:
+                raise
+            print(f'Memória do Discord: {error} Nova tentativa em 2 s.', file=sys.stderr)
+        else:
+            failures = 0
+        time.sleep(2)
+
+
 if __name__=='__main__':
     try:
         if sys.argv[1:]!=['--watch']:raise ValueError('Uso: callas-discord --watch')
-        watch_discord()
+        run_watch()
     except Exception as error:
         print('Memória do Discord: '+str(error),file=sys.stderr);sys.exit(1)

@@ -1564,13 +1564,16 @@ class ThemePreview(QWidget):
         self.login = login
         self.image = QPixmap()
         self.accent = QColor('#67c7ff')
+        self.surface = QColor('#10192d')
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMinimumHeight(150)
         self.setMaximumHeight(285)
 
-    def set_theme(self, filename, accent):
+    def set_theme(self, filename, accent, surface):
         self.image = QPixmap(filename)
         self.accent = QColor(accent)
+        self.surface = QColor(surface)
+        self.surface.setAlphaF(.86 if self.login else .76)
         self.update()
 
     def paintEvent(self, event):
@@ -1590,7 +1593,7 @@ class ThemePreview(QWidget):
         painter.setPen(QColor('#f1f6ff'))
         if self.login:
             card = QRectF(area.center().x() - 74, area.center().y() - 60, 148, 120)
-            painter.setBrush(QColor(16, 25, 45, 220))
+            painter.setBrush(self.surface)
             painter.setPen(self.accent)
             painter.drawRoundedRect(card, 12, 12)
             painter.setPen(QColor('#f1f6ff'))
@@ -1603,7 +1606,7 @@ class ThemePreview(QWidget):
             painter.drawText(card.adjusted(0, 55, 0, -12), Qt.AlignCenter, 'Callas OS\n● ● ● ● ● ●')
         else:
             panel = QRectF(12, area.height() - 36, area.width() - 24, 27)
-            painter.setBrush(QColor(16, 25, 45, 225))
+            painter.setBrush(self.surface)
             painter.setPen(self.accent)
             painter.drawRoundedRect(panel, 8, 8)
             painter.setPen(QColor('#f1f6ff'))
@@ -1651,6 +1654,9 @@ class AppearancePage(HelperPage):
         action = QVBoxLayout()
         action.addWidget(self.apply_button, alignment=Qt.AlignHCenter)
         action.addWidget(QLabel('Área de trabalho e tela de login'), alignment=Qt.AlignHCenter)
+        self.wallpapers = QCheckBox('Trocar wallpapers do desktop, bloqueio e login')
+        self.wallpapers.setChecked(True)
+        action.addWidget(self.wallpapers, alignment=Qt.AlignHCenter)
         self.content.addLayout(action)
         advanced = QPushButton('Opções avançadas')
         advanced.setCheckable(True)
@@ -1659,10 +1665,9 @@ class AppearancePage(HelperPage):
         options = QVBoxLayout(self.advanced_options)
         options.setContentsMargins(12, 0, 0, 0)
         self.layout_choice = QCheckBox('Aplicar layout do painel')
-        self.wallpapers = QCheckBox('Aplicar wallpapers do desktop, bloqueio e login')
         self.rotate = QCheckBox('Alternar tema ao iniciar o computador')
         self.rotate_wallpaper = QCheckBox('Trocar também o wallpaper do desktop na rotação')
-        for choice in (self.layout_choice, self.wallpapers, self.rotate, self.rotate_wallpaper):
+        for choice in (self.layout_choice, self.rotate, self.rotate_wallpaper):
             options.addWidget(choice)
         self.content.addWidget(self.advanced_options)
         self.advanced_options.hide()
@@ -1680,8 +1685,9 @@ class AppearancePage(HelperPage):
         theme = self.themes[index]
         desktop = theme['desktop']
         accent = theme.get('accent', '#67c7ff')
-        self.desktop_preview.set_theme(desktop, accent)
-        self.login_preview.set_theme(theme.get('login') or desktop, accent)
+        background = theme.get('background', '#10192d')
+        self.desktop_preview.set_theme(desktop, accent, theme.get('panel', background))
+        self.login_preview.set_theme(theme.get('login') or desktop, accent, background)
 
     def loaded(self, output):
         settings = json.loads(output)
@@ -1723,8 +1729,12 @@ class AppearancePage(HelperPage):
             desktop.extend(('--desktop', '--lock'))
             login.append('--wallpaper')
 
+        feedback = ('Tema e wallpapers aplicados ao desktop, ao bloqueio e ao login.'
+                    if self.wallpapers.isChecked()
+                    else 'Aparência aplicada. O wallpaper do desktop e do bloqueio foi mantido.')
+
         def sync_login(_):
-            self.run(login, lambda _: self.feedback.setText('Tema aplicado à área de trabalho e à tela de login.'),
+            self.run(login, lambda _: self.feedback.setText(feedback),
                      root=True, failure_prefix='Área de trabalho atualizada. Tela de login: ')
 
         def apply_both():

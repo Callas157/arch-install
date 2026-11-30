@@ -283,8 +283,11 @@ if(ps[0].screen!==0 || !logs.includes('CALLAS_OK')) throw Error('panel');
         self.assertIn('NoDisplay=true', autostart)
         self.assertIn('Exec=/usr/local/libexec/callas-janelas --activate', autostart)
         self.assertIn('callas-janelas --activate', written['/etc/systemd/user/callas-janelas.service'])
-        self.assertIn('Type=notify',written['/etc/systemd/user/callas-discord-memory.service'])
-        self.assertIn('callas-discord --watch',written['/etc/systemd/user/callas-discord-memory.service'])
+        discord = written['/etc/systemd/user/callas-discord-memory.service']
+        self.assertIn('PartOf=graphical-session.target', discord)
+        self.assertIn('Type=exec', discord)
+        self.assertIn('callas-discord --watch', discord)
+        self.assertNotIn('Restart=', discord)
         self.assertNotIn('callas-monitores', ''.join(written.values()))
 
     def test_update_provisions_memory_and_install_leaves_monitor_tool_closed(self):

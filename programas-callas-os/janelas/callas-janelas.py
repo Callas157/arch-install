@@ -478,9 +478,10 @@ def install_system():
     # The updater starts this unit in the active user's manager. Its environment
     # comes from Plasma, avoiding the root/sudo environment for display access.
     atomic(Path('/etc/systemd/user/callas-janelas.service'), '[Unit]\nDescription=Memória de janelas do Callas OS\nAfter=plasma-kwin_wayland.service\n\n[Service]\nType=oneshot\nExecStart=/usr/local/libexec/callas-janelas --activate\nTimeoutStartSec=30\n', 0o644)
+    # Keep retries inside the running process so Plasma can stop the graphical session.
     atomic(Path('/etc/systemd/user/callas-discord-memory.service'),
            '[Unit]\nDescription=Memória persistente da janela do Discord\nAfter=plasma-kwin_wayland.service\nPartOf=graphical-session.target\n'
-           '\n[Service]\nType=notify\nExecStart=/usr/local/libexec/callas-discord --watch\nRestart=on-failure\nRestartSec=2\nTimeoutStartSec=20\n',0o644)
+           '\n[Service]\nType=exec\nExecStart=/usr/local/libexec/callas-discord --watch\n',0o644)
 
 
 def main():

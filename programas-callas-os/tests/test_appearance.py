@@ -1,5 +1,6 @@
 import importlib.util
 import itertools
+import json
 import os
 from pathlib import Path
 import runpy
@@ -52,11 +53,19 @@ class AppearanceTests(unittest.TestCase):
     def test_managed_icons_follow_theme_and_custom_central_icon_is_preserved(self):
         profile = self.data / 'applications/io.github.Callas157.AtualizadorDoSistema.desktop'
         profile.parent.mkdir(parents=True)
-        profile.write_text('[Desktop Entry]\nIcon=callas-update\n')
+        profile.write_text('[Desktop Entry]\nIcon=/usr/local/share/icons/Callas-crimson/scalable/apps/callas-update.svg\n')
         self.backend.data = self.data
         self.backend.apply('sunset', colors=True)
-        self.assertIn('/icons/Callas-sunset/scalable/apps/callas-update.svg', profile.read_text())
+        self.assertIn('Icon=callas-update\n', profile.read_text())
         self.assertTrue(any('Callas-sunset/scalable/apps/callas-plasma-icon.png' in cmd[-1] for cmd in self.calls))
+        self.assertLess(self.calls.index(['/usr/lib/plasma-changeicons', 'Callas-sunset']),
+                        self.calls.index(['kbuildsycoca6', '--noincremental']))
+
+        self.calls.clear()
+        self.backend.apply('crimson', colors=True)
+        self.assertIn('Icon=callas-update\n', profile.read_text())
+        self.assertIn(['kbuildsycoca6', '--noincremental'], self.calls)
+
         profile.write_text('[Desktop Entry]\nIcon=/home/user/personal.svg\n')
         self.backend.apply('blue', colors=True)
         self.assertIn('Icon=/home/user/personal.svg', profile.read_text())
@@ -223,9 +232,19 @@ class AppearanceTests(unittest.TestCase):
         style = root / 'usr/local/share/plasma/desktoptheme/Callas-sunset'
         dialog = (style / 'translucent/dialogs/background.svg').read_text()
         self.assertIn('id="mask-topleft"', dialog)
-        self.assertIn('fill-opacity="0.64"', dialog)
+        self.assertIn('fill-opacity="0.88"', dialog)
         panel = (style / 'translucent/widgets/panel-background.svg').read_text()
         self.assertIn('id="hint-top-margin" width="12" height="6"', panel)
+        themes = json.loads((catalog / 'catalog.json').read_text())
+        for theme in themes:
+            with self.subTest(surface=theme['id']):
+                style = style.parent / f"Callas-{theme['id']}"
+                for variant in ('', 'translucent', 'opaque', 'solid'):
+                    panel = (style / variant / 'widgets/panel-background.svg').read_text()
+                    menu = (style / variant / 'dialogs/background.svg').read_text()
+                    self.assertIn(f'fill="{theme["panel"]}"', panel)
+                    self.assertIn(f'fill="{theme["menu"]}"', menu)
+                self.assertEqual(len({theme['panel'], theme['menu'], theme['background']}), 3)
         icons = root / 'usr/local/share/icons/Callas-sunset'
         self.assertTrue((icons / 'scalable/apps/callas-plasma-icon.png').is_file())
         for theme in appearance.THEMES:

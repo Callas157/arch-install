@@ -96,16 +96,16 @@ def central(accent, highlight, surface):
         f'fill="none" stroke="{highlight}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>', 64)
 
 
-def install(stage, share, theme, palette, *, write, blend, search=None):
-    name, accent, background, highlight = palette
+def install(stage, share, theme, palette, *, panel, menu, write, search=None):
+    name, accent, _, highlight = palette
     identifier = f'Callas-{theme}'
     style = share / 'plasma/desktoptheme' / identifier
-    surface = blend(background, accent, .04)
-    for folder_name, opacity in (('', '0.64'), ('translucent', '0.64'), ('opaque', '1'), ('solid', '1')):
-        base = style / folder_name
-        write(base / 'dialogs/background.svg', frame(surface, accent, opacity))
+    for variant in ('', 'translucent', 'opaque', 'solid'):
+        base = style / variant
+        panel_opacity, menu_opacity = ('1', '1') if variant in ('opaque', 'solid') else ('0.76', '0.88')
+        write(base / 'dialogs/background.svg', frame(menu, accent, menu_opacity))
         write(base / 'widgets/panel-background.svg',
-              frame(surface, accent, opacity, horizontal_margin=12, vertical_margin=6))
+              frame(panel, accent, panel_opacity, horizontal_margin=12, vertical_margin=6))
     if search is not None:
         write(style / 'widgets/lineedit.svg', search)
     icons = share / 'icons' / identifier
@@ -116,7 +116,7 @@ def install(stage, share, theme, palette, *, write, blend, search=None):
     write(icons / 'index.theme', index.encode())
     logo = 'callas-plasma-icon.png' if theme == 'blue' else f'logo-{theme}.png'
     write(icons / 'scalable/apps/callas-plasma-icon.png', (stage / logo).read_bytes())
-    write(icons / 'scalable/apps/callas-update.svg', central(accent, highlight, surface))
+    write(icons / 'scalable/apps/callas-update.svg', central(accent, highlight, menu))
     write(icons / 'scalable/apps/org.kde.dolphin.svg', folder(accent, highlight, FOLDERS['folder']))
     for icon, glyph in FOLDERS.items():
         write(icons / 'scalable/places' / f'{icon}.svg', folder(accent, highlight, glyph))

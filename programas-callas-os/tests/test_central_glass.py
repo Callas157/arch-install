@@ -36,10 +36,10 @@ class CentralGlassTests(unittest.TestCase):
             page.apply_button.click()
         window.confirm_action.assert_not_called()
         args, finished = page.run.call_args.args
-        self.assertEqual(args, [gui.APPEARANCE_HELPER, 'apply', 'sunset', '--colors'])
+        self.assertEqual(args, [gui.APPEARANCE_HELPER, 'apply', 'sunset', '--colors', '--desktop', '--lock'])
         self.assertEqual(page.run.call_count, 1)
         finished('')
-        self.assertEqual(page.run.call_args.args[0], [gui.APPEARANCE_HELPER, 'sddm', 'sunset'])
+        self.assertEqual(page.run.call_args.args[0], [gui.APPEARANCE_HELPER, 'sddm', 'sunset', '--wallpaper'])
         self.assertTrue(page.run.call_args.kwargs['root'])
         self.assertEqual(page.run.call_count, 2)
 
@@ -51,7 +51,7 @@ class CentralGlassTests(unittest.TestCase):
             window.navigate('appearance')
         page = window.active_page
         page.run = Mock()
-        page.wallpapers.setChecked(True)
+        page.wallpapers.setChecked(False)
         with patch.object(gui, 'GLASS_SDDM', Mock(is_file=Mock(return_value=False))):
             page.apply_button.click()
             self.assertIs(window.pages.currentWidget(), window.confirm_page)
@@ -60,10 +60,10 @@ class CentralGlassTests(unittest.TestCase):
             page.apply_button.click()
             window.finish_confirmation(True)
         args, finished = page.run.call_args.args
-        self.assertEqual(args, [gui.APPEARANCE_HELPER, 'apply', 'black', '--colors', '--desktop', '--lock'])
+        self.assertEqual(args, [gui.APPEARANCE_HELPER, 'apply', 'black', '--colors'])
         finished('')
         self.assertEqual(page.run.call_args.args[0],
-                         [gui.APPEARANCE_HELPER, 'sddm', 'black', '--activate', '--wallpaper'])
+                         [gui.APPEARANCE_HELPER, 'sddm', 'black', '--activate'])
 
     def test_previews_are_side_by_side_and_frame_is_rounded(self):
         window = gui.Window()
@@ -114,7 +114,7 @@ class CentralGlassTests(unittest.TestCase):
                     self.assertEqual(page.palette().color(QPalette.Window).name(), '#10192d')
                     self.assertIs(window.pages.currentWidget(), page)
 
-    def test_appearance_defaults_require_explicit_wallpaper_choice(self):
+    def test_appearance_includes_wallpaper_by_default_with_visible_opt_out(self):
         window = gui.Window()
         self.addCleanup(window.deleteLater)
         window.navigate('appearance')
@@ -122,7 +122,8 @@ class CentralGlassTests(unittest.TestCase):
         self.assertIsInstance(page, gui.AppearancePage)
         self.assertTrue(page.advanced_options.isHidden())
         self.assertFalse(page.layout_choice.isChecked())
-        self.assertFalse(page.wallpapers.isChecked())
+        self.assertFalse(page.advanced_options.isAncestorOf(page.wallpapers))
+        self.assertTrue(page.wallpapers.isChecked())
         self.assertFalse(page.rotate.isChecked())
         self.assertFalse(page.rotate_wallpaper.isEnabled())
         page.rotate.setCheckState(Qt.Checked)

@@ -39,6 +39,15 @@ var workspace={stackingOrder:[discord,spotify],screenOrder:outputs,windowAdded:s
 
 
 class DiscordMemoryTests(unittest.TestCase):
+    def test_transient_failures_retry_inside_the_same_service(self):
+        module = load()
+        failure = RuntimeError('KWin indisponível')
+        with patch.object(module, 'watch_discord', side_effect=[failure, None, failure, failure, failure]) as watch, \
+             patch('time.sleep') as sleep, patch('sys.stderr'):
+            with self.assertRaisesRegex(RuntimeError, 'KWin indisponível'):
+                module.run_watch()
+        self.assertEqual(watch.call_count, 5)
+        self.assertEqual(sleep.call_count, 4)
     def engine(self, saved=None, setup=''):
         os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
         from PySide6.QtWidgets import QApplication

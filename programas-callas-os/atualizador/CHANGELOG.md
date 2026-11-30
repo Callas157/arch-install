@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.30.1 — 2026-11-30
+
+- As seis paletas Glass têm fundos distintos para dock, menus e aplicativos. O Black Glass ganha grafite azulado na dock, carvão nos menus e detalhes em aço. As prévias da Central acompanham as cores.
+- A troca manual de tema aplica os wallpapers por padrão, com uma opção visível para mantê-los. Os ícones da dock são atualizados junto com a paleta.
+- A memória de janelas do Discord inicia pelo gerenciador de scripts do KWin e faz novas tentativas dentro do serviço. Isso evita a disputa entre a inicialização do serviço e o encerramento da sessão.
+
 ## 3.30.0 — 2026-11-30
 
 - A aba Aparência apresenta prévias lado a lado do desktop e da tela de login. Um botão aplica o tema aos dois, com os ajustes adicionais recolhidos em Opções avançadas.

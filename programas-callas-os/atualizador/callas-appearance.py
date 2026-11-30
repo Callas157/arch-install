@@ -22,7 +22,16 @@ THEMES = {
     'violet': ('Violet Glass', '#a879f5', '#27232e', '#c5a5ff'),
     'emerald': ('Emerald Glass', '#10b981', '#172923', '#6ee7b7'),
     'crimson': ('Crimson Glass', '#ef4444', '#2c1d21', '#fca5a5'),
-    'black': ('Black Glass', '#a3a3a3', '#101012', '#d4d4d4'),
+    'black': ('Black Glass', '#91a8bf', '#14181e', '#d0e0ed'),
+}
+# Floating panel and popup backgrounds, in that order.
+PLASMA_SURFACES = {
+    'blue': ('#243c52', '#1a2c40'),
+    'sunset': ('#493128', '#31252a'),
+    'violet': ('#3b2f51', '#29243a'),
+    'emerald': ('#214238', '#192f2a'),
+    'crimson': ('#47272f', '#342128'),
+    'black': ('#293642', '#1e272f'),
 }
 BLUE_DESKTOP = 'wallpapers/callas-wallpaper-14-mountains-moon.jpg'
 BLUE_GREETER = 'login/background.png'
@@ -30,7 +39,7 @@ ASSETS = Path('/usr/local/share/callas-os/glass')
 GREETER = Path('/usr/share/sddm/themes/callas-glass')
 SDDM_CONFIG = Path('/etc/sddm.conf.d/90-callas-glass.conf')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
-VISUAL_REVISION = 4
+VISUAL_REVISION = 5
 ICON_DIR = Path('/usr/local/share/icons')
 CENTRAL_ENTRY = 'io.github.Callas157.AtualizadorDoSistema.desktop'
 DOLPHIN_CLASS = r'(?i)^(?:org[.]kde[.])?dolphin(?: +(?:org[.]kde[.])?dolphin)?$'
@@ -72,15 +81,16 @@ def triple(color):
 
 def scheme(theme):
     name, accent, background, secondary = THEMES[theme]
-    header = mix(background, accent, .10)
+    panel, menu = PLASMA_SURFACES[theme]
+    header = mix(background, panel, .55)
     text = '#f5f5f5'
     dark = '#141416'
     groups = {
         'Window': (background, text),
         'View': (mix(background, '#000000', .20), text),
         'Button': (mix(background, '#ffffff', .08), text),
-        'Tooltip': (mix(background, '#ffffff', .12), text),
-        'Complementary': (background, text),
+        'Tooltip': (mix(menu, '#ffffff', .08), text),
+        'Complementary': (menu, text),
         'Header': (header, text),
         'Selection': (accent, dark),
     }
@@ -151,7 +161,8 @@ def provision_resources(stage, root):
         atomic(style / 'metadata.json', json.dumps(metadata).encode())
         atomic(style / 'plasmarc', b'[Settings]\nFallbackTheme=breeze-dark\n')
         atomic(style / 'colors', scheme(theme).encode())
-        art['install'](stage, share, theme, THEMES[theme], write=atomic, blend=mix, search=search)
+        panel, menu = PLASMA_SURFACES[theme]
+        art['install'](stage, share, theme, THEMES[theme], panel=panel, menu=menu, write=atomic, search=search)
         package_id = f'org.callasos.glass.{theme}'
         package = share / 'plasma/look-and-feel' / package_id
         metadata['KPackageStructure'] = 'Plasma/LookAndFeel'
@@ -168,7 +179,8 @@ def provision_resources(stage, root):
         {'id': theme, 'name': name, 'desktop': str(wallpaper(ASSETS, theme, 'desktop')),
          'login': str(wallpaper(ASSETS, theme, 'login')),
          'accent': accent, 'background': background, 'highlight': highlight,
-         'surface': mix(background, accent, .04)}
+         'surface': mix(background, accent, .04),
+         'panel': PLASMA_SURFACES[theme][0], 'menu': PLASMA_SURFACES[theme][1]}
         for theme, (name, accent, background, highlight) in THEMES.items()
     ]
     atomic(resources / 'catalog.json', json.dumps(catalog, ensure_ascii=False).encode())
@@ -337,19 +349,10 @@ class Session:
         current = re.search(r'(?m)^Icon=(.+)$', text)
         if not current:
             return
-        managed = re.fullmatch(
-            r'(?:callas-update|/usr/local/share/icons/(?:hicolor|Callas-[a-z]+)/scalable/apps/callas-update\.svg)',
-            current[1],
-        )
-        if managed:
-            replacement = f'Icon={directory / "callas-update.svg"}'
-            updated = text[:current.start()] + replacement + text[current.end():]
-            if updated != text:
-                atomic(entry, updated.encode(), stat.S_IMODE(entry.stat().st_mode))
-                try:
-                    self.run(['kbuildsycoca6', '--noincremental'])
-                except (OSError, subprocess.SubprocessError):
-                    print('O menu do KDE atualizará o ícone no próximo login.', flush=True)
+        if re.fullmatch(r'/usr/local/share/icons/(?:hicolor|Callas-[a-z]+)/scalable/apps/callas-update\.svg',
+                        current[1]):
+            updated = text[:current.start()] + 'Icon=callas-update' + text[current.end():]
+            atomic(entry, updated.encode(), stat.S_IMODE(entry.stat().st_mode))
 
     def apply_surfaces(self, identifier):
         self.run(['plasma-apply-desktoptheme', identifier])
@@ -433,6 +436,8 @@ class Session:
                 self.run(plasma(script))
             if colors and self.data is not None:
                 self.apply_branding(f'Callas-{theme}')
+                # Plasma's task models refresh both open windows and launchers on a KSycoca rebuild.
+                self.run(['kbuildsycoca6', '--noincremental'])
             if colors:
                 self.round_dolphin(decoration)
             state.pop('error', None)
