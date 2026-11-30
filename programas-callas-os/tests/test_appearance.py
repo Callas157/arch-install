@@ -27,6 +27,37 @@ class AppearanceTests(unittest.TestCase):
         self.data = Path(temporary.name) / 'data'
         self.backend = appearance.Session(self.config, self.state, ROOT / 'assets', run=self.calls.append)
 
+    def test_locker_style_preserves_native_controls_and_handles_package_upgrades(self):
+        clock = (
+            '        Clock {\n'
+            '            id: clock\n'
+            '            property Item shadow: clockShadow\n'
+            '            visible: y > 0 && config.alwaysShowClock\n'
+            '            anchors.horizontalCenter: parent.horizontalCenter\n'
+            '            y: (mainBlock.userList.y + mainStack.y)/2 - height/2\n'
+            '            Layout.alignment: Qt.AlignBaseline\n'
+            '        }\n'
+        )
+        native = appearance.NATIVE_WALLPAPER_FADER + clock + '        StackView {\n            id: mainStack\n            onExample: authenticator.respond(password)\n        }\n'
+        root = self.state / 'system'
+        qml = root / appearance.LOCKER_UI.relative_to('/')
+        qml.parent.mkdir(parents=True)
+        qml.write_text(native)
+        self.assertTrue(appearance.refresh_lock_style(root))
+        themed = qml.read_text()
+        self.assertIn('id: callasUnlockCard', themed)
+        self.assertNotIn('WallpaperFader {', themed)
+        self.assertNotIn('id: idleAccount', themed)
+        self.assertIn('target: mainStack', themed)
+        self.assertIn('anchors.right: parent.right', themed)
+        self.assertIn('onExample: authenticator.respond(password)', themed)
+        self.assertTrue(appearance.refresh_lock_style(root))
+        self.assertEqual(qml.read_text(), themed)
+
+        qml.write_text('Plasma layout changed\n')
+        self.assertFalse(appearance.refresh_lock_style(root))
+        self.assertEqual(qml.read_text(), 'Plasma layout changed\n')
+
     def test_rotation_retries_a_failed_boot_and_never_repeats_after_success(self):
         self.backend.set_rotation(True, False)
         def unavailable(_):

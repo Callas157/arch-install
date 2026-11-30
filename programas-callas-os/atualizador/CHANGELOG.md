@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.30.2 — 2026-11-30
+
+- O bloqueio do Plasma acompanha o login Callas Glass com relógio no canto e cartão de senha arredondado. O papel de parede fica nítido, e o Plasma continua cuidando do desbloqueio.
+
 ## 3.30.1 — 2026-11-30
 
 - As seis paletas Glass têm fundos distintos para dock, menus e aplicativos. O Black Glass ganha grafite azulado na dock, carvão nos menus e detalhes em aço. As prévias da Central acompanham as cores.

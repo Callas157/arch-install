@@ -42,6 +42,103 @@ SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glas
 VISUAL_REVISION = 5
 ICON_DIR = Path('/usr/local/share/icons')
 CENTRAL_ENTRY = 'io.github.Callas157.AtualizadorDoSistema.desktop'
+LOCKER_UI = Path('/usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreenUi.qml')
+LOCKER_HOOK = Path('/etc/pacman.d/hooks/95-callas-lock-style.hook')
+NATIVE_LOCK_CLOCK = """        Clock {
+            id: clock
+            property Item shadow: clockShadow
+            visible: y > 0 && config.alwaysShowClock
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: (mainBlock.userList.y + mainStack.y)/2 - height/2
+            Layout.alignment: Qt.AlignBaseline
+        }
+"""
+NATIVE_WALLPAPER_FADER = """        WallpaperFader {
+            anchors.fill: parent
+            state: lockScreenRoot.uiVisible ? "on" : "off"
+            mainStack: mainStack
+            footer: footer
+            clock: clock
+            alwaysShowClock: config.alwaysShowClock && !config.hideClockWhenIdle
+
+            Component.onCompleted: source = wallpaper
+        }
+"""
+GLASS_LOCK_VISIBILITY = """        Binding {
+            target: mainStack
+            property: "opacity"
+            value: lockScreenRoot.uiVisible ? 1 : 0
+        }
+
+        Binding {
+            target: footer
+            property: "opacity"
+            value: lockScreenRoot.uiVisible ? 1 : 0
+        }
+"""
+GLASS_LOCK_STYLE = """        // Callas Glass: decoration only; the native MainBlock handles unlocking.
+        Column {
+            id: clock
+            property Item shadow: clockShadow
+            property date now: new Date()
+            visible: config.alwaysShowClock && (lockScreenRoot.uiVisible || !config.hideClockWhenIdle)
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Kirigami.Units.gridUnit
+            spacing: Kirigami.Units.smallSpacing
+
+            Timer {
+                interval: 1000
+                running: clock.visible
+                repeat: true
+                onTriggered: clock.now = new Date()
+            }
+
+            Text {
+                anchors.right: parent.right
+                text: Qt.formatTime(clock.now, Qt.locale(), Locale.ShortFormat)
+                color: "#f5f5f5"
+                style: Text.Outline
+                styleColor: "#42000000"
+                font.pixelSize: Kirigami.Units.gridUnit * 2.65
+            }
+
+            Text {
+                anchors.right: parent.right
+                text: clock.now.toLocaleDateString(Qt.locale(), Locale.LongFormat)
+                color: "#f5f5f5"
+                style: Text.Outline
+                styleColor: "#42000000"
+                font.pixelSize: Kirigami.Units.gridUnit * 0.9
+            }
+        }
+
+        Rectangle {
+            id: callasUnlockCard
+            readonly property real unit: Kirigami.Units.gridUnit
+            readonly property color surface: Kirigami.Theme.backgroundColor
+            readonly property real avatarTop: mainStack.y + mainBlock.y + mainBlock.userList.y
+            readonly property real promptBottom: mainStack.y + mainBlock.y + mainBlock.height / 2 + unit * 8
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: Math.max(unit, avatarTop - unit)
+            width: Math.max(0, Math.min(parent.width - unit * 2, unit * 22))
+            height: Math.max(0, Math.min(parent.height - y - unit, promptBottom - y))
+            visible: lockScreenRoot.uiVisible && height > unit && mainStack.currentItem === mainBlock
+                && mainBlock.userList.visible && mainBlock.mainPasswordBox.visible
+            radius: unit * 1.4
+            border.width: 1
+            border.color: Kirigami.Theme.highlightColor
+            gradient: Gradient {
+                GradientStop {
+                    position: 0
+                    color: Qt.rgba(callasUnlockCard.surface.r, callasUnlockCard.surface.g,
+                                   callasUnlockCard.surface.b, 0.94)
+                }
+                GradientStop { position: 1; color: "#ef0c0d13" }
+            }
+
+        }
+"""
 DOLPHIN_CLASS = r'(?i)^(?:org[.]kde[.])?dolphin(?: +(?:org[.]kde[.])?dolphin)?$'
 LAYOUT_SCRIPT = """
 const existing = panels();
@@ -130,11 +227,41 @@ def atomic(path, data, mode=0o644):
             temporary.unlink(missing_ok=True)
 
 
+def refresh_lock_style(root=Path('/')):
+    """Apply only to the supported stock Plasma layout, including after package upgrades."""
+    path = root / LOCKER_UI.relative_to('/')
+    if not path.is_file() or path.is_symlink():
+        return False
+    source = path.read_text(encoding='utf-8')
+    if GLASS_LOCK_STYLE in source and GLASS_LOCK_VISIBILITY in source:
+        return True
+    if (source.count(NATIVE_LOCK_CLOCK) != 1 or source.count(NATIVE_WALLPAPER_FADER) != 1
+            or source.count('            id: mainStack\n') != 1):
+        return False
+    themed = source.replace(NATIVE_LOCK_CLOCK, GLASS_LOCK_STYLE, 1)
+    themed = themed.replace(NATIVE_WALLPAPER_FADER, GLASS_LOCK_VISIBILITY, 1)
+    atomic(path, themed.encode(), stat.S_IMODE(path.stat().st_mode))
+    return True
+
+
 def provision(stage, root=Path('/'), *, clean=False):
     """Install resources from the existing immutable release stage."""
     mask = os.umask(0o022)
     try:
         provision_resources(stage, root)
+        refresh_lock_style(root)
+        hook = f"""[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = {LOCKER_UI.relative_to('/')}
+
+[Action]
+Description = Atualizando a aparência do bloqueio Glass...
+When = PostTransaction
+Exec = /usr/local/libexec/callas-appearance refresh-lock-style
+"""
+        atomic(root / LOCKER_HOOK.relative_to('/'), hook.encode())
         if clean:
             selection = root / SDDM_CONFIG.relative_to('/')
             if not selection.exists() and not selection.is_symlink():
@@ -568,7 +695,7 @@ def main():
     activation = greeter.add_mutually_exclusive_group()
     activation.add_argument('--activate', action='store_true')
     activation.add_argument('--deactivate', action='store_true')
-    for option in ('startup', 'status', 'mark-clean'):
+    for option in ('startup', 'status', 'mark-clean', 'refresh-lock-style'):
         commands.add_parser(option)
     args = parser.parse_args()
     try:
@@ -580,6 +707,12 @@ def main():
             if os.geteuid() != 0:
                 raise ValueError('A instalação dos recursos requer acesso administrativo.')
             provision(args.stage, clean=args.clean)
+            return
+        if args.command == 'refresh-lock-style':
+            if os.geteuid() != 0:
+                raise ValueError('A aparência global do bloqueio requer acesso administrativo.')
+            if not refresh_lock_style():
+                print('Layout do bloqueio do Plasma não reconhecido. Foi mantido o visual original.', flush=True)
             return
         if os.geteuid() == 0:
             raise ValueError('Use a conta da sessão gráfica para alterar a aparência.')

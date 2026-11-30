@@ -1653,7 +1653,7 @@ class AppearancePage(HelperPage):
         self.apply_button.clicked.connect(self.apply)
         action = QVBoxLayout()
         action.addWidget(self.apply_button, alignment=Qt.AlignHCenter)
-        action.addWidget(QLabel('Área de trabalho e tela de login'), alignment=Qt.AlignHCenter)
+        action.addWidget(QLabel('Área de trabalho, bloqueio e login'), alignment=Qt.AlignHCenter)
         self.wallpapers = QCheckBox('Trocar wallpapers do desktop, bloqueio e login')
         self.wallpapers.setChecked(True)
         action.addWidget(self.wallpapers, alignment=Qt.AlignHCenter)
