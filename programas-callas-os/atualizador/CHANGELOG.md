@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.30.3 — 2026-11-30
+
+- Os wallpapers de desktop Sunset e Violet Glass ganham tons mais suaves e menos brilho na lua e no lago.
+
 ## 3.30.2 — 2026-11-30
 
 - O bloqueio do Plasma acompanha o login Callas Glass com relógio no canto e cartão de senha arredondado. O papel de parede fica nítido, e o Plasma continua cuidando do desbloqueio.
