@@ -492,8 +492,6 @@ SPOTIFY_HOOK
     home_aparencia=$(getent passwd "$usuario" | cut -d: -f6)
     runuser -u "$usuario" -- env -i PATH=/usr/bin:/bin HOME="$home_aparencia" \
       /usr/local/libexec/callas-appearance mark-clean
-    install -m 0644 "$stage/theme.txt" /boot/grub/themes/callas/theme.txt
-    install -m 0644 "$stage/background-graphite.png" /boot/grub/themes/callas/background.png
   else
     python "$stage/callas-kde-defaults.py" "$stage/callas-profile.png"
   fi

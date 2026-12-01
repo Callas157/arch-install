@@ -43,7 +43,7 @@ class NvidiaInstallationIntegration(unittest.TestCase):
 
     def test_clean_install_generates_main_first_and_lts_second(self):
         config = INSTALLER.read_text().split("<<'CALLAS_CHROOT'", 1)[1]
-        self.assertIn('\nGRUB_DEFAULT=0\nGRUB_TIMEOUT=3\n', config)
+        self.assertIn('\nGRUB_DEFAULT=0\nGRUB_TIMEOUT=5\n', config)
         configure = 'callas-boot-theme.py --entries /etc/grub.d/09_callas'
         self.assertLess(config.index(configure), config.index('grub-mkconfig -o'))
         entries = config.split("<<'GRUB_CALLAS'\n", 1)[1].split('\nGRUB_CALLAS\n', 1)[0]

@@ -572,12 +572,12 @@ install -m 0644 /mnt/usr/share/plymouth/themes/callas/logo.png \
   /mnt/usr/share/callas-os/grub/logo.png
 
 # GRUB
-curl -fsSL "$CALLAS_ASSET_BASE/grub/theme.txt" \
-  -o /mnt/usr/share/callas-os/grub/theme.txt
-curl -fsSL "$CALLAS_ASSET_BASE/grub/background.png" \
-  -o /mnt/usr/share/callas-os/grub/background.png
-curl -fsSL "$CALLAS_ASSET_BASE/grub/loading.cfg" \
-  -o /mnt/usr/share/callas-os/grub/loading.cfg
+for grub_asset in theme.txt background.png loading.cfg \
+    midnight-title.pf2 midnight-menu.pf2 midnight-caption.pf2 \
+    selection_c.png selection_w.png selection_e.png LICENSE-DejaVu.txt; do
+  curl -fsSL "$CALLAS_ASSET_BASE/grub/$grub_asset" \
+    -o "/mnt/usr/share/callas-os/grub/$grub_asset"
+done
 
 # Plymouth
 curl -fsSL "$CALLAS_ASSET_BASE/plymouth/callas/callas.plymouth" \
@@ -2469,15 +2469,17 @@ test -s /boot/vmlinuz-linux-lts && test -s /boot/initramfs-linux-lts.img
 
 # Tema gráfico Callas OS.
 install -d /boot/grub/themes/callas
-install -m 0644 /usr/share/callas-os/grub/theme.txt /boot/grub/themes/callas/theme.txt
-install -m 0644 /usr/share/callas-os/grub/background.png /boot/grub/themes/callas/background.png
-install -m 0644 /usr/share/callas-os/grub/loading.cfg /boot/grub/themes/callas/loading.cfg
+for grub_asset in theme.txt background.png loading.cfg \
+    midnight-title.pf2 midnight-menu.pf2 midnight-caption.pf2 \
+    selection_c.png selection_w.png selection_e.png LICENSE-DejaVu.txt; do
+  install -m 0644 "/usr/share/callas-os/grub/$grub_asset" "/boot/grub/themes/callas/$grub_asset"
+done
 
 # GRUB UEFI: instalação limpa experimental, preservando a partição EFI em /boot.
 # Plymouth permanece integrado ao initramfs; sem atrasos artificiais no carregamento.
 cat > /etc/default/grub <<GRUB_DEFAULTS
 GRUB_DEFAULT=0
-GRUB_TIMEOUT=3
+GRUB_TIMEOUT=5
 GRUB_TIMEOUT_STYLE=menu
 GRUB_DISTRIBUTOR="Callas OS"
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash$nvidia_args"

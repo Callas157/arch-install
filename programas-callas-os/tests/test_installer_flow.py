@@ -78,8 +78,13 @@ exec 3>&1 4>&2
             base=Path(temp)
             for name in ('etc','etc/sudoers.d','etc/systemd','etc/default','var/tmp','var/log','boot/grub','home/fixture/.config','home/fixture/.local/bin','opt/brave-bin','opt/brave-origin-bin','share/callas-os/grub','share/plymouth/themes','local/bin','local/libexec','local/share/callas-os/security-stage','fakebin','modules/main','modules/lts'):
                 (base/name).mkdir(parents=True,exist_ok=True)
-            for name,content in {'etc/locale.gen':'#pt_BR.UTF-8 UTF-8\n#en_US.UTF-8 UTF-8\n','etc/pacman.conf':'[options]\n#[multilib]\n#Include = /etc/pacman.d/mirrorlist\n','etc/pam.d/sddm':'pam_kwallet\n','etc/mkinitcpio.conf':'HOOKS=()\nMODULES=()\n','etc/grub.d/10_linux':'placeholder','share/callas-os/grub/theme.txt':'theme','share/callas-os/grub/background.png':'image','share/callas-os/grub/loading.cfg':'# transition'}.items():
+            for name,content in {'etc/locale.gen':'#pt_BR.UTF-8 UTF-8\n#en_US.UTF-8 UTF-8\n','etc/pacman.conf':'[options]\n#[multilib]\n#Include = /etc/pacman.d/mirrorlist\n','etc/pam.d/sddm':'pam_kwallet\n','etc/mkinitcpio.conf':'HOOKS=()\nMODULES=()\n','etc/grub.d/10_linux':'placeholder'}.items():
                 path=base/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content)
+            grub_assets = ('theme.txt', 'background.png', 'loading.cfg',
+                           'midnight-title.pf2', 'midnight-menu.pf2', 'midnight-caption.pf2',
+                           'selection_c.png', 'selection_w.png', 'selection_e.png', 'LICENSE-DejaVu.txt')
+            for name in grub_assets:
+                shutil.copyfile(ROOT/'assets/grub'/name, base/'share/callas-os/grub'/name)
             (base/'etc/passwd').write_text('root:x:0:0:root:/root:/bin/bash\nfixture:x:0:0:test:/home/fixture:/bin/bash\nsddm:x:0:0:test:/var/lib/sddm:/bin/bash\n')
             (base/'etc/group').write_text('root:x:0:\nfixture:x:0:\nsddm:x:0:\n')
             for name in ('vmlinuz-linux','vmlinuz-linux-lts','initramfs-linux.img','initramfs-linux-lts.img'): (base/'boot'/name).write_text('data')
@@ -173,6 +178,10 @@ elif name=='kwriteconfig6':
             result=subprocess.run(invocation,capture_output=True,text=True,timeout=30)
             self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
             self.assertIn('Kernels padrão e LTS, initramfs e boot verificados.',result.stdout)
+            self.assertIn('GRUB_TIMEOUT=5\n', (base/'etc/default/grub').read_text())
+            for name in grub_assets:
+                self.assertEqual((base/'boot/grub/themes/callas'/name).read_bytes(),
+                                 (ROOT/'assets/grub'/name).read_bytes())
             events=(base/'var/log/events').read_text()
             self.assertIn("dkms ['autoinstall', '-k', 'main']",events)
             self.assertIn("dkms ['autoinstall', '-k', 'lts']",events)

@@ -66,7 +66,7 @@ finalizar() {
   trap - EXIT
   if [[ ${grub_visual_pending:-0} == 1 ]]; then
     local recurso
-    for recurso in theme.txt background.png loading.cfg; do
+    for recurso in "${grub_theme_assets[@]}"; do
       if [[ -f "$logstage/grub-anterior/$recurso" ]]; then
         cp -p -- "$logstage/grub-anterior/$recurso" "/boot/grub/themes/callas/$recurso" ||
           { aviso "Não consegui restaurar $recurso. Cópia em $logstage/grub-anterior."; log_failed=1; }
@@ -74,6 +74,10 @@ finalizar() {
         rm -f -- "/boot/grub/themes/callas/$recurso" || log_failed=1
       fi
     done
+    if [[ ${grub_timeout_saved:-0} == 1 ]]; then
+      cp -p -- "$logstage/grub-anterior/default-grub" /etc/default/grub ||
+        { aviso "Não consegui restaurar a contagem do GRUB. Cópia em $logstage/grub-anterior."; log_failed=1; }
+    fi
   fi
   exec 1>&3 2>&4
   if [[ ${migration_active:-0} == 1 && ${migration_closed:-0} != 1 ]]; then
@@ -383,18 +387,26 @@ initramfs_changed=0
 [[ ! -e /boot/grub/.callas-theme-pending ]] || grub_changed=1
 [[ ! -e /boot/.callas-initramfs-pending ]] || initramfs_changed=1
 mkdir -p "$logstage/grub-anterior"
-for recurso in theme.txt background.png loading.cfg; do
+grub_theme_assets=(theme.txt background.png loading.cfg
+  midnight-title.pf2 midnight-menu.pf2 midnight-caption.pf2
+  selection_c.png selection_w.png selection_e.png LICENSE-DejaVu.txt)
+for recurso in "${grub_theme_assets[@]}"; do
   if [[ -f /boot/grub/themes/callas/$recurso ]]; then
     cp -p -- "/boot/grub/themes/callas/$recurso" "$logstage/grub-anterior/$recurso"
   fi
 done
 grub_visual_pending=1
-asset grub/theme.txt /boot/grub/themes/callas/theme.txt
-(( asset_changed == 0 )) || { grub_changed=1; touch /boot/grub/.callas-theme-pending; }
-asset grub/background-graphite.png /boot/grub/themes/callas/background.png
-(( asset_changed == 0 )) || { grub_changed=1; touch /boot/grub/.callas-theme-pending; }
-asset grub/loading.cfg /boot/grub/themes/callas/loading.cfg
-(( asset_changed == 0 )) || { grub_changed=1; touch /boot/grub/.callas-theme-pending; }
+for recurso in "${grub_theme_assets[@]}"; do
+  asset "grub/$recurso" "/boot/grub/themes/callas/$recurso"
+  (( asset_changed == 0 )) || { grub_changed=1; touch /boot/grub/.callas-theme-pending; }
+done
+# Atualiza o antigo padrão do Callas OS e preserva contagens personalizadas.
+if [[ -f /etc/default/grub ]] && grep -Eq '^[[:space:]]*GRUB_TIMEOUT=3[[:space:]]*$' /etc/default/grub; then
+  cp -p -- /etc/default/grub "$logstage/grub-anterior/default-grub"
+  grub_timeout_saved=1
+  sed -i '/^[[:space:]]*GRUB_TIMEOUT=3[[:space:]]*$/s/=3/=5/' /etc/default/grub
+  grub_changed=1
+fi
 touch /boot/grub/.callas-theme-pending
 boot_entries_result=$(python "$CALLAS_RELEASE_DIR/callas-boot-theme.py" --entries /etc/grub.d/09_callas) ||
   erro "Entradas GRUB incompatíveis; configuração de boot não foi regenerada."

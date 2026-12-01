@@ -42,8 +42,6 @@ FILES = (
     "assets/callas-glass/greeter-emerald.jpg",
     "assets/callas-glass/greeter-sunset.jpg",
     "assets/callas-glass/greeter-violet.jpg",
-    "assets/grub/theme.txt",
-    "assets/grub/background-graphite.png",
     "programas-callas-os/janelas/callas-discord.py",
     "programas-callas-os/atualizador/callas-widget.py",
     "programas-callas-os/relogio/relogio-moderno.plasmoid",

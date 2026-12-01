@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.34.1 — 2026-11-30
+
+- O menu do GRUB ganha o fundo Curva da Meia-Noite, texto maior alinhado à esquerda e destaque roxo na opção selecionada. A inicialização automática volta ao padrão de cinco segundos.
+
 ## 3.34.0 — 2026-11-30
 
 - O brilho ciano percorre da esquerda para a direita a linha sob o nome Callas OS enquanto o Plymouth está visível. O efeito se repete durante a inicialização, sem acrescentar tempo ao boot.

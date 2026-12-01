@@ -317,7 +317,7 @@ pacman() { [[ $1 != -Syu ]] || exit 88; return 0; }
   text=(UP/'callas-config-update.sh').read_text()
   phase=text.split('# CALLAS_PHASE_BEGIN boot\n',1)[1].split('# CALLAS_PHASE_END boot\n',1)[0]
   copy=text[text.index('copy_changed() {'):text.index('# CALLAS_PHASE_BEGIN security')]
-  for changed,fail,expected_init,expected_grub in (('',False,0,0),('grub/background-graphite.png',False,0,1),('plymouth/callas/splash.png',False,1,0),('plymouth/callas/splash.png','init',1,0),('grub/background-graphite.png','grub',0,1),('pending-grub',False,0,1),('pending-initramfs',False,1,0)):
+  for changed,fail,expected_init,expected_grub in (('',False,0,0),('grub/background.png',False,0,1),('plymouth/callas/splash.png',False,1,0),('plymouth/callas/splash.png','init',1,0),('grub/background.png','grub',0,1),('pending-grub',False,0,1),('timeout-3',False,0,1),('timeout-custom',False,0,0),('pending-initramfs',False,1,0)):
    with self.subTest(changed=changed,fail=fail),tempfile.TemporaryDirectory() as temp:
     root=Path(temp)
     for path in ('boot/grub/themes/callas','usr/share/plymouth/themes/callas','usr/local/libexec','etc/plymouth','stage','logs','bin'):(root/path).mkdir(parents=True,exist_ok=True)
@@ -335,6 +335,9 @@ pacman() { [[ $1 != -Syu ]] || exit 88; return 0; }
     (root/'etc/plymouth/plymouthd.conf').write_text('[Daemon]\nTheme=callas\nShowDelay=0\nUseFirmwareBackground=false\n')
     (root/'boot/grub/grub.cfg').write_text('menuentry Callas\nlinux /vmlinuz-linux root=x\nlinux /vmlinuz-linux-lts root=x\n')
     for name in ('initramfs-linux.img','initramfs-linux-lts.img'):(root/'boot'/name).write_text('initramfs')
+    if changed.startswith('timeout-'):
+     (root/'etc/default').mkdir()
+     (root/'etc/default/grub').write_text('GRUB_TIMEOUT='+('3' if changed=='timeout-3' else '9')+'\n')
     if changed=='pending-grub':(root/'boot/grub/.callas-theme-pending').touch()
     if changed=='pending-initramfs':(root/'boot/.callas-initramfs-pending').touch()
     fake='''#!/bin/bash
@@ -360,6 +363,8 @@ asset() { asset_changed=0; [[ $1 != "$CHANGE_ASSET" ]] || asset_changed=1; }
     env=dict(os.environ,TEST_ROOT=str(root),CHANGE_ASSET=changed,FAIL_INIT='1' if fail=='init' else '0',FAIL_GRUB='1' if fail=='grub' else '0',PATH=str(root/'bin')+':'+os.environ['PATH'],CALLAS_RELEASE_DIR=str(root/'stage'),logstage=str(root/'logs'))
     result=subprocess.run(['bash','-c',code],env=env,capture_output=True,text=True)
     self.assertEqual(result.returncode==0,not fail,result.stdout+result.stderr)
+    if changed.startswith('timeout-'):
+     self.assertEqual((root/'etc/default/grub').read_text(),'GRUB_TIMEOUT='+('5' if changed=='timeout-3' else '9')+'\n')
     calls=(root/'calls').read_text().splitlines()
     self.assertEqual(calls.count('mkinitcpio'),expected_init)
     self.assertEqual(calls.count('grub-mkconfig'),expected_grub)
