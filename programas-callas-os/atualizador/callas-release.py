@@ -23,6 +23,7 @@ FILES = (
     "programas-callas-os/temas/glass-art.py",
     "programas-callas-os/temas/callas-dolphin.py",
     "assets/logo/callas-plasma-icon.png",
+    "assets/logo/callas-kde-menu.png",
     "assets/callas-glass/logo-black.png",
     "assets/callas-glass/logo-crimson.png",
     "assets/callas-glass/logo-emerald.png",

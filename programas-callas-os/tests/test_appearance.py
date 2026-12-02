@@ -81,25 +81,42 @@ class AppearanceTests(unittest.TestCase):
         self.assertIn('id="mask-bottomright"', frame)
         self.assertNotIn('stroke=', frame)
 
-    def test_managed_icons_follow_theme_and_custom_central_icon_is_preserved(self):
+    def test_themes_preserve_the_menu_icon_and_custom_central_icon(self):
         profile = self.data / 'applications/io.github.Callas157.AtualizadorDoSistema.desktop'
         profile.parent.mkdir(parents=True)
         profile.write_text('[Desktop Entry]\nIcon=/usr/local/share/icons/Callas-crimson/scalable/apps/callas-update.svg\n')
         self.backend.data = self.data
         self.backend.apply('sunset', colors=True)
         self.assertIn('Icon=callas-update\n', profile.read_text())
-        self.assertTrue(any('Callas-sunset/scalable/apps/callas-plasma-icon.png' in cmd[-1] for cmd in self.calls))
+        self.assertFalse(any('org.kde.plasma.kickoff' in cmd[-1] for cmd in self.calls))
         self.assertLess(self.calls.index(['/usr/lib/plasma-changeicons', 'Callas-sunset']),
                         self.calls.index(['kbuildsycoca6', '--noincremental']))
 
         self.calls.clear()
         self.backend.apply('crimson', colors=True)
         self.assertIn('Icon=callas-update\n', profile.read_text())
+        self.assertFalse(any('org.kde.plasma.kickoff' in cmd[-1] for cmd in self.calls))
         self.assertIn(['kbuildsycoca6', '--noincremental'], self.calls)
 
         profile.write_text('[Desktop Entry]\nIcon=/home/user/personal.svg\n')
         self.backend.apply('blue', colors=True)
         self.assertIn('Icon=/home/user/personal.svg', profile.read_text())
+
+    def test_menu_icon_migration_retries_then_leaves_the_preference_alone(self):
+        def unavailable(_):
+            raise OSError('Plasma ainda iniciando')
+
+        self.backend.run = unavailable
+        with self.assertRaises(OSError):
+            self.backend.migrate_menu_icon()
+        self.assertFalse(self.backend.read().get('menu_icon_migrated'))
+
+        self.backend.run = self.calls.append
+        self.backend.migrate_menu_icon()
+        self.assertTrue(self.backend.read()['menu_icon_migrated'])
+        self.assertIn('callas-kde-menu.png', self.calls[0][-1])
+        self.backend.migrate_menu_icon()
+        self.assertEqual(len(self.calls), 1)
 
     def test_dolphin_border_exception_keeps_existing_breeze_rules(self):
         path = self.config / 'breezerc'
@@ -309,7 +326,8 @@ class AppearanceTests(unittest.TestCase):
             shutil.copyfile(ROOT / 'programas-callas-os/temas/sddm' / name, stage / name)
         for name in ('glass-art.py', 'callas-dolphin.py'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas' / name, stage / name)
-        shutil.copyfile(ROOT / 'assets/logo/callas-plasma-icon.png', stage / 'callas-plasma-icon.png')
+        for name in ('callas-plasma-icon.png', 'callas-kde-menu.png'):
+            shutil.copyfile(ROOT / 'assets/logo' / name, stage / name)
         for logo in (ROOT / 'assets/callas-glass').glob('logo-*.png'):
             shutil.copyfile(logo, stage / logo.name)
         root = self.state / 'system'
@@ -348,10 +366,15 @@ class AppearanceTests(unittest.TestCase):
                     self.assertIn(f'fill="{theme["menu"]}"', menu)
                 self.assertEqual(len({theme['panel'], theme['menu'], theme['background']}), 3)
         icons = root / 'usr/local/share/icons/Callas-sunset'
-        self.assertTrue((icons / 'scalable/apps/callas-plasma-icon.png').is_file())
+        original_logo = (stage / 'callas-plasma-icon.png').read_bytes()
+        hicolor = root / 'usr/share/icons/hicolor'
+        self.assertEqual((hicolor / '256x256/apps/callas-plasma-icon.png').read_bytes(), original_logo)
+        self.assertEqual((hicolor / 'scalable/apps/callas-kde-menu.png').read_bytes(),
+                         (stage / 'callas-kde-menu.png').read_bytes())
         for theme in appearance.THEMES:
             with self.subTest(theme=theme):
                 palette = icons.parent / f'Callas-{theme}'
+                self.assertEqual((palette / 'scalable/apps/callas-plasma-icon.png').read_bytes(), original_logo)
                 launcher = (palette / 'scalable/apps/org.kde.dolphin.svg').read_bytes()
                 plain_folder = (palette / 'scalable/places/folder.svg').read_bytes()
                 self.assertEqual(launcher, plain_folder)

@@ -2244,7 +2244,7 @@ KICKER_FAVORITES
 plasma_updates=/mnt/usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates
 if ! install -d "$plasma_updates" ||
    ! cat > "$plasma_updates/callas-panel-v1.js" <<'PLASMA_PANEL'
-const callasIcon = fileExists("/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png");
+const callasIcon = "/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png";
 const callasLaunchers = ["applications:org.kde.dolphin.desktop"];
 if (fileExists("/usr/share/applications/brave-origin.desktop")) {
     callasLaunchers.push("applications:brave-origin.desktop");
@@ -2263,10 +2263,10 @@ panels().forEach(function (panel) {
         tasks.reloadConfig();
     });
 
-    if (callasIcon) {
+    if (fileExists(callasIcon)) {
         panel.widgets("org.kde.plasma.kickoff").forEach(function (menu) {
             menu.currentConfigGroup = ["General"];
-            menu.writeConfig("icon", "callas-plasma-icon");
+            menu.writeConfig("icon", callasIcon);
             menu.reloadConfig();
         });
     }

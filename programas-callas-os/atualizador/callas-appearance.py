@@ -43,7 +43,8 @@ SDDM_SYSTEM_CONFIG = Path('/usr/lib/sddm/sddm.conf.d')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
 SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
 VISUAL_REVISION = 5
-ICON_DIR = Path('/usr/local/share/icons')
+MENU_ICON = Path('/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png')
+LEGACY_MENU_ICON = Path('/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png')
 CENTRAL_ENTRY = 'io.github.Callas157.AtualizadorDoSistema.desktop'
 LOCKER_UI = Path('/usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreenUi.qml')
 LOCKER_HOOK = Path('/etc/pacman.d/hooks/95-callas-lock-style.hook')
@@ -292,6 +293,8 @@ Exec = /usr/local/libexec/callas-appearance refresh-lock-style
 
 def provision_resources(stage, root):
     resources = root / ASSETS.relative_to('/')
+    for icon in (MENU_ICON, LEGACY_MENU_ICON):
+        atomic(root / icon.relative_to('/'), (stage / icon.name).read_bytes())
     art = runpy.run_path(str(stage / 'glass-art.py'))
     search = art['stock_search_field'](root)
     for theme in THEMES:
@@ -491,18 +494,21 @@ containers.forEach(desktop => {
 """ % json.dumps(image.as_uri())
 
 
-def branding_script(icon):
+def menu_icon_migration_script():
+    legacy = ['callas-plasma-icon', str(LEGACY_MENU_ICON), 'start-here-kde', 'start-here-kde-symbolic']
+    legacy += [f'/usr/local/share/icons/Callas-{theme}/scalable/apps/{LEGACY_MENU_ICON.name}' for theme in THEMES]
     return """
-panels().forEach(panel => panel.widgets('org.kde.plasma.kickoff').forEach(menu => {
+const currentPanels = panels();
+if (!currentPanels.length) throw new Error('Não encontrei painéis do Plasma.');
+const legacyIcons = %s;
+currentPanels.forEach(panel => panel.widgets('org.kde.plasma.kickoff').forEach(menu => {
     menu.currentConfigGroup = ['General'];
-    const oldIcon = String(menu.readConfig('icon', ''));
-    if (!oldIcon || oldIcon === 'callas-plasma-icon' || ['start-here-kde', 'start-here-kde-symbolic'].includes(oldIcon)
-        || oldIcon.endsWith('/apps/callas-plasma-icon.png')) {
+    if (legacyIcons.includes(String(menu.readConfig('icon', 'start-here-kde-symbolic')))) {
         menu.writeConfig('icon', %s);
         menu.reloadConfig();
     }
 }));
-""" % json.dumps(str(icon))
+""" % (json.dumps(legacy), json.dumps(str(MENU_ICON)))
 
 
 class Session:
@@ -549,9 +555,14 @@ class Session:
                 state['skip_boot'] = boot_id
             self._apply(theme, state, colors=colors, layout=layout, desktop=desktop, lock=lock)
 
-    def apply_branding(self, identifier):
-        directory = ICON_DIR / identifier / 'scalable/apps'
-        self.run(plasma(branding_script(directory / 'callas-plasma-icon.png')))
+    def migrate_menu_icon(self):
+        with self.lock():
+            state = self.read()
+            if not state.get('menu_icon_migrated'):
+                self.run(plasma(menu_icon_migration_script()))
+                self.write({**state, 'menu_icon_migrated': True})
+
+    def migrate_central_icon(self):
         entry = self.data / 'applications' / CENTRAL_ENTRY
         if not entry.is_file() or entry.is_symlink():
             return
@@ -599,7 +610,7 @@ class Session:
             files.update(('kdeglobals', 'plasmarc'))
             if not decoration.is_symlink():
                 files.add(decoration.name)
-        if layout or desktop or (colors and self.data is not None):
+        if layout or desktop:
             files.add('plasma-org.kde.plasma.desktop-appletsrc')
         if layout:
             files.add('plasmashellrc')
@@ -645,7 +656,7 @@ class Session:
                     script += desktop_script(wallpaper(self.assets, theme, 'desktop'))
                 self.run(plasma(script))
             if colors and self.data is not None:
-                self.apply_branding(f'Callas-{theme}')
+                self.migrate_central_icon()
                 # Plasma's task models refresh both open windows and launchers on a KSycoca rebuild.
                 self.run(['kbuildsycoca6', '--noincremental'])
             if colors:
@@ -745,6 +756,7 @@ class Session:
             try:
                 self.run(plasma(''))
                 self.startup(boot_id)
+                self.migrate_menu_icon()
                 return
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 last_error = error
@@ -778,7 +790,7 @@ def main():
     activation = greeter.add_mutually_exclusive_group()
     activation.add_argument('--activate', action='store_true')
     activation.add_argument('--deactivate', action='store_true')
-    for option in ('startup', 'status', 'mark-clean', 'refresh-lock-style'):
+    for option in ('startup', 'status', 'mark-clean', 'migrate-menu-icon', 'refresh-lock-style'):
         commands.add_parser(option)
     args = parser.parse_args()
     try:
@@ -811,6 +823,8 @@ def main():
             session.set_rotation(args.enabled == 'on', args.wallpaper == 'on', boot_id=boot_id)
         elif args.command == 'startup':
             session.startup_when_ready(boot_id)
+        elif args.command == 'migrate-menu-icon':
+            session.migrate_menu_icon()
         elif args.command == 'mark-clean':
             with session.lock():
                 session.write({**session.read(), 'clean': True})

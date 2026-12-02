@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.36.3 — 2026-12-02
+
+- O menu de aplicativos do KDE usa a nova logo azul na instalação limpa e migra o padrão anterior pelo Callas OS Update. A logo anterior continua disponível e a troca de tema Glass respeita o ícone selecionado no KDE.
+
 ## 3.36.2 — 2026-12-02
 
 - A instalação limpa e o Callas OS Update distribuem novos wallpapers de desktop para os temas Black, Crimson, Emerald, Sunset e Violet Glass.
