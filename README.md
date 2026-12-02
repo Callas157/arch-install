@@ -34,13 +34,13 @@ No terminal da ISO, como `root`, copie e execute **um** dos comandos abaixo.
 **[Link curto](https://bit.ly/archcallas157)**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fsSL https://bit.ly/archcallas157 -o instalar-arch.sh && bash ./instalar-arch.sh
+bash <(curl -sL bit.ly/archcallas157)
 ```
 
 **[Link direto do GitHub](https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)**
 
 ```bash
-curl --proto '=https' --proto-redir '=https' -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh -o instalar-arch.sh && bash ./instalar-arch.sh
+bash <(curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)
 ```
 
 Escolha o disco, informe seu usuário e senha e siga as etapas na tela. Ao concluir, remova a mídia da ISO e reinicie.
