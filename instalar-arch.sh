@@ -32,8 +32,6 @@ CALLAS_REF
   )
 fi
 [[ $CALLAS_ASSET_REF =~ ^[0-9a-f]{40}$ ]] || { echo 'Referência de instalação inválida.' >&2; exit 1; }
-CALLAS_ASSET_BASE="https://raw.githubusercontent.com/Callas157/arch-install/${CALLAS_ASSET_REF}/assets"
-CALLAS_PROGRAMAS_BASE="https://raw.githubusercontent.com/Callas157/arch-install/${CALLAS_ASSET_REF}/programas-callas-os"
 # -----------------------------------------------
 
 if [[ $EUID -ne 0 ]]; then
@@ -289,10 +287,15 @@ if (( ${#CALLAS_DISCOS_ELEGIVEIS[@]} > 0 )); then
 fi
 
 read -rp "Nome do usuário (minúsculas, sem espaços): " USUARIO
-[[ "$USUARIO" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$USUARIO" != root && "$USUARIO" != put-aur ]] || { echo "Nome de usuário inválido."; exit 1; }
+if ! [[ "$USUARIO" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] ||
+   [[ $USUARIO == callas-aur || $USUARIO == put-aur || $USUARIO == callas-hw || $USUARIO == sddm ]] ||
+   getent passwd "$USUARIO" >/dev/null || getent group "$USUARIO" >/dev/null; then
+  echo 'Nome de usuário inválido ou reservado.'
+  exit 1
+fi
 
 while true; do
-  read -rsp "Senha do usuário (e do root): " SENHA; echo
+  read -rsp "Senha do usuário: " SENHA; echo
   read -rsp "Repita a senha: " SENHA2; echo
   [[ -n "$SENHA" && "$SENHA" == "$SENHA2" ]] && break
   echo "As senhas não conferem, tente de novo."
@@ -337,56 +340,124 @@ sed -i 's/^#ParallelDownloads.*/ParallelDownloads = 10/' /etc/pacman.conf
 sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
 pacman -Sy --noconfirm archlinux-keyring
 
-# Valida a ferramenta adicional antes de apagar o disco.
 # The installation prepares its files after the disk/account prompts. Reusing
 # verified helpers does not run option 5 or its installed-system interface.
 echo ">>> Preparando arquivos da instalação"
 CALLAS_SECURITY_TMP=$(mktemp -d)
-curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 \
-  "https://raw.githubusercontent.com/Callas157/arch-install/$CALLAS_ASSET_REF/programas-callas-os/atualizador/callas-release.py" \
-  -o "$CALLAS_SECURITY_TMP/callas-release.py"
-python - "$CALLAS_SECURITY_TMP" "$CALLAS_ASSET_REF" <<'CALLAS_STAGE'
-import importlib.util, sys
-spec=importlib.util.spec_from_file_location('callas_release', sys.argv[1]+'/callas-release.py')
-module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-module.stage_files(sys.argv[1], sys.argv[2], progress=False)
-CALLAS_STAGE
+# Coleção de wallpapers de desktop do Callas OS. Artes exclusivas de boot/login não entram no seletor do KDE.
+CALLAS_WALLPAPERS=(
+  callas-wallpaper-02-city-neon.jpg
+  callas-wallpaper-03-cosmic.jpg
+  callas-wallpaper-04-cyber-shield.jpg
+  callas-wallpaper-05-dark-minimal.jpg
+  callas-wallpaper-06-futuristic.jpg
+  callas-wallpaper-07-gamer-corridor.jpg
+  callas-wallpaper-09-hardware-tech.jpg
+  callas-wallpaper-12-moon-lake.jpg
+  callas-wallpaper-13-mountains-crest.jpg
+  callas-wallpaper-14-mountains-moon.jpg
+  callas-wallpaper-15-neon-city.jpg
+  callas-wallpaper-16-neon-default.jpg
+  callas-wallpaper-17-neon-horizon.jpg
+  callas-wallpaper-18-sanctuary.jpg
+  callas-wallpaper-19-waves.jpg
+)
+CALLAS_GRUB_ASSETS=(theme.txt background.png loading.cfg
+  midnight-title.pf2 midnight-menu.pf2 midnight-caption.pf2
+  selection_c.png selection_w.png selection_e.png LICENSE-DejaVu.txt)
+CALLAS_INSTALL_ASSETS=(logo/callas-plasma-icon.png login/background.png lockscreen/background.jpg
+  plymouth/callas/callas.plymouth plymouth/callas/callas.script plymouth/callas/splash.png
+  bonjourr/callas-profile.json "${CALLAS_GRUB_ASSETS[@]/#/grub/}" "${CALLAS_WALLPAPERS[@]/#/wallpapers/}")
+python - "$CALLAS_SECURITY_TMP" "$CALLAS_ASSET_REF" "${CALLAS_INSTALL_ASSETS[@]}" <<'CALLAS_STORAGE_STAGE'
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import urllib.request
 
-# Instalador apenas: o complemento de discos é baixado do mesmo commit
-# imutável da instalação e validado pelo blob publicado antes de apagar o
-# disco de destino. Não altera nem executa o Callas OS Update.
-curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 \
-  "$CALLAS_PROGRAMAS_BASE/instalador/callas-storage-setup.py" \
-  -o "$CALLAS_SECURITY_TMP/callas-storage-setup.py"
-python - "$CALLAS_SECURITY_TMP/callas-storage-setup.py" "$CALLAS_ASSET_REF" <<'CALLAS_STORAGE_STAGE'
-import hashlib, json, pathlib, sys, urllib.request
-source = pathlib.Path(sys.argv[1])
+stage = Path(sys.argv[1])
 ref = sys.argv[2]
-name = 'programas-callas-os/instalador/callas-storage-setup.py'
-req = urllib.request.Request(
-    'https://api.github.com/repos/Callas157/arch-install/git/trees/' + ref + '?recursive=1',
-    headers={'User-Agent': 'CallasOS-Installer'})
-with urllib.request.urlopen(req, timeout=60) as response:
-    tree = json.load(response)
+api = 'https://api.github.com/repos/Callas157/arch-install'
+raw = 'https://raw.githubusercontent.com/Callas157/arch-install'
+
+class RejectRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+opener = urllib.request.build_opener(RejectRedirect)
+
+def download(url):
+    limit = 4 * 1024 * 1024
+    request = urllib.request.Request(url, headers={'User-Agent': 'CallasOS-Installer'})
+    with opener.open(request, timeout=60) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise RuntimeError('Resposta do GitHub excedeu o limite.')
+    return data
+
+tree = json.loads(download(f'{api}/git/trees/{ref}?recursive=1'))
 if tree.get('truncated'):
     raise RuntimeError('Árvore de arquivos incompleta; instalação interrompida.')
-matches = [item for item in tree['tree'] if item.get('path') == name
-           and item.get('type') == 'blob' and item.get('mode') in ('100644', '100755')]
-if len(matches) != 1:
-    raise RuntimeError('Complemento de discos não identificado no commit.')
-payload = source.read_bytes()
-digest = hashlib.sha1(b'blob ' + str(len(payload)).encode() + b'\0' + payload).hexdigest()
-if digest != matches[0]['sha']:
-    raise RuntimeError('Complemento de discos diferente do GitHub; instalação interrompida.')
-compile(payload, str(source), 'exec')
-print('Complemento de armazenamento validado, sem alteração dos outros discos.')
+
+blobs = {}
+for item in tree['tree']:
+    if item['path'] in blobs:
+        raise RuntimeError('Caminho duplicado na árvore do GitHub.')
+    blobs[item['path']] = item
+
+def verified_file(name, data=None):
+    item = blobs.get(name, {})
+    if item.get('type') != 'blob' or item.get('mode') not in ('100644', '100755'):
+        raise RuntimeError('Arquivo ausente ou inválido no commit: ' + name)
+    if data is None:
+        data = download(f'{raw}/{ref}/{name}')
+    digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+    if digest != item['sha']:
+        raise RuntimeError('Arquivo diferente do commit publicado: ' + name)
+    return data
+
+for name in ('programas-callas-os/atualizador/callas-release.py',
+             'programas-callas-os/instalador/callas-storage-setup.py'):
+    payload = verified_file(name)
+    destination = stage / Path(name).name
+    compile(payload, str(destination), 'exec')
+    destination.write_bytes(payload)
+
+spec = importlib.util.spec_from_file_location('callas_release', stage / 'callas-release.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+module.stage_files(stage, ref, progress=False, tree=tree)
+
+def stage_asset(relative):
+    name = 'assets/' + relative
+    staged = (stage / Path(name).name).read_bytes() if name in module.FILES else None
+    destination = stage / 'installer-assets' / relative
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(verified_file(name, staged))
+
+with ThreadPoolExecutor(max_workers=4) as pool:
+    for _ in pool.map(stage_asset, sys.argv[3:]):
+        pass
 CALLAS_STORAGE_STAGE
 
-# Downloads assinados são conferidos antes de qualquer gravação nos discos.
-CALLAS_ARCHIVES=$(mktemp -d /tmp/callas-archives.XXXXXXXX)
-policy="$CALLAS_SECURITY_TMP/callas-kernel-policy.py"
-kernel_version=$(python "$policy" --kernel-default)
-echo ">>> Preparando kernel Linux $kernel_version e headers"
+# Os pares vêm do Core atual. Consulte a resolução antes de apagar discos.
+# O pacstrap instala e verifica assinaturas dos dois no mesmo conjunto de repositórios.
+kernel_plan=$(LC_ALL=C pacman -Sp --print-format '%n %v' -- linux linux-headers linux-lts linux-lts-headers)
+verificar_pares_kernel() {
+  local dados=$1 kernel imagem headers
+  for kernel in linux linux-lts; do
+    imagem=$(awk -v pacote="$kernel" '$1 == pacote {print $2}' <<< "$dados")
+    headers=$(awk -v pacote="$kernel-headers" '$1 == pacote {print $2}' <<< "$dados")
+    [[ -n $imagem && $imagem == "$headers" ]] || {
+      echo "ERRO: $kernel e seus headers precisam ter a mesma versão." >&2
+      return 1
+    }
+  done
+}
+verificar_pares_kernel "$kernel_plan"
+printf 'Kernels e headers disponíveis nos repositórios do Arch:\n%s\n' "$kernel_plan"
 
 baixar_pacote_arch() {
   local url=$1 arquivo
@@ -399,17 +470,10 @@ baixar_pacote_arch() {
   pacman-key --verify "$arquivo.sig" "$arquivo"
 }
 
-for pacote in linux linux-headers; do
-  arquivo="$pacote-$kernel_version-x86_64.pkg.tar.zst"
-  baixar_pacote_arch "https://archive.archlinux.org/packages/l/$pacote/$arquivo" || {
-    echo "ERRO: não foi possível preparar $arquivo com assinatura válida. Discos preservados." >&2
-    exit 1
-  }
-  [[ $(LC_ALL=C pacman -Qp "$CALLAS_ARCHIVES/$arquivo") == "$pacote $kernel_version" ]] || exit 1
-done
-
 if (( NVIDIA )); then
   echo '>>> Preparando NVIDIA 610.57.04'
+  CALLAS_ARCHIVES=$(mktemp -d /tmp/callas-archives.XXXXXXXX)
+  policy="$CALLAS_SECURITY_TMP/callas-kernel-policy.py"
   manifest="$CALLAS_SECURITY_TMP/callas-nvidia-default.json"
   python "$policy" --nvidia-install-default > "$manifest"
   mapfile -t nvidia_urls < <(python -c 'import json,sys; print(*json.load(open(sys.argv[1]))["packages"].values(), sep="\n")' "$manifest")
@@ -490,8 +554,8 @@ done
 # ---------------- Instalação base ----------------
 echo ">>> Instalando pacotes (isso demora)"
 pacstrap -K /mnt \
-  base linux-lts linux-firmware "$UCODE_PACKAGE" base-devel sudo nano git curl gnupg acl grub efibootmgr \
-  linux-lts-headers dkms pciutils usbutils usb_modeswitch libnotify \
+  base linux linux-headers linux-lts linux-lts-headers linux-firmware "$UCODE_PACKAGE" \
+  base-devel sudo nano git curl gnupg acl grub efibootmgr dkms pciutils usbutils usb_modeswitch libnotify \
   networkmanager "${REDE_PACOTES[@]}" \
   plasma-desktop sddm sddm-kcm plasma-nm plasma-pa kscreen powerdevil xorg-xwayland \
   konsole dolphin kate ark gwenview okular spectacle kdeplasma-addons \
@@ -509,25 +573,20 @@ pacstrap -K /mnt \
 
 genfstab -U /mnt > /mnt/etc/fstab
 
-# Pacstrap usa um único conjunto de bancos para o Arch atual, inclusive o multilib.
-# Os pacotes arquivados do kernel principal entram em uma transação separada.
-install -d /mnt/var/cache/pacman/pkg /mnt/var/tmp
-install -m 0644 -- "$CALLAS_ARCHIVES/"* /mnt/var/cache/pacman/pkg/
-rm -rf -- "$CALLAS_ARCHIVES"
-CALLAS_ARCHIVES=
-cat > /mnt/var/tmp/callas-install-pacman.conf <<'CALLAS_LOCAL_PACMAN'
+installed_kernels=$(LC_ALL=C arch-chroot /mnt pacman -Q linux linux-headers linux-lts linux-lts-headers)
+verificar_pares_kernel "$installed_kernels"
+if (( NVIDIA )); then
+  install -d /mnt/var/cache/pacman/pkg /mnt/var/tmp
+  install -m 0644 -- "$CALLAS_ARCHIVES/"* /mnt/var/cache/pacman/pkg/
+  rm -rf -- "$CALLAS_ARCHIVES"
+  CALLAS_ARCHIVES=
+  cat > /mnt/var/tmp/callas-install-pacman.conf <<'CALLAS_LOCAL_PACMAN'
 [options]
 Architecture = auto
 SigLevel = Required
 LocalFileSigLevel = Required
 CALLAS_LOCAL_PACMAN
-arch-chroot /mnt pacman --config /var/tmp/callas-install-pacman.conf -U --noconfirm -- \
-  "/var/cache/pacman/pkg/linux-$kernel_version-x86_64.pkg.tar.zst" \
-  "/var/cache/pacman/pkg/linux-headers-$kernel_version-x86_64.pkg.tar.zst"
-[[ $(arch-chroot /mnt pacman -Q linux linux-headers) == "$(printf 'linux %s\nlinux-headers %s' "$kernel_version" "$kernel_version")" ]] || {
-  echo "ERRO: o kernel principal e seus headers não correspondem à versão $kernel_version." >&2
-  exit 1
-}
+fi
 
 UUID_RAIZ="$(blkid -s UUID -o value "$RAIZ")"
 
@@ -541,6 +600,7 @@ install -m 0755 "$CALLAS_SECURITY_TMP/callas-native.py" /mnt/usr/local/libexec/c
 install -m 0755 "$CALLAS_SECURITY_TMP/callas-browser.py" /mnt/usr/local/libexec/callas-browser
 install -m 0755 "$CALLAS_SECURITY_TMP/callas-logs.py" /mnt/usr/local/libexec/callas-logs
 install -m 0755 "$CALLAS_SECURITY_TMP/callas-version.py" /mnt/usr/local/libexec/callas-version
+install -m 0755 "$CALLAS_SECURITY_TMP/callas-boot-theme.py" /mnt/usr/local/libexec/callas-boot-theme
 # Auxiliares exclusivos da instalação limpa: detectam discos internos, excluem
 # USB/removíveis e não formatam, apagam ou reparticionam volumes secundários.
 install -m 0755 "$CALLAS_SECURITY_TMP/callas-automount.py" /mnt/usr/local/libexec/callas-automount
@@ -554,7 +614,7 @@ for security_file in "$CALLAS_SECURITY_TMP/"*; do
   install -m 0600 "$security_file" /mnt/usr/local/share/callas-os/security-stage/
 done
 printf '%s\n' "$CALLAS_ASSET_REF" > /mnt/usr/local/share/callas-os/security-stage/commit
-rm -rf -- "$CALLAS_SECURITY_TMP"
+installer_assets="$CALLAS_SECURITY_TMP/installer-assets"
 install -d /mnt/usr/share/icons/hicolor/256x256/apps
 # Assets visuais do Callas OS ficam organizados no repositório.
 # Isso reduz bastante o tamanho do instalador e evita duplicar imagens em base64.
@@ -564,59 +624,27 @@ install -d \
   /mnt/usr/share/callas-os/lockscreen \
   /mnt/usr/share/wallpapers
 
-curl -fsSL "$CALLAS_ASSET_BASE/logo/callas-plasma-icon.png" \
-  -o /mnt/usr/share/plymouth/themes/callas/logo.png
+install -m 0644 "$installer_assets/logo/callas-plasma-icon.png" \
+  /mnt/usr/share/plymouth/themes/callas/logo.png
 install -m 0644 /mnt/usr/share/plymouth/themes/callas/logo.png \
   /mnt/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png
 install -m 0644 /mnt/usr/share/plymouth/themes/callas/logo.png \
   /mnt/usr/share/callas-os/grub/logo.png
 
-# GRUB
-for grub_asset in theme.txt background.png loading.cfg \
-    midnight-title.pf2 midnight-menu.pf2 midnight-caption.pf2 \
-    selection_c.png selection_w.png selection_e.png LICENSE-DejaVu.txt; do
-  curl -fsSL "$CALLAS_ASSET_BASE/grub/$grub_asset" \
-    -o "/mnt/usr/share/callas-os/grub/$grub_asset"
+# GRUB, Plymouth, login e bloqueio do mesmo commit verificado.
+for grub_asset in "${CALLAS_GRUB_ASSETS[@]}"; do
+  install -m 0644 "$installer_assets/grub/$grub_asset" "/mnt/usr/share/callas-os/grub/$grub_asset"
 done
+install -m 0644 "$installer_assets/plymouth/callas/"* /mnt/usr/share/plymouth/themes/callas/
+install -m 0644 "$installer_assets/login/background.png" /mnt/usr/share/callas-os/login/background.png
+install -m 0644 "$installer_assets/lockscreen/background.jpg" /mnt/usr/share/callas-os/lockscreen/background.jpg
+install -m 0644 "$installer_assets/bonjourr/callas-profile.json" /mnt/usr/share/callas-os/bonjourr-profile.json
 
-# Plymouth
-curl -fsSL "$CALLAS_ASSET_BASE/plymouth/callas/callas.plymouth" \
-  -o /mnt/usr/share/plymouth/themes/callas/callas.plymouth
-curl -fsSL "$CALLAS_ASSET_BASE/plymouth/callas/callas.script" \
-  -o /mnt/usr/share/plymouth/themes/callas/callas.script
-curl -fsSL "$CALLAS_ASSET_BASE/plymouth/callas/splash.png" \
-  -o /mnt/usr/share/plymouth/themes/callas/splash.png
-
-# Login e tela de bloqueio
-curl -fsSL "$CALLAS_ASSET_BASE/login/background.png" \
-  -o /mnt/usr/share/callas-os/login/background.png
-curl -fsSL "$CALLAS_ASSET_BASE/lockscreen/background.jpg" \
-  -o /mnt/usr/share/callas-os/lockscreen/background.jpg
-
-# Coleção de wallpapers de desktop do Callas OS. Artes exclusivas de boot/login não entram no seletor do KDE.
-CALLAS_WALLPAPERS=(
-  callas-wallpaper-02-city-neon.jpg
-  callas-wallpaper-03-cosmic.jpg
-  callas-wallpaper-04-cyber-shield.jpg
-  callas-wallpaper-05-dark-minimal.jpg
-  callas-wallpaper-06-futuristic.jpg
-  callas-wallpaper-07-gamer-corridor.jpg
-  callas-wallpaper-09-hardware-tech.jpg
-  callas-wallpaper-12-moon-lake.jpg
-  callas-wallpaper-13-mountains-crest.jpg
-  callas-wallpaper-14-mountains-moon.jpg
-  callas-wallpaper-15-neon-city.jpg
-  callas-wallpaper-16-neon-default.jpg
-  callas-wallpaper-17-neon-horizon.jpg
-  callas-wallpaper-18-sanctuary.jpg
-  callas-wallpaper-19-waves.jpg
-)
 for wallpaper in "${CALLAS_WALLPAPERS[@]}"; do
   id="CallasOS-${wallpaper%.jpg}"
   destino="/mnt/usr/share/wallpapers/$id"
   install -d "$destino/contents/images"
-  curl -fsSL "$CALLAS_ASSET_BASE/wallpapers/$wallpaper" \
-    -o "$destino/contents/images/1920x1080.jpg"
+  install -m 0644 "$installer_assets/wallpapers/$wallpaper" "$destino/contents/images/1920x1080.jpg"
   cat > "$destino/metadata.json" <<EOF
 {
   "KPackageStructure": "Plasma/Wallpaper",
@@ -629,6 +657,9 @@ for wallpaper in "${CALLAS_WALLPAPERS[@]}"; do
 }
 EOF
 done
+
+rm -rf -- "$CALLAS_SECURITY_TMP"
+CALLAS_SECURITY_TMP=
 
 # O Breeze usa este arquivo para o fundo do SDDM.
 if [[ -d /mnt/usr/share/sddm/themes/breeze ]]; then
@@ -760,17 +791,9 @@ etapa() {
 }
 
 atualizar_arch() {
-    /usr/local/libexec/callas-kernel-policy --check-hooks || {
-        printf 'Proteção PreTransaction indisponível; atualização geral bloqueada antes do pacman.\n' >&2
-        return 1
-    }
-    mountpoint -q /boot || { printf 'A partição /boot não está montada; atualização geral interrompida antes do pacman.\n' >&2; return 1; }
-    if [[ ! -s /etc/callas-nvidia-version ]] && pacman -Qq nvidia-open-dkms >/dev/null 2>&1; then
-        printf 'Registro NVIDIA ausente. Na Central, use Driver NVIDIA → Reparar versão instalada.\n' >&2
-        return 1
-    fi
-    local origem=$1 dbpath tentativa
-    local -a dependencias=() confirmacao=(--noconfirm)
+    mountpoint -q /boot || { printf 'A partição /boot não está montada; atualização geral interrompida.\n' >&2; return 1; }
+    local dbpath tentativa
+    local -a dependencias=()
     dbpath=$(pacman-conf DBPath) || return
     for (( tentativa=0; tentativa<12; tentativa++ )); do
         [[ -e "${dbpath%/}/db.lck" ]] || break
@@ -785,38 +808,8 @@ atualizar_arch() {
         pacman -Qq base-devel >/dev/null 2>&1 || dependencias+=(base-devel)
         pacman -Qq git >/dev/null 2>&1 || dependencias+=(git)
     fi
-    if [[ -r /etc/callas-nvidia-version ]]; then
-        CALLAS_KERNEL_UPDATE_CONTEXT=general pacman --hookdir /etc/pacman.d/hooks -Syu --needed --ignore=nvidia-utils,nvidia-open-dkms,nvidia-open,nvidia-open-lts,lib32-nvidia-utils,nvidia-settings,libxnvctrl,opencl-nvidia,lib32-opencl-nvidia "${confirmacao[@]}" "${dependencias[@]}" || return
-
-        # Antes de considerar a atualização concluída, garante que o NVIDIA
-        # fixado ainda foi compilado para todos os kernels linux/linux-lts.
-        local pkgbase release falhou_modulo=0
-        for pkgbase in /usr/lib/modules/*/pkgbase; do
-            [[ -f $pkgbase ]] || continue
-            case $(<"$pkgbase") in
-                linux|linux-lts) ;;
-                *) continue ;;
-            esac
-            release=${pkgbase%/pkgbase}
-            release=${release##*/}
-            if ! dkms autoinstall -k "$release"; then
-                printf 'DKMS falhou para o kernel instalado %s. Não reinicie antes de corrigir.\n' "$release" >&2
-                falhou_modulo=1
-            fi
-            if ! modinfo -k "$release" nvidia >/dev/null 2>&1; then
-                printf 'NVIDIA %s não está disponível para o kernel %s. Não reinicie antes de corrigir.\n'                     "$(< /etc/callas-nvidia-version)" "$release" >&2
-                falhou_modulo=1
-            fi
-        done
-        (( falhou_modulo == 0 )) || return 1
-    else
-        CALLAS_KERNEL_UPDATE_CONTEXT=general pacman --hookdir /etc/pacman.d/hooks -Syu --needed "${confirmacao[@]}" "${dependencias[@]}" || return
-    fi
-    if [[ -e /var/lib/callas-os/kernel-check-failed ]]; then
-        printf 'A validação do boot falhou. Consulte os logs antes de reiniciar.\n' >&2
-        return 1
-    fi
-    /usr/local/libexec/callas-kernel-check --verify-only
+    /usr/local/libexec/callas-kernel-policy --general -- -Syu --needed --noconfirm "${dependencias[@]}" || return
+    /usr/local/libexec/callas-kernel-check
 }
 
 atualizar_aur() (
@@ -2267,7 +2260,8 @@ fi
 # ---------------- Configuração dentro do sistema ----------------
 # Create accounts and set passwords before the noninteractive configuration.
 arch-chroot /mnt useradd -m -U -G wheel -s /bin/bash "$USUARIO"
-printf '%s:%s\n%s:%s\n' "$USUARIO" "$SENHA" root "$SENHA" | arch-chroot /mnt chpasswd
+printf '%s:%s\n' "$USUARIO" "$SENHA" | arch-chroot /mnt chpasswd
+arch-chroot /mnt passwd -l root
 unset SENHA SENHA2
 
 echo ">>> Configurando o sistema"
@@ -2288,8 +2282,7 @@ gpu_pci=${10}
 risemode=${11}
 amd_gpu=${12}
 intel_gpu=${13}
-asset_base=${14:?Endereço dos assets não recebido pelo chroot}
-shift 14
+shift 13
 home=/home/$usuario
 libexec=/usr/local/libexec
 avisos=/var/log/callas-instalacao-avisos.log
@@ -2544,8 +2537,8 @@ chmod -x /etc/grub.d/10_linux
 install -d /etc/callas-os
 printf '%s\n' 'grub-custom-v2' > /etc/callas-os/grub-layout
 
-# Mantém essa arquitetura após futuras atualizações do pacote grub.
-install -d /usr/local/libexec /etc/pacman.d/hooks
+# A Central pode validar e regenerar este layout quando o usuário a aciona.
+install -d /usr/local/libexec
 cat > /usr/local/libexec/callas-grub-custom <<'CALLAS_GRUB_CUSTOM'
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -2563,30 +2556,14 @@ trap 'rm -f "$tmp"' EXIT
 grub-mkconfig -o "$tmp"
 [[ -s "$tmp" ]]
 grub-script-check "$tmp"
-grep -Eq '(^|[[:space:]/])vmlinuz-linux([[:space:]]|$)' "$tmp"
-grep -Eq '(^|[[:space:]/])vmlinuz-linux-lts([[:space:]]|$)' "$tmp"
-grep -q "menuentry 'Callas OS Linux'" "$tmp"
-grep -q "menuentry 'Callas OS (kernel LTS - recuperação)'" "$tmp"
-grep -q "menuentry 'Callas OS (diagnóstico sem splash)'" "$tmp"
+esp_uuid=$(findmnt -n -o UUID --mountpoint /boot)
+python /usr/local/libexec/callas-boot-theme --verify-config "$tmp" --boot-uuid "$esp_uuid"
 
 chmod 0600 "$tmp"
 mv -f "$tmp" /boot/grub/grub.cfg
 trap - EXIT
 CALLAS_GRUB_CUSTOM
 chmod 0755 /usr/local/libexec/callas-grub-custom
-
-cat > /etc/pacman.d/hooks/99-callas-grub-custom.hook <<'CALLAS_GRUB_CUSTOM_HOOK'
-[Trigger]
-Operation = Install
-Operation = Upgrade
-Type = Package
-Target = grub
-
-[Action]
-Description = Restaurando entradas personalizadas do GRUB do Callas OS...
-When = PostTransaction
-Exec = /usr/local/libexec/callas-grub-custom
-CALLAS_GRUB_CUSTOM_HOOK
 
 # Instala a entrada UEFI normal. Alguns firmwares/VMs recusam gravar NVRAM;
 # isso não deve impedir a instalação porque também criamos o caminho fallback.
@@ -2677,6 +2654,8 @@ fi
 
 # Unattended initial AUR installation. Recipes build without root/sudo;
 # the root orchestrator installs dependencies and finished packages.
+useradd --system --user-group --no-create-home --home-dir /var/empty/callas-aur \
+  --shell /usr/bin/nologin callas-aur
 instalar_aur() {
   /usr/local/libexec/callas-aur-install "$usuario" "$@" || {
     aviso "Falha ao instalar via AUR: $*. Consulte o log da instalação."; return 1;
@@ -2701,9 +2680,6 @@ fi
 if (( broadcom )); then instalar_aur broadcom-wl-dkms || :; fi
 
 # ---------------- Brave tradicional e Origin: mesma configuração ----------------
-curl -fsSL --retry 2 "$asset_base/bonjourr/callas-profile.json" \
-  -o /usr/share/callas-os/bonjourr-profile.json ||
-  aviso 'Não consegui baixar o perfil padrão do Bonjourr.'
 browser_helper=/usr/local/libexec/callas-browser
 python3 "$browser_helper" --system
 como_usuario env XDG_CONFIG_HOME="$home/.config" python3 "$browser_helper" --user --default-origin
@@ -2775,7 +2751,7 @@ chmod 0700 /mnt/usr/local/share/callas-os/install-config.sh
 bash -n /mnt/usr/local/share/callas-os/install-config.sh
 arch-chroot /mnt /usr/bin/bash /usr/local/share/callas-os/install-config.sh \
   "$USUARIO" "$FUSO" "$LOCALE" "$TECLADO" "$HOSTNAME" "$UUID_RAIZ" \
-  "$NVIDIA" "$VM" "$BROADCOM" "$GPU_PCI" "$RISEMODE" "$AMD_GPU" "$INTEL_GPU" "$CALLAS_ASSET_BASE" \
+  "$NVIDIA" "$VM" "$BROADCOM" "$GPU_PCI" "$RISEMODE" "$AMD_GPU" "$INTEL_GPU" \
   "${CALLAS_UUIDS_FORMATADOS[@]}"
 sync -f /mnt/boot
 sync -f /mnt

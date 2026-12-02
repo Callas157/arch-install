@@ -255,4 +255,31 @@ class UpdaterGuiTests(unittest.TestCase):
         from PySide6.QtCore import QCoreApplication, QEvent
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_callas_update_keeps_partial_migration_pending_and_hides_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            release = Path(tmp) / 'release.json'
+            for code, state in ((2, 'incomplete'), (0, 'incompatible-boot')):
+                with self.subTest(code=code, state=state):
+                    release.write_text(f'{{"version":"3.34.1","target":"3.34.2","status":"{state}"}}')
+                    with patch.object(gui, 'OS_RELEASE', release):
+                        window = gui.Window()
+                        window.navigate('updates')
+                        master, slave = gui.pty.openpty()
+                        os.close(slave)
+                        window.master = master
+                        os.set_blocking(master, False)
+                        window.notifier = gui.QSocketNotifier(master, gui.QSocketNotifier.Read, window)
+                        window.process = Mock(returncode=code)
+                        window.process.poll.return_value = code
+                        window.action = 'callas'
+                        with patch.object(gui, 'package_state', return_value={}):
+                            window.poll()
+                        self.assertIn('pendente', window.stage.text().lower())
+                        self.assertIn('pendente', window.home_heading.text())
+                        self.assertFalse(window.reboot_pending)
+                        self.assertTrue(window.restart_panel.isHidden())
+                        self.assertFalse(window.details.isHidden())
+                        window.close()
+                        window.deleteLater()
+
 if __name__ == '__main__': unittest.main()

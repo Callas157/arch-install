@@ -142,7 +142,7 @@ class CatalogTests(unittest.TestCase):
         security = (UP / 'callas-security.sh').read_text()
         release = (UP / 'callas-release.py').read_text()
         update = (UP / 'callas-config-update.sh').read_text()
-        self.assertIn('module.stage_files(sys.argv[1], sys.argv[2], progress=False)', installer)
+        self.assertIn('module.stage_files(stage, ref, progress=False, tree=tree)', installer)
         for name in ('callas-apps.py', 'callas-apps.json'):
             self.assertIn('programas-callas-os/atualizador/' + name, release)
             self.assertIn(name, security)

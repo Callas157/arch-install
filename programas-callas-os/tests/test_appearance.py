@@ -213,10 +213,13 @@ class AppearanceTests(unittest.TestCase):
         panel = self.state / 'theme'
         panel.mkdir(parents=True)
         (panel / 'Main.qml').touch()
-        selection = self.state / 'sddm.conf'
+        selection = self.state / 'sddm.conf.d/90-callas-glass.conf'
         user_config = panel / 'theme.conf.user'
-        with patch.multiple(appearance, GREETER=panel, SDDM_CONFIG=selection, ASSETS=ROOT / 'assets'), \
-                patch.object(appearance.os, 'geteuid', return_value=0):
+        with patch.multiple(appearance, GREETER=panel, SDDM_CONFIG=selection, ASSETS=ROOT / 'assets',
+                            SDDM_MAIN_CONFIG=self.state / 'sddm.conf', SDDM_SYSTEM_CONFIG=self.state / 'vendor'), \
+                patch.object(appearance.os, 'geteuid', return_value=0), \
+                patch.object(appearance.subprocess, 'run') as systemctl:
+            systemctl.return_value.returncode = 3
             appearance.sddm('black', activate=True)
             self.assertIn('greeter-black.jpg', user_config.read_text())
             appearance.sddm('sunset')
@@ -226,6 +229,74 @@ class AppearanceTests(unittest.TestCase):
             self.assertIn('wallpaper=file:///personal.jpg', user_config.read_text())
             appearance.sddm('violet', set_wallpaper=True, keep_palette=True)
             self.assertIn('greeter-violet.jpg', user_config.read_text())
+
+    def test_glass_activation_with_legacy_breeze_retains_the_previous_theme(self):
+        panel = self.state / 'theme'
+        panel.mkdir(parents=True)
+        (panel / 'Main.qml').touch()
+        etc = self.state / 'etc'
+        fragments = etc / 'sddm.conf.d'
+        fragments.mkdir(parents=True)
+        legacy = fragments / '99-callas-kde-breeze.conf'
+        original = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
+        legacy.write_bytes(original)
+        selection = fragments / '90-callas-glass.conf'
+        with patch.multiple(appearance, GREETER=panel, SDDM_CONFIG=selection,
+                            SDDM_MAIN_CONFIG=etc / 'sddm.conf', SDDM_SYSTEM_CONFIG=self.state / 'vendor'), \
+                patch.object(appearance.os, 'geteuid', return_value=0), \
+                patch.object(appearance.subprocess, 'run') as systemctl:
+            systemctl.return_value.returncode = 3
+            appearance.sddm('violet', activate=True)
+            effective = sorted(fragments.glob('*.conf'))[-1]
+            self.assertIn('Current=callas-glass', effective.read_text())
+            self.assertEqual(legacy.read_bytes(), original)
+            appearance.sddm('violet', deactivate=True)
+            self.assertEqual(list(fragments.glob('*.conf')), [legacy])
+            self.assertEqual(legacy.read_bytes(), original)
+            selection.write_bytes(appearance.SDDM_MANAGED)
+            appearance.sddm('violet')
+            self.assertIn('Current=callas-glass', sorted(fragments.glob('*.conf'))[-1].read_text())
+
+    def test_custom_sddm_precedence_is_reported_before_mutating_the_greeter(self):
+        panel = self.state / 'theme'
+        panel.mkdir(parents=True)
+        (panel / 'Main.qml').touch()
+        user_config = panel / 'theme.conf.user'
+        user_config.write_text('[General]\nwallpaper=file:///personal.jpg\n')
+        etc = self.state / 'etc'
+        fragments = etc / 'sddm.conf.d'
+        fragments.mkdir(parents=True)
+        selection = fragments / '90-callas-glass.conf'
+        main_config = etc / 'sddm.conf'
+        original = '[Theme]\nCurrent=personal # preferência ativa\n'
+        for override in (main_config, fragments / '99-personal.conf'):
+            with self.subTest(override=override.name):
+                override.write_text(original)
+                with patch.multiple(appearance, GREETER=panel, SDDM_CONFIG=selection,
+                                    SDDM_MAIN_CONFIG=main_config, SDDM_SYSTEM_CONFIG=self.state / 'vendor'), \
+                        patch.object(appearance.os, 'geteuid', return_value=0), \
+                        patch.object(appearance.subprocess, 'run') as systemctl:
+                    systemctl.return_value.returncode = 3
+                    with self.assertRaisesRegex(ValueError, override.name):
+                        appearance.sddm('violet', set_wallpaper=True, activate=True)
+                self.assertEqual(override.read_text(), original)
+                self.assertIn('wallpaper=file:///personal.jpg', user_config.read_text())
+                self.assertFalse(selection.exists())
+                override.unlink()
+
+    def test_running_plasma_login_prevents_sddm_activation(self):
+        panel = self.state / 'theme'
+        panel.mkdir(parents=True)
+        (panel / 'Main.qml').touch()
+        selection = self.state / '90-callas-glass.conf'
+        with patch.multiple(appearance, GREETER=panel, SDDM_CONFIG=selection), \
+                patch.object(appearance.os, 'geteuid', return_value=0), \
+                patch.object(appearance.subprocess, 'run') as systemctl:
+            systemctl.return_value.returncode = 0
+            with self.assertRaisesRegex(ValueError, 'Plasma Login'):
+                appearance.sddm('violet', activate=True)
+        self.assertFalse(selection.exists())
+        self.assertFalse((panel / 'theme.conf.user').exists())
 
     def test_clean_provisioning_selects_login_and_keeps_resources_public(self):
         stage = self.state / 'stage'

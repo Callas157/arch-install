@@ -22,12 +22,12 @@ if [[ ${2:-} == --appearance-only ]]; then
   exit 0
 fi
 
-for name in callas-widget.py relogio-moderno.plasmoid callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh; do
+for name in callas-widget.py relogio-moderno.plasmoid callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh callas-boot-theme.py; do
   [[ -f $stage/$name && ! -L $stage/$name && $(stat -c %u "$stage/$name") == 0 ]] || {
     echo "Arquivo verificado ausente/inseguro: $name" >&2; exit 1;
   }
 done
-for name in callas-discord.py callas-browser.py callas-defaults.py callas-uninstall.py callas-apps.py callas-apps.json callas-kernel-policy.py callas-nvidia-prepare.py callas-game-logs.py callas-update-state.py callas-spotify-permissions.sh callas-aur-install.py callas-autostart.py callas-version.py callas-nekofetch.sh callas-release.py callas-logs.py callas-kernel-check.sh put-update.sh callas-aur.py callas-storage.py callas-maintenance.py callas-native.py; do
+for name in callas-discord.py callas-browser.py callas-defaults.py callas-uninstall.py callas-apps.py callas-apps.json callas-kernel-policy.py callas-nvidia-prepare.py callas-game-logs.py callas-update-state.py callas-spotify-permissions.sh callas-aur-install.py callas-autostart.py callas-version.py callas-nekofetch.sh callas-release.py callas-logs.py callas-kernel-check.sh put-update.sh callas-aur.py callas-storage.py callas-maintenance.py callas-native.py callas-boot-theme.py; do
   [[ -f $stage/$name && ! -L $stage/$name && $(stat -c %u "$stage/$name") == 0 ]] || {
     echo "Arquivo verificado ausente/inseguro: $name" >&2; exit 1;
   }
@@ -77,6 +77,7 @@ for name in callas-discord.py callas-browser.py callas-defaults.py callas-uninst
     callas-release.py) target=callas-release ;;
     callas-logs.py) target=callas-logs ;;
     callas-kernel-check.sh) target=callas-kernel-check ;;
+    callas-boot-theme.py) target=callas-boot-theme ;;
     put-update.sh) target=put-update ;;
     callas-aur.py) target=callas-aur ;;
     callas-storage.py) target=callas-storage ;;
@@ -175,42 +176,17 @@ chmod 0644 /etc/pacman.d/hooks/95-callas-browser-defaults.hook
 printf '%s\n' "$usuario" > /etc/callas-os/log-user
 printf '%s\n' "${CALLAS_RELEASE_REF:-installation}" > /etc/callas-os/security-release
 
-  # Runs before the distribution's DKMS removal hook. Failure aborts the entire
-  # transaction while the working kernels/modules are still installed.
-  cat > /etc/pacman.d/hooks/00-callas-kernel-deny-remove.hook <<'KERNEL_REMOVE_HOOK'
-[Trigger]
-Operation = Remove
-Type = Package
-Target = linux*
-Target = nvidia*
-Target = lib32-nvidia*
-Target = libxnvctrl
-Target = opencl-nvidia
-Target = lib32-opencl-nvidia
-
-[Action]
-Description = Impedir remocao automatica dos kernels e driver preservados
-When = PreTransaction
-NeedsTargets
-AbortOnFail
-Exec = /usr/local/libexec/callas-kernel-policy --remove
-KERNEL_REMOVE_HOOK
-
-  cat > /etc/pacman.d/hooks/00-callas-kernel-policy.hook <<'KERNEL_POLICY_HOOK'
-[Trigger]
-Operation = Install
-Operation = Upgrade
-Type = Package
-Target = *
-
-[Action]
-Description = Preservar kernel e NVIDIA ate validar compilacao candidata
-When = PreTransaction
-NeedsTargets
-AbortOnFail
-Exec = /usr/local/libexec/callas-kernel-policy
-KERNEL_POLICY_HOOK
-
+# Retire the Callas hooks that affected pacman outside the Central.
+retire_hook() {
+  local hook=$1 executable=$2
+  if [[ -f $hook ]] && grep -Fxq "Exec = $executable" "$hook"; then
+    rm -f -- "$hook"
+  fi
+}
+retire_hook /etc/pacman.d/hooks/00-callas-kernel-policy.hook /usr/local/libexec/callas-kernel-policy
+retire_hook /etc/pacman.d/hooks/00-callas-kernel-deny-remove.hook '/usr/local/libexec/callas-kernel-policy --remove'
+retire_hook /etc/pacman.d/hooks/99-zz-callas-kernels.hook /usr/local/libexec/callas-kernel-check
+retire_hook /etc/pacman.d/hooks/99-callas-grub-custom.hook /usr/local/libexec/callas-grub-custom
 
 [[ ${2:-} != --helpers-only ]] || exit 0
 
@@ -377,26 +353,6 @@ UDEV
       if systemctl is-active --quiet risemode-driver; then systemctl restart risemode-driver; fi
     fi
   fi
-
-  cat > /etc/pacman.d/hooks/99-zz-callas-kernels.hook <<'HOOK'
-[Trigger]
-Operation = Install
-Operation = Upgrade
-Type = Package
-Target = linux
-Target = linux-lts
-Target = linux-headers
-Target = linux-lts-headers
-Target = nvidia-open-dkms
-Target = nvidia-utils
-Target = lib32-nvidia-utils
-Target = xone-dkms
-
-[Action]
-Description = Validar kernels padrão/LTS, DKMS e boot; guardar logs Callas OS
-When = PostTransaction
-Exec = /usr/local/libexec/callas-kernel-check
-HOOK
 
   if ! id callas-aur >/dev/null 2>&1; then
     useradd --system --user-group --no-create-home --home-dir /var/empty/callas-aur --shell /usr/bin/nologin callas-aur

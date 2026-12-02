@@ -188,15 +188,49 @@ def receive(payload):
     return path
 
 
-def snapshot(account, game, pid, reason, detail=''):
+def automatic_kernel_summary(pid):
+    if not re.fullmatch(r'[1-9][0-9]{0,9}', str(pid)) or int(pid) <= 1:
+        return 'Correlação automática com o kernel indisponível para este evento.'
+    exact_pid = re.escape(str(pid)) + r'(?![0-9])'
+    categories = {
+        'GPU NVIDIA: erro Xid': r'^NVRM: Xid\b.*\bpid\s*=\s*' + exact_pid,
+        'GPU AMD: falha de processo': r'^amdgpu\b.*(?:Process information:|VM_L2_PROTECTION_FAULT).*\bpid\s*[=: ]\s*' + exact_pid,
+        'Memória: processo encerrado': r'^(?:(?:Memory cgroup out of memory|Out of memory):\s+)?Killed process\s+' + exact_pid,
+    }
+    raw = bounded_command(['journalctl', '-k', '-b', '--since=-2min', '-n', '1500',
+                           '--no-pager', '-o', 'json', '--output-fields=MESSAGE',
+                           '--grep', '|'.join(categories.values())])
+    if raw.startswith('[Coleta indisponível:'):
+        return 'Correlação automática com o kernel indisponível para este evento.'
+    counts = dict.fromkeys(categories, 0)
+    for line in raw.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        message = entry.get('MESSAGE') if isinstance(entry, dict) else None
+        if isinstance(message, str):
+            for category, pattern in categories.items():
+                if re.search(pattern, message):
+                    counts[category] += 1
+    return '\n'.join(f'{category} associado ao processo do jogo ({count}).'
+                     for category, count in counts.items() if count) or 'Nenhum evento de kernel associado ao processo do jogo.'
+
+
+def snapshot(account, game, pid, reason, detail='', *, automatic=False, coredump=False):
     # Root never follows a user path or writes into the user's Documents folder.
     if os.geteuid() != 0 or account.pw_uid < 1000: raise ValueError('Usuário inválido')
     process = ''
-    if owned_process(pid, account.pw_uid):
+    owns_pid = owned_process(pid, account.pw_uid)
+    if owns_pid:
         process = bounded_command(['ps', '-L', '-p', str(int(pid)), '-o', 'pid,tid,stat,wchan:32,comm'], limit=64*1024)
+    if automatic:
+        kernel = automatic_kernel_summary(pid if owns_pid or coredump else None)
+    else:
+        kernel = bounded_command(['journalctl', '-k', '-b', '--since=-10min', '-n', '1500', '--no-pager', '-o', 'short-iso'])
     payload = dict(game=game, pid=pid, reason=reason, time=datetime.datetime.now().astimezone().isoformat(),
         detail=''.join(c for c in str(detail) if c.isprintable() or c in '\n\t')[:64*1024]+'\n'+process,
-        kernel=bounded_command(['journalctl', '-k', '-b', '--since=-10min', '-n', '1500', '--no-pager', '-o', 'short-iso']))
+        kernel=kernel)
     env = ['env', '-i', 'PATH=/usr/bin:/bin', 'HOME='+account.pw_dir, 'USER='+account.pw_name,
            'LOGNAME='+account.pw_name, 'LANG=C.UTF-8', 'XDG_RUNTIME_DIR=/run/user/'+str(account.pw_uid)]
     subprocess.run(['runuser', '-u', account.pw_name, '--', *env, HELPER, '--receive'],
@@ -205,7 +239,10 @@ def snapshot(account, game, pid, reason, detail=''):
 
 def event_game(event, uid):
     if event.get('MESSAGE_ID') == CORE_ID:
-        if event.get('COREDUMP_UID') != str(uid): return None
+        unit = event.get('_SYSTEMD_UNIT')
+        if (event.get('COREDUMP_UID') != str(uid) or not isinstance(unit, str)
+                or not re.fullmatch(r'systemd-coredump@[^/\s]+\.service', unit)):
+            return None
         raw = event.get('COREDUMP_ENVIRON', '')
         if isinstance(raw, list):
             raw = bytes(raw).decode('utf-8', 'replace') if all(isinstance(n, int) and 0 <= n <= 255 for n in raw) else '\n'.join(str(n) for n in raw)
@@ -235,7 +272,8 @@ def handle_event(event, account, seen):
     if not game: return False
     key = hashlib.sha256(str(event.get('__CURSOR', json.dumps(event, sort_keys=True))).encode()).hexdigest()
     if key in seen: return False
-    if event.get('MESSAGE_ID') == CORE_ID:
+    coredump = event.get('MESSAGE_ID') == CORE_ID
+    if coredump:
         pid = event.get('COREDUMP_PID', ''); reason = 'Sistema: falha com coredump'
         detail = '\n'.join(k+'='+str(event.get(k, ''))[:16000 if k=='MESSAGE' else 800] for k in
             ('COREDUMP_COMM', 'COREDUMP_EXE', 'COREDUMP_SIGNAL', 'COREDUMP_USER_UNIT', 'MESSAGE'))
@@ -244,7 +282,7 @@ def handle_event(event, account, seen):
         detail = 'Janela: '+clean(data.get('title', ''))
     dedupe = 'recent:'+str(game.get('appid') or game['name'])+':'+str(pid)
     if time.time()-seen.get(dedupe, 0) < 120: return False
-    snapshot(account, game, pid, reason, detail)
+    snapshot(account, game, pid, reason, detail, automatic=True, coredump=coredump)
     seen[key] = time.time()
     seen[dedupe] = time.time()
     return True
@@ -258,7 +296,7 @@ def watch_system():
     except (OSError, ValueError): seen = {}
     if not isinstance(seen, dict): seen = {}
     seen = {k:v for k,v in seen.items() if isinstance(k, str) and isinstance(v, (int, float))}
-    fields = '__CURSOR,MESSAGE_ID,MESSAGE,_UID,SYSLOG_IDENTIFIER,COREDUMP_UID,COREDUMP_PID,COREDUMP_COMM,COREDUMP_EXE,COREDUMP_SIGNAL,COREDUMP_CGROUP,COREDUMP_USER_UNIT,COREDUMP_ENVIRON'
+    fields = '__CURSOR,MESSAGE_ID,MESSAGE,_UID,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER,COREDUMP_UID,COREDUMP_PID,COREDUMP_COMM,COREDUMP_EXE,COREDUMP_SIGNAL,COREDUMP_CGROUP,COREDUMP_USER_UNIT,COREDUMP_ENVIRON'
     command = ['journalctl', '-b', '-f', '--since=-2min', '--no-pager', '-o', 'json', '--output-fields='+fields,
                'MESSAGE_ID='+CORE_ID, '+', 'SYSLOG_IDENTIFIER=callas-game-event', '_UID='+str(account.pw_uid)]
     child = subprocess.Popen(command, stdout=subprocess.PIPE)

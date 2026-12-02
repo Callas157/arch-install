@@ -21,7 +21,7 @@ DEPENDENCIES={
     'security':('callas-browser.py','callas-defaults.py','default-app-icons.json','callas-uninstall.py','callas-apps.py','callas-apps.json','callas-update-gui.py','callas-update-gui-install.py','callas-baterias-install.py','callas-baterias.tar.gz','callas-security.sh','callas-game-logs.py','callas-native.py','callas-kernel-policy.py','callas-nvidia-prepare.py','callas-hd500-reparar.sh'),
     'apps':('callas-apps.py','callas-apps.json','callas-spotify-permissions.sh','callas-aur-install.py','callas-native.py','callas-kernel-check.sh'),
     'tools':('callas-monitores.py','callas-janelas.py','callas-inicio-kde.sh','callas-kde-desligamento-login.sh'),
-    'boot':('callas.script','callas.plymouth','callas-boot-theme.py'),
+    'boot':('callas.script','callas.plymouth','callas-boot-theme.py','callas-kernel-check.sh'),
     'flatpaks':('callas-apps.py','callas-apps.json'), 'browser':('callas-browser.py',),
     'desktop':('callas-kde-defaults.py','callas-profile.png'),
     'session':('callas-game-logs.py','callas-inicio-kde.sh','callas-janelas.py','callas-nekofetch.sh','callas-version.py'),
@@ -32,11 +32,15 @@ REQUIRED={
                    '/usr/local/share/callas-os/glass/catalog.json',
                    '/usr/share/sddm/themes/callas-glass/Main.qml'),
     'storage':('/usr/local/libexec/callas-steam-libraries','/etc/xdg/autostart/callas-steam-libraries.desktop'),
-    'security':('/usr/local/lib/callas-update/callas-update-gui.py','/usr/local/libexec/callas-update-gui-install','/usr/local/share/callas-os/baterias/callas_baterias.py','/usr/local/libexec/callas-baterias-install','/etc/systemd/user/callas-baterias.service','/etc/udev/rules.d/71-callas-baterias.rules','/etc/xdg/autostart/callas-baterias.desktop','/etc/callas-os/security-version','/etc/systemd/system/callas-game-events.service','/etc/sudoers.d/20-callas-security','/etc/udev/rules.d/70-callas-g920.rules','/etc/pacman.d/hooks/00-callas-kernel-policy.hook','/etc/pacman.d/hooks/00-callas-kernel-deny-remove.hook'),
+    'security':('/usr/local/lib/callas-update/callas-update-gui.py','/usr/local/libexec/callas-update-gui-install','/usr/local/share/callas-os/baterias/callas_baterias.py','/usr/local/libexec/callas-baterias-install','/etc/systemd/user/callas-baterias.service','/etc/udev/rules.d/71-callas-baterias.rules','/etc/xdg/autostart/callas-baterias.desktop','/etc/callas-os/security-version','/etc/systemd/system/callas-game-events.service','/etc/sudoers.d/20-callas-security','/etc/udev/rules.d/70-callas-g920.rules'),
     'apps':(),
     'tools':('/usr/local/share/applications/io.github.Callas157.Monitores.desktop','/etc/systemd/user/callas-janelas.service'),
     'boot': ('/etc/grub.d/09_callas', '/boot/grub/grub.cfg',
              '/boot/initramfs-linux.img', '/boot/initramfs-linux-lts.img',
+             '/usr/local/libexec/callas-boot-theme',
+             *('/usr/share/plymouth/themes/callas/' + name for name in (
+                 'splash.png', 'callas.plymouth', 'callas.script',
+             )),
              *('/boot/grub/themes/callas/' + name for name in (
                  'theme.txt', 'background.png', 'loading.cfg',
                  'midnight-title.pf2', 'midnight-menu.pf2', 'midnight-caption.pf2',
@@ -46,6 +50,7 @@ REQUIRED={
     'desktop':('/etc/xdg/kicker-extra-favoritesrc','/usr/share/plasma/avatars/callas-profile.png'),
     'session':('/etc/systemd/user/callas-game-logs.service',),
 }
+BOOT_PENDING = ('/boot/grub/.callas-theme-pending', '/boot/.callas-initramfs-pending')
 
 
 # Check the deployed helpers too, so a missing/changed helper cannot be hidden
@@ -178,7 +183,7 @@ def installed_files(phase):
 def intact(user):
     data = state(user)
     observed = data.get('_installed', {})
-    return all(phase in data and phase in observed
+    return not any(Path(path).exists() for path in BOOT_PENDING) and all(phase in data and phase in observed
                and observed[phase] == installed_files(phase)
                and not application_status(phase).get('pending')
                and all(Path(p).exists() for p in REQUIRED[phase])
@@ -188,7 +193,8 @@ def intact(user):
 def needed(phase,stage,user,force=False):
     data = state(user)
     recorded = data.get('_installed', {})
-    return (force or data.get(phase) != fingerprint(phase,stage)
+    return (force or (phase == 'boot' and any(Path(path).exists() for path in BOOT_PENDING))
+            or data.get(phase) != fingerprint(phase,stage)
             or phase not in recorded or recorded[phase] != installed_files(phase)
             or bool(application_status(phase).get('pending'))
             or any(not Path(p).exists() for p in REQUIRED[phase]))

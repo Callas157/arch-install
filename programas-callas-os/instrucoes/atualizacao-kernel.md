@@ -2,52 +2,23 @@
 
 Leia junto com [AGENTS.md](../AGENTS.md) e [versionamento.md](versionamento.md).
 
-## Escopo que não pode ser ultrapassado
+## Instalação limpa
 
-Leia a seção “Regra obrigatória: cada opção respeita seu escopo” em [AGENTS.md](../AGENTS.md) antes de alterar qualquer fluxo. **A opção 5 — Callas OS Update só atende aplicativos (adição/remoção autorizada) e configurações do Linux/Callas OS. Não altera pacotes de kernel, headers ou driver NVIDIA**, inclusive reinstalação, remoção, substituição e downgrade. Uma dependência incompatível interrompe a transação; não autoriza atualização geral, troca do driver ou ativação/antecipação do agendamento.
+O instalador busca `linux`, `linux-headers`, `linux-lts` e `linux-lts-headers` nos repositórios atuais do Arch. Confere os pares e instala os pacotes com a política de assinaturas do Arch. O kernel principal aparece primeiro no GRUB e inicia após cinco segundos. O LTS fica em segundo. Em GPUs compatíveis, a escolha inicial do Callas OS é NVIDIA Open DKMS **610.57.04**, com pacotes assinados do Arquivo do Arch. A validação verifica os módulos nos dois kernels e os arquivos de boot.
 
-A instalação limpa usa Linux **7.2.15.arch1-1** com os headers correspondentes do Arquivo do Arch e Linux LTS com headers dos repositórios atuais. O kernel principal é a primeira opção do GRUB e inicia após cinco segundos. O LTS fica em segundo. Em GPUs compatíveis, a versão inicial é NVIDIA Open DKMS **610.57.04**. Os pacotes arquivados e suas assinaturas são verificados antes de formatar. A série 7.2 encerrou o suporte upstream.
+## Escolha no sistema instalado
 
-## Troca manual na Central
+- **Kernel Linux** mostra o kernel em uso, os pacotes instalados e as versões disponíveis. A seleção instala ou reverte `linux` e `linux-headers` em conjunto, enquanto o LTS fica disponível no GRUB. Pode digitar a versão de pacote completa se precisar, por exemplo `7.3.6.arch1-2`.
+- **Driver NVIDIA** oferece versões do Arquivo do Arch para a pilha oficial Open DKMS, incluindo anteriores. A seleção verifica as assinaturas, a GPU e os módulos. **Reparar versão instalada** recompila a pilha selecionada no próprio sistema quando necessário. Os registros do Callas OS acompanham o estado efetivo dos pacotes após validação.
+- **Atualizar geral** pode atualizar os kernels do Arch e preserva a pilha NVIDIA instalada naquela operação. A Central registra um diagnóstico se o teste da combinação falhar. Escolher outra versão no painel ou administrar o sistema diretamente segue disponível.
+- **Aplicativos nativos** e **Callas OS Update** ficam no escopo de aplicativos e configurações. Se uma dependência exigir alterar kernel, headers ou NVIDIA, a Central adia essa operação e informa o motivo. A opção 5 mantém as atualizações manuais e conserva o boot quando uma migração depende de um ajuste do usuário.
 
-- **Kernel Linux** mostra o kernel em uso e as versões instaladas. A seleção troca `linux` e `linux-headers` juntos. Escolha uma versão anterior para reverter e selecione **Callas OS Linux** no GRUB para iniciá-la.
-- **Driver NVIDIA** verifica a GPU pelo barramento PCI, confere a pilha assinada e testa os módulos nos dois kernels. A ação **Reparar versão instalada** recompila os módulos da versão atual.
-- Se a listagem do Arquivo do Arch estiver indisponível, digite a versão do kernel no formato do pacote, como `7.2.15.arch1-1`, ou a versão do driver, como `610.57.04`. A instalação depende dos pacotes e assinaturas correspondentes.
-- Os seletores preparam os pacotes anteriores antes de aplicar a troca e tentam restaurá-los se houver falha depois que os pacotes mudarem. O Callas OS Update migra os blocos `IgnorePkg` antigos do projeto.
+## Administração direta
 
-A opção **4 — Atualizar geral** também pode atualizar os pares de kernel/headers. Ela preserva a escolha da NVIDIA nessa transação. As ações da Central são manuais. Os agendamentos antigos permanecem desativados.
+O Callas OS deixa o Pacman usar a configuração e os hooks do Arch e do próprio usuário. A migração retira os hooks globais de kernel e NVIDIA distribuídos pelo Callas OS. As verificações de escopo e compatibilidade são aplicadas somente aos comandos iniciados pela Central. Pacotes, kernels personalizados, drivers e personalizações do Callas podem ser modificados ou removidos por um administrador. O suporte e os testes da Central cobrem as pilhas que ela conhece.
 
-## Antes da transação
+## Verificação e recuperação
 
-O hook `00-callas-kernel-policy.hook` recebe todos os alvos, usa PreTransaction, NeedsTargets e AbortOnFail, e roda antes dos hooks que removem módulos. O comando geral e os seletores exigem antes `callas-kernel-policy --check-hooks`: auxiliar e hooks precisam existir, pertencer a root, ter permissões seguras e corresponder às definições esperadas. A transação usa explicitamente o diretório desses hooks. Só o comando oficial da opção 4 recebe `CALLAS_KERNEL_UPDATE_CONTEXT=general`; não exporte essa autorização globalmente nem para o AUR.
+A Central confere dependências, pacotes e assinaturas e, nas trocas compatíveis, testa o DKMS num diretório temporário antes de aplicar. Depois, verifica módulos, initramfs e GRUB. Os seletores preparam os pacotes anteriores para tentar restaurá-los se a validação pós-transação falhar. Use a entrada LTS quando estiver operacional e consulte os detalhes ou a mídia de recuperação se o boot precisar de reparo. Uma compilação bem-sucedida confirma a construção dos módulos, enquanto Wayland e jogos exigem teste na GPU.
 
-O teste com NVIDIA exige pares oficiais completos (`linux` e `linux-headers`, ou `linux-lts` e `linux-lts-headers`) na mesma transação. As versões do kernel e dos headers devem coincidir. Na atualização geral, os pacotes candidatos vêm do cache do pacman. A seleção manual usa pacotes locais assinados como alvos da transação; metadados são consultados em locale C, independentemente do idioma do sistema.
-
-O teste extrai dados dos pacotes em diretório temporário, sem executar scripts de instalação. Um namespace de montagem privado usa a árvore candidata apenas naquela visão de `/usr/lib/modules`, mantém `/usr/src` somente leitura e direciona a árvore DKMS para a área temporária. Executa `dkms add` e `dkms build`, não `dkms install`. Os quatro módulos produzidos devem informar a versão NVIDIA instalada e o vermagic candidato.
-
-Falha no build, pacote/fonte/ferramenta ausente, par incompleto, kernel não suportado ou impossibilidade de criar isolamento bloqueiam a transação inteira. Se DKMS, compiladores ou bibliotecas/ferramentas de build/assinatura também forem mudar, a transação é bloqueada: não é seguro aprová-la com o ambiente anterior. Não contorne isso com atualização parcial da base ou troca do driver.
-
-Esse bloqueio pode manter a atualização geral pendente nas tentativas seguintes, pois os mesmos pacotes continuam na fila. Uma solução futura precisaria validar também o ambiente de compilação candidato ou adotar outra estratégia completa revisada. Não anuncie que o modo geral sempre conseguirá atualizar nem remova a proteção para destravá-lo.
-
-O hook separado `00-callas-kernel-deny-remove.hook` impede interpretar remoção como atualização. Os hooks são proteções operacionais; não impedem um administrador root de editar a política deliberadamente.
-
-## Depois da transação
-
-A compilação prévia prova compatibilidade naquele ambiente, não garante sucesso contra falta de disco, interrupções ou outras falhas posteriores. Os artefatos de teste são temporários; o DKMS normal prepara os módulos instalados. Preserve a validação final de módulos, initramfs e GRUB e o bloqueio de conclusão/reinício quando houver erro.
-
-O diagnóstico prévio fica em `/var/lib/callas-os/kernel-preflight-last.log`, com registro na categoria Kernel Linux quando o exportador estiver disponível. Logs e backups seguem os caminhos e limites existentes.
-
-## Revisão e publicação
-
-- Faça o backup anterior no Drive antes de editar o instalador.
-- Procure comandos pacman/Paru/AUR em todos os modos, inclusive Discord `--pacman`, hooks e agendamento.
-- Mantenha `put-update.sh` e sua cópia embutida idênticos; distribua helper e hooks pela instalação limpa e pelo Update com estágio verificado e checkpoints.
-- Teste contextos proibidos, driver fixado, pares incompletos, falha de namespace/build, locale português, módulos incorretos e bloqueio antes da transação. Diferencie simulação de compilação/boot real.
-
-## Aplicativos e configurações: isolamento obrigatório
-
-- Por pedido explícito do usuário em 2026-11-15, instalação limpa, opção 5 e reaplicação do modo manual desativam os timers atuais e antigos. Não criam novos timers nem recalculam datas históricas. `--preserve-schedule` permanece aceito por compatibilidade, sem preservar timers ativos. Chamadas automáticas antigas encerram sem atualizar pacotes.
-- A opção de aplicativos nunca usa `pacman -Syu`, `-Sy` ou `--sysupgrade`. Compara a consulta isolada com o banco local; divergência ou mudança de base adia a fase. Não sincroniza o banco real para tentar uma atualização parcial.
-- Todos os caminhos nativos e AUR `-S`/`-U` usam `callas-native.guarded_transaction`, com hook temporário próprio cobrindo Install, Upgrade e Remove, `Target = *`, NeedsTargets e AbortOnFail. Conferir só os nomes pedidos não cobre dependências e substituições. Os hooks permanentes são implantados antes de pacotes e antes da saída `--helpers-only`.
-- Autorizações herdadas de atualização geral são descartadas nos pontos de entrada. Uma dependência protegida deve interromper a transação inteira. Não execute atualização geral como fallback para instalar Haruna, Boxes, Spotify, Discord ou qualquer outro aplicativo.
-- O teste opcional `test_pacman_transaction.py`, habilitado por `CALLAS_TEST_PACMAN`, valida transações reais do libalpm com banco privado e pacotes artificiais que só escrevem no diretório temporário. Cobre dependência de kernel, arquivo de kernel e aplicativo que remove/substitui um kernel. Não instala kernels reais nem valida boot/NVIDIA.
+Ao revisar uma mudança, confira os comandos reais do Pacman, a instalação limpa, as migrações históricas e as permissões dos auxiliares. O teste opcional `test_pacman_transaction.py`, com `CALLAS_TEST_PACMAN`, executa transações reais do libalpm num banco privado com pacotes de teste.

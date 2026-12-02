@@ -48,6 +48,32 @@ class VersionTests(unittest.TestCase):
         version.transition('--begin', self.file, REF)
         with self.assertRaises(ValueError): version.transition('--complete', self.file, 'b' * 40)
         self.assertIsNone(version.read_state()['version'])
+    def test_lower_version_cannot_replace_installed_release(self):
+        self.file.write_text('3.10.0\n')
+        version.transition('--begin', self.file, REF)
+        version.transition('--complete', self.file, REF)
+        before = version.STATE.read_bytes()
+        self.file.write_text('3.9.9\n')
+        with self.assertRaisesRegex(ValueError, 'anterior'):
+            version.transition('--begin', self.file, 'b' * 40)
+        self.assertEqual(version.STATE.read_bytes(), before)
+    def test_lower_version_cannot_replace_pending_release(self):
+        version.transition('--begin', self.file, REF)
+        version.transition('--complete', self.file, REF)
+        self.file.write_text('3.10.0\n')
+        version.transition('--begin', self.file, 'b' * 40)
+        version.transition('--fail', self.file, 'b' * 40)
+        before = version.STATE.read_bytes()
+        self.file.write_text('3.9.9\n')
+        with self.assertRaisesRegex(ValueError, 'anterior'):
+            version.transition('--begin', self.file, 'c' * 40)
+        self.assertEqual(version.STATE.read_bytes(), before)
+    def test_same_version_can_resume_on_a_newer_commit(self):
+        version.transition('--begin', self.file, REF)
+        version.transition('--fail', self.file, REF)
+        version.transition('--begin', self.file, 'b' * 40)
+        version.transition('--complete', self.file, 'b' * 40)
+        self.assertEqual(version.read_state()['release'], 'b' * 40)
     def test_invalid_version_cannot_write_state(self):
         self.file.write_text('3.2.0; touch /tmp/unsafe')
         with self.assertRaises(ValueError): version.transition('--begin', self.file, REF)

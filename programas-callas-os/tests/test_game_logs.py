@@ -20,6 +20,7 @@ games = importlib.util.module_from_spec(spec); spec.loader.exec_module(games)
 class GameLogTests(unittest.TestCase):
     def core(self, uid=1000):
         return {'MESSAGE_ID':games.CORE_ID, 'COREDUMP_UID':str(uid), 'COREDUMP_PID':'5162',
+                '_SYSTEMD_UNIT':'systemd-coredump@0-5161-0.service',
                 'COREDUMP_CGROUP':'/user.slice/user-1000.slice/app-steam-app2183900-5162.scope',
                 'COREDUMP_ENVIRON':'TOKEN=do-not-export\nSteamAppId=2183900',
                 'COREDUMP_COMM':'Retail.exe', 'COREDUMP_SIGNAL':'11', '__CURSOR':'cursor1'}
@@ -87,6 +88,36 @@ class GameLogTests(unittest.TestCase):
         payload=json.loads(run.call_args.kwargs['input'])
         self.assertEqual(payload['kernel'],'kernel USB event')
         self.assertNotIn('environ',payload)
+
+    def test_automatic_snapshot_keeps_only_classified_kernel_events_for_the_game_pid(self):
+        account = types.SimpleNamespace(pw_uid=1000, pw_name='callas', pw_dir='/home/callas')
+        records = '\n'.join(json.dumps({'MESSAGE': message}) for message in (
+            'NVRM: Xid (PCI:0000:01:00): 31, pid=5162, name=Game.exe, additional system details',
+            'NVRM: Xid (PCI:0000:01:00): 31, pid=25162, name=Other.exe',
+            'usb 2-1: serial number from unrelated device',
+        ))
+        with patch.object(games.os, 'geteuid', return_value=0), \
+             patch.object(games, 'bounded_command', side_effect=lambda args, **_:
+                          records if args[0] == 'journalctl' else ''), \
+             patch.object(games.subprocess, 'run') as run:
+            games.handle_event(self.core(), account, {})
+        payload = json.loads(run.call_args.kwargs['input'])
+        self.assertEqual(payload['kernel'], 'GPU NVIDIA: erro Xid associado ao processo do jogo (1).')
+
+    def test_automatic_snapshot_with_no_process_does_not_read_the_kernel_journal(self):
+        account = types.SimpleNamespace(pw_uid=1000, pw_name='callas', pw_dir='/home/callas')
+        with patch.object(games.os, 'geteuid', return_value=0), \
+             patch.object(games, 'owned_process', return_value=False), \
+             patch.object(games, 'bounded_command', return_value='kernel output') as command, \
+             patch.object(games.subprocess, 'run') as run:
+            games.handle_event(self.hang(), account, {})
+        self.assertFalse(command.called)
+        self.assertIn('indisponível', json.loads(run.call_args.kwargs['input'])['kernel'])
+
+    def test_unverified_coredump_source_is_ignored(self):
+        event = self.core()
+        event['_SYSTEMD_UNIT'] = 'user@1000.service'
+        self.assertIsNone(games.event_game(event, 1000))
 
     def test_friendly_names_private_files_collision_safety_and_existing_proton_tail(self):
         with tempfile.TemporaryDirectory() as temp:

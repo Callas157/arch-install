@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.35.0 — 2026-12-02
+
+- A instalação limpa usa o Linux e o Linux LTS atuais do Arch, com seus headers. Em GPUs compatíveis, a pilha inicial continua NVIDIA Open DKMS 610.57.04 com assinatura do Arquivo do Arch.
+- A Central aplica verificações dentro da ação escolhida. A migração remove antigos hooks globais de kernel e NVIDIA do Callas OS. A administração pelo Pacman continua disponível fora da Central, e os seletores permitem escolher versões e reverter trocas.
+- O Update confere arquivos e migrações pendentes, preserva a escolha de boot e detalha pendências sem oferecer reinício. O menu Curva da Meia-Noite mantém as entradas legíveis em resoluções menores.
+- A ativação do Glass verifica a configuração efetiva do SDDM. A migração preserva preferências pessoais de energia, blur e atalhos.
+- O instalador verifica os auxiliares e assets antes de apagar discos. Builds AUR usam conta dedicada com ambiente isolado. A migração restringe as permissões da instalação do Spotify e a exportação automática de diagnósticos do kernel.
+
 ## 3.34.1 — 2026-11-30
 
 - O menu do GRUB ganha o fundo Curva da Meia-Noite, texto maior alinhado à esquerda e destaque roxo na opção selecionada. A inicialização automática volta ao padrão de cinco segundos.

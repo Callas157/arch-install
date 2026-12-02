@@ -119,17 +119,9 @@ etapa() {
 }
 
 atualizar_arch() {
-    /usr/local/libexec/callas-kernel-policy --check-hooks || {
-        printf 'Proteção PreTransaction indisponível; atualização geral bloqueada antes do pacman.\n' >&2
-        return 1
-    }
-    mountpoint -q /boot || { printf 'A partição /boot não está montada; atualização geral interrompida antes do pacman.\n' >&2; return 1; }
-    if [[ ! -s /etc/callas-nvidia-version ]] && pacman -Qq nvidia-open-dkms >/dev/null 2>&1; then
-        printf 'Registro NVIDIA ausente. Na Central, use Driver NVIDIA → Reparar versão instalada.\n' >&2
-        return 1
-    fi
-    local origem=$1 dbpath tentativa
-    local -a dependencias=() confirmacao=(--noconfirm)
+    mountpoint -q /boot || { printf 'A partição /boot não está montada; atualização geral interrompida.\n' >&2; return 1; }
+    local dbpath tentativa
+    local -a dependencias=()
     dbpath=$(pacman-conf DBPath) || return
     for (( tentativa=0; tentativa<12; tentativa++ )); do
         [[ -e "${dbpath%/}/db.lck" ]] || break
@@ -144,38 +136,8 @@ atualizar_arch() {
         pacman -Qq base-devel >/dev/null 2>&1 || dependencias+=(base-devel)
         pacman -Qq git >/dev/null 2>&1 || dependencias+=(git)
     fi
-    if [[ -r /etc/callas-nvidia-version ]]; then
-        CALLAS_KERNEL_UPDATE_CONTEXT=general pacman --hookdir /etc/pacman.d/hooks -Syu --needed --ignore=nvidia-utils,nvidia-open-dkms,nvidia-open,nvidia-open-lts,lib32-nvidia-utils,nvidia-settings,libxnvctrl,opencl-nvidia,lib32-opencl-nvidia "${confirmacao[@]}" "${dependencias[@]}" || return
-
-        # Antes de considerar a atualização concluída, garante que o NVIDIA
-        # fixado ainda foi compilado para todos os kernels linux/linux-lts.
-        local pkgbase release falhou_modulo=0
-        for pkgbase in /usr/lib/modules/*/pkgbase; do
-            [[ -f $pkgbase ]] || continue
-            case $(<"$pkgbase") in
-                linux|linux-lts) ;;
-                *) continue ;;
-            esac
-            release=${pkgbase%/pkgbase}
-            release=${release##*/}
-            if ! dkms autoinstall -k "$release"; then
-                printf 'DKMS falhou para o kernel instalado %s. Não reinicie antes de corrigir.\n' "$release" >&2
-                falhou_modulo=1
-            fi
-            if ! modinfo -k "$release" nvidia >/dev/null 2>&1; then
-                printf 'NVIDIA %s não está disponível para o kernel %s. Não reinicie antes de corrigir.\n'                     "$(< /etc/callas-nvidia-version)" "$release" >&2
-                falhou_modulo=1
-            fi
-        done
-        (( falhou_modulo == 0 )) || return 1
-    else
-        CALLAS_KERNEL_UPDATE_CONTEXT=general pacman --hookdir /etc/pacman.d/hooks -Syu --needed "${confirmacao[@]}" "${dependencias[@]}" || return
-    fi
-    if [[ -e /var/lib/callas-os/kernel-check-failed ]]; then
-        printf 'A validação do boot falhou. Consulte os logs antes de reiniciar.\n' >&2
-        return 1
-    fi
-    /usr/local/libexec/callas-kernel-check --verify-only
+    /usr/local/libexec/callas-kernel-policy --general -- -Syu --needed --noconfirm "${dependencias[@]}" || return
+    /usr/local/libexec/callas-kernel-check
 }
 
 atualizar_aur() (

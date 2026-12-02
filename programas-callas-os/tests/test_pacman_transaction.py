@@ -93,3 +93,10 @@ class RealPacmanTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((root / 'files/haruna').read_text(), '1-1')
             self.assertEqual((root / 'files/linux').read_text(), '7.2.15-1')
+
+            # An administrator using pacman directly has no Callas transaction
+            # hook. The same signed-policy-independent fixture can be replaced.
+            direct = subprocess.run(common + ['-U', '--noconfirm', str(candidate)],
+                                    capture_output=True, text=True)
+            self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
+            self.assertEqual((root / 'files/linux').read_text(), '7.3.4-1')

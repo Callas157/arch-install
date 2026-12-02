@@ -10,10 +10,9 @@ stage=$(mktemp -d /var/tmp/callas-kernel.XXXXXXXX)
 status=0
 declare -A installed_releases
 nvidia_version=''
-if [[ ${CALLAS_KERNEL_UPDATE_CONTEXT:-} == nvidia-selection ]]; then
-  nvidia_version=${CALLAS_NVIDIA_TARGET:?Versão NVIDIA selecionada ausente}
-elif [[ -r /etc/callas-nvidia-version ]]; then
-  nvidia_version=$(< /etc/callas-nvidia-version)
+managed_grub=0
+if [[ -x /etc/grub.d/09_callas && -f /etc/grub.d/10_linux && ! -x /etc/grub.d/10_linux ]]; then
+  managed_grub=1
 fi
 exec 3>&1 4>&2
 # Keep diagnostics even when an unexpected command aborts the check. The
@@ -50,6 +49,23 @@ falha() {
   status=1
   printf 'ERRO: %s\n' "$*" >&2
 }
+verificar_grub() {
+  local config=$1 esp_uuid
+  grub-script-check "$config" || { falha "Sintaxe inválida em $config."; return 1; }
+  if (( managed_grub )); then
+    if ! esp_uuid=$(findmnt -n -o UUID --mountpoint /boot) || [[ -z $esp_uuid ]]; then
+      falha 'Não consegui identificar a ESP usada pelas entradas do GRUB do Callas OS.'
+      return 1
+    fi
+    /usr/local/libexec/callas-boot-theme --verify-config "$config" --boot-uuid "$esp_uuid" --boot-dir /boot ||
+      { falha 'As entradas do GRUB do Callas OS não correspondem aos arquivos disponíveis na ESP.'; return 1; }
+  else
+    grep -Eq "(^|[[:space:]/'\"])vmlinuz-linux-lts([[:space:]'\"]|$)" "$config" ||
+      { falha 'Entrada do kernel LTS ausente no GRUB.'; return 1; }
+    grep -Eq "(^|[[:space:]/'\"])vmlinuz-linux([[:space:]'\"]|$)" "$config" ||
+      { falha 'Entrada do kernel padrão ausente no GRUB.'; return 1; }
+  fi
+}
 {
   printf 'Verificação de kernel/boot: %s\n' "$(date -Is)"
   if ! mountpoint -q /boot; then
@@ -57,23 +73,16 @@ falha() {
     exit 1
   fi
   pacman -Q linux linux-lts linux-headers linux-lts-headers || falha 'Pacote de kernel ou headers obrigatório ausente.'
-  if [[ -z $nvidia_version ]] && pacman -Qq nvidia-open-dkms >/dev/null 2>&1; then
-    falha 'O registro NVIDIA está ausente. Na Central, use Reparar versão instalada.'
+  if ! nvidia_version=$(/usr/local/libexec/callas-kernel-policy --nvidia-installed-version); then
+    falha 'A pilha NVIDIA instalada é incompatível ou incompleta. Consulte a Central > Driver NVIDIA.'
     exit 1
   fi
-  if [[ -n $nvidia_version ]]; then
-    printf 'NVIDIA esperada: %s\n' "$nvidia_version"
-    if ! packages=$(pacman -Q nvidia-open-dkms nvidia-utils lib32-nvidia-utils); then
-      falha 'A pilha NVIDIA está incompleta.'
-      exit 1
-    fi
-    while read -r package installed; do
-      if [[ ${installed%-*} != "$nvidia_version" ]]; then
-        falha "$package diverge da versão NVIDIA esperada. Na Central, use Reparar versão instalada."
-        exit 1
-      fi
-    done <<< "$packages"
+  if [[ ${CALLAS_KERNEL_UPDATE_CONTEXT:-} == nvidia-selection &&
+        ( -z ${CALLAS_NVIDIA_TARGET:-} || $nvidia_version != "$CALLAS_NVIDIA_TARGET" ) ]]; then
+    falha 'A versão NVIDIA instalada difere da versão da operação atual.'
+    exit 1
   fi
+  [[ -z $nvidia_version ]] || printf 'NVIDIA instalada: %s\n' "$nvidia_version"
   for kernel in linux linux-lts; do
     found=0
     for pkgbase in /usr/lib/modules/*/pkgbase; do
@@ -124,27 +133,22 @@ falha() {
       fi
     fi
   done
-  if (( ! verify_only )); then
-  if [[ -x /usr/local/libexec/callas-grub-custom ]]; then
-    /usr/local/libexec/callas-grub-custom || falha 'Falha ao gerar ou validar o GRUB Callas OS.'
-  elif [[ -f /boot/grub/grub.cfg ]]; then
-    temp_grub=$(mktemp /boot/grub/.callas-check.XXXXXXXX)
-    if grub-mkconfig -o "$temp_grub" && grub-script-check "$temp_grub" &&
-        grep -q 'menuentry ' "$temp_grub" &&
-        grep -Eq "(^|[[:space:]/'\"])vmlinuz-linux([[:space:]'\"]|$)" "$temp_grub" &&
-        grep -Eq "(^|[[:space:]/'\"])vmlinuz-linux-lts([[:space:]'\"]|$)" "$temp_grub"; then
-      chmod 0600 "$temp_grub"
-      mv -f -- "$temp_grub" /boot/grub/grub.cfg
-    else
-      rm -f -- "$temp_grub"
-      falha 'GRUB gerado inválido ou sem os dois kernels; configuração anterior preservada.'
+  if (( ! verify_only && managed_grub && status == 0 )); then
+    if [[ -x /usr/local/libexec/callas-grub-custom ]]; then
+      /usr/local/libexec/callas-grub-custom || falha 'Falha ao gerar ou validar o GRUB Callas OS.'
+    elif [[ -f /boot/grub/grub.cfg ]]; then
+      temp_grub=$(mktemp /boot/grub/.callas-check.XXXXXXXX)
+      if grub-mkconfig -o "$temp_grub" && grep -q 'menuentry ' "$temp_grub" && verificar_grub "$temp_grub"; then
+        chmod 0600 "$temp_grub"
+        mv -f -- "$temp_grub" /boot/grub/grub.cfg
+      else
+        rm -f -- "$temp_grub"
+        falha 'GRUB gerado inválido ou sem os dois kernels; configuração anterior preservada.'
+      fi
     fi
   fi
-  fi
   if [[ -f /boot/grub/grub.cfg ]]; then
-    grub-script-check /boot/grub/grub.cfg || falha 'Sintaxe inválida em /boot/grub/grub.cfg.'
-    grep -Eq "(^|[[:space:]/'\"])vmlinuz-linux-lts([[:space:]'\"]|$)" /boot/grub/grub.cfg || falha 'Entrada do kernel LTS ausente no GRUB.'
-    grep -Eq "(^|[[:space:]/'\"])vmlinuz-linux([[:space:]'\"]|$)" /boot/grub/grub.cfg || falha 'Entrada do kernel padrão ausente no GRUB.'
+    verificar_grub /boot/grub/grub.cfg || status=1
   else
     falha '/boot/grub/grub.cfg não existe.'
   fi

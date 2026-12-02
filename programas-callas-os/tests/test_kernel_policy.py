@@ -39,20 +39,96 @@ class KernelPolicyTests(unittest.TestCase):
                                         '7.2.15.arch1-1', Path('/unused'))
             build.assert_not_called()
 
-    def test_kernel_selection_requires_registration_if_nvidia_is_installed(self):
+    def test_kernel_selection_uses_installed_driver_even_with_stale_record(self):
         policy = self.load()
         version = '7.2.15.arch1-1'
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             for package in policy.PRIMARY_PAIR:
                 (work / f'{package}.pkg.tar.zst').touch()
+            marker = work / 'version'
+            marker.write_text('595.71.05\n')
+            driver = {'nvidia-open-dkms': '2:610.57.04-1', 'nvidia-utils': '610.57.04-2',
+                      'lib32-nvidia-utils': '1:610.57.04-3'}
             with patch.object(policy, 'command', side_effect=lambda args: f'{args[-1].name.split(".pkg")[0]} {version}'), \
-                    patch.object(policy, 'VERSION_FILE', work / 'missing'), \
-                    patch.object(policy, 'installed_driver', return_value=dict.fromkeys(policy.DRIVER, '610.57.04-1')), \
+                    patch.object(policy, 'VERSION_FILE', marker), \
+                    patch.object(policy, 'installed_driver', return_value=driver), \
                     patch.object(policy, 'verify_candidate') as build:
-                with self.assertRaisesRegex(RuntimeError, 'Reparar versão instalada'):
-                    policy.kernel_preflight(policy.PRIMARY_PAIR, version, work)
-                build.assert_not_called()
+                policy.kernel_preflight(policy.PRIMARY_PAIR, version, work)
+                self.assertEqual(build.call_args.args[:2], ('linux', '610.57.04'))
+                self.assertEqual(marker.read_text(), '595.71.05\n')
+
+    def test_read_only_nvidia_check_ignores_leftover_record_without_a_driver(self):
+        policy = self.load()
+        with tempfile.TemporaryDirectory() as temp:
+            marker = Path(temp) / 'version'
+            marker.write_text('610.57.04\n')
+            with patch.object(policy, 'VERSION_FILE', marker), \
+                    patch.object(policy, 'installed_driver', return_value={}), \
+                    patch.object(policy, 'modules_coherent') as modules, \
+                    patch.object(policy.os, 'geteuid', return_value=0), \
+                    patch.object(policy.sys, 'argv', ['policy', '--nvidia-check-installed']):
+                self.assertEqual(policy.main(), 0)
+            modules.assert_not_called()
+            self.assertEqual(marker.read_text(), '610.57.04\n')
+
+    def test_read_only_nvidia_check_fails_if_modules_are_missing(self):
+        policy = self.load()
+        packages = dict.fromkeys(policy.DRIVER, '610.57.04-1')
+        with patch.object(policy, 'installed_driver', return_value=packages), \
+                patch.object(policy, 'modules_coherent', return_value=False), \
+                patch.object(policy.os, 'geteuid', return_value=0), \
+                patch.object(policy.sys, 'argv', ['policy', '--nvidia-check-installed']):
+            with self.assertRaisesRegex(RuntimeError, 'Reparar versão instalada'):
+                policy.main()
+
+    def test_read_only_nvidia_version_rejects_inconsistent_packages(self):
+        policy = self.load()
+        packages = {'nvidia-open-dkms': '610.57.04-1', 'nvidia-utils': '610.57.04-1',
+                    'lib32-nvidia-utils': '595.71.05-1'}
+        with patch.object(policy, 'installed_driver', return_value=packages), \
+                patch.object(policy.os, 'geteuid', return_value=0), \
+                patch.object(policy.sys, 'argv', ['policy', '--nvidia-installed-version']):
+            with self.assertRaisesRegex(RuntimeError, 'versões diferentes'):
+                policy.main()
+
+    def test_leftover_legacy_hooks_are_inert_in_direct_pacman(self):
+        policy = self.load()
+        for args in ([], ['--remove']):
+            with self.subTest(args=args), patch.dict(policy.os.environ, {}, clear=True), \
+                 patch.object(policy.os, 'geteuid', return_value=0), \
+                 patch.object(policy.sys, 'argv', ['policy', *args]), \
+                 patch.object(policy.sys, 'stdin', io.StringIO('linux\nnvidia-utils\n')), \
+                 patch.object(policy, 'guard') as guard:
+                self.assertEqual(policy.main(), 0)
+                guard.assert_not_called()
+
+    def test_general_uses_scoped_hooks_and_preserves_manually_selected_driver(self):
+        policy = self.load()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            hooks_seen = []
+            def pacman(args, *, env, check):
+                self.assertEqual(env['CALLAS_KERNEL_UPDATE_CONTEXT'], 'general')
+                self.assertTrue(check)
+                self.assertIn('-Syu', args)
+                self.assertIn('nvidia580xx-dkms', next(s for s in args if s.startswith('--ignore=')))
+                hooks = Path([args[i + 1] for i, a in enumerate(args) if a == '--hookdir'][-1])
+                hooks_seen.append(hooks)
+                definitions = {path.name: path.read_text() for path in hooks.glob('*.hook')}
+                self.assertIn('When = PreTransaction', definitions['00-callas-kernel-policy.hook'])
+                self.assertIn('Operation = Remove', definitions['00-callas-kernel-deny-remove.hook'])
+            with patch.object(policy.os, 'geteuid', return_value=0), \
+                    patch.object(policy.sys, 'argv', ['policy', '--general', '--', '-Syu', '--noconfirm']), \
+                    patch.object(policy, 'DRIVER_LOCK', root / 'lock'), \
+                    patch.object(policy, 'WORK_DIRECTORY', root), \
+                    patch.object(policy, 'check_hooks'), patch.object(policy, 'command'), \
+                    patch.object(policy, 'installed_packages', create=True,
+                                 return_value={'nvidia580xx-dkms': '580.1-1'}), \
+                    patch.object(policy.subprocess, 'run', side_effect=pacman):
+                self.assertEqual(policy.main(), 0)
+            self.assertEqual(len(hooks_seen), 1)
+            self.assertFalse(hooks_seen[0].exists())
 
     def test_kernel_selection_restores_pair_after_boot_check_failure(self):
         policy = self.load()
@@ -62,6 +138,7 @@ class KernelPolicyTests(unittest.TestCase):
                 patch.object(policy, 'check_hooks'), \
                 patch.object(policy, 'command', return_value=f'linux {new}\nlinux-headers {new}'), \
                 patch.object(policy, 'primary_version', return_value=old), \
+                patch.object(policy, 'kernel_catalog', return_value={}), \
                 patch.object(policy, 'stage_packages', side_effect=lambda urls, folder: list(urls)), \
                 patch.object(policy, 'run_kernel_transaction',
                              side_effect=[policy.SelectionVerificationError('boot falhou', new), None]) as run:
@@ -93,6 +170,18 @@ class KernelPolicyTests(unittest.TestCase):
                  '<h3>Legacy GPUs</h3><table><tr id="devid1380"></tr></table>')
         self.assertEqual(policy.current_nvidia_devices(chips), {'2786'})
 
+    def test_open_driver_explains_gtx_10_incompatibility(self):
+        policy = self.load()
+        chips = ('<h3>Current NVIDIA GPUs</h3><table><tr id="devid1f82"></tr></table>'
+                 '<h3>Legacy GPUs</h3><table><tr id="devid1b80"></tr></table>')
+        with patch.object(policy, 'nvidia_device_ids', return_value={'1f82'}), \
+                patch.object(policy, 'command', return_value=chips):
+            policy.check_nvidia_hardware(Path('/archive/nvidia-utils.pkg.tar.zst'), '610.57.04')
+        with patch.object(policy, 'nvidia_device_ids', return_value={'1b80'}), \
+                patch.object(policy, 'command', return_value=chips):
+            with self.assertRaisesRegex(RuntimeError, '10de:1b80.*Turing.*GTX 10'):
+                policy.check_nvidia_hardware(Path('/archive/nvidia-utils.pkg.tar.zst'), '610.57.04')
+
     def test_nvidia_list_survives_unreadable_legacy_marker_and_archive_timeout(self):
         policy = self.load()
         packages = dict.fromkeys(policy.DRIVER, '595.71.05-1')
@@ -107,7 +196,25 @@ class KernelPolicyTests(unittest.TestCase):
         state = json.loads(stdout.getvalue())
         self.assertTrue(state['packages_coherent'])
         self.assertFalse(state['modules_ok'])
-        self.assertIn('610.57.04', state['versions'])
+        self.assertEqual(state['versions'], [])
+        self.assertIn('Arquivo do Arch', state['error'])
+
+    def test_archive_index_uses_latest_signed_epoch_and_package_release(self):
+        policy = self.load()
+        with patch.object(policy, 'package_index', return_value={
+                '610.57.04-5': 'older epoch', '1:610.57.04-2': 'older revision',
+                '1:610.57.04-2.1': 'newest'}):
+            self.assertEqual(policy.archive_index('nvidia-utils'), {'610.57.04': 'newest'})
+
+    def test_signed_kernel_index_accepts_historical_xz_packages(self):
+        policy = self.load()
+        links = ['linux-5.2.8.arch1-1-x86_64.pkg.tar.xz', 'linux-5.2.8.arch1-1-x86_64.pkg.tar.xz.sig',
+                 'linux-5.2.9.arch1-1-x86_64.pkg.tar.xz']
+        html = ''.join(f'<a href="{name}">{name}</a>' for name in links)
+        response = io.BytesIO(html.encode())
+        with patch.object(policy.urllib.request, 'urlopen', return_value=response):
+            self.assertEqual(policy.package_index('linux'), {
+                '5.2.8.arch1-1': 'https://archive.archlinux.org/packages/l/linux/' + links[0]})
 
     def test_nvidia_catalog_only_offers_complete_signed_stacks(self):
         policy = self.load()
@@ -242,6 +349,13 @@ class KernelPolicyTests(unittest.TestCase):
                     if args[0]=='/usr/bin/bsdtar':
                         with tarfile.open(args[2]) as tar:tar.extractall(args[4],filter='data')
                         return ''
+                    if args[0]=='/usr/bin/env':
+                        self.assertEqual(args[1], 'CALLAS_NVIDIA_REPAIR_TARGET=610.57.04')
+                        self.assertEqual(args[4], '--compat-tree')
+                        copy = Path(args[5]) / 'dkms.conf'
+                        self.assertTrue(copy.is_relative_to(work))
+                        copy.write_text('patched source')
+                        return ''
                     if args[0]=='/usr/bin/unshare':
                         if failed:raise RuntimeError('mount namespace unavailable')
                         self.assertIn('private',args)
@@ -249,7 +363,8 @@ class KernelPolicyTests(unittest.TestCase):
                         self.assertIn('dkms build',recipe)
                         self.assertNotIn('dkms install',recipe)
                         tree=Path(args[-1]);self.assertTrue(tree.is_relative_to(work))
-                        self.assertTrue((Path(args[-4])/'candidate/build/Makefile').is_file())
+                        self.assertTrue((Path(args[-5])/'candidate/build/Makefile').is_file())
+                        self.assertEqual((Path(args[-2])/'nvidia-610.57.04/dkms.conf').read_text(), 'patched source')
                         for name in ('nvidia','nvidia-modeset','nvidia-uvm','nvidia-drm'):
                             (tree/(name+'.ko')).write_text('610.57.04 candidate')
                         return 'candidate build complete'
@@ -263,6 +378,7 @@ class KernelPolicyTests(unittest.TestCase):
                     else:
                         policy.verify_candidate('linux','610.57.04',work)
                 self.assertEqual(installed.read_bytes(),b'working kernel untouched')
+                self.assertEqual((sources/'nvidia-610.57.04/dkms.conf').read_text(), 'fixture source')
 
     def test_partial_build_or_wrong_driver_or_vermagic_is_rejected(self):
         policy = self.load()

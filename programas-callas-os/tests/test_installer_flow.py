@@ -22,15 +22,13 @@ def child_script():
     return (ROOT/'instalar-arch.sh').read_text().split("<<'CALLAS_CHROOT'\n",1)[1].split('\nCALLAS_CHROOT\n',1)[0]
 
 class InstallerFlowTests(unittest.TestCase):
-    def test_assets_are_passed_explicitly_with_an_empty_environment(self):
-        child=child_script(); header=child[:child.index('ln -sf ')]
-        start=child.index('curl -fsSL --retry 2 "$asset_base/bonjourr/')
-        call=child[start:child.index("aviso 'Não consegui baixar o perfil padrão do Bonjourr.'",start)]
-        code=header+'\ncurl() { printf "%s\\n" "$@"; }\n'+call+'printf "fallback\\n"\n'
-        result=subprocess.run(['bash','-c',code,'fixture','fixture','UTC','pt_BR.UTF-8','us','host','rootuuid','0','kvm','0','1af4:1050','0','0','0','https://example.org/assets'],env={'PATH':os.environ['PATH']},capture_output=True,text=True)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn('https://example.org/assets/bonjourr/callas-profile.json',result.stdout)
-        self.assertNotIn('CALLAS_ASSET_BASE',child)
+    def test_browser_profile_is_staged_before_chroot(self):
+        installer = (ROOT/'instalar-arch.sh').read_text()
+        self.assertIn('bonjourr/callas-profile.json', installer)
+        self.assertLess(installer.index('installer_assets/bonjourr/callas-profile.json'),
+                        installer.index("<<'CALLAS_CHROOT'"))
+        self.assertNotIn('curl -fsSL --retry 2', child_script())
+
     def test_no_interactive_aur_commands_in_initial_configuration(self):
         child=child_script()
         self.assertNotIn('/dev/tty',child)
@@ -112,7 +110,7 @@ elif name=='gpg' and '--show-keys' in a: print('fpr:::::::::E1096BCBFF6D418796DE
 elif name=='curl' and '-o' in a:
  p=Path(a[a.index('-o')+1]);p.parent.mkdir(parents=True,exist_ok=True);p.write_text('{}')
 elif name=='grub-mkconfig':
- p=Path(a[a.index('-o')+1]);p.write_text("menuentry 'Callas OS Linux' { linux /vmlinuz-linux root=UUID=rootuuid }\\nmenuentry 'Callas OS (kernel LTS - recuperação)' { linux /vmlinuz-linux-lts root=UUID=rootuuid }\\nmenuentry 'Callas OS (diagnóstico sem splash)' {}\\n")
+ p=Path(a[a.index('-o')+1]);p.write_text(__import__('subprocess').check_output(['/bin/sh','/etc/grub.d/09_callas'],text=True))
 elif name=='grub-install':
  for name in ('/boot/grub/x86_64-efi/normal.mod','/boot/EFI/BOOT/BOOTX64.EFI'):
   p=Path(name);p.parent.mkdir(parents=True,exist_ok=True);p.write_text('boot')
@@ -126,11 +124,11 @@ elif name=='kwriteconfig6':
  cfg.set(section,a[a.index('--key')+1],a[-1])
  with p.open('w') as f:cfg.write(f)
 '''
-            for command in ('pacman','pacman-key','locale-gen','hwclock','visudo','chown','systemctl','udevadm','runuser','flatpak','findmnt','grub-mkconfig','grub-install','grub-script-check','plymouth-set-default-theme','mkinitcpio','lsinitcpio','modinfo','dkms','mountpoint','curl','gpg','xdg-user-dirs-update','plasma-apply-lookandfeel','kwriteconfig6','kreadconfig6','steam','discord','solaar','dbus-run-session'):
+            for command in ('pacman','pacman-key','locale-gen','hwclock','visudo','chown','systemctl','udevadm','runuser','flatpak','findmnt','grub-mkconfig','grub-install','grub-script-check','plymouth-set-default-theme','mkinitcpio','lsinitcpio','modinfo','dkms','mountpoint','useradd','curl','gpg','xdg-user-dirs-update','plasma-apply-lookandfeel','kwriteconfig6','kreadconfig6','steam','discord','solaar','dbus-run-session'):
                 path=base/'fakebin'/command;path.write_text(fake);path.chmod(0o755)
             (base/'fakebin/python').symlink_to('/usr/bin/python3')
             (base/'fakebin/awk').symlink_to('/usr/bin/mawk')
-            for command in ('callas-aur-install','callas-kde-desligamento-login','callas-nekofetch'):
+            for command in ('callas-aur-install','callas-kde-desligamento-login','callas-nekofetch','callas-storage-setup'):
                 path=base/'local/libexec'/command;path.write_text('#!/bin/sh\nprintf "%s\\n" "'+command+' $*" >> /var/log/events\n');path.chmod(0o755)
             for name,source in [('callas-monitores','monitores/callas-monitores.py'),('callas-janelas','janelas/callas-janelas.py'),('callas-inicio-kde','sessao/callas-inicio-kde.sh')]:
                 text=(ROOT/'programas-callas-os'/source).read_text()
@@ -139,6 +137,10 @@ elif name=='kwriteconfig6':
                 path=base/'local/libexec'/name;path.write_text(text);path.chmod(0o755)
             stage=base/'local/share/callas-os/security-stage'
             shutil.copy(UPDATER/'callas-boot-theme.py',stage/'callas-boot-theme.py')
+            shutil.copy(UPDATER/'callas-boot-theme.py',base/'local/libexec/callas-boot-theme')
+            (base/'local/libexec/callas-kernel-policy').write_text('#!/bin/sh\n[ "$1" = --nvidia-installed-version ]\n')
+            (base/'local/libexec/callas-kernel-policy').chmod(0o755)
+            (base/'share/callas-os/bonjourr-profile.json').write_text('{}')
             shutil.copy(UPDATER/'callas-version.py',stage/'callas-version.py')
             shutil.copy(UPDATER/'callas-version.py',base/'local/libexec/callas-version');(base/'local/libexec/callas-version').chmod(0o755)
             browser=(UPDATER/'callas-browser.py').read_text().replace("if os.geteuid() == 0: raise ValueError('Configure o perfil como usuário normal.')", "if False: raise ValueError('Configure o perfil como usuário normal.')")
@@ -151,19 +153,8 @@ elif name=='kwriteconfig6':
             invocation=['bwrap','--unshare-user','--uid','0','--gid','0','--unshare-pid','--unshare-ipc','--unshare-uts','--die-with-parent','--tmpfs','/','--ro-bind','/usr','/usr','--symlink','usr/bin','/bin','--ro-bind','/lib','/lib','--ro-bind','/lib64','/lib64','--tmpfs','/tmp','--dir','/root','--dir','/run','--proc','/proc','--dev','/dev']
             for source,target in [('etc','/etc'),('var','/var'),('boot','/boot'),('home','/home'),('opt','/opt'),('share','/usr/share'),('local','/usr/local'),('fakebin','/callas-test-bin'),('modules','/callas-test-modules')]:
                 invocation+=['--bind',str(base/source),target]
-            invocation+=['--ro-bind',str(base/'child.sh'),'/child.sh','--setenv','PATH','/callas-test-bin:/usr/bin:/bin','--setenv','XDG_CONFIG_HOME','/home/fixture/.config','--setenv','HOME','/root','--','/usr/bin/bash','/child.sh','fixture','UTC','pt_BR.UTF-8','us','host','rootuuid','0','kvm','0','1af4:1050','0','0','0','https://example.org/assets']
-            # Reproduce the reported interruption at the old unexported asset
-            # reference, then run the corrected source through its final phase.
-            (base/'child.sh').write_text(child_script().replace('$asset_base/bonjourr/','${CALLAS_ASSET_BASE}/bonjourr/'))
-            broken=subprocess.run(invocation,capture_output=True,text=True,timeout=30)
-            self.assertNotEqual(broken.returncode,0)
-            self.assertIn('CALLAS_ASSET_BASE',broken.stderr)
-            self.assertFalse((base/'opt/brave-bin/initial_preferences').exists())
-            self.assertFalse((base/'local/share/applications/io.github.Callas157.Monitores.desktop').exists())
-            # Namespace root cannot override host-inode DAC on this replay.
-            (base/'etc/sudoers.d/10-wheel').chmod(0o640)
-            (base/'child.sh').write_text(child_script())
-            # Replay the second reported failure with the old unqualified DKMS
+            invocation+=['--ro-bind',str(base/'child.sh'),'/child.sh','--setenv','PATH','/callas-test-bin:/usr/bin:/bin','--setenv','XDG_CONFIG_HOME','/home/fixture/.config','--setenv','HOME','/root','--','/usr/bin/bash','/child.sh','fixture','UTC','pt_BR.UTF-8','us','host','rootuuid','0','kvm','0','1af4:1050','0','0','0']
+            # Replay the reported failure with the old unqualified DKMS
             # call. Then execute the same complete child with the real fixed
             # checker; only package/hardware commands remain simulated.
             checker_path=base/'local/libexec/callas-kernel-check'
@@ -202,24 +193,42 @@ spec=importlib.util.spec_from_file_location('initial_aur',UPDATER/'callas-aur-in
 aur=importlib.util.module_from_spec(spec);spec.loader.exec_module(aur)
 
 class InitialAurTests(unittest.TestCase):
+    def setUp(self):
+        uid, gid = os.getuid(), os.getgid()
+        if uid == 0:
+            self.skipTest('test needs an unprivileged fixture owner')
+        builder = types.SimpleNamespace(pw_uid=uid, pw_gid=gid, pw_dir='/var/empty/callas-aur',
+                                        pw_shell='/usr/bin/nologin')
+        requester = types.SimpleNamespace(pw_uid=uid + 1, pw_gid=gid + 1, pw_dir='/home/fixture')
+        self.enterContext(patch.object(aur.pwd, 'getpwnam', side_effect=lambda user:
+                                      builder if user == 'callas-aur' else requester))
+        self.enterContext(patch.object(aur.grp, 'getgrgid', return_value=types.SimpleNamespace(gr_name='callas-aur')))
+        self.enterContext(patch.object(aur.os, 'getgrouplist', return_value=[gid]))
+
     def test_complete_initial_build_installs_dependencies_as_root_without_prompts(self):
-        account=types.SimpleNamespace(pw_uid=os.getuid(),pw_gid=os.getgid(),pw_dir='/home/fixture')
-        if account.pw_uid==0: self.skipTest('test needs an unprivileged fixture owner')
         installed=set(); calls=[]
         recipe='pkgname = app\ndepends = native-lib>=2\n'
         def simulate(args,**kwargs):
             calls.append(args)
             if args[0]=='/usr/bin/runuser':
-                position=args.index('-i')+1
-                while '=' in args[position] and not args[position].startswith('/'): position+=1
-                command=args[position:]
-                if command[0]=='/usr/bin/git' and 'clone' in command:
-                    source=Path(command[-1]); source.mkdir(); (source/'.SRCINFO').write_text(recipe)
+                sandbox=args.index('/usr/bin/bwrap')
+                work=Path(args[args.index('--bind', sandbox)+1])
+                command=args[args.index('--', sandbox)+1:]
+                self.assertEqual(args[1:3], ['-u', 'callas-aur'])
+                self.assertEqual(kwargs['cwd'], '/')
+                if command[0]=='/usr/bin/git':
+                    if 'clone' in command:
+                        (work / command[-1]).mkdir()
+                    elif command[1] == 'rev-parse':
+                        return types.SimpleNamespace(returncode=0, stdout='a'*40+'\n', stderr='')
+                    elif command[1] == 'show':
+                        self.assertEqual(command[2], 'a'*40+':.SRCINFO')
+                        return types.SimpleNamespace(returncode=0, stdout=recipe, stderr='')
                 if command[0]=='/usr/bin/makepkg':
                     self.assertNotIn('--syncdeps',command);self.assertNotIn('--install',command)
                     self.assertIn('--noconfirm',command)
-                    (Path(kwargs['cwd'])/'app-1-1-x86_64.pkg.tar.zst').write_bytes(b'package')
-                    (Path(kwargs['cwd'])/'app-debug-1-1-x86_64.pkg.tar.zst').write_bytes(b'debug')
+                    (work/'out/app-1-1-x86_64.pkg.tar.zst').write_bytes(b'package')
+                    (work/'out/app-debug-1-1-x86_64.pkg.tar.zst').write_bytes(b'debug')
                 return types.SimpleNamespace(returncode=0,stdout='',stderr='')
             if args[1]=='-T':
                 name=args[2].split('>=')[0]
@@ -229,6 +238,8 @@ class InitialAurTests(unittest.TestCase):
             if args[1]=='-Qp': return types.SimpleNamespace(returncode=0,stdout=('app-debug' if 'app-debug' in args[-1] else 'app')+' 1-1\n',stderr='')
             if '-U' in args:
                 self.assertIn('--noconfirm',args);self.assertFalse(any('app-debug-' in a for a in args))
+                self.assertEqual(Path(args[-1]).parent.name, 'packages')
+                self.assertEqual(Path(args[-1]).read_bytes(), b'package')
                 installed.add('app')
             return types.SimpleNamespace(returncode=0,stdout='',stderr='')
 
@@ -240,7 +251,6 @@ class InitialAurTests(unittest.TestCase):
         response=json.dumps({'results':[{'Name':'app','PackageBase':'app'}]}).encode()
         with (
             patch.object(aur, 'tempfile', types.SimpleNamespace(TemporaryDirectory=build_directory)),
-            patch.object(aur.pwd, 'getpwnam', return_value=account),
             patch.object(aur, 'run', side_effect=simulate),
             patch.object(aur.urllib.request, 'urlopen', return_value=io.BytesIO(response)),
         ):
@@ -252,15 +262,13 @@ class InitialAurTests(unittest.TestCase):
         self.assertEqual(deps,['libfoo>=2','git']);self.assertEqual(packages,['app']);self.assertEqual(keys,['A'*40])
         with self.assertRaises(ValueError): aur.metadata('pkgname = app\ndepends = --overwrite\n')
     def test_build_commands_have_no_sudo_and_no_new_privileges(self):
-        account=types.SimpleNamespace(pw_uid=1000,pw_gid=1000,pw_dir='/home/fixture')
-        with patch.object(aur.pwd,'getpwnam',return_value=account): installer=aur.Installer('fixture')
-        with patch.object(aur,'run') as run:
-            installer.as_user(['/usr/bin/makepkg','--noconfirm'])
+        installer=aur.Installer('fixture')
+        with tempfile.TemporaryDirectory() as temporary, patch.object(aur,'run') as run:
+            installer.as_user(['/usr/bin/makepkg','--noconfirm'], work=Path(temporary))
         command=run.call_args.args[0]
         self.assertIn('--no-new-privs',command);self.assertNotIn('sudo',command)
     def test_package_query_failures_are_not_treated_as_missing_dependencies(self):
-        account=types.SimpleNamespace(pw_uid=1000,pw_gid=1000,pw_dir='/home/fixture')
-        with patch.object(aur.pwd,'getpwnam',return_value=account): installer=aur.Installer('fixture')
+        installer=aur.Installer('fixture')
         with patch.object(aur,'run',return_value=types.SimpleNamespace(returncode=1,stderr='broken database')):
             with self.assertRaises(RuntimeError): installer.missing('app')
 

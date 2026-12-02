@@ -100,6 +100,37 @@ class BootThemeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             helper.migrate(self.entries().replace('    initrd /initramfs-linux-lts.img', ''))
 
+    def test_rendered_entries_verify_referenced_paths_on_the_esp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            boot = Path(directory)
+            entries = self.entries().split("cat <<'MENU'\n", 1)[1].rsplit('\nMENU', 1)[0]
+            entries = entries.replace('CALLAS_EFI_UUID', 'ABCD-1234')
+            entries = entries.replace('/initramfs-linux.img', '/legacy/initramfs-linux-fallback.img')
+            entries = entries.replace('initrd /legacy/', 'initrd /intel-ucode.img /legacy/')
+            config = boot / 'grub.cfg'
+            config.write_text(entries)
+            assets = ('vmlinuz-linux', 'vmlinuz-linux-lts', 'initramfs-linux.img',
+                      'initramfs-linux-lts.img', 'intel-ucode.img', 'legacy/initramfs-linux-fallback.img')
+            for name in assets:
+                path = boot / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text('nonempty file')
+            command = [sys.executable, str(HELPER), '--verify-config', str(config),
+                       '--boot-uuid', 'abcd-1234', '--boot-dir', str(boot)]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for name in ('intel-ucode.img', 'legacy/initramfs-linux-fallback.img'):
+                path = boot / name
+                path.unlink()
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(name, result.stderr)
+                path.write_text('nonempty file')
+            config.write_text(entries.replace('ABCD-1234', 'ABCD-9999', 1))
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('ABCD-9999', result.stderr)
+
     def test_cli_preserves_mode_and_invalid_input(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'09_callas'

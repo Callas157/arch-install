@@ -29,24 +29,53 @@ como_usuario() {
 # Legacy clients bootstrap once through their existing trusted URL. Subsequent
 # launches use the installed root-owned staging runner and one immutable commit.
 if [[ -z ${CALLAS_RELEASE_DIR:-} ]]; then
-  CALLAS_RELEASE_REF=$(python - <<'REF'
-import json, urllib.request
-req=urllib.request.Request('https://api.github.com/repos/Callas157/arch-install/git/ref/heads/main', headers={'User-Agent':'CallasOS-Updater'})
-with urllib.request.urlopen(req, timeout=60) as response: print(json.load(response)['object']['sha'])
-REF
-  )
-  [[ $CALLAS_RELEASE_REF =~ ^[0-9a-f]{40}$ ]] || erro 'Commit inválido.'
   CALLAS_RELEASE_DIR=$(mktemp -d /var/tmp/callas-bootstrap.XXXXXXXX)
   trap 'rm -rf -- "$CALLAS_RELEASE_DIR"' EXIT
-  curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 \
-    "https://raw.githubusercontent.com/Callas157/arch-install/$CALLAS_RELEASE_REF/programas-callas-os/atualizador/callas-release.py" \
-    -o "$CALLAS_RELEASE_DIR/callas-release.py"
-  python - "$CALLAS_RELEASE_DIR" "$CALLAS_RELEASE_REF" <<'STAGE'
-import importlib.util, sys
-spec=importlib.util.spec_from_file_location('callas_release', sys.argv[1]+'/callas-release.py')
-module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-module.stage_files(sys.argv[1], sys.argv[2])
-STAGE
+  python - "$CALLAS_RELEASE_DIR" <<'BOOTSTRAP'
+import hashlib, importlib.util, json, re, sys, urllib.request
+from pathlib import Path
+
+api = 'https://api.github.com/repos/Callas157/arch-install'
+raw = 'https://raw.githubusercontent.com/Callas157/arch-install'
+name = 'programas-callas-os/atualizador/callas-release.py'
+git_id = re.compile(r'[0-9a-f]{40}')
+limit = 4 * 1024 * 1024
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError('Redirecionamento inesperado no GitHub')
+
+def fetch(url):
+    req = urllib.request.Request(url, headers={'User-Agent': 'CallasOS-Updater', 'Cache-Control': 'no-cache'})
+    with urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('Resposta excedeu o limite')
+    return data
+
+stage = Path(sys.argv[1])
+ref = json.loads(fetch(api + '/git/ref/heads/main'))['object']['sha']
+if not isinstance(ref, str) or not git_id.fullmatch(ref):
+    raise ValueError('Commit inválido')
+tree = json.loads(fetch(api + '/git/trees/' + ref + '?recursive=1'))
+if tree.get('truncated'):
+    raise ValueError('Árvore incompleta')
+entries = [item for item in tree['tree'] if item['path'] == name]
+if len(entries) != 1 or entries[0]['type'] != 'blob' or entries[0]['mode'] not in ('100644', '100755'):
+    raise ValueError('Preparador ausente ou tipo de arquivo não permitido na árvore')
+data = fetch(raw + '/' + ref + '/' + name)
+digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+if digest != entries[0]['sha']:
+    raise ValueError('Preparador diferente do blob publicado')
+helper = stage / 'callas-release.py'
+helper.write_bytes(data)
+spec = importlib.util.spec_from_file_location('callas_release', helper)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+module.stage_files(stage, ref, tree=tree)
+(stage / 'commit').write_text(ref + '\n')
+BOOTSTRAP
+  CALLAS_RELEASE_REF=$(< "$CALLAS_RELEASE_DIR/commit")
   export CALLAS_RELEASE_REF CALLAS_RELEASE_DIR
   # Restart using the exact staged version, preserving the cleanup trap.
   /usr/bin/bash "$CALLAS_RELEASE_DIR/callas-config-update.sh" "$@"
@@ -65,6 +94,10 @@ finalizar() {
   local log_failed=0
   trap - EXIT
   if [[ ${grub_visual_pending:-0} == 1 ]]; then
+    if [[ -f "$logstage/grub-anterior/09_callas" ]]; then
+      cp -p -- "$logstage/grub-anterior/09_callas" /etc/grub.d/09_callas ||
+        { aviso "Não consegui restaurar as entradas do GRUB. Cópia em $logstage/grub-anterior."; log_failed=1; }
+    fi
     local recurso
     for recurso in "${grub_theme_assets[@]}"; do
       if [[ -f "$logstage/grub-anterior/$recurso" ]]; then
@@ -74,10 +107,6 @@ finalizar() {
         rm -f -- "/boot/grub/themes/callas/$recurso" || log_failed=1
       fi
     done
-    if [[ ${grub_timeout_saved:-0} == 1 ]]; then
-      cp -p -- "$logstage/grub-anterior/default-grub" /etc/default/grub ||
-        { aviso "Não consegui restaurar a contagem do GRUB. Cópia em $logstage/grub-anterior."; log_failed=1; }
-    fi
   fi
   exec 1>&3 2>&4
   if [[ ${migration_active:-0} == 1 && ${migration_closed:-0} != 1 ]]; then
@@ -104,9 +133,23 @@ trap finalizar EXIT
 # Older installed launchers know a shorter file list. The verified launcher
 # staged from this same commit can fetch newly introduced helpers on first use.
 if python - "$CALLAS_RELEASE_DIR" <<'CHECK_STAGE'
-import importlib.util, sys
+import importlib.util, os, stat, sys
+from pathlib import Path
 try:
-    spec=importlib.util.spec_from_file_location('callas_release', sys.argv[1]+'/callas-release.py')
+    stage = Path(sys.argv[1])
+    owner = os.geteuid()
+    if not stage.is_absolute() or '..' in stage.parts:
+        raise ValueError('Caminho inseguro da preparação')
+    for directory in (stage, *stage.parents):
+        info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, owner) or
+                (info.st_mode & 0o022 and (directory == stage or not info.st_mode & stat.S_ISVTX))):
+            raise ValueError('Pasta de preparação insegura: ' + str(directory))
+    helper = stage / 'callas-release.py'
+    info = helper.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_mode & 0o022:
+        raise ValueError('Preparador inseguro')
+    spec=importlib.util.spec_from_file_location('callas_release', helper)
     module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     complete=module.stage_complete(sys.argv[1])
 except Exception as exc:
@@ -132,6 +175,9 @@ exec 8>/run/put-update.lock
 if ! flock -n -x 8; then
   printf 'Outra atualização está em andamento; aguardando sua conclusão...\n'
   flock -x 8
+fi
+if ! python "$CALLAS_RELEASE_DIR/callas-release.py" --check-current "$CALLAS_RELEASE_REF"; then
+  erro 'Preparação indisponível ou desatualizada. Execute o Callas OS Update novamente.'
 fi
 export CALLAS_UPDATE_LOCK_HELD=1
 python "$CALLAS_RELEASE_DIR/callas-version.py" --begin "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
@@ -224,8 +270,8 @@ if phase_needed apps; then
 python "$CALLAS_RELEASE_DIR/callas-apps.py" --apply apps "$usuario"
 if python "$CALLAS_RELEASE_DIR/callas-apps.py" --wants spotify; then
 # Complete the native application set on existing installations as well.
-# The initial AUR helper keeps checksum/PGP verification enabled and builds as
-# the normal user, never via passwordless sudo. Existing Spotify is preserved.
+# The AUR helper keeps checksum/PGP verification enabled and builds under
+# the isolated callas-aur account. Existing Spotify is preserved.
 printf '\n==> Verificando Spotify nativo\n'
 if pacman -Q spotify >/dev/null 2>&1; then
   printf 'Spotify nativo já instalado.\n'
@@ -307,18 +353,14 @@ if phase_needed desktop; then
 fi
 
 grub_compativel=0
-if [[ -x /etc/grub.d/09_callas && -f /etc/grub.d/10_linux && ! -x /etc/grub.d/10_linux ]]; then
+if [[ -x /etc/grub.d/09_callas && -f /etc/grub.d/10_linux && ! -x /etc/grub.d/10_linux ]] &&
+   pacman -Q linux linux-lts linux-headers linux-lts-headers >/dev/null 2>&1 &&
+   python "$CALLAS_RELEASE_DIR/callas-boot-theme.py" --entries /etc/grub.d/09_callas --preserve-order --check >/dev/null; then
   grub_compativel=1
 fi
 if (( ! grub_compativel )); then
-  como_usuario /usr/local/libexec/callas-version --configure-neko
-  /usr/local/libexec/callas-version --blocked "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
-  migration_closed=1
-  printf 'Segurança e atualizador migrados. Personalizações de boot antigas foram preservadas.\n'
-  printf 'A versão completa do projeto não foi avançada: arquitetura de boot anterior.\n'
-  exit 0
+  aviso 'O layout de boot não é gerenciado pelo Callas OS. As demais etapas serão aplicadas e o boot ficará pendente.'
 fi
-printf '%s\n' 'grub-custom-v2' > /etc/callas-os/grub-layout
 
 install -d -m 0755 "$ESTADO_DIR"
 
@@ -367,18 +409,23 @@ fi
 # CALLAS_PHASE_END tools
 
 # CALLAS_PHASE_BEGIN boot
-if phase_needed boot; then
-# Primeiro reparar apenas módulos da versão NVIDIA escolhida. Divergência
-# entre a versão fixada e a instalada exige confirmação explícita na Central;
-# não tocar em Plymouth, initramfs ou GRUB antes desta verificação.
-if pacman -Qq nvidia-utils >/dev/null 2>&1; then
-  /usr/local/libexec/callas-kernel-policy --nvidia-repair ||
-    erro 'NVIDIA inconsistente. Na Central > Driver NVIDIA, confirme "Reparar versão instalada"; depois execute o Callas OS Update novamente. Não reinicie enquanto houver falhas.'
+boot_nvidia_pending=0
+if (( grub_compativel )) && ! /usr/local/libexec/callas-kernel-policy --nvidia-check-installed; then
+  boot_nvidia_pending=1
+  aviso 'A NVIDIA instalada precisa de atenção. Consulte a Central > Driver NVIDIA e repita o Update após resolver a inconsistência.'
 fi
+if (( grub_compativel && ! boot_nvidia_pending )) && phase_needed boot; then
+mountpoint -q /boot || erro '/boot não está montado. Monte a partição EFI e repita o Callas OS Update.'
+[[ $(findmnt -n -o FSTYPE --mountpoint /boot) == vfat ]] ||
+  erro '/boot não é a partição EFI FAT esperada. Confira a montagem antes de atualizar o boot.'
+boot_uuid=$(findmnt -n -o UUID --mountpoint /boot) && [[ -n $boot_uuid ]] ||
+  erro 'Não consegui identificar o UUID da partição EFI montada em /boot.'
 # GRUB: transição em tela cheia; não abre janela de terminal sobre o tema.
 # Validate legacy entries before changing any boot assets. The helper supports
 # microcode, old indentation/paths and EFI command variants without rewriting them.
-python "$CALLAS_RELEASE_DIR/callas-boot-theme.py" --entries /etc/grub.d/09_callas --check >/dev/null ||
+boot_theme=(python "$CALLAS_RELEASE_DIR/callas-boot-theme.py")
+boot_location=(--boot-dir /boot --boot-uuid "$boot_uuid")
+"${boot_theme[@]}" --entries /etc/grub.d/09_callas --preserve-order --check "${boot_location[@]}" >/dev/null ||
   erro "Não consegui validar as entradas de boot existentes; arquivos de boot preservados."
 install -d /boot/grub/themes/callas
 
@@ -387,6 +434,7 @@ initramfs_changed=0
 [[ ! -e /boot/grub/.callas-theme-pending ]] || grub_changed=1
 [[ ! -e /boot/.callas-initramfs-pending ]] || initramfs_changed=1
 mkdir -p "$logstage/grub-anterior"
+cp -p -- /etc/grub.d/09_callas "$logstage/grub-anterior/09_callas"
 grub_theme_assets=(theme.txt background.png loading.cfg
   midnight-title.pf2 midnight-menu.pf2 midnight-caption.pf2
   selection_c.png selection_w.png selection_e.png LICENSE-DejaVu.txt)
@@ -395,85 +443,57 @@ for recurso in "${grub_theme_assets[@]}"; do
     cp -p -- "/boot/grub/themes/callas/$recurso" "$logstage/grub-anterior/$recurso"
   fi
 done
+touch /boot/grub/.callas-theme-pending
 grub_visual_pending=1
 for recurso in "${grub_theme_assets[@]}"; do
   asset "grub/$recurso" "/boot/grub/themes/callas/$recurso"
-  (( asset_changed == 0 )) || { grub_changed=1; touch /boot/grub/.callas-theme-pending; }
+  (( asset_changed == 0 )) || grub_changed=1
 done
-# Atualiza o antigo padrão do Callas OS e preserva contagens personalizadas.
-if [[ -f /etc/default/grub ]] && grep -Eq '^[[:space:]]*GRUB_TIMEOUT=3[[:space:]]*$' /etc/default/grub; then
-  cp -p -- /etc/default/grub "$logstage/grub-anterior/default-grub"
-  grub_timeout_saved=1
-  sed -i '/^[[:space:]]*GRUB_TIMEOUT=3[[:space:]]*$/s/=3/=5/' /etc/default/grub
-  grub_changed=1
-fi
-touch /boot/grub/.callas-theme-pending
-boot_entries_result=$(python "$CALLAS_RELEASE_DIR/callas-boot-theme.py" --entries /etc/grub.d/09_callas) ||
+boot_entries_result=$("${boot_theme[@]}" --entries /etc/grub.d/09_callas --preserve-order "${boot_location[@]}") ||
   erro "Entradas GRUB incompatíveis; configuração de boot não foi regenerada."
 [[ $boot_entries_result != changed ]] || grub_changed=1
-(( grub_changed )) || rm -f /boot/grub/.callas-theme-pending
 [[ -s /boot/grub/grub.cfg ]] || grub_changed=1
 
-rm -f /boot/grub/themes/callas/terminal_box_c.png
+if (( grub_changed )); then
+  grub_tmp=$(mktemp /boot/grub/.grub.cfg.callas.XXXXXX)
+  if grub-mkconfig -o "$grub_tmp" && [[ -s "$grub_tmp" ]] && grub-script-check "$grub_tmp" &&
+     "${boot_theme[@]}" --verify-config "$grub_tmp" "${boot_location[@]}"; then
+    chmod 0600 "$grub_tmp"
+    mv -f "$grub_tmp" /boot/grub/grub.cfg
+  else
+    rm -f "$grub_tmp"
+    erro "Falha ao validar a configuração do GRUB; o grub.cfg anterior foi preservado."
+  fi
+fi
+grub_visual_pending=0
+rm -f /boot/grub/.callas-theme-pending
 rm -f /usr/local/libexec/callas-grub-silencioso
 rm -f /etc/pacman.d/hooks/99-callas-grub-silencioso.hook
 
-
-if (( grub_changed )); then
-touch /boot/grub/.callas-theme-pending
-grub_tmp=$(mktemp /boot/grub/.grub.cfg.callas.XXXXXX)
-if grub-mkconfig -o "$grub_tmp" && [[ -s "$grub_tmp" ]] &&
-   grub-script-check "$grub_tmp" &&
-   grep -q 'menuentry ' "$grub_tmp" &&
-   grep -Eq "(^|[[:space:]/'\"])vmlinuz-linux([[:space:]'\"]|$)" "$grub_tmp" &&
-   grep -Eq "(^|[[:space:]/'\"])vmlinuz-linux-lts([[:space:]'\"]|$)" "$grub_tmp"; then
-  chmod 0600 "$grub_tmp"
-  mv -f "$grub_tmp" /boot/grub/grub.cfg
-  rm -f /boot/grub/.callas-theme-pending
-else
-  rm -f "$grub_tmp"
-  erro "Falha ao validar a configuração do GRUB; o grub.cfg anterior foi preservado."
-fi
-
-fi
-grub_visual_pending=0
-
-# Plymouth do Callas OS.
-# Atualização segura: troca apenas os arquivos do tema e reconstrói o initramfs.
+# Plymouth do Callas OS. A escolha do tema ativo fica em plymouthd.conf.
 plymouth_dir=/usr/share/plymouth/themes/callas
 install -d "$plymouth_dir"
 
+# Registre a retomada antes de publicar arquivos usados no próximo initramfs.
+touch /boot/.callas-initramfs-pending
 asset plymouth/callas/splash.png "$plymouth_dir/splash.png"
 (( asset_changed == 0 )) || initramfs_changed=1
 copy_changed "$CALLAS_RELEASE_DIR/callas.plymouth" "$plymouth_dir/callas.plymouth"
 copy_changed "$CALLAS_RELEASE_DIR/callas.script" "$plymouth_dir/callas.script"
 
-cat > "$logstage/plymouthd.conf" <<'PLYMOUTH_CONF'
-[Daemon]
-Theme=callas
-ShowDelay=0
-UseFirmwareBackground=false
-PLYMOUTH_CONF
-copy_changed "$logstage/plymouthd.conf" /etc/plymouth/plymouthd.conf
 for kernel in linux linux-lts; do
   [[ -s /boot/initramfs-$kernel.img ]] || initramfs_changed=1
 done
 if (( initramfs_changed )); then
-touch /boot/.callas-initramfs-pending
-if command -v plymouth-set-default-theme >/dev/null 2>&1; then
-  plymouth-set-default-theme callas ||
-    erro "Não consegui definir o tema Callas OS como Plymouth padrão."
-fi
-
-mkinitcpio -P || erro "Falha ao reconstruir o initramfs com o novo Plymouth."
-[[ -s /boot/initramfs-linux.img ]] ||
-  erro "O initramfs do kernel principal ficou ausente após atualizar o Plymouth."
-[[ -s /boot/initramfs-linux-lts.img ]] ||
-  erro "O initramfs do kernel LTS ficou ausente após atualizar o Plymouth."
-rm -f /boot/.callas-initramfs-pending
-
+  mkinitcpio -P || erro "Falha ao reconstruir o initramfs com o novo Plymouth."
+  [[ -s /boot/initramfs-linux.img ]] ||
+    erro "O initramfs do kernel principal ficou ausente após atualizar o Plymouth."
+  [[ -s /boot/initramfs-linux-lts.img ]] ||
+    erro "O initramfs do kernel LTS ficou ausente após atualizar o Plymouth."
 fi
 /usr/local/libexec/callas-kernel-check --verify-only
+rm -f /boot/.callas-initramfs-pending
+printf '%s\n' 'grub-custom-v2' > /etc/callas-os/grub-layout
 phase_done boot
 fi
 # CALLAS_PHASE_END boot
@@ -517,22 +537,6 @@ fi
 
 # CALLAS_PHASE_BEGIN desktop
 if phase_needed desktop; then
-# KDE Plasma: painel translúcido + blur.
-# A migração em /usr/share/plasma/.../updates é executada uma vez pelo Plasma
-# no próximo login, usando a API oficial de scripting do painel.
-plasma_updates=/usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates
-install -d "$plasma_updates"
-cat > "$plasma_updates/callas-panel-translucent-v2.js" <<'EOF'
-panels().forEach(function (panel) {
-    panel.opacity = "translucent";
-});
-EOF
-
-if command -v kwriteconfig6 >/dev/null; then
-  como_usuario kwriteconfig6 --file kwinrc --group Plugins --key blurEnabled true ||
-    aviso "Não consegui garantir o efeito de blur do KWin."
-fi
-
 # Coleção atual de wallpapers do Callas OS.
 wallpapers=(
   callas-wallpaper-02-city-neon.jpg
@@ -568,40 +572,6 @@ for wallpaper in "${wallpapers[@]}"; do
 }
 EOF
 done
-
-# Energia: sem suspensão, escurecimento ou desligamento automático de tela.
-if command -v kwriteconfig6 >/dev/null; then
-  for perfil in AC Battery LowBattery; do
-    como_usuario kwriteconfig6 --file powerdevilrc --group "$perfil" --group Display --key DimDisplayWhenIdle false || :
-    como_usuario kwriteconfig6 --file powerdevilrc --group "$perfil" --group Display --key TurnOffDisplayWhenIdle false || :
-    como_usuario kwriteconfig6 --file powerdevilrc --group "$perfil" --group SuspendAndShutdown --key AutoSuspendAction 0 || :
-  done
-fi
-
-# Remove somente atalhos automáticos indesejados da Área de Trabalho.
-cat > /usr/local/libexec/callas-limpar-atalhos-desktop <<'EOF'
-#!/usr/bin/env bash
-set -u
-desktop=$(xdg-user-dir DESKTOP 2>/dev/null || true)
-[[ $desktop == /* ]] || desktop="$HOME/Desktop"
-for _ in {1..6}; do
-  if [[ -d $desktop ]]; then
-    find "$desktop" -maxdepth 1 -type f \(       -iname '*ixin*.desktop' -o       -iname '*ixlauncher*.desktop' -o       -iname 'steam.desktop' -o       -iname 'com.valvesoftware.Steam.desktop'     \) -delete 2>/dev/null || true
-  fi
-  sleep 10
-done
-EOF
-chmod 0755 /usr/local/libexec/callas-limpar-atalhos-desktop
-install -d /etc/xdg/autostart
-cat > /etc/xdg/autostart/callas-limpar-atalhos-desktop.desktop <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Limpar atalhos automáticos da área de trabalho
-Exec=/usr/local/libexec/callas-limpar-atalhos-desktop
-OnlyShowIn=KDE;
-NoDisplay=true
-StartupNotify=false
-EOF
 
 phase_done desktop
 fi
@@ -641,14 +611,33 @@ fi
 # CALLAS_PHASE_END session
 
 pending_file="$ESTADO_DIR/update-pending-$(id -u "$usuario")"
-rm -f -- "$pending_file"
-for phase in security apps tools boot flatpaks browser desktop session; do
-  if "${state_helper[@]}" --needed "$phase" "$CALLAS_RELEASE_DIR" "$usuario"; then
-    printf '%s\n' "$phase" >> "$pending_file"
+pending_phases=()
+for phase in appearance storage security apps tools boot flatpaks browser desktop session; do
+  if [[ $phase == boot && ( $grub_compativel == 0 || $boot_nvidia_pending == 1 ) ]] ||
+     "${state_helper[@]}" --needed "$phase" "$CALLAS_RELEASE_DIR" "$usuario"; then
+    pending_phases+=("$phase")
   else
     code=$?; [[ $code == 1 ]] || erro "Não consegui confirmar a etapa $phase."
   fi
 done
+if (( ${#pending_phases[@]} )); then
+  pending_tmp=$(mktemp "$ESTADO_DIR/.update-pending-XXXXXXXX")
+  printf '%s\n' "${pending_phases[@]}" > "$pending_tmp"
+  mv -f -- "$pending_tmp" "$pending_file"
+else
+  rm -f -- "$pending_file"
+fi
+
+if (( ! grub_compativel )); then
+  /usr/local/libexec/callas-version --blocked "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
+  migration_closed=1
+  printf 'Callas OS Update pendente: o layout de boot existente precisa de revisão. A versão instalada foi preservada.\n'
+  exit 2
+fi
+if (( boot_nvidia_pending )); then
+  printf 'Callas OS Update pendente: resolva a inconsistência da NVIDIA na Central. A versão instalada foi preservada.\n'
+  exit 2
+fi
 
 # BEGIN completion boot gate
 # Pacman can return success after a failed PostTransaction hook. Always verify
@@ -656,6 +645,12 @@ done
 /usr/local/libexec/callas-kernel-check --verify-only ||
   erro 'Kernel/boot com falha; atualização não concluída. Não reinicie antes de corrigir.'
 # END completion boot gate
+
+if [[ -s $pending_file ]]; then
+  printf 'Callas OS Update pendente. Etapas a retomar:\n'
+  cat -- "$pending_file"
+  exit 2
+fi
 
 # CALLAS OPTIONAL CODEX UPDATE
 # Nunca instalar o chat durante uma instalação limpa ou em usuário sem Codex.

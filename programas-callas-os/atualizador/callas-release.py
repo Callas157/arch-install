@@ -18,6 +18,8 @@ import urllib.request
 
 API = "https://api.github.com/repos/Callas157/arch-install"
 RAW = "https://raw.githubusercontent.com/Callas157/arch-install"
+MAX_DOWNLOAD = 4 * 1024 * 1024
+GIT_ID = re.compile(r"[0-9a-f]{40}")
 FILES = (
     "programas-callas-os/temas/glass-art.py",
     "programas-callas-os/temas/callas-dolphin.py",
@@ -90,19 +92,25 @@ FILES = (
     "assets/plymouth/callas/callas.plymouth",
 )
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("Redirecionamento inesperado no GitHub")
+
+
 def request(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "CallasOS-Updater", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=30) as response:
-        if not response.url.startswith("https://"):
-            raise ValueError("Redirecionamento sem HTTPS")
-        data = response.read(4 * 1024 * 1024 + 1)
-        if len(data) > 4 * 1024 * 1024:
+    if not url.startswith((API + '/', RAW + '/')):
+        raise ValueError("Endereço fora do repositório Callas OS")
+    req = urllib.request.Request(url, headers={"User-Agent": "CallasOS-Updater",
+        "Accept": "application/vnd.github+json", "Cache-Control": "no-cache"})
+    with urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as response:
+        data = response.read(MAX_DOWNLOAD + 1)
+        if len(data) > MAX_DOWNLOAD:
             raise ValueError("Resposta excedeu o limite")
         return data
 
 def resolve_ref():
     ref = json.loads(request(API + "/git/ref/heads/main"))["object"]["sha"]
-    if not re.fullmatch(r"[0-9a-f]{40}", ref):
+    if not isinstance(ref, str) or not GIT_ID.fullmatch(ref):
         raise ValueError("Commit inválido")
     return ref
 
@@ -132,16 +140,18 @@ def stage_complete(destination, expected_owner=0):
     return complete
 
 
-def cached_file(name, ref, expected, cache):
-    if cache is not None:
-        path = cache / Path(name).name
-        if path.is_file() and not path.is_symlink() and path.stat().st_size <= 4 * 1024 * 1024:
+def cached_file(name, ref, expected, destination, cache):
+    for directory in (destination, cache):
+        if directory is None:
+            continue
+        path = directory / Path(name).name
+        if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_DOWNLOAD:
             data = path.read_bytes()
             try:
                 verify_blob(data, expected)
                 return data
             except ValueError:
-                pass  # A stale/corrupt cache never replaces the GitHub authority.
+                continue  # The already staged file or cache may be stale.
     return request(RAW + '/' + ref + '/' + name)
 
 
@@ -157,22 +167,32 @@ def cache_file(cache, name, data):
         Path(temporary).unlink(missing_ok=True)
 
 
-def stage_files(destination, ref, *, progress=True, cache=None):
-    if not re.fullmatch(r"[0-9a-f]{40}", ref):
+def stage_files(destination, ref, *, progress=True, cache=None, tree=None):
+    if not GIT_ID.fullmatch(ref):
         raise ValueError("Commit inválido")
     if progress:
         print('Preparando Callas OS Update: consultando arquivos da versão verificada...', flush=True)
-    tree = json.loads(request(API + "/git/trees/" + ref + "?recursive=1"))
+    destination = Path(destination)
+    if tree is None:
+        tree = json.loads(request(API + "/git/trees/" + ref + "?recursive=1"))
     if tree.get("truncated"):
         raise ValueError("Árvore incompleta")
-    blobs = {item["path"]: item for item in tree["tree"] if item["type"] == "blob"}
-    manifest={'commit':ref,'assets':{name.removeprefix('assets/'):item['sha'] for name,item in blobs.items() if name.startswith('assets/')}}
-    (Path(destination)/'update-assets.json').write_text(json.dumps(manifest,sort_keys=True)+'\n')
+    blobs = {}
+    for item in tree['tree']:
+        if item['type'] != 'blob':
+            continue
+        name = item['path']
+        if name in blobs or not GIT_ID.fullmatch(item['sha']):
+            raise ValueError('Entrada inválida na árvore: ' + name)
+        blobs[name] = item
     # Reject unsafe entries before starting any file download.
     for name in FILES:
-        item = blobs[name]
-        if item["mode"] not in ("100644", "100755"):
-            raise ValueError("Tipo de arquivo não permitido")
+        item = blobs.get(name)
+        if item is None or item['mode'] not in ('100644', '100755'):
+            raise ValueError('Arquivo ausente ou tipo não permitido na árvore: ' + name)
+    manifest = {'commit': ref, 'assets': {name.removeprefix('assets/'): item['sha']
+                for name, item in blobs.items() if name.startswith('assets/')}}
+    (destination / 'update-assets.json').write_text(json.dumps(manifest, sort_keys=True) + '\n')
     if progress:
         print(f'Comparando cache e verificando {len(FILES)} arquivos; baixando somente os diferentes (até 4 por vez)...', flush=True)
     if cache is not None:
@@ -181,13 +201,14 @@ def stage_files(destination, ref, *, progress=True, cache=None):
         if cache.is_symlink() or cache.stat().st_uid != os.geteuid() or cache.stat().st_mode & 0o022:
             raise ValueError('Cache de atualização inseguro')
     with ThreadPoolExecutor(max_workers=4) as downloads:
-        pending = {downloads.submit(cached_file, name, ref, blobs[name]["sha"], cache): name for name in FILES}
+        pending = {downloads.submit(cached_file, name, ref, blobs[name]['sha'], destination, cache): name
+                   for name in FILES}
         try:
             for count, future in enumerate(as_completed(pending), 1):
                 name = pending[future]
                 data = future.result()
                 verify_blob(data, blobs[name]["sha"])
-                target = Path(destination) / Path(name).name
+                target = destination / Path(name).name
                 target.write_bytes(data)
                 target.chmod(0o600)
                 if name.endswith(".sh"):
@@ -225,6 +246,12 @@ def refresh_optional_codex(user):
 
 
 def main():
+    if sys.argv[1:2] == ['--check-current']:
+        if len(sys.argv) != 3 or not GIT_ID.fullmatch(sys.argv[2]):
+            raise ValueError('Commit preparado inválido')
+        if resolve_ref() != sys.argv[2]:
+            raise ValueError('Outra revisão foi publicada durante a preparação')
+        return 0
     if os.geteuid() != 0:
         raise SystemExit("Abra a opção 5 do Atualizador do sistema.")
     user = os.environ.get("SUDO_USER", "")

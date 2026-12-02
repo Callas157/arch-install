@@ -317,24 +317,26 @@ pacman() { [[ $1 != -Syu ]] || exit 88; return 0; }
   text=(UP/'callas-config-update.sh').read_text()
   phase=text.split('# CALLAS_PHASE_BEGIN boot\n',1)[1].split('# CALLAS_PHASE_END boot\n',1)[0]
   copy=text[text.index('copy_changed() {'):text.index('# CALLAS_PHASE_BEGIN security')]
-  for changed,fail,expected_init,expected_grub in (('',False,0,0),('grub/background.png',False,0,1),('plymouth/callas/splash.png',False,1,0),('plymouth/callas/splash.png','init',1,0),('grub/background.png','grub',0,1),('pending-grub',False,0,1),('timeout-3',False,0,1),('timeout-custom',False,0,0),('pending-initramfs',False,1,0)):
+  for changed,fail,expected_init,expected_grub in (('',False,0,0),('grub/background.png',False,0,1),('plymouth/callas/splash.png',False,1,0),('plymouth/callas/splash.png','init',1,0),('grub/background.png','grub',0,1),('pending-grub',False,0,1),('timeout-3',False,0,0),('timeout-custom',False,0,0),('pending-initramfs',False,1,0)):
    with self.subTest(changed=changed,fail=fail),tempfile.TemporaryDirectory() as temp:
     root=Path(temp)
-    for path in ('boot/grub/themes/callas','usr/share/plymouth/themes/callas','usr/local/libexec','etc/plymouth','stage','logs','bin'):(root/path).mkdir(parents=True,exist_ok=True)
+    for path in ('boot/grub/themes/callas','usr/share/plymouth/themes/callas','usr/local/libexec','etc/plymouth','etc/callas-os','stage','logs','bin'):(root/path).mkdir(parents=True,exist_ok=True)
     shutil.copy2(UP/'callas-boot-theme.py',root/'stage/callas-boot-theme.py')
     spec=importlib.util.spec_from_file_location('boot_fixture',UP/'callas-boot-theme.py')
     boot=importlib.util.module_from_spec(spec);spec.loader.exec_module(boot)
     installer=(UP.parents[1]/'instalar-arch.sh').read_text()
     entries=installer.split("cat > /etc/grub.d/09_callas <<'GRUB_CALLAS'\n",1)[1].split('\nGRUB_CALLAS',1)[0]+'\n'
+    entries=boot.migrate(entries.replace('CALLAS_EFI_UUID','ABCD-1234'))
     (root/'etc/grub.d').mkdir(parents=True)
-    (root/'etc/grub.d/09_callas').write_text(boot.migrate(entries))
+    (root/'etc/grub.d/09_callas').write_text(entries)
     for name in ('callas.script','callas.plymouth'):
      (root/'stage'/name).write_text('theme')
      (root/'usr/share/plymouth/themes/callas'/name).write_text('theme')
     (root/'usr/share/plymouth/themes/callas/splash.png').write_text('image')
-    (root/'etc/plymouth/plymouthd.conf').write_text('[Daemon]\nTheme=callas\nShowDelay=0\nUseFirmwareBackground=false\n')
-    (root/'boot/grub/grub.cfg').write_text('menuentry Callas\nlinux /vmlinuz-linux root=x\nlinux /vmlinuz-linux-lts root=x\n')
-    for name in ('initramfs-linux.img','initramfs-linux-lts.img'):(root/'boot'/name).write_text('initramfs')
+    personal_theme='[Daemon]\nTheme=personal\nShowDelay=3\nUseFirmwareBackground=true\n'
+    (root/'etc/plymouth/plymouthd.conf').write_text(personal_theme)
+    (root/'boot/grub/grub.cfg').write_text(entries.split("cat <<'MENU'\n",1)[1].rsplit('\nMENU',1)[0])
+    for name in ('vmlinuz-linux','vmlinuz-linux-lts','initramfs-linux.img','initramfs-linux-lts.img'):(root/'boot'/name).write_text('fixture image')
     if changed.startswith('timeout-'):
      (root/'etc/default').mkdir()
      (root/'etc/default/grub').write_text('GRUB_TIMEOUT='+('3' if changed=='timeout-3' else '9')+'\n')
@@ -346,25 +348,34 @@ case ${0##*/} in
 mkinitcpio) [[ $FAIL_INIT != 1 ]] ;;
 grub-mkconfig) cp "$TEST_ROOT/boot/grub/grub.cfg" "$2" ;;
 grub-script-check) [[ $FAIL_GRUB != 1 ]] ;;
+findmnt) [[ $* != *FSTYPE* ]] && echo ABCD-1234 || echo vfat ;;
 *) exit 0 ;;
 esac
 '''
-    for name in ('mkinitcpio','grub-mkconfig','grub-script-check','plymouth-set-default-theme'):
+    for name in ('mkinitcpio','grub-mkconfig','grub-script-check','mountpoint','findmnt'):
      p=root/'bin'/name;p.write_text(fake);p.chmod(0o755)
-    check=root/'usr/local/libexec/callas-kernel-check';check.write_text(fake);check.chmod(0o755)
+    for name in ('callas-kernel-check','callas-kernel-policy'):
+     helper=root/'usr/local/libexec'/name;helper.write_text(fake);helper.chmod(0o755)
     prefix='''set -euo pipefail
+grub_compativel=1
 phase_needed() { return 0; }
 phase_done() { echo completed > "$TEST_ROOT/completed"; }
 erro() { echo "$*" >&2; exit 1; }
-asset() { asset_changed=0; [[ $1 != "$CHANGE_ASSET" ]] || asset_changed=1; }
+asset() {
+  [[ $1 != plymouth/* || -e $TEST_ROOT/boot/.callas-initramfs-pending ]] || erro 'Marcador do Plymouth ainda ausente.'
+  asset_changed=0
+  [[ $1 != "$CHANGE_ASSET" ]] || asset_changed=1
+}
 '''
-    code=prefix+copy+phase
-    for path in ('/boot/','/usr/share/','/usr/local/','/etc/'):code=code.replace(path,str(root)+path)
+    fixture_phase=phase
+    for path in ('/boot','/usr/share/','/usr/local/','/etc/'):fixture_phase=fixture_phase.replace(path,str(root)+path)
+    code=prefix+copy+fixture_phase
     env=dict(os.environ,TEST_ROOT=str(root),CHANGE_ASSET=changed,FAIL_INIT='1' if fail=='init' else '0',FAIL_GRUB='1' if fail=='grub' else '0',PATH=str(root/'bin')+':'+os.environ['PATH'],CALLAS_RELEASE_DIR=str(root/'stage'),logstage=str(root/'logs'))
     result=subprocess.run(['bash','-c',code],env=env,capture_output=True,text=True)
     self.assertEqual(result.returncode==0,not fail,result.stdout+result.stderr)
+    self.assertEqual((root/'etc/plymouth/plymouthd.conf').read_text(),personal_theme)
     if changed.startswith('timeout-'):
-     self.assertEqual((root/'etc/default/grub').read_text(),'GRUB_TIMEOUT='+('5' if changed=='timeout-3' else '9')+'\n')
+     self.assertEqual((root/'etc/default/grub').read_text(),'GRUB_TIMEOUT='+('3' if changed=='timeout-3' else '9')+'\n')
     calls=(root/'calls').read_text().splitlines()
     self.assertEqual(calls.count('mkinitcpio'),expected_init)
     self.assertEqual(calls.count('grub-mkconfig'),expected_grub)
@@ -380,6 +391,37 @@ asset() { asset_changed=0; [[ $1 != "$CHANGE_ASSET" ]] || asset_changed=1; }
      calls=(root/'calls').read_text().splitlines()
      self.assertEqual(calls.count('mkinitcpio'),2 if fail=='init' else 0)
      self.assertEqual(calls.count('grub-mkconfig'),2 if fail=='grub' else 0)
+
+ def test_completion_reports_pending_for_brave_or_legacy_boot(self):
+  text=(UP/'callas-config-update.sh').read_text()
+  completion=text[text.index('pending_file='):text.index('# CALLAS OPTIONAL CODEX UPDATE')]
+  completion=completion.replace('/usr/local/libexec/callas-version','version_fixture')
+  completion=completion.replace('/usr/local/libexec/callas-kernel-check','kernel_fixture')
+  script='''set -euo pipefail
+ESTADO_DIR=$FIXTURE_ROOT
+CALLAS_RELEASE_DIR=$FIXTURE_ROOT
+CALLAS_RELEASE_REF=fixture
+usuario=fixture
+boot_nvidia_pending=0
+id() { echo 1000; }
+state_helper=(receipt_fixture)
+receipt_fixture() { [[ $2 == "$PENDING_PHASE" ]]; }
+kernel_fixture() { echo checked; }
+version_fixture() { echo "$1" > "$FIXTURE_ROOT/status"; }
+'''+completion+'\necho completed\n'
+  for phase,layout in (('browser','1'), ('boot','0')):
+   with self.subTest(phase=phase),tempfile.TemporaryDirectory() as temp:
+    root=Path(temp)
+    env=dict(os.environ,FIXTURE_ROOT=temp,PENDING_PHASE=phase,grub_compativel=layout)
+    result=subprocess.run(['bash','-c',script],env=env,capture_output=True,text=True)
+    self.assertEqual(result.returncode,2,result.stdout+result.stderr)
+    self.assertNotIn('completed',result.stdout)
+    self.assertEqual((root/'update-pending-1000').read_text(),phase+'\n')
+    if phase=='boot':
+     self.assertEqual((root/'status').read_text(),'--blocked\n')
+     self.assertNotIn('checked',result.stdout)
+    else:
+     self.assertIn('checked',result.stdout)
 
 
  def test_session_update_does_not_interrupt_discord_or_kwin(self):

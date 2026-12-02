@@ -30,19 +30,24 @@ O Callas OS é instalado a partir da **ISO oficial do Arch Linux**. O comando ab
 > Faça backup dos seus arquivos antes de começar e confira o modelo e o tamanho do disco.
 
 1. Inicie pela ISO oficial do Arch em modo **UEFI**, com acesso à internet. Cabo de rede é recomendado.
-2. No terminal da ISO, como `root`, copie e execute:
+2. Abra o [histórico da main](https://github.com/Callas157/arch-install/commits/main/) e copie o SHA completo do commit escolhido. No terminal da ISO, como `root`, baixe o instalador localmente e confira o conteúdo antes de executá-lo:
 
 ```bash
-bash <(curl -sL bit.ly/archcallas157)
+CALLAS_REF='COLE_O_SHA_COMPLETO_DO_COMMIT'
+curl --proto '=https' --proto-redir '=https' -fL \
+  "https://raw.githubusercontent.com/Callas157/arch-install/$CALLAS_REF/instalar-arch.sh" \
+  -o instalar-arch.sh && bash -n instalar-arch.sh
 ```
 
-Se o link curto estiver indisponível, use o endereço direto:
+3. Confira o arquivo com `less instalar-arch.sh`. Depois, execute o instalador com a mesma referência:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)
+CALLAS_ASSET_REF="$CALLAS_REF" bash ./instalar-arch.sh
 ```
 
-3. Escolha o disco e informe usuário e senhas. Ao concluir, remova a mídia de instalação e reinicie.
+4. Confirme o disco indicado pelo instalador e informe seu usuário e senha. A conta criada administra o sistema com `sudo`. Ao concluir, remova a mídia de instalação e reinicie.
+
+O [link curto](https://bit.ly/archcallas157) continua disponível para abrir o instalador da `main` no navegador. Use o procedimento acima para fixar a revisão do script e dos auxiliares.
 
 **Em máquina virtual:** habilite EFI/UEFI antes de iniciar a ISO.
 
@@ -73,7 +78,7 @@ A instalação limpa inicia com Callas Blue, painel inferior, wallpaper do Calla
 
 | Hardware | Preparação do sistema |
 | --- | --- |
-| NVIDIA compatível com `nvidia-open` | Driver da série **595**, Open DKMS, Vulkan e bibliotecas de 32 bits |
+| NVIDIA compatível com `nvidia-open` | **610.57.04** Open DKMS por padrão, Vulkan e bibliotecas de 32 bits |
 | AMD Radeon | Mesa, RADV e Vulkan |
 | Intel | Mesa e Vulkan Intel |
 | Logitech G920 | Driver nativo e troca automática do modo USB |
@@ -81,7 +86,7 @@ A instalação limpa inicia com Callas Blue, painel inferior, wallpaper do Calla
 | FreeWolf F75 e variantes Attack Shark suportadas | Indicadores de bateria pelo Callas Baterias; suporte depende da identificação HID do dispositivo |
 | Rise Mode Aura Ice Black `aa88:8666` | Driver preparado quando o dispositivo é detectado |
 
-A instalação limpa seleciona a versão completa assinada mais recente da série NVIDIA **595** disponível no Arch Linux Archive. A Central permite escolher outra versão compatível; atualizações gerais preservam a versão escolhida. O sistema inclui os kernels **Linux e Linux LTS**, com opção de recuperação no GRUB. A compilação do driver precisa ser compatível com os kernels; a instalação não deve ser considerada concluída se essa verificação falhar. O funcionamento de cada periférico também depende do modelo e do jogo.
+A instalação limpa usa **Linux e Linux LTS atuais dos repositórios do Arch**, com seus headers e opção de recuperação no GRUB. Em GPUs compatíveis, instala a pilha assinada NVIDIA Open DKMS **610.57.04** do Arquivo do Arch e confere os módulos para os dois kernels. A Central permite trocar ou reverter kernel e driver dentro das combinações que ela verifica. A administração direta pelo Pacman segue as regras do Arch. O funcionamento de cada periférico depende do modelo e do jogo.
 
 ## Identidade visual
 
@@ -113,7 +118,7 @@ A Estação de trabalho reúne Hardware e Manutenção. Use as abas no topo para
 | **1. Limpeza e manutenção** | Limpeza, espaço em disco e backups |
 | **2. Aplicativos nativos** | Atualiza aplicativos compatíveis com a base já instalada; preserva kernels |
 | **3. Monitores** | Detecta as telas conectadas e permite escolher o monitor principal para painel, notificações e login |
-| **4. Atualizar geral** | Atualiza Arch, AUR e Flatpaks; único fluxo que autoriza atualizar kernels, com verificação da NVIDIA escolhida e validação final de boot |
+| **4. Atualizar geral** | Atualiza Arch, AUR e Flatpaks, mantém a NVIDIA instalada nessa operação e valida o boot |
 | **5. Callas OS Update** | Aplica configurações, ferramentas, correções e migrações de aplicativos do projeto; preserva kernels, headers e NVIDIA, e desativa os agendamentos antigos de atualização |
 | **6. Codex** | Baixa e instala o chat opcional e adiciona seu acesso ao menu KDE; quando instalado, abre o aplicativo. Entre com sua própria conta ChatGPT/OpenAI |
 
@@ -127,11 +132,11 @@ A **Steam** e o **Discord** mantêm seus próprios mecanismos de atualização i
 
 Depois de uma atualização geral concluída, você pode **reiniciar ou deixar para depois**. Logs e backups ficam em **Documentos → Callas OS → Callas OS Logs / Callas OS Backups**. Se uma operação ficar pendente, consulte os detalhes na Central.
 
-Feche o Brave antes da opção 5 para permitir a aplicação das preferências visuais. Antes de atualizar o GNOME Boxes, desligue as VMs e feche o aplicativo. Na migração do Flatpak para o pacote nativo, os dados em `~/.var/app/org.gnome.Boxes/` são preservados, mas as VMs podem precisar de importação manual.
+Feche o Brave antes da opção 5 para permitir a aplicação das preferências visuais. Se o Brave estiver aberto, a Central registra a etapa pendente para a próxima execução. Antes de atualizar o GNOME Boxes, desligue as VMs e feche o aplicativo. Na migração do Flatpak para o pacote nativo, os dados em `~/.var/app/org.gnome.Boxes/` são preservados, mas as VMs podem precisar de importação manual.
 
 ---
 
-**Versão atual: 3.30.0** · [VERSION](programas-callas-os/atualizador/VERSION) · [Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)
+**Versão atual** · [VERSION](programas-callas-os/atualizador/VERSION) · [Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)
 
 Projeto em desenvolvimento. Mantenha seus backups em dia.
 

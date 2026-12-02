@@ -45,11 +45,14 @@ class IsolationTests(unittest.TestCase):
             self.assertEqual(native.update(), 2)
         self.assertFalse(any('-S' in args or '-Syu' in args for args in calls))
 
-    def test_config_deployment_installs_kernel_hooks_before_helpers_only_exit(self):
+    def test_config_deployment_removes_global_callas_kernel_hooks_before_helpers_only_exit(self):
         source = (UP / 'callas-security.sh').read_text()
         before_exit = source.split('[[ ${2:-} != --helpers-only ]] || exit 0', 1)[0]
-        self.assertIn("<<'KERNEL_POLICY_HOOK'", before_exit)
-        self.assertIn("<<'KERNEL_REMOVE_HOOK'", before_exit)
+        for name in ('00-callas-kernel-policy.hook', '00-callas-kernel-deny-remove.hook',
+                     '99-zz-callas-kernels.hook'):
+            self.assertIn('/etc/pacman.d/hooks/' + name, before_exit)
+        self.assertNotIn("<<'KERNEL_POLICY_HOOK'", source)
+        self.assertNotIn("<<'KERNEL_REMOVE_HOOK'", source)
 
     def test_config_update_accepts_old_flag_without_reenabling_schedule(self):
         source = (UP / 'callas-security.sh').read_text()
@@ -141,6 +144,60 @@ preparar_agenda() { echo 'UNEXPECTED DATE CHANGE' >&2; exit 93; }
             self.assertFalse((units/'put-update-check.timer').exists())
 
 class SharedPolicyTests(unittest.TestCase):
+    def test_initial_aur_runs_tools_as_the_dedicated_user_with_a_private_build_home(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location('aur_initial', UP / 'callas-aur-install.py')
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+
+        def account(user):
+            return SimpleNamespace(pw_name=user, pw_uid=980 if user == 'callas-aur' else 1000,
+                                   pw_gid=980 if user == 'callas-aur' else 1000,
+                                   pw_shell='/usr/bin/nologin' if user == 'callas-aur' else '/usr/bin/bash',
+                                   pw_dir='/var/empty/callas-aur' if user == 'callas-aur' else '/home/fixture')
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(module.pwd, 'getpwnam', side_effect=account), \
+             patch('grp.getgrgid', return_value=SimpleNamespace(gr_name='callas-aur')), \
+             patch.object(module.os, 'getgrouplist', return_value=[980]), patch.object(module, 'run') as run:
+            work = Path(temporary) / 'work'
+            work.mkdir()
+            module.Installer('fixture').as_user(['/usr/bin/makepkg'], work=work)
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index('-u') + 1], 'callas-aur')
+        self.assertIn('HOME=/tmp/callas-aur/home', command)
+        self.assertIn('/usr/bin/bwrap', command)
+        self.assertIn('--unshare-pid', command)
+        self.assertNotIn('HOME=/home/fixture', command)
+
+    def test_initial_aur_only_hands_a_private_artifact_to_the_package_manager(self):
+        spec = importlib.util.spec_from_file_location('aur_initial', UP / 'callas-aur-install.py')
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            output = directory / 'work/out'
+            output.mkdir(parents=True)
+            original = output / 'fixture-1-1-x86_64.pkg.tar.zst'
+            original.write_bytes(b'simulated package data')
+            builder = module.Installer.__new__(module.Installer)
+            builder.account = types.SimpleNamespace(pw_uid=os.getuid())
+
+            def inspect_artifact(argv, capture):
+                self.assertEqual(argv[:2], ['/usr/bin/pacman', '-Qp'])
+                artifact = Path(argv[2])
+                self.assertEqual(artifact.parent, directory / 'packages')
+                self.assertEqual(artifact.parent.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(artifact.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(artifact.read_bytes(), b'simulated package data')
+                return types.SimpleNamespace(stdout='fixture 1-1\n')
+
+            with patch.object(module, 'run', side_effect=inspect_artifact):
+                mask = os.umask(0o022)
+                try:
+                    self.assertEqual(builder.stage_packages(directory, output.parent, ['fixture']),
+                                     {'fixture': str(directory / 'packages' / original.name)})
+                finally:
+                    os.umask(mask)
+
     def test_aur_transactions_use_the_resolved_dependency_and_removal_guard(self):
         for filename in ('callas-aur.py', 'callas-aur-install.py'):
             with self.subTest(filename=filename):
@@ -186,31 +243,35 @@ class SharedPolicyTests(unittest.TestCase):
                 self.assertTrue(module.native_policy().frozen('nvidia-open-dkms'))
 
 class HookInstallationTests(unittest.TestCase):
-    def test_general_requires_intact_root_owned_policy_and_hooks(self):
+    def test_general_checks_its_helper_without_requiring_global_hooks(self):
         spec = importlib.util.spec_from_file_location('hook_install_policy', UP / 'callas-kernel-policy.py')
         policy = importlib.util.module_from_spec(spec); spec.loader.exec_module(policy)
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp); hooks = root / 'hooks'; hooks.mkdir()
-            program = root / 'policy'; program.write_text('#!/bin/sh\nexit 0\n'); program.chmod(0o755)
-            for name, content in policy.REQUIRED_HOOKS.items():
-                (hooks / name).write_text(content); (hooks / name).chmod(0o644)
+            root = Path(temp)
+            program = root / 'policy'
+            program.write_text('#!/bin/sh\nexit 0\n')
+            program.chmod(0o755)
             original_stat = Path.stat
+
             def root_owned(path, *args, **kwargs):
                 result = original_stat(path, *args, **kwargs)
-                if path.is_relative_to(root):
-                    fields = list(result); fields[4] = 0
+                if path == program:
+                    fields = list(result)
+                    fields[4] = 0
                     return os.stat_result(fields)
                 return result
-            with patch.object(policy, 'HOOK_DIRECTORY', hooks), patch.object(policy, 'POLICY_PROGRAM', program), patch.object(Path, 'stat', root_owned):
+
+            with patch.object(policy, 'HOOK_DIRECTORY', root / 'absent'), \
+                 patch.object(policy, 'POLICY_PROGRAM', program), patch.object(Path, 'stat', root_owned):
                 policy.check_hooks()
-                target = hooks / '00-callas-kernel-policy.hook'
-                good = target.read_text()
-                target.write_text(good.replace('AbortOnFail\n', ''))
-                with self.assertRaises(RuntimeError): policy.check_hooks()
-                target.write_text(good); target.chmod(0o666)
-                with self.assertRaises(RuntimeError): policy.check_hooks()
-                target.unlink(); target.symlink_to('/dev/null')
-                with self.assertRaises(RuntimeError): policy.check_hooks()
+                for mode in (0o644, 0o777):
+                    program.chmod(mode)
+                    with self.assertRaises(RuntimeError):
+                        policy.check_hooks()
+                program.unlink()
+                program.symlink_to('/dev/null')
+                with self.assertRaises(RuntimeError):
+                    policy.check_hooks()
 
 
 if __name__ == '__main__': unittest.main()

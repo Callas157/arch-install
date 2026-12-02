@@ -64,7 +64,7 @@ class PrepareMountTests(unittest.TestCase):
         self.assertLess(code.index('CALLAS_STORAGE_STAGE'), code.index('wipefs -af "$DISCO"'))
         self.assertIn('install -m 0755 "$CALLAS_SECURITY_TMP/callas-automount.py"', code)
         self.assertIn('"$libexec/callas-storage-setup" "$usuario"', code)
-        self.assertIn("digest != matches[0]['sha']", code)
+        self.assertIn("digest != item['sha']", code)
 
 
 if __name__ == '__main__':

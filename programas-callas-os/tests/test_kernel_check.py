@@ -8,6 +8,18 @@ import unittest
 UPDATER = Path(__file__).resolve().parents[1] / 'atualizador'
 
 class KernelCheckTests(unittest.TestCase):
+    def managed_grub(self, root):
+        grub_dir = root/'etc/grub.d'
+        grub_dir.mkdir(exist_ok=True)
+        (grub_dir/'09_callas').touch(); (grub_dir/'09_callas').chmod(0o755)
+        (grub_dir/'10_linux').touch(); (grub_dir/'10_linux').chmod(0o644)
+        installer = (UPDATER.parents[1]/'instalar-arch.sh').read_text()
+        entries = installer.split("cat > /etc/grub.d/09_callas <<'GRUB_CALLAS'\n", 1)[1].split('\nGRUB_CALLAS', 1)[0]
+        rendered = entries.split("cat <<'MENU'\n", 1)[1].rsplit('\nMENU', 1)[0]
+        config = root/'boot/grub/grub.cfg'
+        config.write_text(rendered.replace('CALLAS_EFI_UUID','ABCD-1234'))
+        return config
+
     def fixture(self, root, *, failure='', nvidia=True):
         for path in ('boot/grub', 'usr/lib/modules/installed-main', 'usr/lib/modules/installed-lts',
                      'etc', 'var/tmp', 'var/lib/callas-os', 'usr/local/libexec', 'bin'):
@@ -35,6 +47,7 @@ esac''',
 '''+('exit 1' if failure=='dkms' else 'exit 0'),
             'modinfo': 'exit 1' if failure=='module' else 'if [[ $4 == vermagic ]]; then echo "$2 SMP"; else echo 610.57.04; fi',
             'mkinitcpio': 'exit 1' if failure=='initramfs' else 'exit 0',
+            'findmnt': 'echo ABCD-1234',
             'lsinitcpio': '''case "$*" in
 *linux-lts.img*) echo 'usr/lib/modules/installed-lts/kernel/module.ko' ;;
 *) echo 'usr/lib/modules/installed-main/kernel/module.ko' ;;
@@ -54,6 +67,13 @@ done''',
         logger=root/'usr/local/libexec/callas-logs'
         logger.write_text('#!/bin/bash\ncat >> "$FAKE_ROOT/recorded.log"\n'+('exit 1\n' if failure=='logger' else ''))
         logger.chmod(0o755)
+        policy=root/'usr/local/libexec/callas-kernel-policy'
+        policy.write_text('#!/bin/bash\n[[ $1 == --nvidia-installed-version ]] || exit 1\n'+
+                          ('echo 610.57.04\n' if nvidia else 'exit 0\n'))
+        policy.chmod(0o755)
+        helper=root/'usr/local/libexec/callas-boot-theme'
+        helper.write_bytes((UPDATER/'callas-boot-theme.py').read_bytes())
+        helper.chmod(0o755)
         source=(UPDATER/'callas-kernel-check.sh').read_text()
         for prefix in ('/var/tmp/', '/var/lib/', '/usr/local/', '/usr/lib/', '/boot', '/etc/'):
             source=source.replace(prefix, str(root)+prefix)
@@ -108,11 +128,26 @@ done''',
     def test_lts_entry_cannot_hide_missing_standard_kernel_and_grub_is_preserved(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp); source=self.fixture(root,nvidia=False)
-            before=(root/'boot/grub/grub.cfg').read_bytes()
+            config=self.managed_grub(root)
+            before=config.read_bytes()
             result=self.run_check(root,source,BAD_GRUB='yes')
             self.assertNotEqual(result.returncode,0)
             self.assertIn('configuração anterior preservada',result.stdout)
-            self.assertEqual((root/'boot/grub/grub.cfg').read_bytes(),before)
+            self.assertEqual(config.read_bytes(),before)
+
+    def test_full_check_preserves_an_externally_managed_grub_configuration(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp); source=self.fixture(root,nvidia=False)
+            config=self.managed_grub(root)
+            (root/'etc/grub.d/10_linux').chmod(0o755)
+            helper=root/'usr/local/libexec/callas-grub-custom'
+            helper.write_text('#!/bin/bash\necho invoked > "$FAKE_ROOT/custom-regeneration"\nexit 1\n')
+            helper.chmod(0o755)
+            before=config.read_bytes()
+            result=self.run_check(root,source,BAD_GRUB='yes')
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            self.assertFalse((root/'custom-regeneration').exists())
+            self.assertEqual(config.read_bytes(),before)
 
     def test_unexpected_exit_still_publishes_log_and_marks_failure(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -147,25 +182,40 @@ done''',
                 self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
                 self.assertTrue((root/'var/lib/callas-os/kernel-check-failed').exists())
 
-    def test_general_update_targets_installed_kernels_after_pacman(self):
+    def test_stale_nvidia_registry_does_not_override_installed_driver(self):
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp); self.fixture(root)
-            text=(UPDATER/'put-update.sh').read_text()
-            fn=text[text.index('atualizar_arch() {'):text.index('\natualizar_aur()')]
-            fn=fn.replace('/usr/lib/modules/',str(root)+'/usr/lib/modules/').replace('/etc/callas-nvidia-version',str(root)+'/etc/callas-nvidia-version')
-            fn=fn.replace('/usr/local/libexec/callas-kernel-policy', 'policy_fixture')
-            fn=fn.replace('/usr/local/libexec/callas-kernel-check', 'kernel_fixture')
-            fn=fn.replace('/var/lib/callas-os/',str(root)+'/var/lib/callas-os/')
-            code='''policy_fixture() { [[ $1 == --check-hooks ]]; }
-kernel_fixture() { [[ $1 == --verify-only ]]; }
+            root=Path(temp); source=self.fixture(root)
+            (root/'etc/callas-nvidia-version').write_text('595.71.05\n')
+            result=self.run_check(root,'set -- --verify-only\n'+source)
+            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+            self.assertIn('NVIDIA instalada: 610.57.04', result.stdout)
+
+    def test_verify_only_checks_the_paths_selected_in_managed_entries(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp); source=self.fixture(root,nvidia=False)
+            config=self.managed_grub(root)
+            config.write_text(config.read_text().replace('/initramfs-linux.img','/initramfs-linux-fallback.img'))
+            result=self.run_check(root,'set -- --verify-only\n'+source)
+            self.assertNotEqual(result.returncode, 0, result.stdout+result.stderr)
+            self.assertIn('initramfs-linux-fallback.img', result.stdout)
+
+    def test_general_update_uses_scoped_policy_and_full_boot_check(self):
+        text=(UPDATER/'put-update.sh').read_text()
+        fn=text[text.index('atualizar_arch() {'):text.index('\natualizar_aur()')]
+        fn=fn.replace('/usr/local/libexec/callas-kernel-policy', 'policy_fixture')
+        fn=fn.replace('/usr/local/libexec/callas-kernel-check', 'kernel_fixture')
+        code='''set -euo pipefail
+policy_fixture() { printf 'policy: %s\n' "$*"; }
+kernel_fixture() { [[ $# == 0 ]]; printf 'full boot check\n'; }
 mountpoint() { return 0; }
-pacman-conf() { printf '%s\n' "$FAKE_ROOT"; }
+pacman-conf() { printf '%s\n' /tmp/callas-nonexistent; }
 pacman() { return 0; }
+paru_conf=/missing
 '''+fn+'\natualizar_arch manual\n'
-            result=self.run_check(root,'export PATH="'+str(root/'bin')+':/usr/bin:/bin"\nparu_conf=/missing\n'+code)
-            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            self.assertEqual((root/'dkms-calls').read_text().splitlines(),
-                             ['autoinstall -k installed-lts','autoinstall -k installed-main'])
+        result=subprocess.run(['bash', '-c', code], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            'policy: --general -- -Syu --needed --noconfirm', 'full boot check'])
 
     def test_installer_and_update_preserve_grub_until_both_kernels_and_syntax_pass(self):
         installer=(UPDATER.parents[1]/'instalar-arch.sh').read_text()
@@ -180,12 +230,20 @@ pacman() { return 0; }
                     (root/'etc/grub.d/09_callas').write_text('#!/bin/sh\n')
                     (root/'etc/grub.d/09_callas').chmod(0o755)
                     config=root/'boot/grub/grub.cfg'
-                    config.write_text("menuentry 'Callas OS Linux' { linux /vmlinuz-linux root=x }\n"
-                                      "menuentry 'Callas OS (kernel LTS - recuperação)' { linux /vmlinuz-linux-lts root=x }\n"
-                                      "menuentry 'Callas OS (diagnóstico sem splash)' {}\n")
+                    entries=installer.split("cat <<'MENU'\nmenuentry 'Callas OS (kernel LTS", 1)[1].split('\nMENU', 1)[0]
+                    config.write_text("menuentry 'Callas OS (kernel LTS"+entries.replace('CALLAS_EFI_UUID','ABCD-1234'))
                     previous=config.read_bytes()
-                    variant=source.replace('/boot',str(root)+'/boot').replace('/etc/',str(root)+'/etc/')
-                    code='set -euo pipefail\nexport PATH="'+str(root/'bin')+':/usr/bin:/bin"\nerro() { echo "$*" >&2; exit 1; }\n'+variant
+                    variant=source
+                    for prefix in ('/boot', '/etc/', '/usr/local/'):
+                        variant=variant.replace(prefix, str(root)+prefix)
+                    variant=variant.replace('--boot-uuid "$esp_uuid"', '--boot-dir "$FAKE_ROOT/boot" --boot-uuid "$esp_uuid"')
+                    code='''set -euo pipefail
+export PATH="${FAKE_ROOT}/bin:/usr/bin:/bin"
+erro() { echo "$*" >&2; exit 1; }
+python() { python3 "$@"; }
+boot_theme=("$FAKE_ROOT/usr/local/libexec/callas-boot-theme")
+boot_location=(--boot-dir "$FAKE_ROOT/boot" --boot-uuid ABCD-1234)
+'''+variant
                     result=self.run_check(root,code,BAD_GRUB='yes' if failure=='missing-main' else '')
                     self.assertEqual(result.returncode==0,not failure,result.stdout+result.stderr)
                     self.assertEqual(config.read_bytes(),previous)

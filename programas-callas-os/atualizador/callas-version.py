@@ -45,6 +45,10 @@ def transition(action, version_file, release):
         raise ValueError('Versão ou referência inválida')
     state = read_state()
     if action == '--begin':
+        candidate = tuple(map(int, version.split('.')))
+        for previous in (state.get('version'), state.get('target')):
+            if previous and candidate < tuple(map(int, previous.split('.'))):
+                raise ValueError(f'Versão proposta {version} é anterior à versão local {previous}')
         state = {'version': state.get('version'), 'previous': state.get('version'),
                  'target': version, 'release': release, 'status': 'pending'}
     else:

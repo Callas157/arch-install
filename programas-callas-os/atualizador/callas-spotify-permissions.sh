@@ -20,11 +20,40 @@ else
   printf 'Spotify nativo ainda não instalado; permissões serão aplicadas após instalar.\n'
   exit 0
 fi
-for pasta in /opt/spotify /opt/spotify/Apps; do
-  [[ -d $pasta && ! -L $pasta ]] || { printf 'Pasta Spotify ausente ou simbólica: %s\n' "$pasta" >&2; exit 1; }
-done
-# Access is granted only to this user's UID, not every account. Physical
-# recursion avoids following symlinks from customized application resources.
-setfacl -m "u:$uid:rwx" /opt/spotify
-setfacl -R -P -m "u:$uid:rwX" /opt/spotify/Apps
-printf 'Spotify: permissões para Spicetify preparadas para %s.\n' "$usuario"
+spotify=/opt/spotify
+apps="$spotify/Apps"
+verificar_pasta() {
+  [[ -d $1 && ! -L $1 ]] || { printf 'Pasta Spotify ausente ou simbólica: %s\n' "$1" >&2; exit 1; }
+}
+revogar_acl_legada() {
+  local acl
+  acl=$(getfacl -c -p -n -E -- "$1")
+  if grep -Fxq "user:$uid:rwx" <<< "$acl"; then
+    setfacl -n -x "u:$uid" -- "$1"
+  fi
+}
+
+verificar_pasta "$spotify"
+# Remove the old grant before inspecting children. Keep other entries and masks.
+revogar_acl_legada "$spotify"
+verificar_pasta "$apps"
+
+if [[ -d $apps/xpui && ! -L $apps/xpui ]]; then
+  # Existing extracted resources can still be edited. Replacing Apps itself
+  # (upstream initial apply/restore) requires a separate user-owned installation.
+  acl_apps=$(getfacl -c -p -n -E -- "$apps")
+  if grep -q '^mask::' <<< "$acl_apps"; then
+    if grep -Fxq 'mask::rwx' <<< "$acl_apps"; then
+      setfacl -n -m "u:$uid:rwx" -- "$apps"
+    else
+      printf 'Spotify: a máscara de permissões aplicada a Apps foi preservada.\n'
+    fi
+  else
+    setfacl -m "u:$uid:rwx" -- "$apps"
+  fi
+  printf 'Spotify: personalização existente em Apps preservada para %s.\n' "$usuario"
+else
+  revogar_acl_legada "$apps"
+  printf 'Spotify: recursos originais preservados com a instalação de sistema protegida.\n'
+fi
+printf 'A primeira aplicação e a restauração do Spicetify exigem uma cópia do Spotify no perfil do usuário.\n'

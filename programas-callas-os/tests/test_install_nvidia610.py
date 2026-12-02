@@ -17,6 +17,21 @@ spec.loader.exec_module(module)
 
 
 class Nvidia610Test(unittest.TestCase):
+    def test_clean_install_uses_both_current_arch_kernel_pairs(self):
+        installer = INSTALLER.read_text(encoding='utf-8')
+        pacstrap = installer.split('pacstrap -K /mnt', 1)[1].split('\n\ngenfstab', 1)[0]
+        for package in ('linux', 'linux-headers', 'linux-lts', 'linux-lts-headers'):
+            self.assertIn(package, pacstrap.replace('\\\n', ' ').split())
+        self.assertNotIn('--kernel-default', installer)
+        self.assertLess(installer.index('pacman -Sp'), installer.index('wipefs -af "$DISCO"'))
+        self.assertIn('--nvidia-install-default', installer)
+
+    def test_build_account_is_provisioned_before_installer_aur(self):
+        installer = INSTALLER.read_text(encoding='utf-8')
+        provision = 'useradd --system --user-group --no-create-home --home-dir /var/empty/callas-aur'
+        self.assertLess(installer.index(provision), installer.index('instalar_aur paru-bin'))
+        self.assertIn('passwd -l root', installer)
+
     def test_patch_only_known_driver_610_source(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'os-interface.c'

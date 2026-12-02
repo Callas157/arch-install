@@ -18,6 +18,12 @@ class MediaAppsTests(unittest.TestCase):
         commands={
             'id':f'printf "%s\\n" {uid}',
             'pacman':f'exit {package_status}',
+            'getfacl':'''case ${!#} in
+                */opt/spotify) source="$STATE/legacy-acl" ;;
+                */opt/spotify/Apps) source="$STATE/legacy-app-acl" ;;
+                *) exit 1 ;;
+            esac
+            if [[ -f "$source" ]]; then cat "$source"; fi''',
             'setfacl':f'printf "%s\\n" "$*" >> "$STATE/acl-calls"\nexit {acl_status}',
         }
         for name,body in commands.items():
@@ -35,19 +41,47 @@ class MediaAppsTests(unittest.TestCase):
     def test_permissions_are_per_user_and_reapplied_without_a_separate_user_script(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);source=self.spotify_fixture(root)
+            (root/'opt/spotify/Apps/xpui').mkdir()
             for args in (('fixture',),()):
                 result=self.run_permissions(root,source,*args)
                 self.assertEqual(result.returncode,0,result.stderr)
             calls=(root/'acl-calls').read_text().splitlines()
-            expected=[f'-m u:1000:rwx {root}/opt/spotify',f'-R -P -m u:1000:rwX {root}/opt/spotify/Apps']
+            expected=[f'-m u:1000:rwx -- {root}/opt/spotify/Apps']
             self.assertEqual(calls,expected*2)
             self.assertNotIn('chmod',source)
             self.assertNotIn('spicetify backup apply',source)
+
+    def test_migration_revokes_old_package_directory_acl_without_touching_other_acls(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self.spotify_fixture(root)
+            stock = root/'opt/spotify/Apps/xpui.spa'
+            stock.write_text('original')
+            (root/'legacy-acl').write_text('user::rwx\nuser:1000:rwx\nuser:1001:rwx\nmask::rwx\nother::r-x\n')
+            (root/'legacy-app-acl').write_text('user::rwx\nuser:1000:rwx\nuser:1001:rwx\nmask::rwx\nother::r-x\n')
+            result = self.run_permissions(root, source, 'fixture')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root/'acl-calls').read_text().splitlines(), [
+                f'-n -x u:1000 -- {root}/opt/spotify',
+                f'-n -x u:1000 -- {root}/opt/spotify/Apps',
+            ])
+            self.assertEqual(stock.read_text(), 'original')
+
+    def test_existing_restrictive_apps_mask_is_preserved(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self.spotify_fixture(root)
+            (root/'opt/spotify/Apps/xpui').mkdir()
+            (root/'legacy-app-acl').write_text('user::rwx\nuser:1001:rwx\nmask::r-x\nother::r-x\n')
+            result = self.run_permissions(root, source, 'fixture')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((root/'acl-calls').exists())
 
     def test_missing_spotify_defers_but_database_and_acl_errors_are_not_hidden(self):
         for package_status,acl_status,expected in ((1,0,0),(2,0,1),(0,1,1)):
             with self.subTest(package_status=package_status,acl_status=acl_status),tempfile.TemporaryDirectory() as temp:
                 root=Path(temp);source=self.spotify_fixture(root,package_status=package_status,acl_status=acl_status)
+                (root/'opt/spotify/Apps/xpui').mkdir()
                 result=self.run_permissions(root,source,'fixture')
                 self.assertEqual(result.returncode,expected,result.stdout+result.stderr)
                 if package_status:self.assertFalse((root/'acl-calls').exists())

@@ -55,7 +55,7 @@ mktemp() {
         command mktemp "$@"
     fi
 }
-curl() {
+python() {
     [[ ${USUARIO:-} == fixture && ${SENHA:-} == sample && ${SENHA2:-} == sample ]] || return 98
     echo 'Preparação após credenciais: OK'
     return 99
@@ -79,7 +79,7 @@ NVIDIA=0
 DISCO=
 findmnt() { return 0; }
 lsblk() { printf '/dev/fixture disk 0\\n'; }
-curl() { echo unexpected-download >> "$FIXTURE_REQUESTS"; return 1; }
+python() { echo unexpected-download >> "$FIXTURE_REQUESTS"; return 1; }
 '''
             result=subprocess.run(['bash','-c',fake+flow],input='0\n',text=True,capture_output=True,
                 env=dict(os.environ,FIXTURE_REQUESTS=str(requests)))
@@ -94,7 +94,11 @@ curl() { echo unexpected-download >> "$FIXTURE_REQUESTS"; return 1; }
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);source=root/'source';source.mkdir()
             counter=root/'requests';target=root/'target'
-            bodies={path:(ROOT.parent/path).read_bytes() for path in release.FILES}
+            paths = set(release.FILES)
+            paths.update(str(path.relative_to(ROOT.parent)) for path in (ROOT.parent/'assets').rglob('*')
+                         if path.is_file())
+            paths.add('programas-callas-os/instalador/callas-storage-setup.py')
+            bodies = {path: (ROOT.parent/path).read_bytes() for path in sorted(paths)}
             module=bodies['programas-callas-os/atualizador/callas-release.py'].decode()
             module+='''
 # Test transport only: execute real staging, hashes, syntax checks and copies.
@@ -111,46 +115,51 @@ def request(url):
             bodies['programas-callas-os/atualizador/callas-release.py']=module.encode()
             tree={'tree':[]}
             for path,data in bodies.items():
-                (source/Path(path).name).write_bytes(data)
+                if path in release.FILES:
+                    (source/Path(path).name).write_bytes(data)
+                exact = source/path
+                exact.parent.mkdir(parents=True, exist_ok=True)
+                exact.write_bytes(data)
                 sha=hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
                 tree['tree'].append({'path':path,'type':'blob','mode':'100644','sha':sha})
             (root/'tree.json').write_text(json.dumps(tree))
             installer=(ROOT.parent/'instalar-arch.sh').read_text()
-            prepare=installer.split('# Valida a ferramenta adicional antes de apagar o disco.\n',1)[1].split('\nCALLAS_STAGE\n',1)[0]+'\nCALLAS_STAGE\n'
-            copy=installer.split('# ---------------- Arquivos integrados ----------------\n',1)[1].split('install -d /mnt/usr/share/icons',1)[0]
-            transport='''set -Eeuo pipefail
-curl() {
-    local url= destination= argument
-    while (( $# )); do
-        argument=$1; shift
-        case $argument in
-            -o) destination=$1; shift ;;
-            https://*) url=$argument ;;
-        esac
-    done
-    printf '%s\\n' "${url##*/}" >> "$FIXTURE_REQUESTS"
-    cp "$FIXTURE_SOURCE/${url##*/}" "$destination"
-}
+            prepare = (installer.split('CALLAS_SECURITY_TMP=$(mktemp -d)\n', 1)[1]
+                       .split('\nCALLAS_STORAGE_STAGE\n', 1)[0] + '\nCALLAS_STORAGE_STAGE\n')
+            transport = r'''def download(url):
+    import os
+    if '/git/trees/' in url:
+        return Path(os.environ['FIXTURE_TREE']).read_bytes()
+    relative = url.split('/' + ref + '/', 1)[1]
+    with open(os.environ['FIXTURE_REQUESTS'], 'a') as stream:
+        stream.write(Path(relative).name + '\n')
+    data = (Path(os.environ['FIXTURE_SOURCE']) / relative).read_bytes()
+    if os.environ.get('FIXTURE_TAMPER') == Path(relative).name:
+        data += b'\n# changed download'
+    return data
+
 '''
-            extra='''
-NVIDIA=0
-cp "$FIXTURE_STORAGE" "$CALLAS_SECURITY_TMP/callas-storage-setup.py"
-'''
-            code=transport+prepare+extra+copy.replace('/mnt/',str(target)+'/')
-            env=dict(os.environ,TMPDIR=str(root),CALLAS_ASSET_REF='a'*40,
-                CALLAS_PROGRAMAS_BASE='https://fixture/'+'a'*40+'/programas-callas-os',
-                FIXTURE_TREE=str(root/'tree.json'),FIXTURE_SOURCE=str(source),
-                FIXTURE_STORAGE=str(ROOT/'instalador/callas-storage-setup.py'),
-                FIXTURE_REQUESTS=str(counter),FIXTURE_TAMPER='1' if tamper else '0')
+            begin = prepare.index('def download(url):')
+            end = prepare.index('tree = json.loads(download', begin)
+            prepare = prepare[:begin] + transport + prepare[end:]
+            copy = installer.split('# ---------------- Arquivos integrados ----------------\n', 1)[1]
+            copy = copy.split('# O Breeze usa este arquivo', 1)[0]
+            code = ('set -Eeuo pipefail\nNVIDIA=0\nCALLAS_SECURITY_TMP=$(mktemp -d)\n'
+                    + prepare + copy.replace('/mnt/', str(target) + '/'))
+            env = dict(os.environ, TMPDIR=str(root), CALLAS_ASSET_REF='a'*40,
+                       FIXTURE_TREE=str(root/'tree.json'), FIXTURE_SOURCE=str(source),
+                       FIXTURE_REQUESTS=str(counter), FIXTURE_TAMPER='1' if tamper is True else tamper or '')
             result=subprocess.run(['bash','-c',code],env=env,capture_output=True,text=True)
             if tamper:
                 self.assertNotEqual(result.returncode,0)
-                self.assertIn('blob',result.stderr)
+                self.assertRegex(result.stderr, 'blob|diferente do commit')
                 self.assertFalse((target/'usr/local/libexec/callas-janelas').exists())
                 return
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             self.assertNotIn('Callas OS Update',result.stdout)
             self.assertNotIn('Verificado:',result.stdout)
+            self.assertEqual((target/'usr/share/callas-os/grub/loading.cfg').read_bytes(),
+                             (ROOT.parent/'assets/grub/loading.cfg').read_bytes())
             installed=target/'usr/local/libexec'
             self.assertEqual((installed/'callas-janelas').read_bytes(),(ROOT/'janelas/callas-janelas.py').read_bytes())
             self.assertEqual((installed/'callas-monitores').read_bytes(),(ROOT/'monitores/callas-monitores.py').read_bytes())
@@ -202,6 +211,11 @@ cp "$FIXTURE_STORAGE" "$CALLAS_SECURITY_TMP/callas-storage-setup.py"
     def test_installer_rejects_tampered_shared_helper_before_installing(self):
         self.run_installer_preparation(tamper=True)
 
+    def test_installer_rejects_changed_verifier_and_grub_asset_before_copy(self):
+        for tamper in ('callas-release.py', 'loading.cfg'):
+            with self.subTest(tamper=tamper):
+                self.run_installer_preparation(tamper=tamper)
+
     def test_complete_checks_every_current_file_and_rejects_insecure_files(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
@@ -251,6 +265,8 @@ def request(url):
             if unsafe:(stage/'callas-game-logs.py').symlink_to(stage/'VERSION')
             updater=(UP/'callas-config-update.sh').read_text()
             block=updater[updater.index('if python - "$CALLAS_RELEASE_DIR" <<\'CHECK_STAGE\''):updater.index('\nexec 8>/run/put-update.lock')]
+            block = block.replace('info.st_uid not in (0, owner)',
+                                  "info.st_uid not in (Path('/').stat().st_uid, owner)")
             code='set -Eeuo pipefail\nerro(){ echo "$*" >&2; exit 2; }\n'+block
             env=dict(os.environ,CALLAS_RELEASE_DIR=str(stage),CALLAS_RELEASE_REF=ref)
             result=subprocess.run(['bash','-c',code],env=env,capture_output=True,text=True)

@@ -42,6 +42,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual((Path(stage) / 'VERSION').read_bytes(), (UPDATER / 'VERSION').read_bytes())
             self.assertIn('/programas-callas-os/atualizador/VERSION', next(url for url in seen if url.endswith('/VERSION')))
             self.assertTrue(all('/' + ref in url for url in seen))
+            (Path(stage) / Path(release.FILES[0]).name).unlink()
             data[release.FILES[0]] += b'\n# tampered'
             with self.assertRaisesRegex(ValueError, 'blob'):
                 release.stage_files(stage, ref)
@@ -154,6 +155,8 @@ fi'''
                     script = base / 'bin' / cmd; script.write_text('#!/bin/bash\n' + body + '\n'); script.chmod(0o755)
                 logger = base / 'usr/local/libexec/callas-logs'
                 logger.write_text('#!/bin/bash\ncat >> "$FAKE_ROOT/recorded.log"\n'); logger.chmod(0o755)
+                policy = base / 'usr/local/libexec/callas-kernel-policy'
+                policy.write_text('#!/bin/bash\n[[ $1 == --nvidia-installed-version ]] || exit 1\necho 610.57.04\n'); policy.chmod(0o755)
                 for prefix in ('/var/tmp/', '/var/lib/', '/usr/local/', '/usr/lib/', '/boot', '/etc/'):
                     text_variant = text if prefix == '/var/tmp/' else text_variant
                     text_variant = text_variant.replace(prefix, str(base) + prefix)

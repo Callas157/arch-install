@@ -38,7 +38,10 @@ BLUE_GREETER = 'login/background.png'
 ASSETS = Path('/usr/local/share/callas-os/glass')
 GREETER = Path('/usr/share/sddm/themes/callas-glass')
 SDDM_CONFIG = Path('/etc/sddm.conf.d/90-callas-glass.conf')
+SDDM_MAIN_CONFIG = Path('/etc/sddm.conf')
+SDDM_SYSTEM_CONFIG = Path('/usr/lib/sddm/sddm.conf.d')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
+SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
 VISUAL_REVISION = 5
 ICON_DIR = Path('/usr/local/share/icons')
 CENTRAL_ENTRY = 'io.github.Callas157.AtualizadorDoSistema.desktop'
@@ -244,6 +247,21 @@ def refresh_lock_style(root=Path('/')):
     return True
 
 
+def retire_legacy_desktop_overrides(root):
+    overrides = {
+        'usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/callas-panel-translucent-v2.js':
+            b'panels().forEach(function (panel) {\n    panel.opacity = "translucent";\n});\n',
+        'etc/xdg/autostart/callas-limpar-atalhos-desktop.desktop': (
+            '[Desktop Entry]\nType=Application\nName=Limpar atalhos automáticos da área de trabalho\n'
+            'Exec=/usr/local/libexec/callas-limpar-atalhos-desktop\n'
+            'OnlyShowIn=KDE;\nNoDisplay=true\nStartupNotify=false\n').encode(),
+    }
+    for relative, original in overrides.items():
+        path = root / relative
+        if path.is_file() and not path.is_symlink() and path.read_bytes() == original:
+            path.unlink(missing_ok=True)
+
+
 def provision(stage, root=Path('/'), *, clean=False):
     """Install resources from the existing immutable release stage."""
     mask = os.umask(0o022)
@@ -266,6 +284,8 @@ Exec = /usr/local/libexec/callas-appearance refresh-lock-style
             selection = root / SDDM_CONFIG.relative_to('/')
             if not selection.exists() and not selection.is_symlink():
                 atomic(selection, SDDM_MANAGED)
+        else:
+            retire_legacy_desktop_overrides(root)
     finally:
         os.umask(mask)
 
@@ -345,18 +365,81 @@ def provision_dolphin(stage, root):
         atomic(entry, (marker + text).encode())
 
 
+def sddm_theme_configuration(candidate=None, *, omit=()):
+    def fragments(directory):
+        if not directory.is_dir():
+            return set()
+        return {path for path in directory.iterdir() if not path.name.startswith('.') and path.is_file()}
+
+    local = fragments(SDDM_CONFIG.parent)
+    if candidate is not None:
+        local.add(candidate)
+    settings = {}
+    # SDDM reads the vendor directory, administrator fragments and then /etc/sddm.conf.
+    for path in [*sorted(fragments(SDDM_SYSTEM_CONFIG)), *sorted(local), SDDM_MAIN_CONFIG]:
+        if path in omit:
+            continue
+        if path == candidate:
+            lines = SDDM_MANAGED.decode().splitlines()
+        elif path.is_file():
+            lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+        else:
+            continue
+        section = ''
+        for line in lines:
+            line = line.partition('#')[0].strip()
+            key, separator, value = line.partition('=')
+            if not separator and line.startswith('[') and line.endswith(']'):
+                section = line[1:-1]
+            if separator and section == 'Theme' and key.strip() in ('Current', 'ThemeDir'):
+                settings[key.strip()] = (value.strip(), path)
+    return settings
+
+
 def sddm(theme, *, set_wallpaper=False, keep_palette=False, activate=False, deactivate=False, primary_output=None):
     if os.geteuid() != 0:
         raise ValueError('O greeter é compartilhado e requer autorização administrativa.')
-    if SDDM_CONFIG.exists() and SDDM_CONFIG.read_bytes() != SDDM_MANAGED:
-        raise ValueError('A configuração do login foi modificada fora do Callas OS.')
+    legacy_selection = SDDM_CONFIG.with_name('99-callas-kde-breeze.conf')
+    after_legacy = SDDM_CONFIG.with_name('99-callas-os-glass.conf')
+    managed = (SDDM_CONFIG, after_legacy)
+    for path in managed:
+        if path.is_symlink() or (path.exists() and (not path.is_file() or path.read_bytes() != SDDM_MANAGED)):
+            raise ValueError(f'A configuração do login em {path} foi modificada fora do Callas OS.')
     if deactivate:
-        SDDM_CONFIG.unlink(missing_ok=True)
+        selected, source = sddm_theme_configuration(omit=managed).get('Current', ('', None))
+        if selected == 'callas-glass':
+            raise ValueError(f'O SDDM ainda seleciona Glass em {source}. Escolha outro tema na configuração do SDDM.')
+        for path in managed:
+            path.unlink(missing_ok=True)
         return
     if not (GREETER / 'Main.qml').is_file():
         raise ValueError('O tema Callas OS Glass do SDDM não está instalado.')
-    if not activate and not SDDM_CONFIG.is_file():
+    login_manager = subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', 'plasmalogin.service'],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    if login_manager.returncode == 0:
+        raise ValueError('Plasma Login Manager está ativo. Configure a tela de login nas Configurações do Sistema.')
+
+    settings = sddm_theme_configuration()
+    selected, source = settings.get('Current', ('', None))
+    pending_selection = None
+    if selected != 'callas-glass' and (activate or any(path.is_file() for path in managed)):
+        pending_selection = SDDM_CONFIG
+        settings = sddm_theme_configuration(pending_selection)
+        selected, source = settings.get('Current', ('', None))
+        if (source == legacy_selection and not legacy_selection.is_symlink()
+                and legacy_selection.read_bytes() == SDDM_LEGACY_BREEZE):
+            pending_selection = after_legacy
+            settings = sddm_theme_configuration(pending_selection)
+            selected, source = settings.get('Current', ('', None))
+    if selected != 'callas-glass':
+        if source is not None:
+            raise ValueError(f'O tema definido em {source} tem prioridade. Selecione Glass na configuração do SDDM.')
         raise ValueError('Ative o tema compartilhado no SDDM antes de sincronizar sua paleta.')
+    directory, source = settings.get('ThemeDir', (str(GREETER.parent), None))
+    if Path(directory) != GREETER.parent:
+        raise ValueError(f'O diretório de temas do SDDM em {source} é {directory}. '
+                         f'Para selecionar Glass, use {GREETER.parent}.')
+
     config = ConfigParser(interpolation=None)
     config.optionxform = str
     destination = GREETER / 'theme.conf.user'
@@ -379,8 +462,8 @@ def sddm(theme, *, set_wallpaper=False, keep_palette=False, activate=False, deac
     output = StringIO()
     config.write(output, space_around_delimiters=False)
     atomic(destination, output.getvalue().encode())
-    if activate:
-        atomic(SDDM_CONFIG, SDDM_MANAGED)
+    if pending_selection is not None:
+        atomic(pending_selection, SDDM_MANAGED)
 
 
 def command(argv):

@@ -27,15 +27,11 @@ class NvidiaInstallationIntegration(unittest.TestCase):
         self.assertLess(script.index('--nvidia-check-hardware'), script.index('wipefs -af "$DISCO"'))
         self.assertIn('programas-callas-os/instalador/callas-nvidia-prepare.py', RELEASE.read_text())
 
-    def test_clean_install_uses_archived_primary_pair_and_lts_from_repo(self):
+    def test_clean_install_checks_both_repository_pairs_before_formatting(self):
         script = INSTALLER.read_text()
-        base = script.split('pacstrap -K /mnt ', 1)[1].split('\ngenfstab', 1)[0].split()
-        self.assertIn('linux-lts', base)
-        self.assertIn('linux-lts-headers', base)
-        self.assertNotIn('linux', base)
-        self.assertNotIn('linux-headers', base)
-        self.assertLess(script.index('for pacote in linux linux-headers; do'), script.index('wipefs -af "$DISCO"'))
-        self.assertIn('linux-headers-$kernel_version-x86_64.pkg.tar.zst', script)
+        self.assertLess(script.index('verificar_pares_kernel "$kernel_plan"'),
+                        script.index('wipefs -af "$DISCO"'))
+        self.assertIn('verificar_pares_kernel "$installed_kernels"', script)
         self.assertIn('LocalFileSigLevel = Required', script)
         config = script.split("<<'CALLAS_CHROOT'", 1)[1]
         self.assertNotIn('pacman -Syu', config)
@@ -78,7 +74,7 @@ class NvidiaInstallationIntegration(unittest.TestCase):
         self.assertIn('--compat-installed', policy)
         self.assertIn('driver_preflight(targets, os.environ[\'CALLAS_NVIDIA_TARGET\']', policy)
         self.assertIn('verify_modules(tree, release, version)', policy)
-        self.assertIn("subprocess.run([KERNEL_CHECK, '--verify-only']", policy)
+        self.assertIn("subprocess.run([KERNEL_CHECK]", policy)
         self.assertIn('A troca falhou. Restaurando a versão NVIDIA anterior.', policy)
 
     def test_595_compatibility_includes_known_linux_7_2_breakages(self):

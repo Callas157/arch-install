@@ -37,6 +37,7 @@ HD500_HELPER = '/usr/local/libexec/callas-hd500-reparar'
 APPEARANCE_HELPER = Path('/usr/local/libexec/callas-appearance')
 THEME_CATALOG = Path('/usr/local/share/callas-os/glass/catalog.json')
 GLASS_SDDM = Path('/etc/sddm.conf.d/90-callas-glass.conf')
+GLASS_SDDM_AFTER_LEGACY = GLASS_SDDM.with_name('99-callas-os-glass.conf')
 OS_RELEASE = Path('/etc/callas-os/release.json')
 DEFAULT_ICONS = Path('/usr/local/share/callas-os/default-app-icons.json')
 ID = 'io.github.Callas157.AtualizadorDoSistema'
@@ -1980,7 +1981,7 @@ class AppearancePage(HelperPage):
         theme = self.themes[index]
         desktop = [APPEARANCE_HELPER, 'apply', theme['id'], '--colors']
         login = [APPEARANCE_HELPER, 'sddm', theme['id']]
-        activate = not GLASS_SDDM.is_file()
+        activate = not (GLASS_SDDM.is_file() or GLASS_SDDM_AFTER_LEGACY.is_file())
         if activate:
             login.append('--activate')
         if self.layout_choice.isChecked():
@@ -2676,9 +2677,20 @@ class Window(QWidget):
         self.input_row.hide(); self.bar.setRange(0, 100); self.bar.hide()
         if self.action in ('sistema', 'nativos', 'callas', 'flatpaks', 'codex'):
             self.refresh_programs()
+        migration_status = read_json_file(OS_RELEASE, {}).get('status') if self.action == 'callas' else None
         if self.action == 'callas' and self.category == 'updates':
             self.home_heading.setText(f'{version_label()} · Atualizações manuais')
-        if code == 0:
+        if self.action == 'callas' and (code == 2 or (
+                code == 0 and migration_status in ('pending', 'incomplete', 'incompatible-boot'))):
+            self.reboot_pending = False
+            self.restart_panel.hide()
+            self.bar.setValue(0)
+            self.stage.setText('Callas OS Update pendente')
+            self.status.setText('O layout antigo do GRUB foi preservado. Consulte os detalhes.'
+                                if migration_status == 'incompatible-boot'
+                                else 'Consulte os detalhes e repita a atualização após resolver as pendências.')
+            self.set_details_visible(True)
+        elif code == 0:
             self.bar.setValue(100); self.stage.setText('Concluído com sucesso')
             self.status.setText('Codex instalado. Abra pelo menu KDE ou pelo botão Codex.' if self.action == 'codex' else
                                 'HD500G: testes e preparação concluídos. Leia os detalhes antes de usar o disco.' if self.action == 'hd500' else
