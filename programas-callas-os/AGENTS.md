@@ -6,7 +6,9 @@ Antes de planejar ou implementar alterações, consulte a `main` remota atualiza
 
 ## Autorização para editar o README
 
-Altere o `README.md` da raiz somente quando o usuário pedir explicitamente a edição ou autorizar a proposta para aquela tarefa. A regra também vale para ajustes de links, comandos de instalação, imagens, referências de versão e formatação. Durante outras tarefas, preserve o README e qualquer imagem usada exclusivamente nele. Se a tarefa precisar de uma mudança ali, consulte o usuário e aguarde autorização antes de editá-lo.
+**É proibido alterar o `README.md` da raiz sem um pedido explícito do usuário para editar esse arquivo na tarefa atual.** A regra vale para ChatGPT, Codex, Claude e qualquer outro agente ou automação, inclusive para mudanças indiretas.
+
+Sem esse pedido, preserve o README inteiro, incluindo links, comandos de instalação, imagens, referências de versão e formatação. Preserve também as imagens usadas exclusivamente pelo README. Pedidos genéricos de revisão, correção ou atualização do projeto e permissões dadas em tarefas anteriores não autorizam a edição.
 
 ## Regra obrigatória: cada opção respeita seu escopo
 
