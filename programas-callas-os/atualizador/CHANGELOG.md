@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.36.1 — 2026-12-02
+
+- O instalador e o Update buscam o manifesto OpenPGP na tag da revisão assinada.
+
 ## 3.36.0 — 2026-12-02
 
 - A instalação e o Update podem exigir um manifesto SHA-256 com assinatura OpenPGP. A chave pública de confiança é configurada localmente.

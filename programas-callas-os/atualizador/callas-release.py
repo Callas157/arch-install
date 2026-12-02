@@ -190,12 +190,9 @@ def verify_manifest(directory, ref):
 
 
 def fetch_manifest(directory, ref):
-    base = 'https://github.com/Callas157/arch-install/releases/download/callas-' + ref
+    base = RAW + '/callas-assinatura-' + ref + '/'
     for name in (MANIFEST, MANIFEST + '.sig'):
-        subprocess.run(['/usr/bin/curl', '--disable', '--fail', '--silent', '--show-error',
-                        '--location', '--proto', '=https', '--proto-redir', '=https',
-                        '--max-filesize', str(MAX_DOWNLOAD), '--max-time', '60',
-                        '--output', str(directory / name), base + '/' + name], check=True)
+        (directory / name).write_bytes(request(base + name))
 
 
 def write_manifest(ref, destination):

@@ -14,6 +14,20 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
 
+class ManifestTransportTests(unittest.TestCase):
+    def test_manifest_and_signature_download_from_the_same_commit_scoped_tag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ref = 'a' * 40
+            with patch.object(release, 'request', side_effect=[b'manifest', b'signature']) as request:
+                release.fetch_manifest(root, ref)
+            base = release.RAW + '/callas-assinatura-' + ref + '/'
+            self.assertEqual([call.args[0] for call in request.call_args_list],
+                             [base + 'callas-manifest.json', base + 'callas-manifest.json.sig'])
+            self.assertEqual((root / 'callas-manifest.json').read_bytes(), b'manifest')
+            self.assertEqual((root / 'callas-manifest.json.sig').read_bytes(), b'signature')
+
+
 @unittest.skipUnless(shutil.which('gpg'), 'OpenPGP tools unavailable')
 class ReleaseSignatureTests(unittest.TestCase):
     def test_real_signature_and_tampered_manifest(self):

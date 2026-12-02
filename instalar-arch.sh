@@ -407,12 +407,9 @@ if keyring.exists() or keyring.is_symlink():
             or keyring.stat().st_uid != 0 or keyring.stat().st_mode & 0o022):
         raise RuntimeError('Chave pública de entregas insegura.')
     manifest = stage / 'callas-manifest.json'
-    base = f'https://github.com/Callas157/arch-install/releases/download/callas-{ref}'
+    base = f'{raw}/callas-assinatura-{ref}'
     for name in (manifest.name, manifest.name + '.sig'):
-        subprocess.run(['/usr/bin/curl', '--disable', '--fail', '--silent', '--show-error',
-                        '--location', '--proto', '=https', '--proto-redir', '=https',
-                        '--max-filesize', str(4 * 1024 * 1024), '--max-time', '60',
-                        '--output', str(stage / name), f'{base}/{name}'], check=True)
+        (stage / name).write_bytes(download(f'{base}/{name}'))
     with tempfile.TemporaryDirectory(prefix='callas-openpgp-') as home:
         subprocess.run(['/usr/bin/gpg', '--no-options', '--batch', '--homedir', home,
                         '--no-default-keyring', '--keyring', str(keyring),
