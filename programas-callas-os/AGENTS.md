@@ -4,6 +4,10 @@
 
 Antes de planejar ou implementar alterações, consulte a `main` remota atualizada de `Callas157/arch-install`, examine a árvore do repositório e leia estas instruções, [o roteiro de versionamento](instrucoes/versionamento.md), `atualizador/VERSION` e o histórico relevante em `atualizador/CHANGELOG.md`. Leia também os arquivos e as instruções relacionados à tarefa. Repita essa consulta em cada novo chat ou retomada; não dependa da memória de conversas anteriores. A regra vale também para tarefas no instalador da raiz ou em `assets/`. Antes de alterar o instalador, cumpra o backup obrigatório no Google Drive descrito abaixo.
 
+## Autorização para editar o README
+
+Altere o `README.md` da raiz somente quando o usuário pedir explicitamente a edição ou autorizar a proposta para aquela tarefa. A regra também vale para ajustes de links, comandos de instalação, imagens, referências de versão e formatação. Durante outras tarefas, preserve o README e qualquer imagem usada exclusivamente nele. Se a tarefa precisar de uma mudança ali, consulte o usuário e aguarde autorização antes de editá-lo.
+
 ## Regra obrigatória: cada opção respeita seu escopo
 
 Estas regras devem ser lidas antes de qualquer tarefa, em cada novo chat e retomada. Não são sugestões: não as ignore, flexibilize ou contorne para concluir uma instalação. Leia também [a política de kernel](instrucoes/atualizacao-kernel.md) quando a tarefa alcançar atualização de pacotes, dependências, drivers ou agendamento. Um pedido para adicionar um aplicativo não autoriza manutenção geral do sistema.
@@ -123,7 +127,6 @@ Se a memória indicar `3.2.2`, mas o repositório já estiver em `3.4.1`, uma no
 - Confira se a entrega já recebeu seu incremento, evitando aumentá-la duas vezes.
 - Confira novamente a versão e o commit remotos. Se houver mudanças concorrentes, reconcilie-as antes de publicar; não sobrescreva trabalho de outro agente nem force a referência.
 - Em entregas que alteram a versão pública, atualize `atualizador/VERSION` e a entrada correspondente de `atualizador/CHANGELOG.md`. Documentação ou organização isoladas mantêm a versão.
-- **Não edite o README sem solicitação do usuário.** Não atualize suas referências de versão automaticamente.
 - Valide as alterações antes de publicar. Use o roteiro em `instrucoes/versionamento.md`.
 
 ### Integração com o sistema
