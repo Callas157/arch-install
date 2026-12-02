@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.36.2 — 2026-12-02
+
+- A instalação limpa e o Callas OS Update distribuem novos wallpapers de desktop para os temas Black, Crimson, Emerald, Sunset e Violet Glass.
+
 ## 3.36.1 — 2026-12-02
 
 - O instalador e o Update buscam o manifesto OpenPGP na tag da revisão assinada.
