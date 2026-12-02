@@ -212,13 +212,17 @@ def asset(stage,relative,destination):
     if not re.fullmatch('[0-9a-f]{40}',expected):raise ValueError('Blob de asset inválido')
     destination=Path(destination)
     if not destination.is_absolute() or destination.is_symlink():raise ValueError('Destino de asset inválido')
-    if destination.is_file() and blob(destination.read_bytes())==expected:return False
+    signed = manifest.get('sha256')
+    def matches(data):
+        return blob(data) == expected and (signed is None or
+                                          hashlib.sha256(data).hexdigest() == signed[relative])
+    if destination.is_file() and matches(destination.read_bytes()):return False
     url='https://raw.githubusercontent.com/Callas157/arch-install/'+manifest['commit']+'/assets/'+relative
     request=urllib.request.Request(url,headers={'User-Agent':'CallasOS-Updater'})
     with urllib.request.urlopen(request,timeout=120) as response:
         if not response.url.startswith('https://'):raise ValueError('Redirecionamento de asset inválido')
         data=response.read(32*1024**2+1)
-    if len(data)>32*1024**2 or blob(data)!=expected:raise ValueError('Asset diferente do blob verificado: '+relative)
+    if len(data)>32*1024**2 or not matches(data):raise ValueError('Asset diferente do blob verificado: '+relative)
     atomic(destination,data,0o644)
     return True
 

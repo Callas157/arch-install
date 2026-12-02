@@ -29,6 +29,9 @@ como_usuario() {
 # Legacy clients bootstrap once through their existing trusted URL. Subsequent
 # launches use the installed root-owned staging runner and one immutable commit.
 if [[ -z ${CALLAS_RELEASE_DIR:-} ]]; then
+  if [[ -e /etc/callas-os/release-keyring.gpg || -L /etc/callas-os/release-keyring.gpg ]]; then
+    exec /usr/local/libexec/callas-release "$@"
+  fi
   CALLAS_RELEASE_DIR=$(mktemp -d /var/tmp/callas-bootstrap.XXXXXXXX)
   trap 'rm -rf -- "$CALLAS_RELEASE_DIR"' EXIT
   python - "$CALLAS_RELEASE_DIR" <<'BOOTSTRAP'

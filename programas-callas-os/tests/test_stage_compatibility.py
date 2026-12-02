@@ -140,7 +140,7 @@ def request(url):
 
 '''
             begin = prepare.index('def download(url):')
-            end = prepare.index('tree = json.loads(download', begin)
+            end = prepare.index('keyring = Path(', begin)
             prepare = prepare[:begin] + transport + prepare[end:]
             copy = installer.split('# ---------------- Arquivos integrados ----------------\n', 1)[1]
             copy = copy.split('# O Breeze usa este arquivo', 1)[0]

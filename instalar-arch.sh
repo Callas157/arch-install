@@ -368,11 +368,14 @@ CALLAS_GRUB_ASSETS=(theme.txt background.png loading.cfg
 CALLAS_INSTALL_ASSETS=(logo/callas-plasma-icon.png login/background.png lockscreen/background.jpg
   plymouth/callas/callas.plymouth plymouth/callas/callas.script plymouth/callas/splash.png
   bonjourr/callas-profile.json "${CALLAS_GRUB_ASSETS[@]/#/grub/}" "${CALLAS_WALLPAPERS[@]/#/wallpapers/}")
-python - "$CALLAS_SECURITY_TMP" "$CALLAS_ASSET_REF" "${CALLAS_INSTALL_ASSETS[@]}" <<'CALLAS_STORAGE_STAGE'
+CALLAS_INSTALL_SOURCE="${BASH_SOURCE[0]:-}" python - "$CALLAS_SECURITY_TMP" "$CALLAS_ASSET_REF" "${CALLAS_INSTALL_ASSETS[@]}" <<'CALLAS_STORAGE_STAGE'
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
+import os
+import subprocess
+import tempfile
 from pathlib import Path
 import sys
 import urllib.request
@@ -397,6 +400,32 @@ def download(url):
         raise RuntimeError('Resposta do GitHub excedeu o limite.')
     return data
 
+keyring = Path('/etc/callas-os/release-keyring.gpg')
+signed = None
+if keyring.exists() or keyring.is_symlink():
+    if (keyring.is_symlink() or not keyring.is_file()
+            or keyring.stat().st_uid != 0 or keyring.stat().st_mode & 0o022):
+        raise RuntimeError('Chave pública de entregas insegura.')
+    manifest = stage / 'callas-manifest.json'
+    base = f'https://github.com/Callas157/arch-install/releases/download/callas-{ref}'
+    for name in (manifest.name, manifest.name + '.sig'):
+        subprocess.run(['/usr/bin/curl', '--disable', '--fail', '--silent', '--show-error',
+                        '--location', '--proto', '=https', '--proto-redir', '=https',
+                        '--max-filesize', str(4 * 1024 * 1024), '--max-time', '60',
+                        '--output', str(stage / name), f'{base}/{name}'], check=True)
+    with tempfile.TemporaryDirectory(prefix='callas-openpgp-') as home:
+        subprocess.run(['/usr/bin/gpg', '--no-options', '--batch', '--homedir', home,
+                        '--no-default-keyring', '--keyring', str(keyring),
+                        '--no-auto-key-retrieve', '--trust-model', 'always',
+                        '--verify', str(manifest) + '.sig', str(manifest)], check=True)
+    signed_manifest = json.loads(manifest.read_bytes())
+    if signed_manifest.get('commit') != ref:
+        raise RuntimeError('Manifesto assinado pertence a outro commit.')
+    signed = signed_manifest['sha256']
+    source = Path(os.environ['CALLAS_INSTALL_SOURCE'])
+    if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != signed['instalar-arch.sh']:
+        raise RuntimeError('Execute a cópia local do instalador correspondente ao manifesto assinado.')
+
 tree = json.loads(download(f'{api}/git/trees/{ref}?recursive=1'))
 if tree.get('truncated'):
     raise RuntimeError('Árvore de arquivos incompleta; instalação interrompida.')
@@ -416,6 +445,8 @@ def verified_file(name, data=None):
     digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
     if digest != item['sha']:
         raise RuntimeError('Arquivo diferente do commit publicado: ' + name)
+    if signed is not None and hashlib.sha256(data).hexdigest() != signed.get(name):
+        raise RuntimeError('Arquivo diferente do manifesto assinado: ' + name)
     return data
 
 for name in ('programas-callas-os/atualizador/callas-release.py',
@@ -614,6 +645,9 @@ for security_file in "$CALLAS_SECURITY_TMP/"*; do
   install -m 0600 "$security_file" /mnt/usr/local/share/callas-os/security-stage/
 done
 printf '%s\n' "$CALLAS_ASSET_REF" > /mnt/usr/local/share/callas-os/security-stage/commit
+if [[ -f /etc/callas-os/release-keyring.gpg ]]; then
+  install -Dm0644 /etc/callas-os/release-keyring.gpg /mnt/etc/callas-os/release-keyring.gpg
+fi
 installer_assets="$CALLAS_SECURITY_TMP/installer-assets"
 install -d /mnt/usr/share/icons/hicolor/256x256/apps
 # Assets visuais do Callas OS ficam organizados no repositório.

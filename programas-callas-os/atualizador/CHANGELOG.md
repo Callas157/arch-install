@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.36.0 — 2026-12-02
+
+- A instalação e o Update podem exigir um manifesto SHA-256 com assinatura OpenPGP. A chave pública de confiança é configurada localmente.
+
 ## 3.35.0 — 2026-12-02
 
 - A instalação limpa usa o Linux e o Linux LTS atuais do Arch, com seus headers. Em GPUs compatíveis, a pilha inicial continua NVIDIA Open DKMS 610.57.04 com assinatura do Arquivo do Arch.

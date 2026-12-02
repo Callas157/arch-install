@@ -1,9 +1,5 @@
 #!/usr/bin/python3
-"""Root-owned download staging. GitHub remains the release trust authority.
-
-One immutable commit per operation; verify Git blob IDs before execution.
-This is transport/content verification, NOT an independent release signature.
-"""
+"""Stage an immutable commit, with OpenPGP verification when a trust key is installed."""
 import hashlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
@@ -20,6 +16,9 @@ API = "https://api.github.com/repos/Callas157/arch-install"
 RAW = "https://raw.githubusercontent.com/Callas157/arch-install"
 MAX_DOWNLOAD = 4 * 1024 * 1024
 GIT_ID = re.compile(r"[0-9a-f]{40}")
+RELEASE_KEYRING = Path('/etc/callas-os/release-keyring.gpg')
+MANIFEST = 'callas-manifest.json'
+SHA256 = re.compile(r'[0-9a-f]{64}')
 FILES = (
     "programas-callas-os/temas/glass-art.py",
     "programas-callas-os/temas/callas-dolphin.py",
@@ -167,6 +166,56 @@ def cache_file(cache, name, data):
         Path(temporary).unlink(missing_ok=True)
 
 
+def verify_manifest(directory, ref):
+    keyring = RELEASE_KEYRING
+    if keyring.is_symlink() or not keyring.is_file():
+        raise ValueError('Chave pública de entregas inválida')
+    info = keyring.stat()
+    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError('Permissões inseguras da chave pública de entregas')
+    manifest = directory / MANIFEST
+    with tempfile.TemporaryDirectory(prefix='callas-openpgp-') as home:
+        subprocess.run(['/usr/bin/gpg', '--no-options', '--batch', '--homedir', home,
+                        '--no-default-keyring', '--keyring', str(keyring),
+                        '--no-auto-key-retrieve', '--trust-model', 'always',
+                        '--verify', str(manifest) + '.sig', str(manifest)], check=True)
+    data = json.loads(manifest.read_bytes())
+    if data.get('commit') != ref:
+        raise ValueError('Manifesto assinado pertence a outro commit')
+    hashes = data.get('sha256')
+    if not isinstance(hashes, dict) or not all(
+            isinstance(digest, str) and SHA256.fullmatch(digest) for digest in hashes.values()):
+        raise ValueError('Manifesto SHA-256 inválido')
+    return hashes
+
+
+def fetch_manifest(directory, ref):
+    base = 'https://github.com/Callas157/arch-install/releases/download/callas-' + ref
+    for name in (MANIFEST, MANIFEST + '.sig'):
+        subprocess.run(['/usr/bin/curl', '--disable', '--fail', '--silent', '--show-error',
+                        '--location', '--proto', '=https', '--proto-redir', '=https',
+                        '--max-filesize', str(MAX_DOWNLOAD), '--max-time', '60',
+                        '--output', str(directory / name), base + '/' + name], check=True)
+
+
+def write_manifest(ref, destination):
+    if not GIT_ID.fullmatch(ref):
+        raise ValueError('Informe o SHA completo do commit')
+    inventory = subprocess.check_output(['/usr/bin/git', 'ls-tree', '-rz', ref])
+    hashes = {}
+    for record in inventory.split(b'\0')[:-1]:
+        metadata, name = record.split(b'\t', 1)
+        mode, kind, oid = metadata.split()
+        if kind == b'blob' and mode in (b'100644', b'100755'):
+            data = subprocess.check_output(['/usr/bin/git', 'cat-file', 'blob', oid.decode()])
+            hashes[name.decode()] = hashlib.sha256(data).hexdigest()
+    if 'instalar-arch.sh' not in hashes:
+        raise ValueError('Instalador ausente no commit')
+    with Path(destination).open('x', encoding='utf-8') as stream:
+        json.dump({'commit': ref, 'sha256': hashes}, stream, sort_keys=True)
+        stream.write('\n')
+
+
 def stage_files(destination, ref, *, progress=True, cache=None, tree=None):
     if not GIT_ID.fullmatch(ref):
         raise ValueError("Commit inválido")
@@ -192,6 +241,15 @@ def stage_files(destination, ref, *, progress=True, cache=None, tree=None):
             raise ValueError('Arquivo ausente ou tipo não permitido na árvore: ' + name)
     manifest = {'commit': ref, 'assets': {name.removeprefix('assets/'): item['sha']
                 for name, item in blobs.items() if name.startswith('assets/')}}
+    signed = None
+    if RELEASE_KEYRING.exists() or RELEASE_KEYRING.is_symlink():
+        fetch_manifest(destination, ref)
+        signed = verify_manifest(destination, ref)
+        required = set(FILES) | {'assets/' + name for name in manifest['assets']}
+        if required - signed.keys() or {name for name in signed if name.startswith('assets/')} != {
+                'assets/' + name for name in manifest['assets']}:
+            raise ValueError('Manifesto assinado incompleto')
+        manifest['sha256'] = {name: signed['assets/' + name] for name in manifest['assets']}
     (destination / 'update-assets.json').write_text(json.dumps(manifest, sort_keys=True) + '\n')
     if progress:
         print(f'Comparando cache e verificando {len(FILES)} arquivos; baixando somente os diferentes (até 4 por vez)...', flush=True)
@@ -208,6 +266,8 @@ def stage_files(destination, ref, *, progress=True, cache=None, tree=None):
                 name = pending[future]
                 data = future.result()
                 verify_blob(data, blobs[name]["sha"])
+                if signed is not None and hashlib.sha256(data).hexdigest() != signed[name]:
+                    raise ValueError('Arquivo diferente do manifesto assinado: ' + name)
                 target = destination / Path(name).name
                 target.write_bytes(data)
                 target.chmod(0o600)
@@ -246,6 +306,9 @@ def refresh_optional_codex(user):
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == '--make-manifest':
+        write_manifest(sys.argv[2], sys.argv[3])
+        return 0
     if sys.argv[1:2] == ['--check-current']:
         if len(sys.argv) != 3 or not GIT_ID.fullmatch(sys.argv[2]):
             raise ValueError('Commit preparado inválido')
@@ -263,7 +326,7 @@ def main():
     try:
         print('Callas OS Update: verificando atualizações no GitHub...', flush=True)
         ref = resolve_ref()
-        if not sys.argv[1:]:
+        if not sys.argv[1:] and not (RELEASE_KEYRING.exists() or RELEASE_KEYRING.is_symlink()):
             try:
                 installed=json.loads(Path('/etc/callas-os/release.json').read_text())
             except FileNotFoundError:installed={}
