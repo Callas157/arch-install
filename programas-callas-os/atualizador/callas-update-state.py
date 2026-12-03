@@ -15,7 +15,7 @@ import urllib.request
 STATE=Path('/var/lib/callas-os')
 DEPENDENCIES={
     'appearance': ('callas-appearance.py', 'callas-security.sh', 'callas-update-gui.py',
-                   'callas-update-gui-install.py', 'background.png', 'callas-wallpaper-14-mountains-moon.jpg',
+                   'callas-update-gui-install.py',
                    'Main.qml', 'metadata.desktop', 'glass-art.py', 'callas-dolphin.py',
                    'callas-dolphin-style.cpp', 'callas-plasma-icon.png', 'callas-kde-menu.png'),
     'storage':('callas-automount.py','callas-steam-libraries.py','callas-steam-libraries.desktop','callas-autostart.py'),
@@ -71,14 +71,16 @@ REQUIRED['security'] += ('/usr/local/libexec/callas-widget', '/usr/local/share/c
 REQUIRED['tools'] += tuple('/usr/local/libexec/' + name for name in (
     'callas-monitores', 'callas-janelas', 'callas-inicio-kde', 'callas-kde-desligamento-login'))
 DEPENDENCIES['security'] += ('callas-discord.py', 'callas-kde-defaults.py')
-DEPENDENCIES['appearance'] += tuple(
-    f'{role}-{theme}.jpg'
-    for role in ('desktop', 'greeter')
-    for theme in ('black', 'crimson', 'emerald', 'sunset', 'violet')
+GLASS_BACKGROUNDS = (
+    'login/background.png', 'login/callas-login-black.jpg', 'lockscreen/background.jpg',
+    'wallpapers/callas-wallpaper-14-mountains-moon.jpg',
+    *(f'wallpapers/callas-wallpaper-{theme}.jpg'
+      for theme in ('black', 'crimson', 'emerald', 'sunset', 'violet')),
 )
 DEPENDENCIES['appearance'] += tuple(
-    f'logo-{theme}.png' for theme in ('black', 'crimson', 'emerald', 'sunset', 'violet')
+    Path(path).name for path in GLASS_BACKGROUNDS
 )
+REQUIRED['appearance'] += tuple('/usr/local/share/callas-os/glass/' + path for path in GLASS_BACKGROUNDS)
 REQUIRED['appearance'] += tuple(
     f'/usr/local/share/plasma/look-and-feel/org.callasos.glass.{theme}/metadata.json'
     for theme in ('blue', 'black', 'crimson', 'emerald', 'sunset', 'violet')

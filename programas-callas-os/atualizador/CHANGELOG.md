@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.36.6 — 2026-12-03
+
+- Corrige a preparação da instalação limpa e do Callas OS Update após a retirada de imagens antigas dos temas Glass. Os wallpapers e o fundo de login Black usam as pastas existentes. Os demais temas usam o fundo de login padrão, e a aplicação do tema usa a imagem padrão de bloqueio e mantém os ícones azuis.
+
 ## 3.36.5 — 2026-12-02
 
 - O Callas OS Update instala o validador do GRUB junto aos demais auxiliares, antes da checagem de boot. Isso permite retomar migrações interrompidas pela falta de `callas-boot-theme`.

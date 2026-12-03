@@ -36,9 +36,20 @@ Na instalação limpa, a primeira entrada do GRUB inicia o kernel atual do Arch 
 
 **Central Callas OS → Kernel Linux** instala ou reverte o par principal escolhido. **Driver NVIDIA** permite trocar a versão de uma pilha oficial Open DKMS instalada em hardware compatível. A experiência de jogo só pode ser confirmada na GPU e no jogo em questão. A opção 5 atende a aplicativos e configurações.
 
+## Organização de imagens e diretórios na main
+
+Esta regra vale para ChatGPT, Codex, Claude e outros agentes ou automações. Só crie um novo diretório na raiz da `main` quando o usuário pedir explicitamente ou aprovar a criação antes da alteração. Reutilize as pastas existentes por tipo de recurso, inclusive para novas variantes dos temas Glass.
+
+- Em `assets/wallpapers/`, guarde os papéis de parede do desktop. Use o padrão `callas-wallpaper-<tema>.<ext>` para novas variantes.
+- Em `assets/lockscreen/`, guarde as imagens de bloqueio. Por exemplo, um upload chamado “Wallpaper Retro — tela de bloqueio” vai para `assets/lockscreen/callas-lockscreen-retro.<ext>`.
+- Em `assets/login/`, guarde os fundos do SDDM. Use `callas-login-<tema>.<ext>` para novas variantes.
+- Em `assets/logo/`, guarde os ícones do sistema, do menu de aplicativos e da dock do KDE. Preserve os nomes canônicos dos ícones padrão.
+- Ao revisar um upload em qualquer lugar do repositório, identifique a finalidade e o tema pelo nome e pelo conteúdo. Mova o arquivo para a pasta existente e normalize o nome, mantendo a extensão correspondente ao formato real. Se a finalidade estiver ambígua ou se o destino já contiver outra imagem, confirme com o usuário antes de mover ou sobrescrever.
+- Atualize no mesmo conjunto de alterações os caminhos da Central, do instalador e do atualizador que consomem o arquivo. Verifique a disponibilidade de cada recurso obrigatório e o comportamento dos temas sem imagem própria. Não recrie `assets/callas-glass/` nem introduza outra pasta que misture finalidades.
+
 ## Regras existentes do projeto
 
-- Keep the repository root limited to the existing `assets/`, `programas-callas-os/`, `instalar-arch.sh`, and `README.md`. New programs, metadata, docs and tests belong inside `programas-callas-os/`; visual resources belong inside `assets/`. Do not create extra top-level files.
+- Keep the repository root limited to the existing `assets/`, `programas-callas-os/`, `instalar-arch.sh`, and `README.md`. New programs, metadata, docs and tests belong inside `programas-callas-os/`; visual resources belong inside `assets/`. Do not create extra top-level files. New root directories require explicit user authorization as described above.
 
 - Preserve `instalar-arch.sh`, canonical program paths and existing installation short links. The root updater bridge was retired after the user confirmed migration; do not recreate it.
 - Apply authorized updates directly to `main`, preserving canonical paths and installer/update URLs. Do not create branches or pull requests unless the user explicitly requests them.

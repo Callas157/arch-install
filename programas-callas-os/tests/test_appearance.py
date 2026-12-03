@@ -224,7 +224,12 @@ class AppearanceTests(unittest.TestCase):
             lock = appearance.wallpaper(ROOT / 'assets', theme, 'lock')
             self.assertTrue(desktop.is_file())
             self.assertTrue(lock.is_file())
-            self.assertEqual(lock, appearance.wallpaper(ROOT / 'assets', theme, 'login'))
+            self.assertEqual(lock, ROOT / 'assets/lockscreen/background.jpg')
+            login = appearance.wallpaper(ROOT / 'assets', theme, 'login')
+            expected = 'callas-login-black.jpg' if theme == 'black' else 'background.png'
+            self.assertEqual(login, ROOT / 'assets/login' / expected)
+            self.assertTrue(login.is_file())
+            self.assertEqual(desktop.parent, ROOT / 'assets/wallpapers')
         self.assertEqual(
             appearance.wallpaper(ROOT / 'assets', 'blue', 'desktop').read_bytes(),
             (ROOT / 'assets/wallpapers/callas-wallpaper-14-mountains-moon.jpg').read_bytes())
@@ -244,14 +249,14 @@ class AppearanceTests(unittest.TestCase):
                 patch.object(appearance.subprocess, 'run') as systemctl:
             systemctl.return_value.returncode = 3
             appearance.sddm('black', activate=True)
-            self.assertIn('greeter-black.jpg', user_config.read_text())
+            self.assertIn('callas-login-black.jpg', user_config.read_text())
             appearance.sddm('sunset')
-            self.assertIn('greeter-sunset.jpg', user_config.read_text())
+            self.assertIn('login/background.png', user_config.read_text())
             user_config.write_text('[General]\nwallpaper=file:///personal.jpg\n')
             appearance.sddm('violet')
             self.assertIn('wallpaper=file:///personal.jpg', user_config.read_text())
             appearance.sddm('violet', set_wallpaper=True, keep_palette=True)
-            self.assertIn('greeter-violet.jpg', user_config.read_text())
+            self.assertIn('login/background.png', user_config.read_text())
 
     def test_glass_activation_with_legacy_breeze_retains_the_previous_theme(self):
         panel = self.state / 'theme'
@@ -325,7 +330,7 @@ class AppearanceTests(unittest.TestCase):
         stage = self.state / 'stage'
         stage.mkdir(parents=True)
         for theme in appearance.THEMES:
-            for role in ('desktop', 'login'):
+            for role in ('desktop', 'login', 'lock'):
                 source = appearance.wallpaper(ROOT / 'assets', theme, role)
                 shutil.copyfile(source, stage / source.name)
         for name in ('Main.qml', 'metadata.desktop'):
@@ -334,12 +339,16 @@ class AppearanceTests(unittest.TestCase):
             shutil.copyfile(ROOT / 'programas-callas-os/temas' / name, stage / name)
         for name in ('callas-plasma-icon.png', 'callas-kde-menu.png'):
             shutil.copyfile(ROOT / 'assets/logo' / name, stage / name)
-        for logo in (ROOT / 'assets/callas-glass').glob('logo-*.png'):
-            shutil.copyfile(logo, stage / logo.name)
         root = self.state / 'system'
         desktop = root / 'usr/share/applications/org.kde.dolphin.desktop'
         desktop.parent.mkdir(parents=True)
         desktop.write_text('[Desktop Entry]\nType=Application\nName=Dolphin\nExec=dolphin %u\n')
+        greeter = root / appearance.GREETER.relative_to('/')
+        greeter.mkdir(parents=True)
+        greeter.chmod(0o755)
+        user_config = greeter / 'theme.conf.user'
+        legacy = appearance.ASSETS / 'callas-glass/greeter-crimson.jpg'
+        user_config.write_text(f'[General]\nwallpaper={legacy.as_uri()}\nprimaryOutput=DP-1\n')
         previous = os.umask(0o077)
         try:
             with patch.object(appearance, 'build_dolphin_style') as build_style:
@@ -351,8 +360,13 @@ class AppearanceTests(unittest.TestCase):
             os.umask(previous)
         greeter = root / appearance.GREETER.relative_to('/')
         self.assertEqual(greeter.stat().st_mode & 0o777, 0o755)
+        expected_login = appearance.wallpaper(appearance.ASSETS, 'crimson', 'login')
+        self.assertEqual(user_config.read_text(),
+                         f'[General]\nwallpaper={expected_login.as_uri()}\nprimaryOutput=DP-1\n')
+        lock = root / appearance.wallpaper(appearance.ASSETS, 'blue', 'lock').relative_to('/')
+        self.assertEqual(lock.read_bytes(), (ROOT / 'assets/lockscreen/background.jpg').read_bytes())
         catalog = root / appearance.ASSETS.relative_to('/')
-        self.assertEqual((catalog / 'callas-glass').stat().st_mode & 0o777, 0o755)
+        self.assertEqual((catalog / 'wallpapers').stat().st_mode & 0o777, 0o755)
         self.assertEqual((root / appearance.SDDM_CONFIG.relative_to('/')).read_bytes(),
                          appearance.SDDM_MANAGED)
         packages = root / 'usr/local/share/plasma/look-and-feel'

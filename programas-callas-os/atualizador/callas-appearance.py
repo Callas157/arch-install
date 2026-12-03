@@ -162,9 +162,11 @@ selected.forEach(panel => {
 
 
 def source_wallpaper(theme, role):
-    if theme == 'blue':
-        return BLUE_DESKTOP if role == 'desktop' else BLUE_GREETER
-    return f'callas-glass/{"desktop" if role == "desktop" else "greeter"}-{theme}.jpg'
+    if role == 'desktop':
+        return BLUE_DESKTOP if theme == 'blue' else f'wallpapers/callas-wallpaper-{theme}.jpg'
+    if role == 'lock':
+        return 'lockscreen/background.jpg'
+    return 'login/callas-login-black.jpg' if theme == 'black' else BLUE_GREETER
 
 
 def wallpaper(assets, theme, role):
@@ -300,10 +302,11 @@ def provision_resources(stage, root):
         atomic(root / icon.relative_to('/'), (stage / icon.name).read_bytes())
     art = runpy.run_path(str(stage / 'glass-art.py'))
     search = art['stock_search_field'](root)
+    backgrounds = {source_wallpaper(theme, role) for theme in THEMES
+                   for role in ('desktop', 'login', 'lock')}
+    for name in sorted(backgrounds):
+        atomic(resources / name, (stage / Path(name).name).read_bytes())
     for theme in THEMES:
-        for role in ('desktop', 'login'):
-            name = source_wallpaper(theme, role)
-            atomic(resources / name, (stage / Path(name).name).read_bytes())
         identifier = f'Callas-{theme}'
         share = root / 'usr/local/share'
         atomic(share / 'color-schemes' / f'{identifier}.colors', scheme(theme).encode())
@@ -344,6 +347,20 @@ def provision_resources(stage, root):
     name, accent, base, _ = THEMES['blue']
     original = wallpaper(ASSETS, 'blue', 'login').as_uri()
     atomic(greeter / 'theme.conf', f'[General]\naccent={accent}\nsurface={base}\nwallpaper={original}\n'.encode())
+    # Update only exact project-managed login URLs. Existing desktop and lock
+    # configurations may still refer to their original installed files.
+    user_config = greeter / 'theme.conf.user'
+    if user_config.is_file() and not user_config.is_symlink():
+        previous = user_config.read_bytes()
+        current = previous
+        for theme in THEMES.keys() - {'blue'}:
+            legacy = (ASSETS / 'callas-glass' / f'greeter-{theme}.jpg').as_uri().encode()
+            replacement = wallpaper(ASSETS, theme, 'login').as_uri().encode()
+            current = re.sub(rb'(?m)^(wallpaper[ \t]*=[ \t]*)' + re.escape(legacy)
+                             + rb'(?=[ \t]*\r?$)', lambda match: match[1] + replacement, current)
+        if current != previous:
+            atomic(user_config, current)
+
     entry = b'''[Desktop Entry]
 Name=Callas OS Glass
 Type=Application
