@@ -39,7 +39,7 @@ class CentralGlassTests(unittest.TestCase):
         self.assertEqual(args, [gui.APPEARANCE_HELPER, 'apply', 'sunset', '--colors', '--desktop'])
         self.assertEqual(page.run.call_count, 1)
         finished('')
-        self.assertEqual(page.run.call_args.args[0], [gui.APPEARANCE_HELPER, 'sddm', 'sunset', '--wallpaper'])
+        self.assertEqual(page.run.call_args.args[0], [gui.APPEARANCE_HELPER, 'sddm', 'sunset'])
         self.assertTrue(page.run.call_args.kwargs['root'])
         self.assertEqual(page.run.call_count, 2)
 
@@ -76,6 +76,20 @@ class CentralGlassTests(unittest.TestCase):
                         page.login_preview.mapTo(page, QPoint()).x())
         self.assertTrue(window.testAttribute(Qt.WA_TranslucentBackground))
         self.assertEqual(window.grab().toImage().pixelColor(5, 5).alpha(), 0)
+
+    def test_login_preview_uses_black_even_with_an_old_catalog(self):
+        window = gui.Window()
+        self.addCleanup(window.deleteLater)
+        themes = [{'id': name, 'name': name, 'desktop': f'/desktop/{name}',
+                   'login': f'/old-login/{name}'} for name in ('blue', 'black', 'sunset', 'violet', 'emerald', 'crimson')]
+        with patch.object(gui, 'read_json_file', return_value=themes):
+            window.navigate('appearance')
+        page = window.active_page
+        with patch.object(page.login_preview, 'set_theme') as login, patch.object(page.desktop_preview, 'set_theme') as desktop:
+            for index, theme in enumerate(themes):
+                page.show_preview(index)
+                self.assertTrue(login.call_args.args[0].endswith('/callas-wallpaper-mountains-moon-dark.png'))
+                self.assertEqual(desktop.call_args.args[0], theme['desktop'])
 
     def test_rotation_switch_saves_without_an_extra_button(self):
         window = gui.Window()

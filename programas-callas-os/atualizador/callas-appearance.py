@@ -170,7 +170,7 @@ def source_wallpaper(theme, role):
         return BLUE_DESKTOP if theme == 'blue' else f'wallpapers/desktop/callas-wallpaper-{theme}.jpg'
     if role == 'lock':
         return 'wallpapers/lockscreen/background.jpg'
-    return DARK_GREETER if theme == 'black' else BLUE_GREETER
+    return DARK_GREETER
 
 
 def wallpaper(assets, theme, role):
@@ -308,7 +308,7 @@ def provision_resources(stage, root):
     search = art['stock_search_field'](root)
     backgrounds = {source_wallpaper(theme, role) for theme in THEMES
                    for role in ('desktop', 'login', 'lock')}
-    backgrounds.add(LEGACY_BLACK_GREETER)
+    backgrounds.update((BLUE_GREETER, LEGACY_BLACK_GREETER))
     for name in sorted(backgrounds):
         atomic(resources / name, (stage / Path(name).name).read_bytes())
     for theme in THEMES:
@@ -355,19 +355,14 @@ def provision_resources(stage, root):
     name, accent, base, _ = THEMES['blue']
     original = (ASSETS / DARK_GREETER).as_uri()
     atomic(greeter / 'theme.conf', f'[General]\naccent={accent}\nsurface={base}\nwallpaper={original}\n'.encode())
-    # Update only exact project-managed login URLs. Existing desktop and lock
-    # configurations may still refer to their original installed files.
-    user_config = greeter / 'theme.conf.user'
-    if user_config.is_file() and not user_config.is_symlink():
-        previous = user_config.read_bytes()
-        current = previous
-        for theme in THEMES.keys() - {'blue'}:
-            legacy = (ASSETS / 'callas-glass' / f'greeter-{theme}.jpg').as_uri().encode()
-            replacement = wallpaper(ASSETS, theme, 'login').as_uri().encode()
-            current = re.sub(rb'(?m)^(wallpaper[ \t]*=[ \t]*)' + re.escape(legacy)
-                             + rb'(?=[ \t]*\r?$)', lambda match: match[1] + replacement, current)
-        if current != previous:
-            atomic(user_config, current)
+    # Replace older Callas OS defaults in both supported SDDM themes.
+    glass_legacy = [ASSETS / BLUE_GREETER, ASSETS / LEGACY_BLACK_GREETER]
+    glass_legacy.extend(ASSETS / 'callas-glass' / f'greeter-{theme}.jpg'
+                        for theme in THEMES if theme != 'blue')
+    migrate_greeter_wallpaper(greeter / 'theme.conf.user', 'wallpaper', glass_legacy, original)
+    breeze_legacy = [Path('/usr/share/callas-os/login/background.png')]
+    migrate_greeter_wallpaper(greeter.with_name('breeze') / 'theme.conf.user', 'background',
+                              breeze_legacy, str(ASSETS / DARK_GREETER))
 
     entry = b'''[Desktop Entry]
 Name=Callas OS Glass
@@ -377,6 +372,18 @@ Exec=/usr/local/libexec/callas-appearance startup
 NoDisplay=true
 '''
     atomic(root / 'etc/xdg/autostart/callas-appearance.desktop', entry)
+
+
+def migrate_greeter_wallpaper(path, key, legacy_paths, replacement):
+    if path.is_symlink() or not path.is_file():
+        return
+    old_values = (value for old in legacy_paths for value in (str(old), old.as_uri()))
+    values = b'|'.join(re.escape(value.encode()) for value in old_values)
+    line = rb'(?m)^([ \t]*' + key.encode() + rb'[ \t]*=[ \t]*)(?:' + values + rb')(?=[ \t]*\r?$)'
+    original = path.read_bytes()
+    migrated = re.sub(line, lambda match: match[1] + replacement.encode(), original)
+    if migrated != original:
+        atomic(path, migrated, stat.S_IMODE(path.stat().st_mode))
 
 
 def build_dolphin_style(source, target):

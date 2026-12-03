@@ -36,6 +36,7 @@ WIDGET_HELPER = '/usr/local/libexec/callas-widget'
 HD500_HELPER = '/usr/local/libexec/callas-hd500-reparar'
 APPEARANCE_HELPER = Path('/usr/local/libexec/callas-appearance')
 THEME_CATALOG = Path('/usr/local/share/callas-os/glass/catalog.json')
+LOGIN_WALLPAPER = THEME_CATALOG.parent / 'wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png'
 GLASS_SDDM = Path('/etc/sddm.conf.d/90-callas-glass.conf')
 GLASS_SDDM_AFTER_LEGACY = GLASS_SDDM.with_name('99-callas-os-glass.conf')
 OS_RELEASE = Path('/etc/callas-os/release.json')
@@ -1914,7 +1915,7 @@ class AppearancePage(HelperPage):
         preferences = panel_layout(self.content)
         preferences.addWidget(QLabel('Aplicação do tema', objectName='panelTitle'))
         action = QHBoxLayout()
-        self.wallpapers = QCheckBox('Trocar wallpapers da área de trabalho e do login')
+        self.wallpapers = QCheckBox('Trocar wallpaper da área de trabalho')
         self.wallpapers.setChecked(True)
         action.addWidget(self.wallpapers, 1)
         action.addWidget(self.apply_button)
@@ -1948,7 +1949,7 @@ class AppearancePage(HelperPage):
         accent = theme.get('accent', '#67c7ff')
         background = theme.get('background', '#10192d')
         self.desktop_preview.set_theme(desktop, accent, theme.get('panel', background))
-        self.login_preview.set_theme(theme.get('login') or desktop, accent, background)
+        self.login_preview.set_theme(str(LOGIN_WALLPAPER), accent, background)
 
     def loaded(self, output):
         settings = json.loads(output)
@@ -1988,11 +1989,10 @@ class AppearancePage(HelperPage):
             desktop.append('--layout')
         if self.wallpapers.isChecked():
             desktop.append('--desktop')
-            login.append('--wallpaper')
 
-        feedback = ('Tema e wallpapers aplicados à área de trabalho e ao login.'
+        feedback = ('Tema aplicado e wallpaper da área de trabalho atualizado.'
                     if self.wallpapers.isChecked()
-                    else 'Aparência aplicada. Os wallpapers da área de trabalho e do login foram mantidos.')
+                    else 'Aparência aplicada.')
 
         def sync_login(_):
             self.run(login, lambda _: self.feedback.setText(feedback),

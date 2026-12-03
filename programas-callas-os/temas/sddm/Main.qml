@@ -104,7 +104,7 @@ Item {
     Image {
         id: wallpaper
         anchors.fill: parent
-        source: config.wallpaper || "file:///usr/local/share/callas-os/glass/login/background.png"
+        source: config.wallpaper || "file:///usr/local/share/callas-os/glass/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png"
         fillMode: Image.PreserveAspectCrop
         verticalAlignment: Image.AlignTop
         asynchronous: true

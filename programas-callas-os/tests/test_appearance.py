@@ -268,7 +268,7 @@ class AppearanceTests(unittest.TestCase):
             self.assertTrue(lock.is_file())
             self.assertEqual(lock, ROOT / 'assets/wallpapers/lockscreen/background.jpg')
             login = appearance.wallpaper(ROOT / 'assets', theme, 'login')
-            expected = 'wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png' if theme == 'black' else 'login/background.png'
+            expected = 'wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png'
             self.assertEqual(login, ROOT / 'assets' / expected)
             self.assertTrue(login.is_file())
             self.assertEqual(desktop.parent, ROOT / 'assets/wallpapers/desktop')
@@ -277,7 +277,7 @@ class AppearanceTests(unittest.TestCase):
             (ROOT / 'assets/wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg').read_bytes())
         self.assertEqual(
             appearance.wallpaper(ROOT / 'assets', 'blue', 'login').read_bytes(),
-            (ROOT / 'assets/login/background.png').read_bytes())
+            (ROOT / 'assets/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png').read_bytes())
 
     def test_login_wallpaper_changes_only_when_explicitly_requested(self):
         panel = self.state / 'theme'
@@ -300,7 +300,7 @@ class AppearanceTests(unittest.TestCase):
             appearance.sddm('violet')
             self.assertIn('wallpaper=file:///personal.jpg', user_config.read_text())
             appearance.sddm('violet', set_wallpaper=True, keep_palette=True)
-            self.assertIn('login/background.png', user_config.read_text())
+            self.assertIn('callas-wallpaper-mountains-moon-dark.png', user_config.read_text())
 
     def test_glass_activation_with_legacy_breeze_retains_the_previous_theme(self):
         panel = self.state / 'theme'
@@ -377,8 +377,9 @@ class AppearanceTests(unittest.TestCase):
             for role in ('desktop', 'login', 'lock'):
                 source = appearance.wallpaper(ROOT / 'assets', theme, role)
                 shutil.copyfile(source, stage / source.name)
-        legacy_login = ROOT / 'assets' / appearance.LEGACY_BLACK_GREETER
-        shutil.copyfile(legacy_login, stage / legacy_login.name)
+        for name in (appearance.BLUE_GREETER, appearance.LEGACY_BLACK_GREETER):
+            legacy_login = ROOT / 'assets' / name
+            shutil.copyfile(legacy_login, stage / legacy_login.name)
         for name in ('Main.qml', 'metadata.desktop'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas/sddm' / name, stage / name)
         for name in ('glass-art.py', 'callas-dolphin.py', 'callas-dolphin-style.cpp'):
@@ -393,7 +394,10 @@ class AppearanceTests(unittest.TestCase):
         greeter.mkdir(parents=True)
         greeter.chmod(0o755)
         user_config = greeter / 'theme.conf.user'
-        legacy = appearance.ASSETS / 'callas-glass/greeter-crimson.jpg'
+        legacy = appearance.ASSETS / 'login/background.png'
+        breeze_config = greeter.with_name('breeze') / 'theme.conf.user'
+        breeze_config.parent.mkdir()
+        breeze_config.write_text('[General]\nbackground=/usr/share/callas-os/login/background.png\n')
         user_config.write_text(f'[General]\nwallpaper={legacy.as_uri()}\nprimaryOutput=DP-1\n')
         previous = os.umask(0o077)
         try:
@@ -413,6 +417,7 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(lock.read_bytes(), (ROOT / 'assets/wallpapers/lockscreen/background.jpg').read_bytes())
         self.assertEqual((root / appearance.SYSTEM_LOCK.relative_to('/')).read_bytes(), lock.read_bytes())
         self.assertIn(appearance.DARK_GREETER, (greeter / 'theme.conf').read_text())
+        self.assertEqual(breeze_config.read_text(), f'[General]\nbackground={expected_login}\n')
         catalog = root / appearance.ASSETS.relative_to('/')
         self.assertEqual((catalog / 'wallpapers/desktop').stat().st_mode & 0o777, 0o755)
         self.assertEqual((root / appearance.SDDM_CONFIG.relative_to('/')).read_bytes(),
