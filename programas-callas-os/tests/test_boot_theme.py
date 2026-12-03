@@ -33,6 +33,12 @@ class BootThemeTests(unittest.TestCase):
         self.assertNotIn('echo ', result)
         self.assertNotIn('sleep ', result)
 
+    def test_loading_config_only_preserves_the_existing_video_mode(self):
+        config = ROOT/'assets/grub/loading.cfg'
+        commands = [line.strip() for line in config.read_text().splitlines()
+                    if line.strip() and not line.lstrip().startswith('#')]
+        self.assertEqual(commands, ['set gfxpayload=keep'])
+
     def test_legacy_lts_first_is_migrated_to_main_then_lts(self):
         helper = self.helper()
         original = ('#!/bin/sh\ncat <<\'MENU\'\n'

@@ -433,7 +433,7 @@ mountpoint -q /boot || erro '/boot não está montado. Monte a partição EFI e 
   erro '/boot não é a partição EFI FAT esperada. Confira a montagem antes de atualizar o boot.'
 boot_uuid=$(findmnt -n -o UUID --mountpoint /boot) && [[ -n $boot_uuid ]] ||
   erro 'Não consegui identificar o UUID da partição EFI montada em /boot.'
-# GRUB: transição em tela cheia; não abre janela de terminal sobre o tema.
+# O tema configura o menu. A entrada mantém o modo de vídeo até iniciar o kernel.
 # Validate legacy entries before changing any boot assets. The helper supports
 # microcode, old indentation/paths and EFI command variants without rewriting them.
 boot_theme=(python "$CALLAS_RELEASE_DIR/callas-boot-theme.py")

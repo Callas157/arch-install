@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.39.3 — 2026-12-03
+
+- O GRUB mantém o modo de vídeo do menu ao carregar o Linux. A instalação limpa e o Callas OS Update removem da transição a reabertura do terminal gráfico e a recarga do fundo, que podiam interromper a inicialização automática e pedir uma tecla após a contagem.
+
 ## 3.39.2 — 2026-12-03
 
 - O login usa Montanhas e Lua (Escuro) em todos os temas Glass e na prévia da Central. A atualização migra os fundos antigos do Callas OS no SDDM e preserva o fundo escuro do bloqueio sob controle do KDE.
