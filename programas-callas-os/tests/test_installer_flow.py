@@ -137,7 +137,9 @@ elif name=='kwriteconfig6':
                 path=base/'local/libexec'/name;path.write_text(text);path.chmod(0o755)
             stage=base/'local/share/callas-os/security-stage'
             shutil.copy(UPDATER/'callas-boot-theme.py',stage/'callas-boot-theme.py')
-            shutil.copy(UPDATER/'callas-boot-theme.py',base/'local/libexec/callas-boot-theme')
+            boot_theme = base/'local/libexec/callas-boot-theme'
+            shutil.copyfile(UPDATER/'callas-boot-theme.py', boot_theme)
+            boot_theme.chmod(0o755)
             (base/'local/libexec/callas-kernel-policy').write_text('#!/bin/sh\n[ "$1" = --nvidia-installed-version ]\n')
             (base/'local/libexec/callas-kernel-policy').chmod(0o755)
             (base/'share/callas-os/bonjourr-profile.json').write_text('{}')
@@ -178,6 +180,8 @@ elif name=='kwriteconfig6':
             self.assertIn("dkms ['autoinstall', '-k', 'lts']",events)
             self.assertFalse((base/'var/lib/callas-os/kernel-check-failed').exists())
             self.assertIn('BreezeDark',(base/'home/fixture/.config/kdeglobals').read_text())
+            locker = base/'home/fixture/.config/kscreenlockerrc'
+            self.assertIn('file:///usr/share/callas-os/lockscreen/background.jpg', locker.read_text())
             preferences=json.loads((base/'opt/brave-bin/initial_preferences').read_text())
             self.assertFalse(preferences['browser']['custom_chrome_frame'])
             self.assertIn('kActionTabSearch',preferences['toolbar']['pinned_actions'])

@@ -527,6 +527,7 @@ def command(argv):
     result = subprocess.run(argv, check=True, timeout=25, text=True, capture_output=True)
     if 'org.kde.PlasmaShell.evaluateScript' in argv and 'CALLAS_APPLIED' not in result.stdout:
         raise ValueError('O Plasma não confirmou a aplicação: ' + result.stdout.strip())
+    return result.stdout
 
 
 def plasma(script):
@@ -602,12 +603,39 @@ class Session:
             state.update(rotation=enabled, rotate_wallpaper=wallpaper_enabled)
             self.write(state)
 
-    def apply(self, theme, *, colors=False, layout=False, desktop=False, lock=False, boot_id=None):
+    def apply(self, theme, *, colors=False, layout=False, desktop=False, boot_id=None):
         with self.lock():
             state = self.read()
             if colors and boot_id:
                 state['skip_boot'] = boot_id
-            self._apply(theme, state, colors=colors, layout=layout, desktop=desktop, lock=lock)
+            self._apply(theme, state, colors=colors, layout=layout, desktop=desktop)
+
+    def migrate_lock_wallpaper(self):
+        with self.lock():
+            state = self.read()
+            if state.get('lock_wallpaper_migrated'):
+                return
+            path = self.config / 'kscreenlockerrc'
+            if not path.is_symlink():
+                group = ['--file', str(path), '--group', 'Greeter']
+                plugin = self.run(['kreadconfig6', *group, '--key', 'WallpaperPlugin',
+                                   '--default', 'org.kde.image']).rstrip('\n')
+                if plugin == 'org.kde.image':
+                    image_key = [*group, '--group', 'Wallpaper', '--group', plugin,
+                                 '--group', 'General', '--key', 'Image']
+                    current = self.run(['kreadconfig6', *image_key]).rstrip('\n')
+                    old_files = [ASSETS / BLUE_GREETER, ASSETS / 'lockscreen/background.jpg',
+                                 ASSETS / source_wallpaper('black', 'lock')]
+                    old_files.extend(ASSETS / 'callas-glass' / f'greeter-{theme}.jpg'
+                                     for theme in THEMES if theme != 'blue')
+                    if not current or any(current in (str(old), old.as_uri()) for old in old_files):
+                        self.run(['kwriteconfig6', *image_key, SYSTEM_LOCK.as_uri()])
+                        try:
+                            self.run(['gdbus', 'call', '--session', '--dest', 'org.kde.screensaver',
+                                      '--object-path', '/ScreenSaver', '--method', 'org.kde.screensaver.configure'])
+                        except (OSError, subprocess.SubprocessError):
+                            pass  # The locker also reads the setting on the next login.
+            self.write({**state, 'lock_wallpaper_migrated': True})
 
     def migrate_menu_icon(self):
         with self.lock():
@@ -649,10 +677,10 @@ class Session:
         except (OSError, subprocess.SubprocessError):
             print('O Breeze carregará a moldura do Dolphin no próximo login.', flush=True)
 
-    def _apply(self, theme, state, *, colors=False, layout=False, desktop=False, lock=False):
+    def _apply(self, theme, state, *, colors=False, layout=False, desktop=False):
         if theme not in THEMES:
             raise ValueError('Tema fora da Glass Collection.')
-        if not (colors or layout or desktop or lock):
+        if not (colors or layout or desktop):
             return
         files = set()
         decoration = self.config / 'breezerc'
@@ -664,8 +692,6 @@ class Session:
             files.add('plasma-org.kde.plasma.desktop-appletsrc')
         if layout:
             files.add('plasmashellrc')
-        if lock:
-            files.add('kscreenlockerrc')
         paths = [self.config / name for name in sorted(files)]
         if colors and self.data is not None:
             entry = self.data / 'applications' / CENTRAL_ENTRY
@@ -676,9 +702,8 @@ class Session:
             if path.is_symlink():
                 raise ValueError(f'Configuração do KDE com link simbólico: {path}')
             backup[path] = (path.read_bytes(), stat.S_IMODE(path.stat().st_mode)) if path.exists() else None
-        for enabled, role in ((desktop, 'desktop'), (lock, 'lock')):
-            if enabled and not wallpaper(self.assets, theme, role).is_file():
-                raise ValueError(f'Wallpaper do tema indisponível: {role}.')
+        if desktop and not wallpaper(self.assets, theme, 'desktop').is_file():
+            raise ValueError('Wallpaper do tema indisponível: desktop.')
         try:
             if colors:
                 identifier = f'Callas-{theme}'
@@ -697,12 +722,6 @@ class Session:
                 self.run(['/usr/lib/plasma-changeicons', identifier])
                 self.run(['plasma-apply-colorscheme', identifier])
                 self.run(['plasma-apply-desktoptheme', identifier])
-            if lock:
-                self.run(['kwriteconfig6', '--file', 'kscreenlockerrc', '--group', 'Greeter',
-                          '--key', 'WallpaperPlugin', 'org.kde.image'])
-                self.run(['kwriteconfig6', '--file', 'kscreenlockerrc', '--group', 'Greeter',
-                          '--group', 'Wallpaper', '--group', 'org.kde.image', '--group', 'General',
-                          '--key', 'Image', wallpaper(self.assets, theme, 'lock').as_uri()])
             if layout or desktop:
                 script = LAYOUT_SCRIPT if layout else ''
                 if desktop:
@@ -787,7 +806,7 @@ class Session:
             state = self.read()
             if not state.get('migrated'):
                 if state.get('clean'):
-                    self._apply('blue', {**state, 'clean': False}, colors=True, layout=True, lock=True)
+                    self._apply('blue', {**state, 'clean': False}, colors=True, layout=True)
                 elif self.stock_profile():
                     self._apply('blue', state, colors=True)
                 else:
@@ -814,6 +833,7 @@ class Session:
                 time.sleep(delay)
             try:
                 self.run(plasma(''))
+                self.migrate_lock_wallpaper()
                 self.startup(boot_id)
                 self.migrate_menu_icon()
                 return
@@ -833,8 +853,10 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     apply = commands.add_parser('apply')
     apply.add_argument('theme', choices=THEMES)
-    for option in ('colors', 'layout', 'desktop', 'lock'):
+    for option in ('colors', 'layout', 'desktop'):
         apply.add_argument(f'--{option}', action='store_true')
+    # A Central antiga pode continuar aberta durante a instalação desta versão.
+    apply.add_argument('--lock', action='store_true', help=argparse.SUPPRESS)
     provision_parser = commands.add_parser('provision')
     provision_parser.add_argument('stage', type=Path)
     provision_parser.add_argument('--clean', action='store_true')
@@ -849,7 +871,7 @@ def main():
     activation = greeter.add_mutually_exclusive_group()
     activation.add_argument('--activate', action='store_true')
     activation.add_argument('--deactivate', action='store_true')
-    for option in ('startup', 'status', 'mark-clean', 'migrate-menu-icon', 'refresh-lock-style'):
+    for option in ('startup', 'status', 'mark-clean', 'migrate-menu-icon', 'migrate-lock-wallpaper', 'refresh-lock-style'):
         commands.add_parser(option)
     args = parser.parse_args()
     try:
@@ -877,11 +899,13 @@ def main():
         boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         if args.command == 'apply':
             session.apply(args.theme, colors=args.colors, layout=args.layout, desktop=args.desktop,
-                          lock=args.lock, boot_id=boot_id)
+                          boot_id=boot_id)
         elif args.command == 'rotation':
             session.set_rotation(args.enabled == 'on', args.wallpaper == 'on', boot_id=boot_id)
         elif args.command == 'startup':
             session.startup_when_ready(boot_id)
+        elif args.command == 'migrate-lock-wallpaper':
+            session.migrate_lock_wallpaper()
         elif args.command == 'migrate-menu-icon':
             session.migrate_menu_icon()
         elif args.command == 'mark-clean':

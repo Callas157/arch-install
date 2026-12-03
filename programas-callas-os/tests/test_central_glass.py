@@ -23,7 +23,7 @@ APP = QApplication.instance() or QApplication([])
 
 
 class CentralGlassTests(unittest.TestCase):
-    def test_apply_theme_updates_desktop_then_requests_login_once(self):
+    def test_apply_theme_requests_desktop_and_login_without_touching_lock(self):
         window = gui.Window()
         self.addCleanup(window.deleteLater)
         theme = {'id': 'sunset', 'name': 'Sunset Glass', 'desktop': ''}
@@ -36,7 +36,7 @@ class CentralGlassTests(unittest.TestCase):
             page.apply_button.click()
         window.confirm_action.assert_not_called()
         args, finished = page.run.call_args.args
-        self.assertEqual(args, [gui.APPEARANCE_HELPER, 'apply', 'sunset', '--colors', '--desktop', '--lock'])
+        self.assertEqual(args, [gui.APPEARANCE_HELPER, 'apply', 'sunset', '--colors', '--desktop'])
         self.assertEqual(page.run.call_count, 1)
         finished('')
         self.assertEqual(page.run.call_args.args[0], [gui.APPEARANCE_HELPER, 'sddm', 'sunset', '--wallpaper'])

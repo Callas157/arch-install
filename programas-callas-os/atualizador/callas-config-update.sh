@@ -226,8 +226,12 @@ if phase_needed appearance; then
   runtime_aparencia="/run/user/$(id -u "$usuario")"
   if [[ -S "$runtime_aparencia/bus" ]]; then
     como_usuario env XDG_RUNTIME_DIR="$runtime_aparencia" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_aparencia/bus" \
+      systemd-run --user --wait --collect --quiet /usr/local/libexec/callas-appearance migrate-lock-wallpaper
+    como_usuario env XDG_RUNTIME_DIR="$runtime_aparencia" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_aparencia/bus" \
       systemd-run --user --wait --collect --quiet /usr/local/libexec/callas-appearance migrate-menu-icon ||
       aviso 'O ícone do menu do KDE será migrado no próximo login.'
+  else
+    como_usuario /usr/local/libexec/callas-appearance migrate-lock-wallpaper
   fi
   phase_done appearance
   printf '%s\n' 'Coleção Glass instalada. Reabra a Central Callas OS → Aparência.'

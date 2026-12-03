@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.39.1 — 2026-12-03
+
+- O wallpaper Black é o padrão do bloqueio para todos os temas Glass. O Callas OS Update migra os fundos antigos da coleção uma vez, preserva wallpapers personalizados e mantém a troca manual pelo KDE. As prévias da área de trabalho e do login continuam disponíveis.
+
 ## 3.39.0 — 2026-12-03
 
 - Montanhas e Lua (Escuro) passa a ser o fundo padrão da tela de login e do bloqueio. A troca do fundo de login continua manual, e o fundo escuro permanece disponível no seletor de wallpapers do KDE.

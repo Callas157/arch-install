@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -150,12 +151,51 @@ class AppearanceTests(unittest.TestCase):
     def test_independent_apply_options(self):
         for colors, layout, wallpapers in itertools.product((False, True), repeat=3):
             self.calls.clear()
-            self.backend.apply('sunset', colors=colors, layout=layout, desktop=wallpapers, lock=wallpapers)
+            self.backend.apply('sunset', colors=colors, layout=layout, desktop=wallpapers)
             programs = [args[0] for args in self.calls]
             self.assertEqual('plasma-apply-colorscheme' in programs, colors)
             self.assertEqual(any('panel.height = 60' in args[-1] for args in self.calls), layout)
             self.assertEqual(any('desktop.writeConfig' in args[-1] for args in self.calls), wallpapers)
-            self.assertEqual(any('kscreenlockerrc' in args for args in self.calls), wallpapers)
+            self.assertFalse(any('kscreenlockerrc' in args for args in self.calls))
+
+    @unittest.skipUnless(shutil.which('kwriteconfig6') and shutil.which('kreadconfig6'),
+                         'KConfig do KDE não instalado')
+    def test_lock_migration_replaces_only_legacy_choices_once(self):
+        path = self.config / 'kscreenlockerrc'
+        image_group = '[Greeter][Wallpaper][org.kde.image][General]'
+        default = appearance.SYSTEM_LOCK.as_uri()
+
+        def config(plugin, image):
+            return (f'[Daemon]\nTimeout=9\n\n[Greeter]\nWallpaperPlugin={plugin}\n'
+                    f'\n{image_group}\nImage={image}\n')
+
+        def run(args):
+            if args[0] in ('kreadconfig6', 'kwriteconfig6'):
+                return subprocess.check_output(args, text=True)
+            self.calls.append(args)
+
+        self.backend.run = run
+        legacy = [
+            (appearance.ASSETS / 'login/background.png').as_uri(),
+            (appearance.ASSETS / 'callas-glass/greeter-sunset.jpg').as_uri(),
+            (appearance.ASSETS / 'lockscreen/background.jpg').as_uri(),
+            (appearance.ASSETS / 'wallpapers/lockscreen/background.jpg').as_uri(),
+        ]
+        for plugin, image, expected in [
+                *(('org.kde.image', old, default) for old in legacy),
+                ('org.kde.image', 'file:///home/user/custom.jpg', 'file:///home/user/custom.jpg'),
+                ('org.kde.slideshow', legacy[0], legacy[0]),
+                ('org.kde.image', '', default)]:
+            with self.subTest(plugin=plugin, image=image):
+                self.backend.write({})
+                path.write_text(config(plugin, image))
+                self.backend.migrate_lock_wallpaper()
+                self.assertIn(f'Image={expected}\n', path.read_text())
+                self.assertIn('Timeout=9', path.read_text())
+                self.assertIn(f'WallpaperPlugin={plugin}', path.read_text())
+                path.write_text(config('org.kde.image', legacy[0]))
+                self.backend.migrate_lock_wallpaper()
+                self.assertEqual(path.read_text(), config('org.kde.image', legacy[0]))
 
     def test_rotation_only_once_per_boot_and_keeps_lock_wallpaper(self):
         self.backend.set_rotation(True, True)
@@ -195,7 +235,8 @@ class AppearanceTests(unittest.TestCase):
     def test_first_start_migrates_recognized_defaults_once_without_wallpapers(self):
         (self.config / 'kdeglobals').write_text(
             '[General]\nColorScheme=BreezeDark\n[KDE]\nLookAndFeelPackage=org.kde.breezedark.desktop\n')
-        self.backend.startup('boot-1')
+        with patch.object(appearance, 'DOLPHIN_LAUNCHER', self.state / 'dolphin-inexistente'):
+            self.backend.startup('boot-1')
         self.assertEqual(self.backend.read()['active'], 'blue')
         self.assertEqual([command[0] for command in self.calls],
                          ['/usr/lib/plasma-changeicons', 'plasma-apply-colorscheme', 'plasma-apply-desktoptheme', 'gdbus'])

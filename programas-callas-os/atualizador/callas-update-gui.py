@@ -1914,7 +1914,7 @@ class AppearancePage(HelperPage):
         preferences = panel_layout(self.content)
         preferences.addWidget(QLabel('Aplicação do tema', objectName='panelTitle'))
         action = QHBoxLayout()
-        self.wallpapers = QCheckBox('Trocar wallpapers do desktop, bloqueio e login')
+        self.wallpapers = QCheckBox('Trocar wallpapers da área de trabalho e do login')
         self.wallpapers.setChecked(True)
         action.addWidget(self.wallpapers, 1)
         action.addWidget(self.apply_button)
@@ -1987,12 +1987,12 @@ class AppearancePage(HelperPage):
         if self.layout_choice.isChecked():
             desktop.append('--layout')
         if self.wallpapers.isChecked():
-            desktop.extend(('--desktop', '--lock'))
+            desktop.append('--desktop')
             login.append('--wallpaper')
 
-        feedback = ('Tema e wallpapers aplicados ao desktop, ao bloqueio e ao login.'
+        feedback = ('Tema e wallpapers aplicados à área de trabalho e ao login.'
                     if self.wallpapers.isChecked()
-                    else 'Aparência aplicada. O wallpaper do desktop e do bloqueio foi mantido.')
+                    else 'Aparência aplicada. Os wallpapers da área de trabalho e do login foram mantidos.')
 
         def sync_login(_):
             self.run(login, lambda _: self.feedback.setText(feedback),
