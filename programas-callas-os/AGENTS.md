@@ -47,6 +47,13 @@ Esta regra vale para ChatGPT, Codex, Claude e outros agentes ou automações. S�
 - Ao revisar um upload em qualquer lugar do repositório, identifique a finalidade e o tema pelo nome e pelo conteúdo. Mova o arquivo para a pasta existente e normalize o nome, mantendo a extensão correspondente ao formato real. Se a finalidade estiver ambígua ou se o destino já contiver outra imagem, confirme com o usuário antes de mover ou sobrescrever.
 - Atualize no mesmo conjunto de alterações os caminhos da Central, do instalador e do atualizador que consomem o arquivo. Verifique a disponibilidade de cada recurso obrigatório e o comportamento dos temas sem imagem própria. Não recrie `assets/callas-glass/` nem introduza outra pasta que misture finalidades.
 
+## Limpeza de arquivos substituídos ou obsoletos
+
+- Ao publicar uma imagem que substitui outra para a mesma finalidade, remova a anterior na mesma entrega quando ela estiver comprovadamente sem uso. Exemplo: uma nova captura da Central substitui a captura antiga exibida no README. Confirme os caminhos e retire a captura antiga sem pedir confirmação adicional. A regra de autorização para editar o README continua valendo.
+- Antes de remover, verifique referências no código e na documentação, arquivos baixados pelo instalador e pelo atualizador, temas, padrões como curingas e listas geradas, conteúdo de pacotes, catálogos opcionais e caminhos usados por versões anteriores ainda suportadas.
+- Se um arquivo comprovadamente obsoleto ainda for exigido por uma lista ou referência desnecessária, ajuste os consumidores afetados na mesma entrega e valide a instalação limpa, a Central e o Callas OS Update conforme o alcance da mudança.
+- Quando houver dúvida sobre uma imagem antiga, mostre o caminho e o motivo e pergunte ao usuário antes de apagar. Preserve imagens oferecidas para seleção manual, arquivos com papel de compatibilidade e material histórico intencional até haver uma decisão explícita sobre eles.
+
 ## Regras existentes do projeto
 
 - Keep the repository root limited to the existing `assets/`, `programas-callas-os/`, `instalar-arch.sh`, and `README.md`. New programs, metadata, docs and tests belong inside `programas-callas-os/`; visual resources belong inside `assets/`. Do not create extra top-level files. New root directories require explicit user authorization as described above.
