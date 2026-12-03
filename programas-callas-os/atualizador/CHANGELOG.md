@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.39.4 — 2026-12-03
+
+- Corrige o contorno preto dos menus e submenus do Dolphin nos temas Glass. O ajuste remove a sombra extra do Kvantum e arredonda a área de desfoque dos pop-ups.
+
 ## 3.39.3 — 2026-12-03
 
 - O GRUB mantém o modo de vídeo do menu ao carregar o Linux. A instalação limpa e o Callas OS Update removem da transição a reabertura do terminal gráfico e a recarga do fundo, que podiam interromper a inicialização automática e pedir uma tecla após a contagem.

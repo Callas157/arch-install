@@ -98,8 +98,10 @@ def configure(kvantum, palette, *, template=TEMPLATE):
 
     # Derive locally from the flat Arc Dark theme installed by Arch's Kvantum package.
     config = settings(template / f'{TEMPLATE_NAME}.kvconfig')
+    # KWin already styles popups; the Arc Dark shadow adds a second dark rim.
     config['%General'].update(composite='true', translucent_windows='true', blurring='true',
-                              reduce_window_opacity='0', no_window_pattern='true')
+                              reduce_window_opacity='0', no_window_pattern='true',
+                              shadowless_popup='true', menu_blur_radius='10', tooltip_blur_radius='10')
     config['Hacks']['transparent_dolphin_view'] = 'true'
     for group in ('Window', 'Dialog'):
         config[group] = {'interior': 'false'}

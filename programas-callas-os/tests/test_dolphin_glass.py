@@ -34,6 +34,9 @@ class DolphinGlassTests(unittest.TestCase):
             config.read(theme.with_suffix('.kvconfig'))
             self.assertEqual(config['GeneralColors']['window.color'], '#252329')
             self.assertEqual(config['%General']['reduce_window_opacity'], '0')
+            self.assertTrue(config['%General'].getboolean('shadowless_popup'))
+            for key in ('menu_blur_radius', 'tooltip_blur_radius'):
+                self.assertEqual(config['%General'].getint(key), 10)
             self.assertEqual(config['ItemView']['text.press.color'], '#15151a')
             self.assertEqual(config['WindowTranslucent']['interior.element'], 'callas-window')
             self.assertEqual(config.get('DialogTranslucent', 'interior.element', fallback=None), 'callas-window')
