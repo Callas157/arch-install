@@ -17,7 +17,7 @@ DEPENDENCIES={
     'appearance': ('callas-appearance.py', 'callas-security.sh', 'callas-update-gui.py',
                    'callas-update-gui-install.py', 'background.png', 'callas-wallpaper-14-mountains-moon.jpg',
                    'Main.qml', 'metadata.desktop', 'glass-art.py', 'callas-dolphin.py',
-                   'callas-plasma-icon.png', 'callas-kde-menu.png'),
+                   'callas-dolphin-style.cpp', 'callas-plasma-icon.png', 'callas-kde-menu.png'),
     'storage':('callas-automount.py','callas-steam-libraries.py','callas-steam-libraries.desktop','callas-autostart.py'),
     'security':('callas-browser.py','callas-defaults.py','default-app-icons.json','callas-uninstall.py','callas-apps.py','callas-apps.json','callas-update-gui.py','callas-update-gui-install.py','callas-baterias-install.py','callas-baterias.tar.gz','callas-security.sh','callas-game-logs.py','callas-native.py','callas-kernel-policy.py','callas-nvidia-prepare.py','callas-hd500-reparar.sh'),
     'apps':('callas-apps.py','callas-apps.json','callas-spotify-permissions.sh','callas-aur-install.py','callas-native.py','callas-kernel-check.sh'),

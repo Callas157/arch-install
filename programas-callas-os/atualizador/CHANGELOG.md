@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.36.4 — 2026-12-02
+
+- A troca de tema pela Central atualiza as pastas, a barra de ferramentas e o destaque lateral do Dolphin com a janela aberta. Após instalar a correção, reabra uma vez as janelas do Dolphin que já estavam abertas.
+
 ## 3.36.3 — 2026-12-02
 
 - O menu de aplicativos do KDE usa a nova logo azul na instalação limpa e migra o padrão anterior pelo Callas OS Update. A logo anterior continua disponível e a troca de tema Glass respeita o ícone selecionado no KDE.

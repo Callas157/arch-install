@@ -55,3 +55,15 @@ class DolphinGlassTests(unittest.TestCase):
                 for corner in ('topleft', 'topright', 'bottomleft', 'bottomright'):
                     path = elements[f'{selection}-{state}-{corner}']
                     self.assertIn('A5 5', path.get('d'))
+
+            marker = theme.parent / '.palette'
+            self.assertTrue(marker.is_file(), 'Kvantum reload needs a completed palette revision')
+            sunset = marker.read_text()
+            with patch('subprocess.run'):
+                self.assertTrue(DOLPHIN['configure'](root / 'Kvantum', palette, template=template))
+            self.assertEqual(marker.read_text(), sunset)
+            with patch('subprocess.run'):
+                self.assertTrue(DOLPHIN['configure'](root / 'Kvantum', {
+                    **palette, 'accent': '#3daee9', 'highlight': '#88caff',
+                }, template=template))
+            self.assertNotEqual(marker.read_text(), sunset)

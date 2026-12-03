@@ -22,6 +22,7 @@ SHA256 = re.compile(r'[0-9a-f]{64}')
 FILES = (
     "programas-callas-os/temas/glass-art.py",
     "programas-callas-os/temas/callas-dolphin.py",
+    "programas-callas-os/temas/callas-dolphin-style.cpp",
     "assets/logo/callas-plasma-icon.png",
     "assets/logo/callas-kde-menu.png",
     "assets/callas-glass/logo-black.png",

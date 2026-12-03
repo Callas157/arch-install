@@ -29,6 +29,9 @@ FOLDERS = {
     'folder-publicshare': 'M33 29l-8 8 8 8 M33 29h5m-13 8h13m-5 8h5',
     'folder-templates': 'M23 30h18v15H23z M23 35h18m-12 0v10',
 }
+# KIO uses singular names for these directories in the file view.
+FOLDERS['folder-download'] = FOLDERS['folder-downloads']
+FOLDERS['folder-public'] = FOLDERS['folder-publicshare']
 
 
 def svg(body, size):

@@ -132,12 +132,18 @@ class AppearanceTests(unittest.TestCase):
         self.backend.apply('blue', colors=True)
         self.assertEqual(path.read_text(), result)
 
+    def test_switch_updates_icon_theme_before_dolphin_repaints_its_file_list(self):
+        self.backend.apply('sunset', colors=True)
+        icons = self.calls.index(['/usr/lib/plasma-changeicons', 'Callas-sunset'])
+        palette = self.calls.index(['plasma-apply-colorscheme', 'Callas-sunset'])
+        self.assertLess(icons, palette)
+
     def test_reapplying_an_active_scheme_refreshes_colors_and_uses_arch_icon_utility(self):
         (self.config / 'kdeglobals').write_text('[General]\nColorScheme=Callas-sunset\n')
         self.backend.apply('sunset', colors=True)
         self.assertEqual(self.calls[0], ['kwriteconfig6', '--file', 'kdeglobals', '--group', 'General',
                                          '--key', 'ColorScheme', ''])
-        self.assertEqual(self.calls[1], ['plasma-apply-colorscheme', 'Callas-sunset'])
+        self.assertIn(['plasma-apply-colorscheme', 'Callas-sunset'], self.calls)
         self.assertIn(['/usr/lib/plasma-changeicons', 'Callas-sunset'], self.calls)
 
     def test_independent_apply_options(self):
@@ -191,7 +197,7 @@ class AppearanceTests(unittest.TestCase):
         self.backend.startup('boot-1')
         self.assertEqual(self.backend.read()['active'], 'blue')
         self.assertEqual([command[0] for command in self.calls],
-                         ['plasma-apply-colorscheme', 'plasma-apply-desktoptheme', '/usr/lib/plasma-changeicons', 'gdbus'])
+                         ['/usr/lib/plasma-changeicons', 'plasma-apply-colorscheme', 'plasma-apply-desktoptheme', 'gdbus'])
         self.calls.clear()
         self.backend.startup('boot-2')
         self.assertEqual(self.calls, [])
@@ -324,7 +330,7 @@ class AppearanceTests(unittest.TestCase):
                 shutil.copyfile(source, stage / source.name)
         for name in ('Main.qml', 'metadata.desktop'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas/sddm' / name, stage / name)
-        for name in ('glass-art.py', 'callas-dolphin.py'):
+        for name in ('glass-art.py', 'callas-dolphin.py', 'callas-dolphin-style.cpp'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas' / name, stage / name)
         for name in ('callas-plasma-icon.png', 'callas-kde-menu.png'):
             shutil.copyfile(ROOT / 'assets/logo' / name, stage / name)
@@ -336,7 +342,11 @@ class AppearanceTests(unittest.TestCase):
         desktop.write_text('[Desktop Entry]\nType=Application\nName=Dolphin\nExec=dolphin %u\n')
         previous = os.umask(0o077)
         try:
-            appearance.provision(stage, root=root, clean=True)
+            with patch.object(appearance, 'build_dolphin_style') as build_style:
+                appearance.provision(stage, root=root, clean=True)
+            source, destination = build_style.call_args.args
+            self.assertEqual(source.read_bytes(), (ROOT / 'programas-callas-os/temas' / source.name).read_bytes())
+            self.assertEqual(destination, root / appearance.DOLPHIN_STYLE.relative_to('/'))
         finally:
             os.umask(previous)
         greeter = root / appearance.GREETER.relative_to('/')
@@ -378,6 +388,12 @@ class AppearanceTests(unittest.TestCase):
                 launcher = (palette / 'scalable/apps/org.kde.dolphin.svg').read_bytes()
                 plain_folder = (palette / 'scalable/places/folder.svg').read_bytes()
                 self.assertEqual(launcher, plain_folder)
+                for alias, canonical in (('folder-download', 'folder-downloads'),
+                                         ('folder-public', 'folder-publicshare')):
+                    places = palette / 'scalable/places'
+                    self.assertTrue((places / f'{alias}.svg').exists())
+                    self.assertEqual((places / f'{alias}.svg').read_bytes(),
+                                     (places / f'{canonical}.svg').read_bytes())
         self.assertIn('#f59e0b', (icons / 'scalable/apps/org.kde.dolphin.svg').read_text())
         self.assertIn('#f59e0b', (icons / 'scalable/places/folder-documents.svg').read_text())
         override = root / 'usr/local/share/applications/org.kde.dolphin.desktop'

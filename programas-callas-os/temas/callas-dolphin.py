@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Launch Dolphin with a per-application glass style on a compatible compositor."""
 from configparser import ConfigParser, Error as ConfigError
+import fcntl
+from hashlib import sha256
 from io import StringIO
 import json
 import os
@@ -16,6 +18,8 @@ TEMPLATE_NAME = 'KvArcDark'
 TEMPLATE = Path('/usr/share/Kvantum') / TEMPLATE_NAME
 CATALOG = Path('/usr/local/share/callas-os/glass/catalog.json')
 THEME = 'CallasOSGlassDolphin'
+PLUGIN_DIR = Path('/usr/local/lib/callas-os/qt6/plugins')
+PLUGIN = PLUGIN_DIR / 'styles/libcallas-dolphin-style.so'
 
 
 def settings(path):
@@ -138,10 +142,16 @@ def configure(kvantum, palette, *, template=TEMPLATE):
     selection = selection_svg(accent, blend(background, accent, .20))
     output = StringIO()
     config.write(output, space_around_delimiters=False)
-    write(kvantum / THEME / f'{THEME}.kvconfig', output.getvalue())
-    write(kvantum / THEME / f'{THEME}.svg', '\n'.join((artwork, glass, toolbar_svg, selection, close + tail)))
-    subprocess.run(['kwriteconfig6', '--file', str(config_path), '--group', 'Applications',
-                    '--key', THEME, 'dolphin'], check=True, timeout=8)
+    theme = kvantum / THEME
+    kvconfig = output.getvalue()
+    svg = '\n'.join((artwork, glass, toolbar_svg, selection, close + tail))
+    write(theme / f'{THEME}.kvconfig', kvconfig)
+    write(theme / f'{THEME}.svg', svg)
+    if applications.get('Applications', THEME, fallback='') != 'dolphin':
+        subprocess.run(['kwriteconfig6', '--file', str(config_path), '--group', 'Applications',
+                        '--key', THEME, 'dolphin'], check=True, timeout=8)
+    # Publish only after both files are ready for the running Qt style to read.
+    write(theme / '.palette', sha256((kvconfig + svg).encode()).hexdigest())
     return True
 
 
@@ -153,19 +163,43 @@ def blur_available():
     return result.returncode == 0 and 'true' in result.stdout
 
 
-def style_arguments():
-    if not (TEMPLATE / f'{TEMPLATE_NAME}.kvconfig').is_file() or not blur_available():
-        return []
+def configure_current_palette(*, refresh=False):
+    if not PLUGIN.is_file() or not (TEMPLATE / f'{TEMPLATE_NAME}.kvconfig').is_file():
+        return False
     config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
-    scheme = settings(config / 'kdeglobals').get('General', 'ColorScheme', fallback='')
-    palettes = json.loads(CATALOG.read_text(encoding='utf-8'))
-    palette = next((item for item in palettes if f"Callas-{item['id']}" == scheme), None)
-    if palette and configure(config / 'Kvantum', palette):
-        return ['-style', 'kvantum']
-    return []
+    kvantum = config / 'Kvantum'
+    theme = kvantum / THEME
+    if refresh and not (theme / '.palette').is_file():
+        return False
+    theme.mkdir(parents=True, exist_ok=True)
+    # Serialize a concurrent launch and a change from the Central. Read the
+    # selected scheme inside the lock so the last writer uses the latest one.
+    with (theme / '.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        scheme = settings(config / 'kdeglobals').get('General', 'ColorScheme', fallback='')
+        if not scheme.startswith('Callas-'):
+            return False
+        palettes = json.loads(CATALOG.read_text(encoding='utf-8'))
+        palette = next((item for item in palettes if f"Callas-{item['id']}" == scheme), None)
+        return bool(palette and configure(kvantum, palette))
+
+
+def style_arguments():
+    if not PLUGIN.is_file() or not blur_available() or not configure_current_palette():
+        return []
+    plugin_path = os.environ.get('QT_PLUGIN_PATH')
+    os.environ['QT_PLUGIN_PATH'] = os.pathsep.join(filter(None, (str(PLUGIN_DIR), plugin_path)))
+    return ['-style', 'callas-glass']
 
 
 def main():
+    if sys.argv[1:] == ['--refresh-glass']:
+        try:
+            configure_current_palette(refresh=True)
+        except (OSError, ValueError, KeyError, ConfigError, subprocess.SubprocessError) as error:
+            sys.exit(f'Dolphin: não foi possível atualizar o estilo Glass ({error}).')
+        return
+
     try:
         flags = [] if any(arg in ('-style', '--style') or arg.startswith(('-style=', '--style='))
                           for arg in sys.argv[1:]) else style_arguments()

@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import runpy
 import secrets
+import shlex
 import stat
 import subprocess
 import tempfile
@@ -143,6 +144,8 @@ GLASS_LOCK_STYLE = """        // Callas Glass: decoration only; the native MainB
 
         }
 """
+DOLPHIN_LAUNCHER = Path('/usr/local/libexec/callas-dolphin')
+DOLPHIN_STYLE = Path('/usr/local/lib/callas-os/qt6/plugins/styles/libcallas-dolphin-style.so')
 DOLPHIN_CLASS = r'(?i)^(?:org[.]kde[.])?dolphin(?: +(?:org[.]kde[.])?dolphin)?$'
 LAYOUT_SCRIPT = """
 const existing = panels();
@@ -351,12 +354,39 @@ NoDisplay=true
     atomic(root / 'etc/xdg/autostart/callas-appearance.desktop', entry)
 
 
+def build_dolphin_style(source, target):
+    moc = '/usr/lib/qt6/moc'
+    compiler = '/usr/bin/g++'
+    pkg_config = '/usr/bin/pkg-config'
+    if not all(Path(tool).is_file() for tool in (moc, compiler, pkg_config)):
+        print('Dolphin: estilo Glass indisponível sem as ferramentas de compilação do Qt 6.', flush=True)
+        return
+    try:
+        with tempfile.TemporaryDirectory(prefix='callas-dolphin-') as scratch:
+            build = Path(scratch)
+            cpp = build / source.name
+            cpp.write_bytes(source.read_bytes())
+            cpp.with_suffix('.json').write_text('{"Keys":["callas-glass"]}', encoding='utf-8')
+            cflags = shlex.split(subprocess.check_output(
+                [pkg_config, '--cflags', 'Qt6Widgets'], text=True, timeout=8))
+            libraries = shlex.split(subprocess.check_output(
+                [pkg_config, '--libs', 'Qt6Widgets'], text=True, timeout=8))
+            command([moc, *cflags, str(cpp), '-o', str(cpp.with_suffix('.moc'))])
+            output = build / target.name
+            command([compiler, '-std=c++17', '-shared', '-fPIC', '-O2', *cflags,
+                     str(cpp), '-o', str(output), *libraries])
+            atomic(target, output.read_bytes())
+    except (OSError, subprocess.SubprocessError) as error:
+        detail = getattr(error, 'stderr', None) or str(error)
+        print(f'Dolphin: não foi possível instalar o estilo Glass ({detail.strip()}).', flush=True)
+
+
 def provision_dolphin(stage, root):
     source = root / 'usr/share/applications/org.kde.dolphin.desktop'
     if not source.is_file():
         return
-    launcher = '/usr/local/libexec/callas-dolphin'
-    atomic(root / launcher.lstrip('/'), (stage / 'callas-dolphin.py').read_bytes(), 0o755)
+    launcher = str(DOLPHIN_LAUNCHER)
+    atomic(root / DOLPHIN_LAUNCHER.relative_to('/'), (stage / 'callas-dolphin.py').read_bytes(), 0o755)
     entry = root / 'usr/local/share/applications/org.kde.dolphin.desktop'
     marker = '# Gerenciado pelo Callas OS Glass\n'
     if entry.is_symlink() or (entry.is_file() and not entry.read_text(encoding='utf-8').startswith(marker)):
@@ -365,6 +395,7 @@ def provision_dolphin(stage, root):
     text, changed = re.subn(r'(?m)^Exec=(?:/usr/bin/)?dolphin(?=\s|$)', f'Exec={launcher}', text)
     if changed:
         text = re.sub(r'(?mi)^DBusActivatable=true$', 'DBusActivatable=false', text)
+        build_dolphin_style(stage / 'callas-dolphin-style.cpp', root / DOLPHIN_STYLE.relative_to('/'))
         atomic(entry, (marker + text).encode())
 
 
@@ -575,10 +606,6 @@ class Session:
             updated = text[:current.start()] + 'Icon=callas-update' + text[current.end():]
             atomic(entry, updated.encode(), stat.S_IMODE(entry.stat().st_mode))
 
-    def apply_surfaces(self, identifier):
-        self.run(['plasma-apply-desktoptheme', identifier])
-        self.run(['/usr/lib/plasma-changeicons', identifier])
-
     def round_dolphin(self, path):
         if path.is_symlink():
             return
@@ -642,8 +669,11 @@ class Session:
                     # Plasma skips opening the updated scheme when its existing ID matches.
                     self.run(['kwriteconfig6', '--file', 'kdeglobals', '--group', 'General',
                               '--key', 'ColorScheme', ''])
+                # Dolphin re-renders cached folder pixmaps on a palette change. Its
+                # icon loader must already point at the new theme when that happens.
+                self.run(['/usr/lib/plasma-changeicons', identifier])
                 self.run(['plasma-apply-colorscheme', identifier])
-                self.apply_surfaces(identifier)
+                self.run(['plasma-apply-desktoptheme', identifier])
             if lock:
                 self.run(['kwriteconfig6', '--file', 'kscreenlockerrc', '--group', 'Greeter',
                           '--key', 'WallpaperPlugin', 'org.kde.image'])
@@ -673,6 +703,12 @@ class Session:
                 else:
                     path.unlink(missing_ok=True)
             raise
+        if colors and DOLPHIN_LAUNCHER.is_file():
+            try:
+                self.run([str(DOLPHIN_LAUNCHER), '--refresh-glass'])
+            except (OSError, subprocess.SubprocessError) as error:
+                detail = getattr(error, 'stderr', None) or str(error)
+                print(detail.strip(), flush=True)
 
     def rotate(self, boot_id):
         with self.lock():
