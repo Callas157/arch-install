@@ -669,6 +669,7 @@ for grub_asset in "${CALLAS_GRUB_ASSETS[@]}"; do
 done
 install -m 0644 "$installer_assets/plymouth/callas/"* /mnt/usr/share/plymouth/themes/callas/
 install -m 0644 "$installer_assets/login/background.png" /mnt/usr/share/callas-os/login/background.png
+install -m 0644 "$installer_assets/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png" /mnt/usr/share/callas-os/login/callas-login-dark.png
 install -m 0644 "$installer_assets/wallpapers/lockscreen/background.jpg" /mnt/usr/share/callas-os/lockscreen/background.jpg
 install -m 0644 "$installer_assets/bonjourr/callas-profile.json" /mnt/usr/share/callas-os/bonjourr-profile.json
 
@@ -704,7 +705,7 @@ CALLAS_SECURITY_TMP=
 if [[ -d /mnt/usr/share/sddm/themes/breeze ]]; then
   cat > /mnt/usr/share/sddm/themes/breeze/theme.conf.user <<'CALLAS_SDDM_BACKGROUND'
 [General]
-background=/usr/share/callas-os/login/background.png
+background=/usr/share/callas-os/login/callas-login-dark.png
 CALLAS_SDDM_BACKGROUND
 fi
 

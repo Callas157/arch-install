@@ -36,6 +36,9 @@ PLASMA_SURFACES = {
 }
 BLUE_DESKTOP = 'wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg'
 BLUE_GREETER = 'login/background.png'
+DARK_GREETER = 'wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png'
+LEGACY_BLACK_GREETER = 'login/callas-login-black.jpg'
+SYSTEM_LOCK = Path('/usr/share/callas-os/lockscreen/background.jpg')
 ASSETS = Path('/usr/local/share/callas-os/glass')
 GREETER = Path('/usr/share/sddm/themes/callas-glass')
 SDDM_CONFIG = Path('/etc/sddm.conf.d/90-callas-glass.conf')
@@ -167,7 +170,7 @@ def source_wallpaper(theme, role):
         return BLUE_DESKTOP if theme == 'blue' else f'wallpapers/desktop/callas-wallpaper-{theme}.jpg'
     if role == 'lock':
         return 'wallpapers/lockscreen/background.jpg'
-    return 'login/callas-login-black.jpg' if theme == 'black' else BLUE_GREETER
+    return DARK_GREETER if theme == 'black' else BLUE_GREETER
 
 
 def wallpaper(assets, theme, role):
@@ -305,6 +308,7 @@ def provision_resources(stage, root):
     search = art['stock_search_field'](root)
     backgrounds = {source_wallpaper(theme, role) for theme in THEMES
                    for role in ('desktop', 'login', 'lock')}
+    backgrounds.add(LEGACY_BLACK_GREETER)
     for name in sorted(backgrounds):
         atomic(resources / name, (stage / Path(name).name).read_bytes())
     for theme in THEMES:
@@ -332,6 +336,9 @@ def provision_resources(stage, root):
             f'\n[plasmarc][Theme]\nname={identifier}\n'
         )
         atomic(package / 'contents/defaults', defaults.encode())
+    # Keep the other default path used by earlier installations in sync.
+    default_lock = resources / source_wallpaper('blue', 'lock')
+    atomic(root / SYSTEM_LOCK.relative_to('/'), default_lock.read_bytes())
     catalog = [
         {'id': theme, 'name': name, 'desktop': str(wallpaper(ASSETS, theme, 'desktop')),
          'login': str(wallpaper(ASSETS, theme, 'login')),
@@ -346,7 +353,7 @@ def provision_resources(stage, root):
     for name in ('Main.qml', 'metadata.desktop'):
         atomic(greeter / name, (stage / name).read_bytes())
     name, accent, base, _ = THEMES['blue']
-    original = wallpaper(ASSETS, 'blue', 'login').as_uri()
+    original = (ASSETS / DARK_GREETER).as_uri()
     atomic(greeter / 'theme.conf', f'[General]\naccent={accent}\nsurface={base}\nwallpaper={original}\n'.encode())
     # Update only exact project-managed login URLs. Existing desktop and lock
     # configurations may still refer to their original installed files.
@@ -500,11 +507,9 @@ def sddm(theme, *, set_wallpaper=False, keep_palette=False, activate=False, deac
         config.add_section('General')
     general = config['General']
     _, accent, base, _ = THEMES[theme]
-    official_backgrounds = {wallpaper(ASSETS, variant, 'login').as_uri() for variant in THEMES}
-    current_background = general.get('wallpaper', '')
     if not keep_palette:
         general.update(accent=accent, surface=base)
-    if set_wallpaper or (not keep_palette and (not current_background or current_background in official_backgrounds)):
+    if set_wallpaper:
         general['wallpaper'] = wallpaper(ASSETS, theme, 'login').as_uri()
     if primary_output is not None:
         if primary_output and not re.fullmatch(r'[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)+', primary_output):

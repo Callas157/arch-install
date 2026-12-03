@@ -30,6 +30,7 @@ DEPENDENCIES={
 }
 REQUIRED={
     'appearance': ('/usr/local/libexec/callas-appearance',
+                   '/usr/share/callas-os/lockscreen/background.jpg',
                    '/etc/xdg/autostart/callas-appearance.desktop',
                    '/usr/local/share/callas-os/glass/catalog.json',
                    '/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png',
@@ -75,6 +76,7 @@ REQUIRED['tools'] += tuple('/usr/local/libexec/' + name for name in (
 DEPENDENCIES['security'] += ('callas-discord.py', 'callas-kde-defaults.py')
 GLASS_BACKGROUNDS = (
     'login/background.png', 'login/callas-login-black.jpg', 'wallpapers/lockscreen/background.jpg',
+    'wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png',
     'wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg',
     *(f'wallpapers/desktop/callas-wallpaper-{theme}.jpg'
       for theme in ('black', 'crimson', 'emerald', 'sunset', 'violet')),

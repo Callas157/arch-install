@@ -227,8 +227,8 @@ class AppearanceTests(unittest.TestCase):
             self.assertTrue(lock.is_file())
             self.assertEqual(lock, ROOT / 'assets/wallpapers/lockscreen/background.jpg')
             login = appearance.wallpaper(ROOT / 'assets', theme, 'login')
-            expected = 'callas-login-black.jpg' if theme == 'black' else 'background.png'
-            self.assertEqual(login, ROOT / 'assets/login' / expected)
+            expected = 'wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png' if theme == 'black' else 'login/background.png'
+            self.assertEqual(login, ROOT / 'assets' / expected)
             self.assertTrue(login.is_file())
             self.assertEqual(desktop.parent, ROOT / 'assets/wallpapers/desktop')
         self.assertEqual(
@@ -238,7 +238,7 @@ class AppearanceTests(unittest.TestCase):
             appearance.wallpaper(ROOT / 'assets', 'blue', 'login').read_bytes(),
             (ROOT / 'assets/login/background.png').read_bytes())
 
-    def test_login_palette_tracks_official_wallpapers_and_preserves_custom_wallpaper(self):
+    def test_login_wallpaper_changes_only_when_explicitly_requested(self):
         panel = self.state / 'theme'
         panel.mkdir(parents=True)
         (panel / 'Main.qml').touch()
@@ -250,9 +250,11 @@ class AppearanceTests(unittest.TestCase):
                 patch.object(appearance.subprocess, 'run') as systemctl:
             systemctl.return_value.returncode = 3
             appearance.sddm('black', activate=True)
-            self.assertIn('callas-login-black.jpg', user_config.read_text())
+            self.assertNotIn('wallpaper=', user_config.read_text())
+            appearance.sddm('black', set_wallpaper=True)
+            self.assertIn('callas-wallpaper-mountains-moon-dark.png', user_config.read_text())
             appearance.sddm('sunset')
-            self.assertIn('login/background.png', user_config.read_text())
+            self.assertIn('callas-wallpaper-mountains-moon-dark.png', user_config.read_text())
             user_config.write_text('[General]\nwallpaper=file:///personal.jpg\n')
             appearance.sddm('violet')
             self.assertIn('wallpaper=file:///personal.jpg', user_config.read_text())
@@ -334,6 +336,8 @@ class AppearanceTests(unittest.TestCase):
             for role in ('desktop', 'login', 'lock'):
                 source = appearance.wallpaper(ROOT / 'assets', theme, role)
                 shutil.copyfile(source, stage / source.name)
+        legacy_login = ROOT / 'assets' / appearance.LEGACY_BLACK_GREETER
+        shutil.copyfile(legacy_login, stage / legacy_login.name)
         for name in ('Main.qml', 'metadata.desktop'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas/sddm' / name, stage / name)
         for name in ('glass-art.py', 'callas-dolphin.py', 'callas-dolphin-style.cpp'):
@@ -366,6 +370,8 @@ class AppearanceTests(unittest.TestCase):
                          f'[General]\nwallpaper={expected_login.as_uri()}\nprimaryOutput=DP-1\n')
         lock = root / appearance.wallpaper(appearance.ASSETS, 'blue', 'lock').relative_to('/')
         self.assertEqual(lock.read_bytes(), (ROOT / 'assets/wallpapers/lockscreen/background.jpg').read_bytes())
+        self.assertEqual((root / appearance.SYSTEM_LOCK.relative_to('/')).read_bytes(), lock.read_bytes())
+        self.assertIn(appearance.DARK_GREETER, (greeter / 'theme.conf').read_text())
         catalog = root / appearance.ASSETS.relative_to('/')
         self.assertEqual((catalog / 'wallpapers/desktop').stat().st_mode & 0o777, 0o755)
         self.assertEqual((root / appearance.SDDM_CONFIG.relative_to('/')).read_bytes(),

@@ -82,7 +82,7 @@ A instalação inclui os kernels **Linux e Linux LTS** atuais do Arch, com seus 
 
 ## Identidade visual
 
-O ambiente inicia com o tema **Callas Blue**, painel inferior e login **Glass**. Os seis temas globais estão na aba **Aparência** da Central e nas configurações do KDE. A rotação de tema a cada boot e a troca de wallpaper têm controles separados.
+O ambiente inicia com o tema **Callas Blue**, painel inferior e o wallpaper escuro na tela de login e na tela de bloqueio. Os seis temas globais estão na aba **Aparência** da Central e nas configurações do KDE. A troca do fundo da tela de login é manual.
 
 <table>
   <tr>
@@ -91,8 +91,8 @@ O ambiente inicia com o tema **Callas Blue**, painel inferior e login **Glass**.
       <strong>GRUB · Curva da Meia-Noite</strong>
     </td>
     <td align="center" width="50%">
-      <img src="assets/login/background.png" alt="Arte de fundo da tela de login do Callas OS" width="440"><br>
-      <strong>Fundo do login Glass</strong>
+      <img src="assets/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png" alt="Wallpaper escuro padrão da tela de login e de bloqueio do Callas OS" width="440"><br>
+      <strong>Tela de login</strong>
     </td>
   </tr>
 </table>

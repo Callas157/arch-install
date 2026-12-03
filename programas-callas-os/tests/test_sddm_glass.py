@@ -57,7 +57,7 @@ class SddmGlassTests(unittest.TestCase):
         for key, value in {
             'userModel': users, 'sessionModel': sessions, 'sddm': greeter,
             'config': {'accent': '#a3a3a3', 'surface': '#101012',
-                       'wallpaper': QUrl.fromLocalFile(str(ROOT / 'assets/login/callas-login-black.jpg')).toString()},
+                       'wallpaper': QUrl.fromLocalFile(str(ROOT / 'assets/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png')).toString()},
         }.items():
             view.rootContext().setContextProperty(key, value)
         view.setResizeMode(QQuickView.SizeRootObjectToView)

@@ -31,6 +31,7 @@ FILES = (
     "programas-callas-os/atualizador/callas-appearance.py",
     "assets/login/background.png",
     "assets/login/callas-login-black.jpg",
+    "assets/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png",
     "assets/wallpapers/lockscreen/background.jpg",
     "assets/wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg",
     "assets/wallpapers/desktop/callas-wallpaper-black.jpg",

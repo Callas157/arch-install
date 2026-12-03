@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.39.0 — 2026-12-03
+
+- Montanhas e Lua (Escuro) passa a ser o fundo padrão da tela de login e do bloqueio. A troca do fundo de login continua manual, e o fundo escuro permanece disponível no seletor de wallpapers do KDE.
+
 ## 3.38.0 — 2026-12-03
 
 - O escudo dracônico grafite fica disponível como ícone opcional do menu de aplicativos do KDE na instalação limpa e no Callas OS Update. O README usa o escudo grafite no cabeçalho.
