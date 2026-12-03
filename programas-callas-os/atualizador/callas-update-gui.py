@@ -46,8 +46,8 @@ CRITICAL = ('linux', 'linux-lts', 'linux-zen', 'linux-hardened', 'systemd', 'gli
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)')
 
 # The optional app is a separate download, never part of the OS install stage.
-CODEX_REF = 'd71a0e916c545c845c8991d7365a8771ced99c81'
-CODEX_SHA256 = 'f1ed256b4b0542e1142f69887c752336c3500531df937cd3d96e51e49f1eb134'
+CODEX_REF = 'dd8a541000c3016d2abaff860826371ced19cf7b'
+CODEX_SHA256 = '73469e3350e5aec7876ab920b414f203749b9103d29ff63a2c9aa26c0c561f68'
 CODEX_URL = ('https://raw.githubusercontent.com/Callas157/arch-install/' + CODEX_REF
              + '/programas-callas-os/codex/codex.tar.gz')
 CODEX_OVERLAY_REF = '52b1d65bbbc71dc79cf003a330f1b2701775d481'
