@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.40.0 — 2026-12-03
+
+- A Central Callas OS usa tema preto com destaques em azul ciano em todas as telas e diálogos. O ícone da Central tem fundo preto e símbolo azul em todos os temas Glass.
+
 ## 3.39.4 — 2026-12-03
 
 - Corrige o contorno preto dos menus e submenus do Dolphin nos temas Glass. O ajuste remove a sombra extra do Kvantum e arredonda a área de desfoque dos pop-ups.

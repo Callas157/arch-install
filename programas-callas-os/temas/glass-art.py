@@ -92,11 +92,11 @@ def folder(accent, highlight, glyph):
     return svg(body, 64)
 
 
-def central(accent, highlight, surface):
+def central():
     return svg(
-        f'<rect x="3" y="3" width="58" height="58" rx="16" fill="{surface}" stroke="{accent}"/>'
-        f'<path d="M46 22a17 17 0 0 0-27-2l-4 5m0-10v10h10m-7 17a17 17 0 0 0 27 2l4-5m0 10V39H39" '
-        f'fill="none" stroke="{highlight}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>', 64)
+        '<rect x="3" y="3" width="58" height="58" rx="16" fill="#08090b" stroke="#2b3e4c"/>'
+        '<path d="M46 22a17 17 0 0 0-27-2l-4 5m0-10v10h10m-7 17a17 17 0 0 0 27 2l4-5m0 10V39H39" '
+        'fill="none" stroke="#57cff4" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>', 64)
 
 
 def install(stage, share, theme, palette, *, panel, menu, write, search=None):
@@ -118,7 +118,7 @@ def install(stage, share, theme, palette, *, panel, menu, write, search=None):
              '[scalable/places]\nSize=48\nMinSize=16\nMaxSize=256\nType=Scalable\nContext=Places\n')
     write(icons / 'index.theme', index.encode())
     write(icons / 'scalable/apps/callas-plasma-icon.png', (stage / 'callas-plasma-icon.png').read_bytes())
-    write(icons / 'scalable/apps/callas-update.svg', central(accent, highlight, menu))
+    write(icons / 'scalable/apps/callas-update.svg', central())
     write(icons / 'scalable/apps/org.kde.dolphin.svg', folder(accent, highlight, FOLDERS['folder']))
     for icon, glyph in FOLDERS.items():
         write(icons / 'scalable/places' / f'{icon}.svg', folder(accent, highlight, glyph))

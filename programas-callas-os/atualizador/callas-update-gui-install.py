@@ -10,7 +10,13 @@ import subprocess
 import tempfile
 
 ID = 'io.github.Callas157.AtualizadorDoSistema.desktop'
-ICON = '''<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><defs><linearGradient id="a" x2="0" y2="1"><stop stop-color="#70d5ff"/><stop offset="1" stop-color="#2878dc"/></linearGradient></defs><rect x="8" y="8" width="112" height="112" rx="29" fill="#243347"/><path d="M96 50A35 35 0 0 0 35 34l-9 12m0-20v20h20M32 78a35 35 0 0 0 61 16l9-12m0 20V82H82" fill="none" stroke="url(#a)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="M64 86V48m-14 14 14-14 14 14" fill="none" stroke="#f2f8ff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg>'''
+ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="3" y="3" width="58" height="58" rx="16" fill="#08090b" stroke="#2b3e4c"/>
+  <path d="M46 22a17 17 0 0 0-27-2l-4 5m0-10v10h10m-7 17a17 17 0 0 0 27 2l4-5m0 10V39H39"
+        fill="none" stroke="#57cff4" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+"""
+
 
 def atomic(path, data, mode=0o644):
     path = Path(path)

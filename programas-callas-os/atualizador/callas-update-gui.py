@@ -1640,22 +1640,22 @@ class MaintenanceDialog(QDialog):
 
 CENTRAL_STYLE = '''
     QWidget { font-size: 14px; }
-    QFrame#windowFrame { background: #10192d; border: 1px solid #405676; border-radius: 15px; }
+    QFrame#windowFrame { background: #050506; border: 1px solid #343c44; border-radius: 15px; }
     QFrame#windowFrame[maximized="true"] { border-radius: 0px; }
     QPushButton#windowControl { padding: 3px; border: none; background: transparent; text-align: center; }
-    QPushButton#windowControl:hover { background: #263951; }
-    QToolButton#themeTile { background: #1d2d4d; border: 1px solid #405676;
+    QPushButton#windowControl:hover { background: #202933; }
+    QToolButton#themeTile { background: #111a29; border: 1px solid #343c44;
         border-radius: 8px; padding: 4px; color: #f1f6ff; font-size: 12px; }
-    QToolButton#themeTile:hover, QToolButton#themeTile:focus { border-color: #67c7ff; }
-    QToolButton#themeTile:checked { border: 2px solid #67c7ff; background: #203d5a; }
-    QFrame#navigation { background: #151f32; border-bottom: 1px solid #2b3c55; }
-    QLabel#headingIcon { background: #1d3856; border: 1px solid #365b7d; border-radius: 12px; }
-    QLabel#feedback { color: #c3d7ef; }
-    QFrame#updateDivider { background: #324763; }
+    QToolButton#themeTile:hover, QToolButton#themeTile:focus { border-color: #57cff4; }
+    QToolButton#themeTile:checked { border: 2px solid #57cff4; background: #102d41; }
+    QFrame#navigation { background: #0b0c0e; border-bottom: 1px solid #23272b; }
+    QLabel#headingIcon { background: #102a40; border: 1px solid #224866; border-radius: 12px; }
+    QLabel#feedback { color: #c1c9d2; }
+    QFrame#updateDivider { background: #2a3035; }
     QPushButton#quiet { background: transparent; }
-    QPushButton#quiet:checked { color: #9bdcff; border-color: #5783ac; }
+    QPushButton#quiet:checked { color: #91e3ff; border-color: #3289ab; }
     QFrame#workstationBanner { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
-        stop:0 #14213e, stop:0.58 #123350, stop:1 #332653);
+        stop:0 #07121f, stop:0.58 #042344, stop:1 #281a47);
         border: 1px solid palette(mid);
         border-radius: 14px; }
     QLabel#panelTitle { font-size: 19px; font-weight: 680; }
@@ -1670,29 +1670,33 @@ CENTRAL_STYLE = '''
     QPushButton:hover, QPushButton:focus { border-color: palette(highlight); }
     QPushButton:disabled { color: palette(placeholder-text); background: palette(window); }
     QPushButton#navItem { background: transparent; border-color: transparent; }
-    QPushButton#navItem:hover, QPushButton#navItem:focus { border-color: #5683ac; }
-    QPushButton#navItem:checked { background: #203b59; border-color: #5683ac; color: #c5e8ff; }
-    QPushButton#primary, QPushButton#install { background: #8bd4ff; color: #0d2035;
-        border-color: #8bd4ff; font-weight: 650; text-align: center; }
-    QPushButton#primary:hover, QPushButton#install:hover { background: #b6e4ff; }
+    QPushButton#navItem:hover, QPushButton#navItem:focus { border-color: #287b9e; }
+    QPushButton#navItem:checked { background: #102a40; border-color: #287b9e; color: #d2f3ff; }
+    QPushButton#primary, QPushButton#install { background: #57cff4; color: #031419;
+        border-color: #57cff4; font-weight: 650; text-align: center; }
+    QPushButton#primary:hover, QPushButton#install:hover { background: #91e3ff; }
     QPushButton#danger { background: #542736; color: #ffe4e8; border-color: #9b5767; }
     QPushButton#danger:hover { background: #743649; }
     QPushButton#primary:disabled, QPushButton#install:disabled, QPushButton#danger:disabled {
-        background: #243046; color: #a0b1c9; border-color: #37485f; }
-    QComboBox { padding: 7px 10px; border: 1px solid #405676;
-        border-radius: 8px; background: #121f37; min-height: 23px; }
-    QComboBox:focus, QLineEdit:focus, QTableWidget:focus { border-color: #67c7ff; }
-    QTableWidget { background: #121f37; alternate-background-color: #182741;
-        border: 1px solid #405676; border-radius: 8px; selection-background-color: #2a5278;
+        background: #202830; color: #aab5c2; border-color: #38434d; }
+    QComboBox { padding: 7px 10px; border: 1px solid #343c44;
+        border-radius: 8px; background: #0a0b0c; min-height: 23px; }
+    QComboBox:focus, QLineEdit:focus, QTableWidget:focus { border-color: #57cff4; }
+    QTableWidget { background: #0a0b0c; alternate-background-color: #111315;
+        border: 1px solid #343c44; border-radius: 8px; selection-background-color: #17435a;
         selection-color: #f1f6ff; }
-    QHeaderView::section { background: #243851; color: #d5e5f7; border: none; padding: 9px; }
+    QHeaderView::section { background: #171d24; color: #dae4ed; border: none; padding: 9px; }
     QCheckBox { spacing: 8px; }
+    QCheckBox::indicator:unchecked:enabled { background: palette(base);
+        border: 1px solid #667482; border-radius: 2px; }
+    QCheckBox::indicator:unchecked:hover, QCheckBox::indicator:unchecked:focus {
+        border-color: palette(highlight); }
     QScrollArea { border: none; }
-    QProgressBar { border: none; background: #243851; border-radius: 5px; max-height: 10px; }
+    QProgressBar { border: none; background: #171d24; border-radius: 5px; max-height: 10px; }
     QProgressBar::chunk { background: palette(highlight); border-radius: 5px; }
     QPlainTextEdit, QLineEdit { background: palette(base); border: 1px solid palette(mid);
         border-radius: 7px; padding: 7px; }
-    QFrame#card { background: #18263b; border: 1px solid #324763; border-radius: 12px; }
+    QFrame#card { background: #0c0d0e; border: 1px solid #2a3035; border-radius: 12px; }
 '''
 
 
@@ -1717,34 +1721,36 @@ def version_label():
 
 
 def central_icon():
-    path = Path('/usr/local/share/icons/Callas-blue/scalable/apps/callas-update.svg')
-    if not path.is_file():
-        path = Path('/usr/local/share/icons/hicolor/scalable/apps/callas-update.svg')
-    return QIcon(str(path)) if path.is_file() else option_icon('system-software-update')
+    prefix = Path(__file__).resolve().parents[2]
+    for share in (prefix / 'share', Path('/usr/local/share')):
+        path = share / 'icons/hicolor/scalable/apps/callas-update.svg'
+        if path.is_file():
+            return QIcon(str(path))
+    return option_icon('system-software-update')
 
 
 def central_palette():
     palette = QPalette()
     colors = {
-        QPalette.Window: '#10192d',
+        QPalette.Window: '#050506',
         QPalette.WindowText: '#f1f6ff',
-        QPalette.Base: '#121f37',
-        QPalette.AlternateBase: '#182741',
+        QPalette.Base: '#0a0b0c',
+        QPalette.AlternateBase: '#111315',
         QPalette.Text: '#f1f6ff',
-        QPalette.Button: '#1d2d4d',
+        QPalette.Button: '#111a29',
         QPalette.ButtonText: '#f1f6ff',
-        QPalette.Highlight: '#67c7ff',
-        QPalette.HighlightedText: '#10192d',
-        QPalette.Link: '#9ed5ff',
-        QPalette.Mid: '#405676',
-        QPalette.PlaceholderText: '#b4c3dc',
-        QPalette.ToolTipBase: '#202e4a',
+        QPalette.Highlight: '#57cff4',
+        QPalette.HighlightedText: '#050506',
+        QPalette.Link: '#91e3ff',
+        QPalette.Mid: '#343c44',
+        QPalette.PlaceholderText: '#aeb8c2',
+        QPalette.ToolTipBase: '#191d22',
         QPalette.ToolTipText: '#f1f6ff',
     }
     for role, color in colors.items():
         palette.setColor(role, QColor(color))
     for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
-        palette.setColor(QPalette.Disabled, role, QColor('#8799b7'))
+        palette.setColor(QPalette.Disabled, role, QColor('#89949f'))
     return palette
 
 
@@ -1842,7 +1848,7 @@ class ThemePreview(QWidget):
         shape = QPainterPath()
         shape.addRoundedRect(area, 8, 8)
         painter.setClipPath(shape)
-        painter.fillRect(area, QColor('#10192d'))
+        painter.fillRect(area, self.palette().color(QPalette.Base))
         if not self.image.isNull():
             scale = min(self.image.width() / area.width(), self.image.height() / area.height())
             width, height = area.width() * scale, area.height() * scale
@@ -2760,6 +2766,8 @@ def main():
     app.setStyle('Fusion')
     app.setFont(QFont('Noto Sans', 10))
     app.setPalette(central_palette())
+    app.setStyleSheet(CENTRAL_STYLE)
+    app.setWindowIcon(central_icon())
     QIcon.setThemeName('breeze-dark')
     app.setApplicationName('Central Callas OS'); app.setDesktopFileName(ID)
     if sys.argv[1:] == ['--askpass']:
@@ -2768,7 +2776,6 @@ def main():
         return 1
     if os.geteuid() == 0:
         QMessageBox.warning(None, 'Atualizador', 'Abra o atualizador com seu usuário normal.'); return 1
-    app.setStyleSheet(CENTRAL_STYLE)
     # A per-user lock prevents races; the socket activates the existing window.
     runtime = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/' + str(os.getuid())))
     lock = open(runtime / 'callas-update-gui.lock', 'a')

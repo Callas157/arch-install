@@ -125,8 +125,8 @@ class CentralGlassTests(unittest.TestCase):
                     config.write_text(f'[General]\nAccentColor={accent}\n'
                                       f'[Colors:Window]\nBackgroundNormal={background}\n')
                     APP.processEvents()
-                    self.assertEqual(window.palette().color(QPalette.Highlight).name(), '#67c7ff')
-                    self.assertEqual(page.palette().color(QPalette.Window).name(), '#10192d')
+                    self.assertEqual(window.palette().color(QPalette.Highlight).name(), '#57cff4')
+                    self.assertEqual(page.palette().color(QPalette.Window).name(), '#050506')
                     self.assertIs(window.pages.currentWidget(), page)
 
     def test_appearance_includes_wallpaper_by_default_with_visible_opt_out(self):
