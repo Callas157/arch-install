@@ -224,15 +224,15 @@ class AppearanceTests(unittest.TestCase):
             lock = appearance.wallpaper(ROOT / 'assets', theme, 'lock')
             self.assertTrue(desktop.is_file())
             self.assertTrue(lock.is_file())
-            self.assertEqual(lock, ROOT / 'assets/lockscreen/background.jpg')
+            self.assertEqual(lock, ROOT / 'assets/wallpapers/lockscreen/background.jpg')
             login = appearance.wallpaper(ROOT / 'assets', theme, 'login')
             expected = 'callas-login-black.jpg' if theme == 'black' else 'background.png'
             self.assertEqual(login, ROOT / 'assets/login' / expected)
             self.assertTrue(login.is_file())
-            self.assertEqual(desktop.parent, ROOT / 'assets/wallpapers')
+            self.assertEqual(desktop.parent, ROOT / 'assets/wallpapers/desktop')
         self.assertEqual(
             appearance.wallpaper(ROOT / 'assets', 'blue', 'desktop').read_bytes(),
-            (ROOT / 'assets/wallpapers/callas-wallpaper-14-mountains-moon.jpg').read_bytes())
+            (ROOT / 'assets/wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg').read_bytes())
         self.assertEqual(
             appearance.wallpaper(ROOT / 'assets', 'blue', 'login').read_bytes(),
             (ROOT / 'assets/login/background.png').read_bytes())
@@ -364,9 +364,9 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(user_config.read_text(),
                          f'[General]\nwallpaper={expected_login.as_uri()}\nprimaryOutput=DP-1\n')
         lock = root / appearance.wallpaper(appearance.ASSETS, 'blue', 'lock').relative_to('/')
-        self.assertEqual(lock.read_bytes(), (ROOT / 'assets/lockscreen/background.jpg').read_bytes())
+        self.assertEqual(lock.read_bytes(), (ROOT / 'assets/wallpapers/lockscreen/background.jpg').read_bytes())
         catalog = root / appearance.ASSETS.relative_to('/')
-        self.assertEqual((catalog / 'wallpapers').stat().st_mode & 0o777, 0o755)
+        self.assertEqual((catalog / 'wallpapers/desktop').stat().st_mode & 0o777, 0o755)
         self.assertEqual((root / appearance.SDDM_CONFIG.relative_to('/')).read_bytes(),
                          appearance.SDDM_MANAGED)
         packages = root / 'usr/local/share/plasma/look-and-feel'

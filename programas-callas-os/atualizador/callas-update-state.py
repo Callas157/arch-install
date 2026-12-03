@@ -72,9 +72,9 @@ REQUIRED['tools'] += tuple('/usr/local/libexec/' + name for name in (
     'callas-monitores', 'callas-janelas', 'callas-inicio-kde', 'callas-kde-desligamento-login'))
 DEPENDENCIES['security'] += ('callas-discord.py', 'callas-kde-defaults.py')
 GLASS_BACKGROUNDS = (
-    'login/background.png', 'login/callas-login-black.jpg', 'lockscreen/background.jpg',
-    'wallpapers/callas-wallpaper-14-mountains-moon.jpg',
-    *(f'wallpapers/callas-wallpaper-{theme}.jpg'
+    'login/background.png', 'login/callas-login-black.jpg', 'wallpapers/lockscreen/background.jpg',
+    'wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg',
+    *(f'wallpapers/desktop/callas-wallpaper-{theme}.jpg'
       for theme in ('black', 'crimson', 'emerald', 'sunset', 'violet')),
 )
 DEPENDENCIES['appearance'] += tuple(

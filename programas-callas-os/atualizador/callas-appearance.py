@@ -34,7 +34,7 @@ PLASMA_SURFACES = {
     'crimson': ('#47272f', '#342128'),
     'black': ('#293642', '#1e272f'),
 }
-BLUE_DESKTOP = 'wallpapers/callas-wallpaper-14-mountains-moon.jpg'
+BLUE_DESKTOP = 'wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg'
 BLUE_GREETER = 'login/background.png'
 ASSETS = Path('/usr/local/share/callas-os/glass')
 GREETER = Path('/usr/share/sddm/themes/callas-glass')
@@ -163,9 +163,9 @@ selected.forEach(panel => {
 
 def source_wallpaper(theme, role):
     if role == 'desktop':
-        return BLUE_DESKTOP if theme == 'blue' else f'wallpapers/callas-wallpaper-{theme}.jpg'
+        return BLUE_DESKTOP if theme == 'blue' else f'wallpapers/desktop/callas-wallpaper-{theme}.jpg'
     if role == 'lock':
-        return 'lockscreen/background.jpg'
+        return 'wallpapers/lockscreen/background.jpg'
     return 'login/callas-login-black.jpg' if theme == 'black' else BLUE_GREETER
 
 

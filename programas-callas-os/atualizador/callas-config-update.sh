@@ -568,7 +568,7 @@ for wallpaper in "${wallpapers[@]}"; do
   id="CallasOS-${wallpaper%.jpg}"
   destino="/usr/share/wallpapers/$id"
   install -d "$destino/contents/images"
-  asset "wallpapers/$wallpaper" "$destino/contents/images/1920x1080.jpg"
+  asset "wallpapers/desktop/$wallpaper" "$destino/contents/images/1920x1080.jpg"
   cat > "$destino/metadata.json" <<EOF
 {
   "KPackageStructure": "Plasma/Wallpaper",

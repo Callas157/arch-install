@@ -40,8 +40,8 @@ Na instalação limpa, a primeira entrada do GRUB inicia o kernel atual do Arch 
 
 Esta regra vale para ChatGPT, Codex, Claude e outros agentes ou automações. Só crie um novo diretório na raiz da `main` quando o usuário pedir explicitamente ou aprovar a criação antes da alteração. Reutilize as pastas existentes por tipo de recurso, inclusive para novas variantes dos temas Glass.
 
-- Em `assets/wallpapers/`, guarde os papéis de parede do desktop. Use o padrão `callas-wallpaper-<tema>.<ext>` para novas variantes.
-- Em `assets/lockscreen/`, guarde as imagens de bloqueio. Por exemplo, um upload chamado “Wallpaper Retro — tela de bloqueio” vai para `assets/lockscreen/callas-lockscreen-retro.<ext>`.
+- Em `assets/wallpapers/desktop/`, guarde os papéis de parede do desktop. Use o padrão `callas-wallpaper-<tema>.<ext>` para novas variantes.
+- Em `assets/wallpapers/lockscreen/`, guarde as imagens de bloqueio. Por exemplo, um upload chamado “Wallpaper Retro — tela de bloqueio” vai para `assets/wallpapers/lockscreen/callas-lockscreen-retro.<ext>`.
 - Em `assets/login/`, guarde os fundos do SDDM. Use `callas-login-<tema>.<ext>` para novas variantes.
 - Em `assets/logo/`, guarde os ícones do sistema, do menu de aplicativos e da dock do KDE. Preserve os nomes canônicos dos ícones padrão.
 - Ao revisar um upload em qualquer lugar do repositório, identifique a finalidade e o tema pelo nome e pelo conteúdo. Mova o arquivo para a pasta existente e normalize o nome, mantendo a extensão correspondente ao formato real. Se a finalidade estiver ambígua ou se o destino já contiver outra imagem, confirme com o usuário antes de mover ou sobrescrever.

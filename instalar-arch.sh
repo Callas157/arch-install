@@ -365,9 +365,9 @@ CALLAS_WALLPAPERS=(
 CALLAS_GRUB_ASSETS=(theme.txt background.png loading.cfg
   midnight-title.pf2 midnight-menu.pf2 midnight-caption.pf2
   selection_c.png selection_w.png selection_e.png LICENSE-DejaVu.txt)
-CALLAS_INSTALL_ASSETS=(logo/callas-plasma-icon.png login/background.png lockscreen/background.jpg
+CALLAS_INSTALL_ASSETS=(logo/callas-plasma-icon.png login/background.png wallpapers/lockscreen/background.jpg
   plymouth/callas/callas.plymouth plymouth/callas/callas.script plymouth/callas/splash.png
-  bonjourr/callas-profile.json "${CALLAS_GRUB_ASSETS[@]/#/grub/}" "${CALLAS_WALLPAPERS[@]/#/wallpapers/}")
+  bonjourr/callas-profile.json "${CALLAS_GRUB_ASSETS[@]/#/grub/}" "${CALLAS_WALLPAPERS[@]/#/wallpapers/desktop/}")
 CALLAS_INSTALL_SOURCE="${BASH_SOURCE[0]:-}" python - "$CALLAS_SECURITY_TMP" "$CALLAS_ASSET_REF" "${CALLAS_INSTALL_ASSETS[@]}" <<'CALLAS_STORAGE_STAGE'
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -668,14 +668,14 @@ for grub_asset in "${CALLAS_GRUB_ASSETS[@]}"; do
 done
 install -m 0644 "$installer_assets/plymouth/callas/"* /mnt/usr/share/plymouth/themes/callas/
 install -m 0644 "$installer_assets/login/background.png" /mnt/usr/share/callas-os/login/background.png
-install -m 0644 "$installer_assets/lockscreen/background.jpg" /mnt/usr/share/callas-os/lockscreen/background.jpg
+install -m 0644 "$installer_assets/wallpapers/lockscreen/background.jpg" /mnt/usr/share/callas-os/lockscreen/background.jpg
 install -m 0644 "$installer_assets/bonjourr/callas-profile.json" /mnt/usr/share/callas-os/bonjourr-profile.json
 
 for wallpaper in "${CALLAS_WALLPAPERS[@]}"; do
   id="CallasOS-${wallpaper%.jpg}"
   destino="/mnt/usr/share/wallpapers/$id"
   install -d "$destino/contents/images"
-  install -m 0644 "$installer_assets/wallpapers/$wallpaper" "$destino/contents/images/1920x1080.jpg"
+  install -m 0644 "$installer_assets/wallpapers/desktop/$wallpaper" "$destino/contents/images/1920x1080.jpg"
   cat > "$destino/metadata.json" <<EOF
 {
   "KPackageStructure": "Plasma/Wallpaper",
