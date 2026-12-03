@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/wallpapers/callas-wallpaper-14-mountains-moon.jpg" alt="Wallpaper Callas OS com montanhas, lua e iluminação azul" width="900">
+  <img src="assets/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png" alt="Wallpaper escuro do Callas OS com montanhas, lua e lago" width="900">
 </p>
 
 ## Instalação

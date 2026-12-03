@@ -160,6 +160,13 @@ def request(url):
             self.assertNotIn('Verificado:',result.stdout)
             self.assertEqual((target/'usr/share/callas-os/grub/loading.cfg').read_bytes(),
                              (ROOT.parent/'assets/grub/loading.cfg').read_bytes())
+            dark = target / 'usr/share/wallpapers/CallasOS-callas-wallpaper-mountains-moon-dark'
+            self.assertEqual(
+                (dark / 'contents/images/1671x941.png').read_bytes(),
+                (ROOT.parent / 'assets/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png').read_bytes(),
+            )
+            metadata = json.loads((dark / 'metadata.json').read_text())
+            self.assertEqual(metadata['KPlugin']['Name'], 'Callas OS - Montanhas e Lua (Escuro)')
             installed=target/'usr/local/libexec'
             self.assertEqual((installed/'callas-janelas').read_bytes(),(ROOT/'janelas/callas-janelas.py').read_bytes())
             self.assertEqual((installed/'callas-monitores').read_bytes(),(ROOT/'monitores/callas-monitores.py').read_bytes())

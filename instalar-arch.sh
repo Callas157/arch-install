@@ -361,6 +361,7 @@ CALLAS_WALLPAPERS=(
   callas-wallpaper-17-neon-horizon.jpg
   callas-wallpaper-18-sanctuary.jpg
   callas-wallpaper-19-waves.jpg
+  callas-wallpaper-mountains-moon-dark.png
 )
 CALLAS_GRUB_ASSETS=(theme.txt background.png loading.cfg
   midnight-title.pf2 midnight-menu.pf2 midnight-caption.pf2
@@ -672,16 +673,23 @@ install -m 0644 "$installer_assets/wallpapers/lockscreen/background.jpg" /mnt/us
 install -m 0644 "$installer_assets/bonjourr/callas-profile.json" /mnt/usr/share/callas-os/bonjourr-profile.json
 
 for wallpaper in "${CALLAS_WALLPAPERS[@]}"; do
-  id="CallasOS-${wallpaper%.jpg}"
+  stem=${wallpaper%.*}
+  id="CallasOS-$stem"
+  titulo=$stem
+  resolucao=1920x1080
+  if [[ $stem == callas-wallpaper-mountains-moon-dark ]]; then
+    titulo="Montanhas e Lua (Escuro)"
+    resolucao=1671x941
+  fi
   destino="/mnt/usr/share/wallpapers/$id"
   install -d "$destino/contents/images"
-  install -m 0644 "$installer_assets/wallpapers/desktop/$wallpaper" "$destino/contents/images/1920x1080.jpg"
+  install -m 0644 "$installer_assets/wallpapers/desktop/$wallpaper" "$destino/contents/images/$resolucao.${wallpaper##*.}"
   cat > "$destino/metadata.json" <<EOF
 {
   "KPackageStructure": "Plasma/Wallpaper",
   "KPlugin": {
     "Id": "$id",
-    "Name": "Callas OS - ${wallpaper%.jpg}",
+    "Name": "Callas OS - $titulo",
     "Description": "Wallpaper oficial do Callas OS",
     "License": "CC0-1.0"
   }

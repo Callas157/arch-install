@@ -563,18 +563,26 @@ wallpapers=(
   callas-wallpaper-17-neon-horizon.jpg
   callas-wallpaper-18-sanctuary.jpg
   callas-wallpaper-19-waves.jpg
+  callas-wallpaper-mountains-moon-dark.png
 )
 for wallpaper in "${wallpapers[@]}"; do
-  id="CallasOS-${wallpaper%.jpg}"
+  stem=${wallpaper%.*}
+  id="CallasOS-$stem"
+  titulo=$stem
+  resolucao=1920x1080
+  if [[ $stem == callas-wallpaper-mountains-moon-dark ]]; then
+    titulo="Montanhas e Lua (Escuro)"
+    resolucao=1671x941
+  fi
   destino="/usr/share/wallpapers/$id"
   install -d "$destino/contents/images"
-  asset "wallpapers/desktop/$wallpaper" "$destino/contents/images/1920x1080.jpg"
+  asset "wallpapers/desktop/$wallpaper" "$destino/contents/images/$resolucao.${wallpaper##*.}"
   cat > "$destino/metadata.json" <<EOF
 {
   "KPackageStructure": "Plasma/Wallpaper",
   "KPlugin": {
     "Id": "$id",
-    "Name": "Callas OS - ${wallpaper%.jpg}",
+    "Name": "Callas OS - $titulo",
     "Description": "Wallpaper oficial do Callas OS",
     "License": "CC0-1.0"
   }
