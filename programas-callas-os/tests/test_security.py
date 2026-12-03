@@ -76,6 +76,29 @@ class LogTests(unittest.TestCase):
                 logs.write_log('AUR', b'bad')
 
 class ShellTests(unittest.TestCase):
+    def test_helpers_deploy_grub_validator_before_boot_checks(self):
+        source = (UPDATER / 'callas-security.sh').read_text()
+        start = source.index('\nfor name in ', source.index('# No lingering passwordless pacman access'))
+        install_helpers = source[start:source.index('\n# Retire', start)]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage = root / 'stage'
+            stage.mkdir()
+            for path in release.FILES:
+                (stage / Path(path).name).touch()
+            (stage / 'callas-boot-theme.py').write_bytes((UPDATER / 'callas-boot-theme.py').read_bytes())
+            libexec = root / 'libexec'
+            libexec.mkdir()
+            install_helpers = install_helpers.replace('/usr/local/libexec', str(libexec))
+            install_helpers = install_helpers.replace('$(stat -c %u "$source_file") == 0',
+                                                      '$(stat -c %u "$source_file") == "$EUID"')
+            install_helpers = install_helpers.replace('install -o root -g root', 'install')
+            subprocess.run(['bash', '-c', 'set -euo pipefail\n' + install_helpers],
+                           env=dict(os.environ, stage=str(stage)), check=True)
+            validator = libexec / 'callas-boot-theme'
+            self.assertTrue(os.access(validator, os.X_OK))
+            self.assertEqual(validator.read_bytes(), (stage / 'callas-boot-theme.py').read_bytes())
+
     def test_installer_stage_ignores_python_cache_directories(self):
         installer = (ROOT.parent / 'instalar-arch.sh').read_text()
         copy = installer[installer.index('for security_file in '):]

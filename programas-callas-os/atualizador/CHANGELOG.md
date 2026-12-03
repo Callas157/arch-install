@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.36.5 — 2026-12-02
+
+- O Callas OS Update instala o validador do GRUB junto aos demais auxiliares, antes da checagem de boot. Isso permite retomar migrações interrompidas pela falta de `callas-boot-theme`.
+
 ## 3.36.4 — 2026-12-02
 
 - A troca de tema pela Central atualiza as pastas, a barra de ferramentas e o destaque lateral do Dolphin com a janela aberta. Após instalar a correção, reabra uma vez as janelas do Dolphin que já estavam abertas.
