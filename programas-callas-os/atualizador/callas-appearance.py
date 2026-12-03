@@ -45,6 +45,7 @@ SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glas
 SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
 VISUAL_REVISION = 5
 MENU_ICON = Path('/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png')
+BLACK_MENU_ICON = MENU_ICON.with_name('callas-kde-menu-black.png')
 LEGACY_MENU_ICON = Path('/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png')
 CENTRAL_ENTRY = 'io.github.Callas157.AtualizadorDoSistema.desktop'
 LOCKER_UI = Path('/usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreenUi.qml')
@@ -298,7 +299,7 @@ Exec = /usr/local/libexec/callas-appearance refresh-lock-style
 
 def provision_resources(stage, root):
     resources = root / ASSETS.relative_to('/')
-    for icon in (MENU_ICON, LEGACY_MENU_ICON):
+    for icon in (MENU_ICON, LEGACY_MENU_ICON, BLACK_MENU_ICON):
         atomic(root / icon.relative_to('/'), (stage / icon.name).read_bytes())
     art = runpy.run_path(str(stage / 'glass-art.py'))
     search = art['stock_search_field'](root)

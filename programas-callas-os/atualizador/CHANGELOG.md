@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.38.0 — 2026-12-03
+
+- O escudo dracônico grafite fica disponível como ícone opcional do menu de aplicativos do KDE na instalação limpa e no Callas OS Update. O README usa o escudo grafite no cabeçalho.
+
 ## 3.37.0 — 2026-12-03
 
 - A coleção de wallpapers do KDE inclui “Callas OS - Montanhas e Lua (Escuro)” na instalação limpa e no Callas OS Update. A imagem também aparece no cabeçalho do README.

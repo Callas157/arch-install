@@ -25,6 +25,7 @@ FILES = (
     "programas-callas-os/temas/callas-dolphin-style.cpp",
     "assets/logo/callas-plasma-icon.png",
     "assets/logo/callas-kde-menu.png",
+    "assets/logo/callas-kde-menu-black.png",
     "programas-callas-os/temas/sddm/Main.qml",
     "programas-callas-os/temas/sddm/metadata.desktop",
     "programas-callas-os/atualizador/callas-appearance.py",

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo/callas-plasma-icon.png" alt="Callas OS" width="150">
+  <img src="assets/logo/callas-kde-menu-black.png" alt="Escudo dracônico grafite do Callas OS" width="150">
 </p>
 
 <h1 align="center">Callas OS</h1>

@@ -115,6 +115,7 @@ class AppearanceTests(unittest.TestCase):
         self.backend.migrate_menu_icon()
         self.assertTrue(self.backend.read()['menu_icon_migrated'])
         self.assertIn('callas-kde-menu.png', self.calls[0][-1])
+        self.assertNotIn('callas-kde-menu-black', self.calls[0][-1])
         self.backend.migrate_menu_icon()
         self.assertEqual(len(self.calls), 1)
 
@@ -337,7 +338,7 @@ class AppearanceTests(unittest.TestCase):
             shutil.copyfile(ROOT / 'programas-callas-os/temas/sddm' / name, stage / name)
         for name in ('glass-art.py', 'callas-dolphin.py', 'callas-dolphin-style.cpp'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas' / name, stage / name)
-        for name in ('callas-plasma-icon.png', 'callas-kde-menu.png'):
+        for name in ('callas-plasma-icon.png', 'callas-kde-menu.png', 'callas-kde-menu-black.png'):
             shutil.copyfile(ROOT / 'assets/logo' / name, stage / name)
         root = self.state / 'system'
         desktop = root / 'usr/share/applications/org.kde.dolphin.desktop'

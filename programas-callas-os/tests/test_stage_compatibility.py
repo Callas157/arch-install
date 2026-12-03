@@ -192,6 +192,9 @@ def request(url):
             appearance = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(appearance)
             appearance.provision(stage, root=target, clean=True)
+            graphite = target / 'usr/share/icons/hicolor/scalable/apps/callas-kde-menu-black.png'
+            self.assertEqual(graphite.read_bytes(),
+                             (ROOT.parent / 'assets/logo/callas-kde-menu-black.png').read_bytes())
             self.assertTrue((target / 'etc/sddm.conf.d/90-callas-glass.conf').is_file())
             self.assertEqual(len(list((target / 'usr/local/share/color-schemes').glob('Callas-*.colors'))), 6)
             # Install the exact staged GUI into a disposable new-system prefix.
