@@ -1,0 +1,14 @@
+[Unit]
+Description=Detecta Secure Boot e TPM 2.0 no Callas OS
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/callas-secure-boot
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -55,10 +55,10 @@ def read_entry(source, title):
     return match, linux[0], initrd[0], parsed
 
 
-def verify_paths(source, boot_dir, boot_uuid):
+def verify_paths(source, boot_dir, boot_uuid, *, titles=TITLES):
     """Resolve Callas entries as GRUB sees files on the mounted ESP."""
     boot_dir = boot_dir.resolve(strict=True)
-    for title in TITLES:
+    for title in titles:
         _, linux, initrd, parsed = read_entry(source, title)
         searches = [args for name, args, position, _ in parsed
                     if name == 'search' and position < linux[2]]

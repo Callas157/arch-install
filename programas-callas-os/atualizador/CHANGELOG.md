@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.41.0 — 2026-12-04
+
+- A instalação limpa e o Callas OS Update detectam Secure Boot e TPM 2.0 a cada boot. Em máquinas com ESP em `/boot`, a preparação local cria entradas UEFI assinadas para Linux e Linux LTS e mantém as imagens sincronizadas com o mkinitcpio. O cadastro do certificado no firmware é feito uma vez por máquina. Consulte [Secure Boot e TPM 2.0](../instrucoes/secure-boot-tpm2.md).
+
 ## 3.40.1 — 2026-12-03
 
 - A tela de inicialização do Plymouth exibe a animação de “Callas OS Alinhado 05 — Sombra profunda, sem texto” na instalação limpa e no Callas OS Update. A migração reconstrói o initramfs ao trocar a arte.

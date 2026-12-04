@@ -70,6 +70,12 @@ REQUIRED['security'] += tuple('/usr/local/libexec/' + name for name in (
     'put-update', 'callas-storage', 'callas-maintenance'))
 REQUIRED['security'] += ('/usr/local/share/callas-os/default-app-icons.json', '/etc/pacman.d/hooks/95-callas-browser-defaults.hook')
 DEPENDENCIES['security'] += ('callas-widget.py', 'relogio-moderno.plasmoid')
+DEPENDENCIES['security'] += ('callas-secure-boot.py', 'callas-secure-boot.service', 'callas-secure-boot.initcpio')
+REQUIRED['security'] += (
+    '/usr/local/libexec/callas-secure-boot', '/etc/initcpio/post/90-callas-secure-boot',
+    '/etc/systemd/system/callas-secure-boot.service',
+    '/etc/systemd/system/multi-user.target.wants/callas-secure-boot.service',
+)
 REQUIRED['security'] += ('/usr/local/libexec/callas-widget', '/usr/local/share/callas-os/relogio-moderno.plasmoid')
 REQUIRED['tools'] += tuple('/usr/local/libexec/' + name for name in (
     'callas-monitores', 'callas-janelas', 'callas-inicio-kde', 'callas-kde-desligamento-login'))

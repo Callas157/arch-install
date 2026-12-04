@@ -1,0 +1,163 @@
+"""Regression tests with simulated firmware and a temporary boot partition."""
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+UPDATER = ROOT / 'atualizador'
+SPEC = importlib.util.spec_from_file_location('callas_secure_boot', UPDATER / 'callas-secure-boot.py')
+boot = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(boot)
+
+
+class FirmwareTests(unittest.TestCase):
+    def test_secure_boot_and_tpm_are_detected_independently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            efi = root / 'efivars'
+            tpm = root / 'tpm'
+            efi.mkdir()
+            tpm.mkdir()
+            with patch.multiple(boot, EFIVARS=efi, TPM_CLASS=tpm):
+                secure = efi / ('SecureBoot-' + boot.EFI_GLOBAL)
+                setup = efi / ('SetupMode-' + boot.EFI_GLOBAL)
+                setup.write_bytes(b'\x07\x00\x00\x00\x00')
+                secure.write_bytes(b'\x07\x00\x00\x00\x01')
+                self.assertEqual(boot.hardware(), ('ativo', 'indisponível'))
+                chip = tpm / 'tpm0'
+                chip.mkdir()
+                version = chip / 'tpm_version_major'
+                version.write_text('1\n')
+                self.assertEqual(boot.hardware(), ('ativo', 'indisponível'))
+                version.write_text('2\n')
+                self.assertEqual(boot.hardware(), ('ativo', 'ativo'))
+                secure.write_bytes(b'\x07\x00\x00\x00\x00')
+                self.assertEqual(boot.hardware(), ('desativado', 'ativo'))
+                setup.write_bytes(b'\x07\x00\x00\x00\x01')
+                self.assertEqual(boot.hardware(), ('modo de configuração', 'ativo'))
+                secure.write_bytes(b'\x01')
+                self.assertEqual(boot.hardware(), ('indeterminado', 'ativo'))
+
+    def test_registration_reuses_partition_entries_and_preserves_existing_order(self):
+        partuuid = 'e30fab5f-cfb4-4878-9056-31f8fbc37303'
+        previous = 'BootOrder: 0002,0004\nBoot0002* CallasOS\nBoot0004* Windows\n'
+        def entry(number, kernel, partition=partuuid):
+            return f'Boot{number}* Name HD(1,GPT,{partition},0x800,0x800)/File(\\EFI\\CallasOS-UKI\\{kernel}.efi)\n'
+
+        old_disk = entry('0005', 'linux', '00000000-0000-0000-0000-000000000000')
+        frames = [previous + old_disk, previous + old_disk + entry('0006', 'linux'),
+                  previous + old_disk + entry('0006', 'linux') + entry('0007', 'linux-lts')]
+        writes = []
+        def efi(*args):
+            if args == ('-v',):
+                return frames.pop(0)
+            writes.append(args)
+            return ''
+        with patch.object(boot, 'efibootmgr', side_effect=efi):
+            boot.register_entries('/dev/sda', 1, partuuid)
+        self.assertEqual([args[0] for args in writes], ['--create-only', '--create-only', '--bootorder'])
+        self.assertEqual(writes[-1], ('--bootorder', '0002,0004,0006,0007'))
+
+    def test_failed_signing_leaves_both_previous_ukis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp)
+            for kernel in boot.KERNELS:
+                (destination / (kernel + '.efi')).write_text('previous')
+            def build(kernel, candidate):
+                candidate.write_text('new')
+                if kernel == 'linux-lts':
+                    raise ValueError('signing failed')
+            with patch.object(boot, 'signed_image', side_effect=build):
+                with self.assertRaisesRegex(ValueError, 'signing failed'):
+                    boot.publish_images(destination, boot.KERNELS)
+            self.assertEqual([(destination / (k + '.efi')).read_text() for k in boot.KERNELS],
+                             ['previous', 'previous'])
+
+    def test_only_standard_initramfs_outputs_trigger_refresh(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(boot, 'rebuild') as rebuild:
+            certificate = Path(tmp) / 'db.pem'
+            certificate.write_text('certificate')
+            state = Path(tmp) / 'state'
+            state.write_text(hashlib.sha256(certificate.read_bytes()).hexdigest())
+            with patch.multiple(boot, PREPARED=state, CERT=certificate, efi_value=lambda _: b'\x00'):
+                boot.refresh('/boot/initramfs-linux-lts-fallback.img')
+                boot.refresh('/tmp/initramfs-linux.img')
+                rebuild.assert_not_called()
+                boot.refresh('/boot/initramfs-linux-lts.img')
+                rebuild.assert_called_once_with(('linux-lts',))
+                certificate.write_text('replacement')
+                with self.assertRaisesRegex(ValueError, 'certificado local mudou'):
+                    boot.refresh('/boot/initramfs-linux-lts.img')
+                rebuild.assert_called_once()
+
+    def test_post_hook_passes_mkinitcpio_image_and_defers_until_prepared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            marker = base / 'state'
+            helper = base / 'helper'
+            output = base / 'args'
+            helper.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > "{output}"\n')
+            helper.chmod(0o755)
+            source = (UPDATER / 'callas-secure-boot.initcpio').read_text()
+            hook = base / 'hook'
+            hook.write_text(source.replace(str(boot.PREPARED), str(marker))
+                            .replace('/usr/local/libexec/callas-secure-boot', str(helper)))
+            command = ['bash', str(hook), '/boot/vmlinuz-linux', '/boot/initramfs-linux.img']
+            subprocess.run(command, check=True, env=dict(os.environ))
+            self.assertFalse(output.exists())
+            marker.touch()
+            subprocess.run(command, check=True, env=dict(os.environ))
+            self.assertEqual(output.read_text().splitlines(), ['--refresh', '/boot/initramfs-linux.img'])
+
+    def test_registration_reuses_the_native_efibootmgr_path_format(self):
+        partuuid = 'e30fab5f-cfb4-4878-9056-31f8fbc37303'
+        output = (f'Boot0006* Test\tHD(1,GPT,{partuuid},0x800,0x800)'
+                  '/\\EFI\\CallasOS-UKI\\linux.efi\n')
+        self.assertEqual(boot.boot_entry(output, partuuid, 'linux'), '0006')
+        self.assertIsNone(boot.boot_entry(output.replace('.efi', '.efi.old'), partuuid, 'linux'))
+
+    def test_firmware_database_requires_a_complete_x509_entry(self):
+        import struct
+        cert = b'signature-test'
+        record = (struct.pack('<16sIII', boot.EFI_X509, 44 + len(cert), 0, 16 + len(cert))
+                  + bytes(16) + cert)
+        self.assertTrue(boot.db_contains(cert, record))
+        self.assertFalse(boot.db_contains(cert, record[:-1]))
+        self.assertFalse(boot.db_contains(cert, record.replace(boot.EFI_X509, bytes(16))))
+
+    def test_signer_rejects_inputs_writable_by_ordinary_users(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / 'initramfs'
+            image.touch(mode=0o600)
+            image.chmod(0o666)
+            with patch.object(boot.os, 'geteuid', return_value=os.getuid()):
+                with self.assertRaisesRegex(ValueError, 'permissões'):
+                    boot.require_protected(image)
+
+    def test_shared_deploy_installs_hook_service_and_boot_enablement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = (UPDATER / 'callas-security.sh').read_text()
+            begin = source.index('# Check the firmware on every boot.')
+            end = source.index('# Distribute the optional clock', begin)
+            script = source[begin:end].replace('/etc/', str(base) + '/etc/')
+            script = script.replace('install -o root -g root', 'install')
+            script = script.replace('if ! systemd-detect-virt', 'if ! true')
+            # This is the block executed in both installation and migration.
+            unit_dir = base / 'etc/systemd/system'
+            (unit_dir / 'multi-user.target.wants').mkdir(parents=True)
+            subprocess.run(['bash', '-eu', '-c', script],
+                           env=dict(os.environ, stage=str(UPDATER)), check=True)
+            unit = unit_dir / 'callas-secure-boot.service'
+            desired = (UPDATER / unit.name).read_bytes()
+            self.assertEqual(unit.read_bytes(), desired)
+            enabled = unit_dir / 'multi-user.target.wants/callas-secure-boot.service'
+            self.assertEqual(enabled.resolve(), unit)
+            hook = base / 'etc/initcpio/post/90-callas-secure-boot'
+            self.assertTrue(os.access(hook, os.X_OK))
+            self.assertEqual(hook.read_bytes(), (UPDATER / 'callas-secure-boot.initcpio').read_bytes())

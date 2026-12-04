@@ -22,12 +22,12 @@ if [[ ${2:-} == --appearance-only ]]; then
   exit 0
 fi
 
-for name in callas-widget.py relogio-moderno.plasmoid callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh; do
+for name in callas-widget.py relogio-moderno.plasmoid callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh callas-secure-boot.service callas-secure-boot.initcpio; do
   [[ -f $stage/$name && ! -L $stage/$name && $(stat -c %u "$stage/$name") == 0 ]] || {
     echo "Arquivo verificado ausente/inseguro: $name" >&2; exit 1;
   }
 done
-for name in callas-discord.py callas-browser.py callas-defaults.py callas-uninstall.py callas-apps.py callas-apps.json callas-kernel-policy.py callas-nvidia-prepare.py callas-game-logs.py callas-update-state.py callas-spotify-permissions.sh callas-aur-install.py callas-autostart.py callas-version.py callas-nekofetch.sh callas-release.py callas-logs.py callas-kernel-check.sh put-update.sh callas-aur.py callas-storage.py callas-maintenance.py callas-native.py callas-boot-theme.py; do
+for name in callas-discord.py callas-browser.py callas-defaults.py callas-uninstall.py callas-apps.py callas-apps.json callas-kernel-policy.py callas-nvidia-prepare.py callas-game-logs.py callas-update-state.py callas-spotify-permissions.sh callas-aur-install.py callas-autostart.py callas-version.py callas-nekofetch.sh callas-release.py callas-logs.py callas-kernel-check.sh put-update.sh callas-aur.py callas-storage.py callas-maintenance.py callas-native.py callas-boot-theme.py callas-secure-boot.py; do
   [[ -f $stage/$name && ! -L $stage/$name && $(stat -c %u "$stage/$name") == 0 ]] || {
     echo "Arquivo verificado ausente/inseguro: $name" >&2; exit 1;
   }
@@ -55,7 +55,7 @@ fi
 # No lingering passwordless pacman access, even after an interrupted old update.
 rm -f /etc/sudoers.d/put-update /etc/sudoers.d/99-callas-instalacao
 rm -f /etc/put-update-aur.sudoers /etc/put-update-paru.conf
-for name in callas-discord.py callas-browser.py callas-defaults.py callas-uninstall.py callas-apps.py callas-apps.json callas-kernel-policy.py callas-nvidia-prepare.py callas-game-logs.py callas-update-state.py callas-spotify-permissions.sh callas-aur-install.py callas-autostart.py callas-version.py callas-nekofetch.sh callas-release.py callas-logs.py callas-kernel-check.sh put-update.sh callas-aur.py callas-storage.py callas-maintenance.py callas-native.py callas-boot-theme.py; do
+for name in callas-discord.py callas-browser.py callas-defaults.py callas-uninstall.py callas-apps.py callas-apps.json callas-kernel-policy.py callas-nvidia-prepare.py callas-game-logs.py callas-update-state.py callas-spotify-permissions.sh callas-aur-install.py callas-autostart.py callas-version.py callas-nekofetch.sh callas-release.py callas-logs.py callas-kernel-check.sh put-update.sh callas-aur.py callas-storage.py callas-maintenance.py callas-native.py callas-boot-theme.py callas-secure-boot.py; do
   source_file="$stage/$name"
   [[ -f $source_file && ! -L $source_file && $(stat -c %u "$source_file") == 0 ]] || exit 1
   case $name in
@@ -78,6 +78,7 @@ for name in callas-discord.py callas-browser.py callas-defaults.py callas-uninst
     callas-logs.py) target=callas-logs ;;
     callas-kernel-check.sh) target=callas-kernel-check ;;
     callas-boot-theme.py) target=callas-boot-theme ;;
+    callas-secure-boot.py) target=callas-secure-boot ;;
     put-update.sh) target=put-update ;;
     callas-aur.py) target=callas-aur ;;
     callas-storage.py) target=callas-storage ;;
@@ -143,6 +144,18 @@ ntfs_enabled=/etc/systemd/system/multi-user.target.wants/callas-ntfs-readonly.se
 if [[ $(readlink -- "$ntfs_enabled") != ../callas-ntfs-readonly.service ]]; then
   ln -sfnT ../callas-ntfs-readonly.service "$ntfs_enabled"
   sync -f /etc/systemd/system
+fi
+
+# Check the firmware on every boot. Image signing is dormant until prepared.
+install -d -m 0755 /etc/initcpio/post
+install -o root -g root -m 0755 "$stage/callas-secure-boot.initcpio" /etc/initcpio/post/90-callas-secure-boot
+install -o root -g root -m 0644 "$stage/callas-secure-boot.service" /etc/systemd/system/callas-secure-boot.service
+secure_boot_enabled=/etc/systemd/system/multi-user.target.wants/callas-secure-boot.service
+if [[ $(readlink -- "$secure_boot_enabled") != ../callas-secure-boot.service ]]; then
+  ln -sfnT ../callas-secure-boot.service "$secure_boot_enabled"
+fi
+if ! systemd-detect-virt --chroot >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+  systemctl daemon-reload
 fi
 
 # Distribute the optional clock without installing a user applet on Update.

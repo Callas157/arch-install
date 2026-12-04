@@ -690,6 +690,8 @@ printf '%s\n' "$VERSAO" > "$VERSAO_ARQ"
 migration_closed=1
 rm -f /var/lib/callas-os/installation-failed
 
+/usr/local/libexec/callas-secure-boot
+
 printf '\nConfigurações atualizadas: '
 /usr/local/libexec/callas-version --label
 printf 'Backups em Documentos/Callas OS/Callas OS Backups (leitura administrativa).\n'
