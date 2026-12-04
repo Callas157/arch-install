@@ -1,83 +1,66 @@
 # Callas OS Plymouth
-Window.SetBackgroundTopColor(0.004, 0.012, 0.028);
-Window.SetBackgroundBottomColor(0.004, 0.012, 0.028);
+Window.SetBackgroundTopColor(0.012, 0.012, 0.016);
+Window.SetBackgroundBottomColor(0.012, 0.012, 0.016);
 
-# O PNG reúne a tela e, nos 80 pixels inferiores, o reflexo transparente.
+# Layout do PNG produzido por programas-callas-os/ferramentas/gerar-plymouth.py.
 atlas = Image("splash.png");
-splash.image = atlas.Crop(0, 0, atlas.GetWidth(), atlas.GetHeight() - 80);
-splash.sprite = Sprite();
+video.width = 960;
+video.height = 720;
+video.patch_x = 560;
+video.patch_width = 384;
+video.columns = 5;
+video.frames = 50;
+video.tick = 0;
+video.frame = -1;
 
-glow.image = atlas.Crop(0, splash.image.GetHeight(), 320, 80);
-glow.sprite = Sprite();
-glow.sprite.SetOpacity(0);
-glow.frame = 0;
+video.background = atlas.Crop(0, 0, video.width, video.height);
+video.background_sprite = Sprite();
+video.patch_sprite = Sprite();
 
-fun layout_splash() {
+fun refresh_video() {
     width = Window.GetWidth();
     height = Window.GetHeight();
     if (width < 1 || height < 1) {
-        return 0;
-    }
-
-    if (splash.window_width != width || splash.window_height != height) {
-        image_width = splash.image.GetWidth();
-        image_height = splash.image.GetHeight();
-        if (width * image_height < height * image_width) {
-            scaled_width = width;
-            scaled_height = Math.Int(width * image_height / image_width);
-        } else {
-            scaled_width = Math.Int(height * image_width / image_height);
-            scaled_height = height;
-        }
-        if (scaled_width < 1 || scaled_height < 1) {
-            return 0;
-        }
-
-        splash.sprite.SetImage(splash.image.Scale(scaled_width, scaled_height));
-        splash.window_width = width;
-        splash.window_height = height;
-        splash.width = scaled_width;
-        splash.height = scaled_height;
-        splash.scale_x = scaled_width / image_width;
-        splash.scale_y = scaled_height / image_height;
-
-        glow.width = Math.Int(1 + (glow.image.GetWidth() - 1) * splash.scale_x);
-        glow.height = Math.Int(1 + (glow.image.GetHeight() - 1) * splash.scale_y);
-        glow.sprite.SetImage(glow.image.Scale(glow.width, glow.height));
-    }
-
-    splash.x = Math.Int(Window.GetX() + (width - splash.width) / 2);
-    splash.y = Math.Int(Window.GetY() + (height - splash.height) / 2);
-    splash.sprite.SetPosition(splash.x, splash.y, 0);
-    return 1;
-}
-
-fun refresh_splash() {
-    if (!layout_splash()) {
         return;
     }
 
-    # A posição segue os quadros do Plymouth, independentemente do progresso do boot.
-    phase = glow.frame / 60;
-    glow.frame = (glow.frame + 1) % 60;
+    resized = video.window_width != width || video.window_height != height;
+    if (resized) {
+        scale = Math.Min(width / video.width, height / video.height);
+        scaled_width = Math.Int(video.width * scale);
+        scaled_height = Math.Int(video.height * scale);
+        patch_left = Math.Int(video.patch_x * scaled_width / video.width);
+        patch_right = Math.Int((video.patch_x + video.patch_width) * scaled_width / video.width);
+        if (scaled_height < 1 || patch_right <= patch_left) {
+            return;
+        }
 
-    # Coordenadas da linha na arte original e transição suave nas pontas.
-    center_x = 712 + (1224 - 712) * phase;
-    center_y = 504;
-    opacity = 1;
-    if (phase < 0.12) {
-        opacity = phase / 0.12;
-    } else if (phase > 0.88) {
-        opacity = (1 - phase) / 0.12;
+        video.window_width = width;
+        video.window_height = height;
+        video.width_on_screen = scaled_width;
+        video.height_on_screen = scaled_height;
+        video.patch_left_on_screen = patch_left;
+        video.patch_width_on_screen = patch_right - patch_left;
+        video.background_sprite.SetImage(video.background.Scale(scaled_width, scaled_height));
     }
 
-    glow.sprite.SetPosition(
-        Math.Int(splash.x + center_x * splash.scale_x - glow.width / 2),
-        Math.Int(splash.y + center_y * splash.scale_y - glow.height / 2),
-        1
-    );
-    glow.sprite.SetOpacity(opacity);
+    # Um quadro a cada cinco ciclos do Plymouth (50 Hz).
+    frame = Math.Int(video.tick / 5);
+    if (resized || frame != video.frame) {
+        column = frame % video.columns;
+        row = 1 + Math.Int(frame / video.columns);
+        patch = atlas.Crop(column * video.patch_width, row * video.height,
+                           video.patch_width, video.height);
+        video.patch_sprite.SetImage(patch.Scale(video.patch_width_on_screen, video.height_on_screen));
+        video.frame = frame;
+    }
+
+    x = Math.Int(Window.GetX() + (width - video.width_on_screen) / 2);
+    y = Math.Int(Window.GetY() + (height - video.height_on_screen) / 2);
+    video.background_sprite.SetPosition(x, y, 0);
+    video.patch_sprite.SetPosition(x + video.patch_left_on_screen, y, 1);
+    video.tick = (video.tick + 1) % (video.frames * 5);
 }
 
-layout_splash();
-Plymouth.SetRefreshFunction(refresh_splash);
+refresh_video();
+Plymouth.SetRefreshFunction(refresh_video);

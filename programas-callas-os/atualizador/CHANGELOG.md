@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.40.1 — 2026-12-03
+
+- A tela de inicialização do Plymouth exibe a animação de “Callas OS Alinhado 05 — Sombra profunda, sem texto” na instalação limpa e no Callas OS Update. A migração reconstrói o initramfs ao trocar a arte.
+
 ## 3.40.0 — 2026-12-03
 
 - A Central Callas OS usa tema preto com destaques em azul ciano em todas as telas e diálogos. O ícone da Central tem fundo preto e símbolo azul em todos os temas Glass.
