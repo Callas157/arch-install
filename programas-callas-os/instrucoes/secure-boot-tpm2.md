@@ -34,8 +34,12 @@ O suporte aqui cobre a cadeia UEFI, os kernels Arch do Callas OS e o acesso ao T
 - [CachyOS — Easy Anti-Cheat Linux v2](https://wiki.cachyos.org/pt/configuration/easy_anti_cheat/)
 
 
-## Perfil CachyOS EAC já provisionado
+## CachyOS e componentes do Easy Anti-Cheat
 
-A aba **Kernel Linux** reconhece o perfil EAC quando o administrador já tem os pacotes oficiais, o diagnóstico upstream e a entrada UEFI dedicada configurados nesta máquina. Com Secure Boot e TPM ativos, **Testar no próximo boot** confere o diagnóstico antes de selecionar a entrada. Após iniciar pelo kernel EAC e passar nas verificações, **Usar CachyOS como principal** ajusta a ordem UEFI. **Usar Arch como principal** restaura a prioridade do Arch. O LTS continua disponível como recuperação.
+Em **Kernel Linux**, escolha **Selecionar CachyOS**. A Central pergunta se você quer incluir os componentes do EAC para Fortnite e outros jogos que os exigem. **Não, só o kernel** instala o CachyOS padrão. O botão **Baixar componentes EAC** permite adicioná-los depois. O Arch e o Arch LTS ficam disponíveis para voltar.
 
-O Callas OS aguarda um canal autorizado para distribuir os pacotes do CachyOS. A assinatura original do kernel e do bootloader EAC fica sob responsabilidade daquele canal. A opção **Limpeza segura** remove apenas o arquivo de metadados da lista de versões armazenado pela aba, que ocupará no máximo 128 KiB. Os pacotes de kernel continuam sujeitos às regras normais da limpeza do Pacman.
+O Pacman usa as origens de pacotes já configuradas pelo administrador. Se elas não oferecerem os pacotes assinados, a Central mostra quais faltam. A instalação dos componentes inclui o kernel `linux-cachyos-eac`, o systemd-boot assinado pelo CachyOS, a CA pública e os módulos exigidos pela configuração detectada. Em caso de incompatibilidade de dependências com a pilha instalada, a operação para antes de aplicar alterações de base. O instalador e a opção 5 entregam a mesma interface e seus auxiliares.
+
+Depois da instalação, a Central prepara a entrada EAC preservando as assinaturas originais. Para iniciar por ela, a CA pública do CachyOS deve estar cadastrada na base `db` da UEFI, com CPU compatível, Secure Boot, TPM 2.0 e IOMMU habilitados. Se faltar a etapa de firmware, os componentes permanecem instalados e a Central mantém a seleção de boot atual. A opção de tornar o EAC principal usa os controles de integridade e a medição do boot atual. A aceitação para partidas depende também da verificação do Easy Anti-Cheat.
+
+A opção **Limpeza segura** remove apenas o arquivo de metadados da lista de versões armazenado pela aba, que ocupará no máximo 128 KiB. Os pacotes de kernel continuam sujeitos às regras normais da limpeza do Pacman.

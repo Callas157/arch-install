@@ -34,6 +34,17 @@ LABELS = ('Callas OS Secure Boot', 'Callas OS Secure Boot LTS')
 EAC_LOADER = r'\EFI\cachyos-eac\systemd-bootx64.efi'
 ARCH_GRUB = r'\EFI\CallasOS\grubx64.efi'
 EAC_STATUS = Path('/usr/bin/eac-status')
+CACHYOS = 'linux-cachyos'
+EAC_KERNEL = 'linux-cachyos-eac'
+PROFILE_STATE = PREPARED.parent
+CACHYOS_STATE = PROFILE_STATE / 'cachyos-uki'
+EAC_STATE = PROFILE_STATE / 'cachyos-eac'
+EAC_CERT = Path('/usr/share/cachyos-eac/cachyos-eac-ca.crt')
+EAC_FINGERPRINT = '2decb6430e3ad1221a4e6fd32000297f13be51dc76ab76f41f26fe44c5e836ad'
+EAC_SIGNED_LOADER = Path('/usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed')
+EAC_ARGS = ('lockdown=integrity', 'lsm=landlock,lockdown,yama,integrity,bpf', 'iommu.passthrough=0',
+            'intel_iommu=on', 'module.sig_enforce=1', 'sysctl.kernel.kexec_load_disabled=1')
+SYSTEMD_EFI_GUID = '4a67b082-0a4c-41cf-b6c7-440b29bb8c4f'
 TOOLS = {'systemd-ukify': '/usr/lib/systemd/ukify', 'sbsigntools': '/usr/bin/sbsign',
          'sbctl': '/usr/bin/sbctl', 'efibootmgr': '/usr/bin/efibootmgr'}
 
@@ -151,28 +162,38 @@ def image_inputs(kernel, source, grub):
 
 
 def signed_image(kernel, candidate):
+    build_uki(kernel, candidate)
+
+
+def build_uki(kernel, candidate, *, signing=True):
     boot_uuid, _, _, _ = esp()
     grub = load_grub()
     require_protected(GRUB_ENTRIES)
     source = GRUB_ENTRIES.read_text()
-    grub.verify_paths(source, BOOT, boot_uuid, titles=(grub.TITLES[KERNELS.index(kernel)],))
-    linux, initrds, cmdline = image_inputs(kernel, source, grub)
+    template = 'linux' if kernel == CACHYOS else kernel
+    grub.verify_paths(source, BOOT, boot_uuid, titles=(grub.TITLES[KERNELS.index(template)],))
+    linux, initrds, cmdline = image_inputs(template, source, grub)
+    if kernel == CACHYOS:
+        linux = BOOT / ('vmlinuz-' + CACHYOS)
+        initrds = [BOOT / ('initramfs-' + CACHYOS + '.img') if path == BOOT / 'initramfs-linux.img'
+                   else path for path in initrds]
     for path in (linux, *initrds):
         require_protected(path)
         for parent in path.parents:
             if parent == BOOT:
                 break
             require_protected(parent)
-    unsigned = candidate.with_suffix('.unsigned')
+    unsigned = candidate.with_suffix('.unsigned') if signing else candidate
     args = [arg for path in initrds for arg in ('--initrd', path)]
     # Use only explicit inputs and the distribution's stub, including when ukify
     # on this machine has a site-wide configuration for a different boot chain.
     run(TOOLS['systemd-ukify'], 'build', '--config=/dev/null', '--linux', linux,
         '--stub', '/usr/lib/systemd/boot/efi/linuxx64.efi.stub', *args,
         '--cmdline', cmdline, '--os-release=@/usr/lib/os-release', '--output', unsigned)
-    run('/usr/bin/sbsign', '--key', KEY, '--cert', CERT, '--output', candidate, unsigned)
-    unsigned.unlink()
-    run('/usr/bin/sbverify', '--cert', CERT, candidate)
+    if signing:
+        run('/usr/bin/sbsign', '--key', KEY, '--cert', CERT, '--output', candidate, unsigned)
+        unsigned.unlink()
+        run('/usr/bin/sbverify', '--cert', CERT, candidate)
 
 
 def publish_images(directory, kernels):
@@ -192,6 +213,286 @@ def publish_images(directory, kernels):
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+def check_destination(destination):
+    for parent in destination.parents:
+        if parent == BOOT:
+            break
+        if parent.exists() or parent.is_symlink():
+            require_protected(parent)
+    if destination.exists() or destination.is_symlink():
+        require_protected(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+
+def sync_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def managed_file(destination, *, source=None, content=None):
+    check_destination(destination)
+    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as stream:
+        path = Path(stream.name)
+        try:
+            if source is None:
+                stream.write(content)
+            else:
+                require_protected(source)
+                with source.open('rb') as input_file:
+                    shutil.copyfileobj(input_file, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            path.replace(destination)
+        finally:
+            path.unlink(missing_ok=True)
+    sync_directory(destination.parent)
+
+
+def eac_cmdline(original):
+    keys = {opt.partition('=')[0] for opt in EAC_ARGS} | {'iommu', 'amd_iommu'}
+    return ' '.join([*(opt for opt in original.split() if opt.partition('=')[0] not in keys), *EAC_ARGS])
+
+
+def eac_paths():
+    return (BOOT / 'EFI/cachyos-eac/systemd-bootx64.efi',
+            BOOT / 'loader/entries/cachyos-eac.conf', BOOT / 'loader/loader.conf')
+
+
+def eac_certificate():
+    require_protected(EAC_CERT)
+    cert = ssl.PEM_cert_to_DER_cert(EAC_CERT.read_text())
+    if hashlib.sha256(cert).hexdigest() != EAC_FINGERPRINT:
+        raise ValueError('Certificado CachyOS EAC diferente do certificado oficial esperado.')
+    return cert
+
+
+def verify_vendor_signature(image):
+    require_protected(image)
+    run('/usr/bin/sbverify', '--cert', EAC_CERT, image)
+    signatures = run('/usr/bin/sbverify', '--list', image, capture=True)
+    if len(re.findall(r'^signature \d+', signatures, flags=re.M)) != 1:
+        raise ValueError('A imagem precisa conservar apenas a assinatura original do CachyOS.')
+
+
+def eac_definition():
+    boot_uuid, _, _, _ = esp()
+    require_protected(GRUB_ENTRIES)
+    grub = load_grub()
+    source = GRUB_ENTRIES.read_text()
+    grub.verify_paths(source, BOOT, boot_uuid, titles=(grub.TITLES[0],))
+    _, ramdisks, cmdline = image_inputs('linux', source, grub)
+    ramdisks = [BOOT / ('initramfs-' + EAC_KERNEL + '.img') if path == BOOT / 'initramfs-linux.img'
+                else path for path in ramdisks]
+    for path in ramdisks:
+        require_protected(path)
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError('Initramfs do CachyOS EAC ausente ou vazio.')
+    lines = ['title CachyOS (EAC)', 'linux /vmlinuz-' + EAC_KERNEL,
+             *('initrd /' + str(path.relative_to(BOOT)) for path in ramdisks),
+             'options ' + eac_cmdline(cmdline)]
+    return ('\n'.join(lines) + '\n').encode()
+
+
+def installed_release(kernel):
+    releases = [path.parent.name for path in Path('/usr/lib/modules').glob('*/pkgbase')
+                if path.read_text().strip() == kernel]
+    if len(releases) != 1:
+        raise ValueError(f'Não consegui identificar o kernel instalado de {kernel}.')
+    return releases[0]
+
+
+def kernel_inputs(kernel):
+    return BOOT / ('vmlinuz-' + kernel), BOOT / ('initramfs-' + kernel + '.img')
+
+
+def check_kernel_pair(kernel):
+    release = installed_release(kernel)
+    image, initramfs = kernel_inputs(kernel)
+    require_protected(image)
+    require_protected(initramfs)
+    details = run('/usr/bin/file', '--brief', image, capture=True)
+    version = re.search(r'\bversion (\S+)', details)
+    modules = run('/usr/bin/lsinitcpio', '--cpio', '--list', initramfs, capture=True)
+    versions = set(re.findall(r'(?:^|\s)(?:\./)?usr/lib/modules/([^/\s]+)/', modules, flags=re.M))
+    if not version or version[1] != release or versions != {release}:
+        raise ValueError(f'Kernel e initramfs de {kernel} precisam corresponder a {release}.')
+    return release
+
+
+def kernel_stamp(kernel):
+    def digest(path):
+        with path.open('rb') as stream:
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+    return ('\n'.join((installed_release(kernel), *(digest(path) for path in kernel_inputs(kernel))))
+            + '\n').encode()
+
+
+def verify_cachyos_modules(kernel):
+    packages = package_module()
+    if not packages.has_nvidia():
+        return
+    installed = packages.installed_packages()
+    branch = packages.nvidia_branch(installed)
+    driver = installed['nvidia-utils' if branch == 'open' else 'nvidia-580xx-utils']
+    version = driver.split(':', 1)[-1].rsplit('-', 1)[0]
+    release = installed_release(kernel)
+    for module in ('nvidia', 'nvidia-modeset', 'nvidia-uvm', 'nvidia-drm'):
+        args = ('/usr/bin/modinfo', '-k', release)
+        if run(*args, '-F', 'version', module, capture=True).strip() != version:
+            raise ValueError(f'Módulo {module} incompatível com a versão NVIDIA instalada.')
+        if kernel == EAC_KERNEL and not run(*args, '-F', 'signer', module, capture=True).strip():
+            raise ValueError(f'O módulo {module} do kernel EAC precisa da assinatura do fornecedor.')
+
+
+def prepare_eac():
+    firmware = esp()
+    image, entry, config = eac_paths()
+    expected = eac_definition()
+    # The loader configuration is shared on an ESP. Leave any other owner's
+    # default intact, including an independently configured EAC entry.
+    if entry.exists() and not EAC_STATE.is_file() and entry.read_bytes() != expected:
+        if EAC_STATUS.is_file():
+            return
+        raise ValueError('Já existe uma entrada EAC personalizada nesta partição EFI.')
+    expected_config = b'default cachyos-eac.conf\ntimeout 0\n'
+    foreign_loader = (BOOT / 'EFI/systemd/systemd-bootx64.efi').exists()
+    foreign_entry = any(path != entry for path in entry.parent.glob('*.conf'))
+    if ((config.exists() and config.read_bytes() != expected_config)
+            or (not config.exists() and (foreign_loader or foreign_entry))):
+        raise ValueError('A ESP já tem outra configuração de boot. O padrão existente foi preservado.')
+    eac_certificate()
+    check_kernel_pair(EAC_KERNEL)
+    verify_vendor_signature(BOOT / ('vmlinuz-' + EAC_KERNEL))
+    verify_vendor_signature(EAC_SIGNED_LOADER)
+    verify_cachyos_modules(EAC_KERNEL)
+    managed_file(image, source=EAC_SIGNED_LOADER)
+    managed_file(entry, content=expected)
+    if not config.exists():
+        managed_file(config, content=expected_config)
+    register_profile(firmware, EAC_LOADER, 'CachyOS EAC')
+    managed_file(EAC_STATE, content=b'1\n')
+
+
+def validate_eac(*, running):
+    if not EAC_STATE.is_file():
+        require_protected(EAC_STATUS)
+        run(EAC_STATUS)
+        return
+    cert = eac_certificate()
+    release = check_kernel_pair(EAC_KERNEL)
+    if not trusted_key(EAC_CERT):
+        raise ValueError('Cadastre a CA pública CachyOS EAC na base db da UEFI para iniciar esse perfil.')
+    image, entry, config = eac_paths()
+    verify_vendor_signature(image)
+    verify_vendor_signature(BOOT / ('vmlinuz-' + EAC_KERNEL))
+    if (entry.read_bytes() != eac_definition()
+            or config.read_bytes() != b'default cachyos-eac.conf\ntimeout 0\n'):
+        raise ValueError('A configuração EAC mudou. Reaplique os componentes antes de iniciar.')
+    if not running:
+        return
+    if os.uname().release != release:
+        raise ValueError('Inicie pela versão EAC instalada para validar a imagem atual.')
+    selected = (EFIVARS / ('LoaderEntrySelected-' + SYSTEMD_EFI_GUID)).read_bytes()[4:]
+    if selected.decode('utf-16-le').rstrip('\x00') != 'cachyos-eac.conf':
+        raise ValueError('A entrada EAC precisa ser a que iniciou o kernel.')
+    kernel_settings = (
+        ('/sys/kernel/security/lockdown', '[integrity]'),
+        ('/sys/kernel/security/lsm', 'bpf'),
+        ('/sys/module/module/parameters/sig_enforce', 'Y'),
+        ('/proc/sys/kernel/kexec_load_disabled', '1'),
+    )
+    if any(expected not in Path(path).read_text().strip() for path, expected in kernel_settings):
+        raise ValueError('O kernel em execução não está com os controles de integridade do EAC ativos.')
+    if not any(group.read_text().strip() in ('DMA', 'DMA-FQ')
+               for group in Path('/sys/kernel/iommu_groups').glob('*/type')):
+        raise ValueError('Ative a IOMMU no firmware e faça um novo teste de boot do CachyOS EAC.')
+    measurements = next(Path('/sys/kernel/security').glob('tpm*/binary_bios_measurements'), None)
+    if measurements is None:
+        raise ValueError('O log de medições do TPM não está disponível.')
+    events = run('/usr/bin/tpm2_eventlog', measurements, capture=True)
+    authorities = re.findall(r'EV_EFI_VARIABLE_AUTHORITY(?:(?!EventNum:)[\s\S])*?VariableData:\s*"?([0-9a-f]+)',
+                             events, re.I)
+    if not any(authority[32:].lower() == cert.hex() for authority in authorities):
+        raise ValueError('O TPM não registrou o certificado CachyOS EAC no boot atual.')
+    if EAC_STATUS.is_file():
+        require_protected(EAC_STATUS)
+        run(EAC_STATUS)
+
+
+def regular_signature():
+    present = KEY.is_file() and CERT.is_file()
+    if present:
+        require_protected(KEY)
+        require_protected(CERT)
+    if efi_value('SecureBoot') == b'\x01' and (not present or not trusted_key()):
+        raise ValueError('Prepare a chave local de Secure Boot do Callas OS antes de ativar o CachyOS padrão.')
+    return present
+
+
+def rebuild_cachyos():
+    esp()
+    signing = regular_signature()
+    check_kernel_pair(CACHYOS)
+    verify_cachyos_modules(CACHYOS)
+    stamp = kernel_stamp(CACHYOS)
+    destination = OUTPUT / (CACHYOS + '.efi')
+    check_destination(destination)
+    with tempfile.TemporaryDirectory(prefix='.build-', dir=OUTPUT) as stage:
+        image = Path(stage) / destination.name
+        build_uki(CACHYOS, image, signing=signing)
+        if kernel_stamp(CACHYOS) != stamp:
+            raise ValueError('O kernel CachyOS mudou durante a preparação. Tente novamente.')
+        with image.open('rb') as stream:
+            os.fsync(stream.fileno())
+        image.replace(destination)
+        sync_directory(OUTPUT)
+    if CACHYOS_STATE.is_file():
+        managed_file(CACHYOS_STATE, content=stamp)
+    return stamp
+
+
+def prepare_cachyos():
+    firmware = esp()
+    stamp = rebuild_cachyos()
+    register_profile(firmware, loader(CACHYOS), 'Callas OS CachyOS')
+    managed_file(CACHYOS_STATE, content=stamp)
+
+
+def package_module():
+    path = Path(__file__).with_name('callas-cachyos-packages.py')
+    require_protected(path)
+    spec = importlib.util.spec_from_file_location('callas_cachyos_packages', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def install_cachyos(profile):
+    with open('/run/put-update.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        esp()
+        package_module().install(profile)
+        if profile != 'standard':
+            prepare_eac()
+        if profile != 'eac':
+            prepare_cachyos()
+    if profile == 'standard':
+        select_boot_profile('cachyos-once')
+    elif profile == 'eac':
+        print('Componentes EAC instalados. Use a aba Kernel Linux para testar a entrada.')
+        return
+    elif hardware() != ('ativo', 'ativo') or not trusted_key(EAC_CERT):
+        print('Componentes instalados. Cadastre a CA CachyOS EAC na UEFI, ative Secure Boot e TPM 2.0 e teste a entrada.')
+        return
+    else:
+        select_boot_profile('eac-once')
+    print('CALLAS_CACHYOS_BOOTNEXT')
 
 
 def efibootmgr(*args):
@@ -221,20 +522,48 @@ def efi_number(name):
 
 def profile_status():
     secure, tpm = hardware()
-    status = {'secure_boot': secure, 'tpm2': tpm,
-              'eac_diagnostic': EAC_STATUS.is_file(), 'eac_default': False, 'eac_next': False}
+    status = {'secure_boot': secure, 'tpm2': tpm, 'eac_default': False, 'eac_next': False,
+              'eac_diagnostic': EAC_STATUS.is_file() or EAC_STATE.is_file(),
+              'cachyos_ready': CACHYOS_STATE.is_file(), 'cachyos_default': False, 'cachyos_next': False}
     # No mount or package-manager query is needed while rendering the selector.
     try:
         var = (EFIVARS / ('BootOrder-' + EFI_GLOBAL)).read_bytes()[4:6]
         first = f'{int.from_bytes(var, "little"):04X}' if len(var) == 2 else None
-        active = (first, efi_number('BootNext'))
-        for option, field in zip(active, ('eac_default', 'eac_next')):
+        for option, field in ((first, 'default'), (efi_number('BootNext'), 'next')):
             if option is not None:
-                data = (EFIVARS / ('Boot' + option + '-' + EFI_GLOBAL)).read_bytes()
-                status[field] = EAC_LOADER.lower().encode('utf-16-le') in data.lower()
+                data = (EFIVARS / ('Boot' + option + '-' + EFI_GLOBAL)).read_bytes().lower()
+                status['eac_' + field] = EAC_LOADER.lower().encode('utf-16-le') in data
+                status['cachyos_' + field] = loader(CACHYOS).lower().encode('utf-16-le') in data
     except OSError:
         pass
     return status
+
+
+def schedule_once(entry, order):
+    pending = efi_number('BootNext')
+    if pending and pending != entry:
+        raise ValueError('Já existe outra entrada selecionada para o próximo boot.')
+    if entry not in order:
+        if efi_number('BootCurrent') not in order:
+            raise ValueError('A UEFI não tem uma entrada de boot atual na ordem configurada.')
+        efibootmgr('--bootorder', ','.join([*order, entry]))
+    efibootmgr('--bootnext', entry)
+    if efi_number('BootNext') != entry:
+        raise ValueError('O firmware não confirmou a seleção para o próximo boot.')
+
+
+def validate_recovery(output, partition, order):
+    secure = efi_value('SecureBoot') == b'\x01'
+    if not secure:
+        if firmware_entry(output, partition, ARCH_GRUB) in order:
+            return
+    elif not trusted_key():
+        raise ValueError('Prepare as entradas Arch assinadas para manter a recuperação.')
+    for kernel in KERNELS:
+        if boot_entry(output, partition, kernel) not in order:
+            raise ValueError('As entradas Arch e Arch LTS precisam estar disponíveis para recuperação.')
+        if secure:
+            run('/usr/bin/sbverify', '--cert', CERT, OUTPUT / (kernel + '.efi'))
 
 
 def select_boot_profile(profile):
@@ -244,6 +573,7 @@ def select_boot_profile(profile):
         output = efibootmgr('-v')
         order = boot_order(output)
         eac = firmware_entry(output, partition, EAC_LOADER)
+        cachyos = boot_entry(output, partition, CACHYOS)
         if profile == 'arch':
             entry = boot_entry(output, partition, 'linux')
             if efi_value('SecureBoot') == b'\x01':
@@ -254,44 +584,50 @@ def select_boot_profile(profile):
                 entry = firmware_entry(output, partition, ARCH_GRUB)
             if not entry:
                 raise ValueError('Entrada Arch do Callas OS ausente nesta partição EFI.')
+        elif profile.startswith('cachyos-'):
+            entry = cachyos
+            image = OUTPUT / (CACHYOS + '.efi')
+            if not entry or not CACHYOS_STATE.is_file():
+                raise ValueError('Prepare o CachyOS padrão antes de selecioná-lo.')
+            require_protected(image)
+            if CACHYOS_STATE.read_bytes() != kernel_stamp(CACHYOS):
+                raise ValueError('A imagem CachyOS precisa ser atualizada. Use Reparar ou atualizar CachyOS.')
+            if efi_value('SecureBoot') == b'\x01':
+                regular_signature()
+                run('/usr/bin/sbverify', '--cert', CERT, image)
+            if profile == 'cachyos-once':
+                schedule_once(entry, order)
+                print('CachyOS selecionado para o próximo boot.')
+                return
+            if efi_number('BootCurrent') != entry or os.uname().release != installed_release(CACHYOS):
+                raise ValueError('Inicie uma vez pelo CachyOS e volte à Central para torná-lo principal.')
+            validate_recovery(output, partition, order)
         else:
             if hardware() != ('ativo', 'ativo'):
                 raise ValueError('Ative Secure Boot e TPM 2.0 para testar a entrada EAC.')
-            if not eac or not EAC_STATUS.is_file():
-                raise ValueError('A entrada oficial CachyOS EAC e seu diagnóstico precisam estar provisionados.')
-            require_protected(EAC_STATUS)
-            if not (BOOT / 'loader/entries/cachyos-eac.conf').is_file():
-                raise ValueError('A configuração de boot do CachyOS EAC está ausente.')
-            run(EAC_STATUS)
+            if not eac or not eac_paths()[1].is_file():
+                raise ValueError('A entrada oficial CachyOS EAC precisa estar provisionada.')
             entry = eac
+            validate_eac(running=False)
             if profile == 'eac-once':
-                pending = efi_number('BootNext')
-                if pending and pending != entry:
-                    raise ValueError('Já existe outra entrada selecionada para o próximo boot.')
-                if entry not in order:
-                    if efi_number('BootCurrent') not in order:
-                        raise ValueError('A UEFI não tem uma entrada de boot atual na ordem configurada.')
-                    efibootmgr('--bootorder', ','.join([*order, entry]))
-                efibootmgr('--bootnext', entry)
-                if efi_number('BootNext') != entry:
-                    raise ValueError('O firmware não confirmou a seleção para o próximo boot.')
+                schedule_once(entry, order)
                 print('CachyOS EAC selecionado para o próximo boot.')
                 return
             if efi_number('BootCurrent') != entry or not os.uname().release.endswith('-cachyos-eac'):
                 raise ValueError('Inicie uma vez pela entrada EAC e volte à Central para torná-la principal.')
             if not trusted_key():
                 raise ValueError('Prepare as entradas Arch assinadas para manter a recuperação.')
-            for kernel in KERNELS:
-                if boot_entry(output, partition, kernel) not in order:
-                    raise ValueError('As entradas Arch e Arch LTS assinadas precisam estar disponíveis na UEFI.')
-                run('/usr/bin/sbverify', '--cert', CERT, OUTPUT / (kernel + '.efi'))
+            validate_recovery(output, partition, order)
+            if EAC_STATE.is_file():
+                validate_eac(running=True)
         requested = [entry, *(number for number in order if number != entry)]
         if requested != order:
             efibootmgr('--bootorder', ','.join(requested))
-        if profile == 'arch' and eac and efi_number('BootNext') == eac:
-            efibootmgr('--delete-bootnext')
+        if profile == 'arch':
+            pending = efi_number('BootNext')
+            if pending is not None and pending in (eac, cachyos):
+                efibootmgr('--delete-bootnext')
         print('Kernel principal alterado para o próximo boot.')
-
 
 
 def boot_order(output):
@@ -299,6 +635,14 @@ def boot_order(output):
     if not match:
         raise ValueError('Ordem UEFI existente indisponível; use o menu do firmware.')
     return match[1].upper().split(',')
+
+
+def register_profile(firmware, path, label):
+    _, disk, number, partuuid = firmware
+    if not firmware_entry(efibootmgr('-v'), partuuid, path):
+        efibootmgr('--create-only', '--disk', disk, '--part', number, '--label', label, '--loader', path)
+        if not firmware_entry(efibootmgr('-v'), partuuid, path):
+            raise ValueError(f'O firmware não registrou a entrada {label}.')
 
 
 def register_entries(disk, number, partuuid, *, prefer=False):
@@ -341,6 +685,8 @@ def certificate_digest():
 
 
 def refresh(initramfs):
+    if CACHYOS_STATE.is_file() and initramfs == str(BOOT / ('initramfs-' + CACHYOS + '.img')):
+        rebuild_cachyos()
     if PREPARED.is_file():
         for kernel in KERNELS:
             if initramfs == str(BOOT / ('initramfs-' + kernel + '.img')):
@@ -403,6 +749,8 @@ def prepare(*, installation=False):
     if efi_value('SecureBoot') == b'\x01' and not trusted_key():
         raise ValueError('O Secure Boot está ativo e o certificado local ainda não está na base db da UEFI.')
     rebuild(KERNELS)
+    if CACHYOS_STATE.is_file():
+        rebuild_cachyos()
     register_entries(disk, number, partuuid, prefer=installation)
     PREPARED.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', dir=PREPARED.parent, prefix='.secure-boot-',
@@ -444,12 +792,19 @@ def main():
     action.add_argument('--installation-check', type=Path, help=argparse.SUPPRESS)
     action.add_argument('--prepare-installation', action='store_true', help=argparse.SUPPRESS)
     action.add_argument('--profile-status', action='store_true', help=argparse.SUPPRESS)
-    action.add_argument('--boot-profile', choices=('arch', 'eac-once', 'eac-default'))
+    action.add_argument('--boot-profile', choices=('arch', 'cachyos-once', 'cachyos-default', 'eac-once', 'eac-default'))
+    action.add_argument('--install-cachyos', choices=('standard', 'with-eac', 'eac'))
     action.add_argument('--prepare', action='store_true', help='assinar e registrar as entradas UEFI locais')
     action.add_argument('--refresh', metavar='INITRAMFS', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.profile_status:
         print(json.dumps(profile_status()))
+        return
+    if args.install_cachyos:
+        if os.geteuid():
+            raise ValueError('A instalação de kernel requer acesso administrativo.')
+        os.umask(0o077)
+        install_cachyos(args.install_cachyos)
         return
     if args.boot_profile:
         if os.geteuid():

@@ -1,4 +1,5 @@
 #!/usr/bin/bash
 # mkinitcpio runs this after producing an initramfs.
-[[ -f /var/lib/callas-os/secure-boot-prepared && -n ${2:-} ]] || exit 0
+[[ -n ${2:-} ]] || exit 0
+[[ -f /var/lib/callas-os/secure-boot-prepared || -f /var/lib/callas-os/cachyos-uki ]] || exit 0
 exec /usr/local/libexec/callas-secure-boot --refresh "$2"

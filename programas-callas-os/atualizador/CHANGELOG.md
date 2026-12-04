@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.43.0 — 2026-12-04
+
+- A aba Kernel Linux oferece instalar o CachyOS padrão com ou sem Easy Anti-Cheat. Os componentes EAC também podem ser instalados depois, mediante ação do usuário. O Pacman utiliza os repositórios já configurados e verifica as assinaturas antes de instalar.
+- Prepara entradas UEFI separadas para CachyOS padrão e CachyOS EAC. Mantém Arch e Arch LTS como alternativas e testa o boot escolhido antes de oferecer a mudança de padrão.
+
 ## 3.42.0 — 2026-12-04
 
 - Remodela apenas a aba Kernel Linux. Mostra o estado local sem esperar o Arquivo do Arch, atualiza a lista em segundo plano e mantém um cache pequeno de metadados que a Limpeza segura pode remover.

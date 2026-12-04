@@ -1,0 +1,243 @@
+"""Scoped, signed Pacman transactions for the optional CachyOS boot profiles."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+CACHY_REPO = re.compile(r'cachyos(?:-v[34]|-znver[45])?')
+ARCH_REPOS = {'core', 'extra', 'multilib'}
+ARCH_TOOLS = {'systemd-ukify': 'core', 'sbsigntools': 'extra', 'tpm2-tools': 'extra',
+              'efibootmgr': 'core', 'file': 'core'}
+PACKAGE = re.compile(r'[a-zA-Z0-9@_+.\-]+')
+VERSION = re.compile(r'[a-zA-Z0-9_.+:\-]+')
+PCI_DEVICES = Path('/sys/bus/pci/devices')
+
+
+def output(*command):
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                            timeout=35, env=dict(os.environ, LC_ALL='C'))
+    if result.returncode:
+        detail = result.stderr.strip() or result.stdout.strip() or command[0]
+        raise ValueError(detail)
+    return result.stdout
+
+
+def installed_packages():
+    return dict(line.split() for line in output('/usr/bin/pacman', '-Q').splitlines())
+
+
+def has_nvidia():
+    for device in PCI_DEVICES.glob('*'):
+        try:
+            if ((device / 'vendor').read_text().strip() == '0x10de' and
+                    (device / 'class').read_text().startswith('0x03')):
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
+def nvidia_branch(installed):
+    drivers = [('open', 'nvidia-utils'), ('580xx', 'nvidia-580xx-utils')]
+    active = [(branch, utils) for branch, utils in drivers if utils in installed]
+    if len(active) != 1:
+        raise ValueError('NVIDIA detectada. Selecione uma pilha suportada no painel Driver NVIDIA '
+                         'antes de instalar o kernel CachyOS.')
+    branch, utils = active[0]
+    version = installed[utils].split(':', 1)[-1].rsplit('-', 1)[0]
+    dkms = 'nvidia-open-dkms' if branch == 'open' else 'nvidia-580xx-dkms'
+    peers = [installed[name] for name in ('lib32-' + utils, dkms) if name in installed]
+    if any(peer.split(':', 1)[-1].rsplit('-', 1)[0] != version for peer in peers):
+        raise ValueError('Os componentes NVIDIA instalados têm versões diferentes. '
+                         'Corrija a pilha no painel Driver NVIDIA.')
+    return branch
+
+
+def requested_packages(profile, installed, *, nvidia):
+    if profile not in {'standard', 'with-eac', 'eac'}:
+        raise ValueError('Perfil CachyOS inválido.')
+    branch = nvidia_branch(installed) if nvidia else None
+    targets = ['efibootmgr', 'sbsigntools', 'file']
+    if profile in {'standard', 'with-eac'}:
+        targets.extend(('linux-cachyos', 'linux-cachyos-headers', 'systemd-ukify'))
+        dkms = 'nvidia-open-dkms' if branch == 'open' else 'nvidia-580xx-dkms'
+        if branch and dkms not in installed:
+            targets.append('linux-cachyos-nvidia-' + branch)
+        if 'zfs-utils' in installed and 'zfs-dkms' not in installed:
+            targets.append('linux-cachyos-zfs')
+    if profile in {'eac', 'with-eac'}:
+        if 'linux-cachyos-eac-headers' in installed:
+            raise ValueError('O kernel EAC precisa dos módulos oficiais assinados. '
+                             'Remova os headers EAC pelo seu gerenciador antes de instalar o perfil.')
+        targets.extend(('linux-cachyos-eac', 'systemd-boot-cachyos-signed',
+                        'cachyos-eac-signing-key', 'tpm2-tools'))
+        if branch:
+            targets.append('linux-cachyos-eac-nvidia-' + branch)
+        if 'zfs-utils' in installed:
+            targets.append('linux-cachyos-eac-zfs')
+        if 'r8125-dkms' in installed:
+            targets.append('linux-cachyos-eac-r8125')
+    return [name for name in targets if name not in ARCH_TOOLS or name not in installed]
+
+
+def require_trusted_repo(repo):
+    global_level = output('/usr/bin/pacman-conf', 'SigLevel')
+    local_level = output('/usr/bin/pacman-conf', '-r', repo, 'SigLevel')
+    required, trusted = False, True
+    for value in (global_level + '\n' + local_level).split():
+        if value in {'Required', 'PackageRequired'}:
+            required = True
+        elif value in {'Never', 'Optional', 'PackageNever', 'PackageOptional'}:
+            required = False
+        elif value in {'TrustedOnly', 'PackageTrustedOnly'}:
+            trusted = True
+        elif value in {'TrustAll', 'PackageTrustAll'}:
+            trusted = False
+    if not (required and trusted):
+        raise ValueError(f'O repositório {repo} precisa exigir assinaturas de pacotes de chaves confiáveis.')
+
+
+def compatible_repositories():
+    repositories = output('/usr/bin/pacman-conf', '--repo-list').splitlines()
+    candidates = [name for name in repositories if CACHY_REPO.fullmatch(name)]
+    if not candidates:
+        raise ValueError('Os pacotes CachyOS precisam estar disponíveis em um repositório já '
+                         'configurado no Pacman por um administrador.')
+    hwcaps = output('/usr/lib/ld-linux-x86-64.so.2', '--help')
+    cpu = Path('/proc/cpuinfo').read_text().partition('\n\n')[0]
+    vendor = re.search(r'^vendor_id\s*:\s*AuthenticAMD$', cpu, re.M)
+    family = re.search(r'^cpu family\s*:\s*(\d+)$', cpu, re.M)
+    supported = {'cachyos'}
+    for level in (3, 4):
+        if f'x86-64-v{level} (supported' in hwcaps:
+            supported.add(f'cachyos-v{level}')
+    # Zen 4/5 optimized repositories require both the vendor CPU and v4.
+    if vendor and family and 'cachyos-v4' in supported:
+        cpu_family = int(family[1])
+        if cpu_family >= 25:
+            supported.add('cachyos-znver4')
+        if cpu_family >= 26:
+            supported.add('cachyos-znver5')
+    return [name for name in candidates if name in supported]
+
+
+def package_target(name, repositories):
+    for repo in ([ARCH_TOOLS[name]] if name in ARCH_TOOLS else repositories):
+        try:
+            info = output('/usr/bin/pacman', '-Si', '--', f'{repo}/{name}')
+        except ValueError:
+            continue
+        fields = {}
+        for line in info.splitlines():
+            key, separator, value = line.partition(':')
+            if separator and key and not key[0].isspace():
+                fields[key.strip()] = value.strip()
+        version = fields.get('Version', '')
+        if fields.get('Repository') == repo and fields.get('Name') == name and VERSION.fullmatch(version):
+            require_trusted_repo(repo)
+            return f'{repo}/{name}={version}', version
+    raise ValueError(f'{name} não está disponível nas bases locais de repositórios compatíveis. '
+                     'Confira a origem dos pacotes e a versão disponível no Pacman.')
+
+
+def check_transaction(plan, requested, installed):
+    result = {}
+    for line in plan.splitlines():
+        fields = line.split()
+        if len(fields) != 3 or not all(PACKAGE.fullmatch(v) for v in fields[:2]) or not VERSION.fullmatch(fields[2]):
+            raise ValueError('Não consegui interpretar a lista de pacotes que o Pacman pretende instalar.')
+        repo, name, version = fields
+        if repo not in ARCH_REPOS and not CACHY_REPO.fullmatch(repo):
+            raise ValueError(f'A dependência {name} vem do repositório inesperado {repo}.')
+        if name not in requested and (name in installed or repo not in ARCH_REPOS or
+                                       name.startswith(('linux', 'nvidia', 'lib32-nvidia', 'systemd', 'mkinitcpio'))):
+            raise ValueError(f'A instalação também exige alterar {name}. Confira a versão do sistema '
+                             'ou a pilha NVIDIA antes de tentar novamente.')
+        if name in result:
+            raise ValueError(f'O Pacman retornou mais de uma origem para {name}.')
+        result[name] = (repo, version)
+    return result
+
+
+def guard_hooks(directory, allowed, upgrades=()):
+    hookdir = directory / 'hooks'
+    hookdir.mkdir()
+    guard = directory / 'guard.py'
+    guard.write_text(
+        'import sys\n'
+        f'allowed = {sorted(allowed)!r}\n'
+        'unexpected = sorted(set(sys.stdin.read().split()) - set(allowed))\n'
+        'if unexpected:\n'
+        '    sys.exit("Pacotes fora da transação aprovada: " + ", ".join(unexpected))\n'
+    )
+    (hookdir / '00-callas-cachyos-targets.hook').write_text(
+        '[Trigger]\nOperation = Install\nOperation = Upgrade\nType = Package\nTarget = *\n'
+        '[Action]\nDescription = Verificar pacotes do perfil CachyOS\nWhen = PreTransaction\n'
+        f'NeedsTargets\nAbortOnFail\nExec = /usr/bin/python3 {guard}\n'
+    )
+    upgrade_guard = directory / 'upgrades.py'
+    upgrade_guard.write_text(
+        'import sys\n'
+        f'allowed = {sorted(upgrades)!r}\n'
+        'unexpected = sorted(set(sys.stdin.read().split()) - set(allowed))\n'
+        'if unexpected:\n'
+        '    sys.exit("Atualizações fora do perfil: " + ", ".join(unexpected))\n'
+    )
+    (hookdir / '00-callas-cachyos-upgrades.hook').write_text(
+        '[Trigger]\nOperation = Upgrade\nType = Package\nTarget = *\n'
+        '[Action]\nDescription = Preservar versoes de outros pacotes\nWhen = PreTransaction\n'
+        f'NeedsTargets\nAbortOnFail\nExec = /usr/bin/python3 {upgrade_guard}\n'
+    )
+    (hookdir / '00-callas-cachyos-no-remove.hook').write_text(
+        '[Trigger]\nOperation = Remove\nType = Package\nTarget = *\n'
+        '[Action]\nDescription = Preservar os pacotes ja instalados\nWhen = PreTransaction\n'
+        'AbortOnFail\nExec = /usr/bin/false\n'
+    )
+    return hookdir
+
+
+def install(profile):
+    """Install packages and dependencies from the existing Pacman configuration."""
+    if os.geteuid():
+        raise ValueError('A instalação de pacotes CachyOS requer acesso administrativo.')
+    installed = installed_packages()
+    names = requested_packages(profile, installed, nvidia=has_nvidia())
+    repositories = compatible_repositories()
+    if not repositories:
+        raise ValueError('Os repositórios CachyOS disponíveis não correspondem à arquitetura desta CPU.')
+    targets = {name: package_target(name, repositories) for name in names}
+    if 'linux-cachyos' in targets and targets['linux-cachyos'][1] != targets['linux-cachyos-headers'][1]:
+        raise ValueError('O kernel CachyOS e seus headers precisam estar na mesma versão.')
+
+    for name, (_, version) in targets.items():
+        if name in installed and int(output('/usr/bin/vercmp', version, installed[name])) < 0:
+            raise ValueError(f'O repositório oferece uma versão anterior de {name}. '
+                             'Atualize suas bases pelo fluxo normal antes de tentar novamente.')
+    options = ['-S', '--needed', '--noconfirm']
+    selection = [target for target, _ in targets.values()]
+    try:
+        plan = output('/usr/bin/pacman', *options, '--print', '--print-format', '%r %n %v', '--', *selection)
+    except ValueError as error:
+        raise ValueError('As dependências do CachyOS não são compatíveis com a instalação atual. '
+                         'Confira os detalhes do Pacman, especialmente systemd e NVIDIA.\n' + str(error)) from error
+    resolved = check_transaction(plan, targets.keys(), installed)
+    for name, (repo, version) in resolved.items():
+        if name in targets and targets[name] != (f'{repo}/{name}={version}', version):
+            raise ValueError(f'O Pacman resolveu uma origem ou versão diferente para {name}.')
+    if resolved:
+        for repo in sorted({repo for repo, _ in resolved.values()}):
+            require_trusted_repo(repo)
+        with tempfile.TemporaryDirectory(prefix='callas-cachyos-', dir='/run') as temporary:
+            hooks = guard_hooks(Path(temporary), resolved.keys(), targets.keys())
+            # Let Pacman retain dependency install reasons and honor site hooks.
+            configured = output('/usr/bin/pacman-conf', 'HookDir').splitlines()
+            hook_options = [arg for path in (*configured, str(hooks)) for arg in ('--hookdir', path)]
+            command = ['/usr/bin/pacman', *hook_options, *options, '--', *selection]
+            subprocess.run(command, stdin=subprocess.DEVNULL, check=True,
+                           env=dict(os.environ, LC_ALL='C'))
+    current = installed_packages()
+    expected = {name: version for name, (_, version) in targets.items()}
+    expected.update({name: version for name, (_, version) in resolved.items()})
+    if any(current.get(name) != version for name, version in expected.items()):
+        raise ValueError('O Pacman não confirmou as versões previstas para o perfil CachyOS.')

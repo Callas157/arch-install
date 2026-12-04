@@ -94,6 +94,58 @@ class UpdaterGuiTests(unittest.TestCase):
         self.assertEqual(gui.action_command('boot-profile:eac-default'),
                          ['/usr/local/libexec/callas-secure-boot', '--boot-profile', 'eac-default'])
 
+    def test_cachyos_selection_offers_eac_without_forcing_it(self):
+        with patch.object(gui.QTimer, 'singleShot'):
+            dialog = gui.KernelDialog()
+        dialog.controller = Mock()
+        dialog.render_catalog({'installed': '7.3-1', 'running': '7.3-arch',
+                               'secure_boot': 'desativado', 'tpm2': 'ativo'}, False)
+        for choice, expected in ((gui.QMessageBox.Yes, 'cachyos-install:with-eac'),
+                                 (gui.QMessageBox.No, 'cachyos-install:standard'),
+                                 (gui.QMessageBox.Cancel, None)):
+            with self.subTest(choice=choice), patch.object(gui.QMessageBox, 'exec', return_value=choice):
+                dialog.controller.reset_mock()
+                dialog.cachyos_select.click()
+                if expected:
+                    dialog.controller.start.assert_called_once_with(expected, True)
+                else:
+                    dialog.controller.start.assert_not_called()
+        self.assertTrue(dialog.eac_install.isEnabled())
+        dialog.eac_install.click()
+        confirmation = dialog.controller.confirm_action.call_args.args
+        self.assertIn('linux-cachyos-eac', confirmation[1])
+        confirmation[2]()
+        dialog.controller.start.assert_called_once_with('cachyos-install:eac', True)
+
+    def test_cachyos_actions_route_only_to_named_profiles(self):
+        for profile in ('standard', 'with-eac', 'eac'):
+            self.assertEqual(gui.action_command('cachyos-install:' + profile),
+                             ['/usr/local/libexec/callas-secure-boot', '--install-cachyos', profile])
+        for profile in ('cachyos-once', 'cachyos-default'):
+            self.assertEqual(gui.action_command('boot-profile:' + profile),
+                             ['/usr/local/libexec/callas-secure-boot', '--boot-profile', profile])
+        with self.assertRaises(ValueError):
+            gui.action_command('cachyos-install:other')
+
+    def test_installed_cachyos_offers_boot_before_promoting_default(self):
+        with patch.object(gui.QTimer, 'singleShot'):
+            dialog = gui.KernelDialog()
+        dialog.controller = Mock()
+        state = {'installed': '7.3-1', 'eac': '7.3-1', 'eac_packages': True,
+                 'eac_diagnostic': True, 'cachyos': '7.3-1', 'cachyos_ready': True,
+                 'secure_boot': 'ativo', 'tpm2': 'ativo', 'running': '7.3-arch'}
+        dialog.render_catalog(state, False)
+        self.assertTrue(dialog.cachyos_select.isEnabled())
+        self.assertFalse(dialog.cachyos_default.isEnabled())
+        dialog.cachyos_select.click()
+        confirmation = dialog.controller.confirm_action.call_args.args
+        confirmation[2]()
+        dialog.controller.start.assert_called_once_with('boot-profile:cachyos-once', True)
+        dialog.render_catalog({**state, 'running': '7.3.0-1-cachyos'}, False)
+        self.assertTrue(dialog.cachyos_default.isEnabled())
+        dialog.render_catalog({**state, 'cachyos_default': True}, False)
+        self.assertFalse(dialog.arch_default.isHidden())
+
     def test_monitor_list_stays_between_texts_and_secondary_actions_stay_at_bottom(self):
         with patch.object(gui.MonitorDialog, 'detect'):
             dialog = gui.MonitorDialog()
@@ -248,6 +300,30 @@ class UpdaterGuiTests(unittest.TestCase):
                             self.assertTrue(window.restart_panel.isHidden())
                             reboot.assert_not_called()
                     window.close(); window.deleteLater()
+        from PySide6.QtCore import QCoreApplication, QEvent
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_cachyos_install_offers_restart_only_after_scheduling_boot(self):
+        for output, scheduled in (('Componentes instalados. Cadastre o certificado.', False),
+                                  ('CALLAS_CACHYOS_BOOTNEXT\n', True),
+                                  ('Diagnóstico: CALLAS_CACHYOS_BOOTNEXT\n', False)):
+            with self.subTest(scheduled=scheduled, output=output):
+                window = gui.Window()
+                master, slave = gui.pty.openpty()
+                os.close(slave)
+                window.master = master
+                os.set_blocking(master, False)
+                window.notifier = gui.QSocketNotifier(master, gui.QSocketNotifier.Read, window)
+                window.process = Mock(returncode=0)
+                window.process.poll.return_value = 0
+                window.action = 'cachyos-install:with-eac'
+                window.details.setPlainText(output)
+                with patch.object(gui, 'package_state', return_value={}):
+                    window.poll()
+                self.assertEqual(window.reboot_pending, scheduled)
+                self.assertEqual(window.restart_panel.isHidden(), not scheduled)
+                window.close()
+                window.deleteLater()
         from PySide6.QtCore import QCoreApplication, QEvent
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 

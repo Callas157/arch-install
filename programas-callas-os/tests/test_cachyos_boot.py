@@ -1,0 +1,83 @@
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import patch
+
+UPDATER = Path(__file__).resolve().parents[1] / 'atualizador'
+SPEC = importlib.util.spec_from_file_location('secure_boot', UPDATER / 'callas-secure-boot.py')
+boot = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(boot)
+
+
+class CachyOSBootTests(unittest.TestCase):
+    def test_eac_replaces_conflicting_kernel_options_and_keeps_root(self):
+        original = 'root=UUID=abc rw quiet iommu.passthrough=1 lockdown=none'
+        args = boot.eac_cmdline(original).split()
+        self.assertEqual(args[:3], ['root=UUID=abc', 'rw', 'quiet'])
+        self.assertIn('iommu.passthrough=0', args)
+        self.assertNotIn('iommu.passthrough=1', args)
+        self.assertIn('lockdown=integrity', args)
+
+    def test_eac_declining_switch_does_not_select_the_next_boot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / 'lock'
+            with patch.object(boot, 'open', side_effect=lambda *_: lock.open('a'), create=True), patch.multiple(
+                boot, esp=lambda: None, package_module=lambda: SimpleNamespace(install=lambda mode: None)
+            ), patch.object(boot, 'prepare_eac') as prepare, patch.object(boot, 'select_boot_profile') as select:
+                boot.install_cachyos('eac')
+                prepare.assert_called_once()
+                select.assert_not_called()
+
+    def test_regular_cachyos_does_not_prepare_eac(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / 'lock'
+            with patch.object(boot, 'open', side_effect=lambda *_: lock.open('a'), create=True), patch.multiple(
+                boot, esp=lambda: None, package_module=lambda: SimpleNamespace(install=lambda mode: None)
+            ), patch.object(boot, 'prepare_eac') as eac, patch.object(boot, 'prepare_cachyos') as regular, patch.object(
+                boot, 'select_boot_profile'
+            ) as select:
+                boot.install_cachyos('standard')
+                eac.assert_not_called()
+                regular.assert_called_once()
+                select.assert_called_once_with('cachyos-once')
+
+    def test_components_remain_installed_if_firmware_trust_is_pending(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / 'lock'
+            with patch.object(boot, 'open', side_effect=lambda *_: lock.open('a'), create=True), patch.multiple(
+                boot, esp=lambda: None, hardware=lambda: ('ativo', 'ativo'),
+                package_module=lambda: SimpleNamespace(install=lambda mode: None),
+            ), patch.object(boot, 'trusted_key', return_value=False), patch.object(
+                boot, 'prepare_cachyos'
+            ) as regular, patch.object(boot, 'prepare_eac') as eac, patch.object(
+                boot, 'select_boot_profile'
+            ) as select:
+                boot.install_cachyos('with-eac')
+                regular.assert_called_once()
+                eac.assert_called_once()
+                select.assert_not_called()
+
+    def test_eac_does_not_replace_an_implicit_systemd_boot_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            esp = Path(tmp)
+            other = esp / 'loader/entries/another-system.conf'
+            other.parent.mkdir(parents=True)
+            other.write_text('title Another system\n')
+            with patch.multiple(boot, BOOT=esp, esp=lambda: ('TEST', '/dev/test', 1, 'partition'),
+                                eac_definition=lambda: b'candidate'), patch.object(boot, 'managed_file') as write:
+                with self.assertRaisesRegex(ValueError, 'outra configuração'):
+                    boot.prepare_eac()
+                self.assertEqual(other.read_text(), 'title Another system\n')
+                write.assert_not_called()
+
+    def test_kernel_pair_rejects_initramfs_for_a_previous_release(self):
+        with patch.multiple(boot, require_protected=lambda path: None, installed_release=lambda kernel: '2-cachyos'):
+            with patch.object(boot, 'run', side_effect=['Linux kernel x86 boot executable, version 2-cachyos',
+                                                       'usr/lib/modules/1-cachyos/kernel/storage.ko\n']):
+                with self.assertRaisesRegex(ValueError, 'precisam corresponder'):
+                    boot.check_kernel_pair(boot.CACHYOS)
+            with patch.object(boot, 'run', side_effect=['Linux kernel x86 boot executable, version 2-cachyos',
+                                                       'usr/lib/modules/2-cachyos/kernel/storage.ko\n']):
+                self.assertEqual(boot.check_kernel_pair(boot.CACHYOS), '2-cachyos')

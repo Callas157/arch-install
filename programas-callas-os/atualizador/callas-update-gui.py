@@ -265,8 +265,11 @@ def action_command(action):
         return [KERNEL_POLICY, '--nvidia-repair-installed', action.split(':', 1)[1]]
     if action.startswith('kernel:'):
         return [KERNEL_POLICY, '--kernel-select', action.split(':', 1)[1]]
-    if action in ('boot-profile:arch', 'boot-profile:eac-once', 'boot-profile:eac-default'):
+    if action in ('boot-profile:arch', 'boot-profile:cachyos-once', 'boot-profile:cachyos-default',
+                  'boot-profile:eac-once', 'boot-profile:eac-default'):
         return ['/usr/local/libexec/callas-secure-boot', '--boot-profile', action.split(':', 1)[1]]
+    if action in ('cachyos-install:standard', 'cachyos-install:with-eac', 'cachyos-install:eac'):
+        return ['/usr/local/libexec/callas-secure-boot', '--install-cachyos', action.split(':', 1)[1]]
     if action == 'disks': return ['/usr/local/libexec/callas-automount', user, '--manual']
     if action.startswith('graphics:') and action.split(':', 1)[1] in GRAPHICS_PROFILES:
         return ['/usr/local/libexec/callas-native', '--graphics', action.split(':', 1)[1]]
@@ -1384,6 +1387,12 @@ class DisksDialog(QDialog):
 
 
 class KernelDialog(QDialog):
+    EAC_COMPONENTS = (
+        'Os componentes incluem linux-cachyos-eac, systemd-boot-cachyos-signed e '
+        'cachyos-eac-signing-key, além dos módulos compatíveis que o computador precisar. '
+        'O perfil para Fortnite e outros jogos com EAC exige Secure Boot e TPM 2.0 ativos.'
+    )
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.process = None
@@ -1417,19 +1426,35 @@ class KernelDialog(QDialog):
         arch.addWidget(self.arch_default)
         arch.addStretch()
 
-        eac = panel_layout(cards)
-        eac.addWidget(QLabel('CachyOS EAC', objectName='panelTitle'))
-        self.eac_status = QLabel('Kernel assinado para os requisitos do Fortnite.')
+        cachyos = panel_layout(cards)
+        cachyos.addWidget(QLabel('CachyOS', objectName='panelTitle'))
+        self.cachyos_status = QLabel('Consultando instalação…')
+        self.cachyos_status.setTextFormat(Qt.PlainText)
+        self.cachyos_status.setWordWrap(True)
+        cachyos.addWidget(self.cachyos_status)
+        self.cachyos_select = QPushButton('Selecionar CachyOS', objectName='primary')
+        self.cachyos_select.clicked.connect(self.choose_cachyos)
+        cachyos.addWidget(self.cachyos_select)
+        self.cachyos_repair = QPushButton('Reparar ou atualizar CachyOS')
+        self.cachyos_repair.clicked.connect(self.repair_cachyos)
+        cachyos.addWidget(self.cachyos_repair)
+        self.cachyos_default = QPushButton('Usar CachyOS como principal')
+        self.cachyos_default.clicked.connect(lambda: self.choose_profile('cachyos-default'))
+        cachyos.addWidget(self.cachyos_default)
+        self.eac_status = QLabel('Easy Anti-Cheat para Fortnite e outros jogos.')
         self.eac_status.setTextFormat(Qt.PlainText)
         self.eac_status.setWordWrap(True)
-        eac.addWidget(self.eac_status)
-        self.eac_once = QPushButton('Testar no próximo boot')
+        cachyos.addWidget(self.eac_status)
+        self.eac_install = QPushButton('Baixar componentes EAC')
+        self.eac_install.clicked.connect(self.install_eac)
+        cachyos.addWidget(self.eac_install)
+        self.eac_once = QPushButton('Testar EAC no próximo boot')
         self.eac_once.clicked.connect(lambda: self.choose_profile('eac-once'))
-        eac.addWidget(self.eac_once)
-        self.eac_default = QPushButton('Usar CachyOS como principal')
+        cachyos.addWidget(self.eac_once)
+        self.eac_default = QPushButton('Usar EAC como principal')
         self.eac_default.clicked.connect(lambda: self.choose_profile('eac-default'))
-        eac.addWidget(self.eac_default)
-        eac.addStretch()
+        cachyos.addWidget(self.eac_default)
+        cachyos.addStretch()
 
         recovery = panel_layout(layout)
         self.lts = QLabel('Arch Linux LTS · recuperação')
@@ -1457,26 +1482,47 @@ class KernelDialog(QDialog):
         valid = bool(re.fullmatch(r'[0-9][0-9A-Za-z_.+]*-[0-9]+(?:\.[0-9]+)*', version))
         self.apply.setEnabled(valid and version != self.current)
         state = self.state
+        ready = bool(state.get('cachyos_ready'))
+        running = state.get('running', '')
+        promote_standard = ready and running.endswith('-cachyos') and not state.get('cachyos_default')
+        self.cachyos_select.setText('Testar CachyOS no próximo boot' if ready else 'Selecionar CachyOS')
+        self.cachyos_select.setEnabled(bool(state) and not state.get('cachyos_next'))
+        self.cachyos_repair.setVisible(bool(state.get('cachyos')))
+        self.cachyos_default.setEnabled(promote_standard)
+        self.cachyos_default.setVisible(promote_standard)
         available = (state.get('eac_packages') and state.get('eac_diagnostic')
                      and state.get('secure_boot') == state.get('tpm2') == 'ativo')
-        self.eac_once.setEnabled(bool(available) and not state.get('eac_next') and not state.get('eac_default'))
-        self.eac_default.setEnabled(bool(available) and state.get('running', '').endswith('-cachyos-eac')
-                                    and not state.get('eac_default'))
-        self.arch_default.setVisible(bool(state.get('eac_default') or state.get('eac_next')))
+        self.eac_install.setText('Verificar componentes EAC' if state.get('eac_packages')
+                                 else 'Baixar componentes EAC')
+        self.eac_install.setEnabled(bool(state))
+        running_eac = running.endswith('-cachyos-eac')
+        test_eac = bool(available) and not running_eac and not state.get('eac_default')
+        promote_eac = bool(available) and running_eac and not state.get('eac_default')
+        self.eac_once.setVisible(test_eac)
+        self.eac_once.setEnabled(test_eac and not state.get('eac_next'))
+        self.eac_default.setVisible(promote_eac)
+        self.eac_default.setEnabled(promote_eac)
+        self.arch_default.setVisible(any(state.get(key) for key in
+                                         ('eac_default', 'eac_next', 'cachyos_default', 'cachyos_next')))
 
     def render_catalog(self, state, remote):
         selected = self.versions.currentText()
         if not remote:
             self.state = state
             self.current = state.get('installed', '')
-            preference = ('CachyOS EAC' if state.get('eac_default') else
-                          'CachyOS EAC no próximo boot' if state.get('eac_next') else 'Arch Linux')
+            preference = ('CachyOS EAC no próximo boot' if state.get('eac_next') else
+                          'CachyOS no próximo boot' if state.get('cachyos_next') else
+                          'CachyOS EAC' if state.get('eac_default') else
+                          'CachyOS' if state.get('cachyos_default') else 'Arch Linux')
             self.status.setText(f"Em uso: {state.get('running', '—')}  ·  Boot: {preference}\n"
                                 f"Secure Boot: {state.get('secure_boot', '—')}  ·  TPM 2.0: {state.get('tpm2', '—')}")
             self.lts.setText(f"Arch Linux LTS · recuperação  ·  {state.get('lts') or 'pacote ausente'}")
-            setup = (f"Versão {state['eac']} instalada." if state.get('eac_packages')
-                     else 'Perfil EAC ainda indisponível nesta instalação.')
-            self.eac_status.setText('Kernel assinado para os requisitos do Fortnite. ' + setup)
+            version = state.get('cachyos')
+            self.cachyos_status.setText(f'Kernel padrão {version} instalado.' if version
+                                        else 'Kernel padrão disponível para instalação.')
+            setup = ('Componentes EAC instalados.' if state.get('eac_packages')
+                     else 'Componentes EAC opcionais.')
+            self.eac_status.setText('Kernel assinado para Fortnite e outros jogos com EAC. ' + setup)
         current = self.current
         items = list(dict.fromkeys(v for v in (current, *state.get('versions', ())) if v))
         self.versions.blockSignals(True)
@@ -1537,11 +1583,47 @@ class KernelDialog(QDialog):
                 'Para iniciar com a versão escolhida, selecione Callas OS Linux ao reiniciar.',
                 lambda: self.controller.start('kernel:' + version, True), 'Trocar kernel')
 
+    def choose_cachyos(self):
+        ready = self.state.get('cachyos_ready')
+        if ready and self.state.get('eac_packages'):
+            self.choose_profile('cachyos-once')
+            return
+
+        question = QMessageBox(self)
+        question.setWindowTitle('Selecionar o kernel CachyOS')
+        question.setIcon(QMessageBox.Question)
+        question.setText('Deseja adicionar os componentes do Easy Anti-Cheat junto com o kernel CachyOS?')
+        question.setInformativeText(self.EAC_COMPONENTS)
+        question.setStandardButtons(QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+        question.button(QMessageBox.Yes).setText('Sim, adicionar EAC')
+        question.button(QMessageBox.No).setText('Não, só o kernel')
+        question.button(QMessageBox.Cancel).setText('Cancelar')
+        question.setDefaultButton(QMessageBox.Cancel)
+        choice = question.exec()
+        if choice == QMessageBox.Yes:
+            self.controller.start('cachyos-install:with-eac', True)
+        elif choice == QMessageBox.No:
+            action = 'boot-profile:cachyos-once' if ready else 'cachyos-install:standard'
+            self.controller.start(action, True)
+
+    def repair_cachyos(self):
+        self.controller.confirm_action(
+            'Reparar ou atualizar CachyOS',
+            'Consultar os pacotes disponíveis e preparar novamente a entrada UEFI do CachyOS padrão?',
+            lambda: self.controller.start('cachyos-install:standard', True), 'Reparar ou atualizar')
+
+    def install_eac(self):
+        self.controller.confirm_action(
+            'Componentes do Easy Anti-Cheat', self.EAC_COMPONENTS,
+            lambda: self.controller.start('cachyos-install:eac', True), 'Baixar e preparar')
+
     def choose_profile(self, profile):
         title, text = {
             'arch': ('Usar Arch como principal', 'Priorizar o Arch Linux na ordem de inicialização?'),
+            'cachyos-once': ('Testar CachyOS', 'Selecionar o kernel padrão do CachyOS para o próximo boot?'),
+            'cachyos-default': ('Usar CachyOS como principal', 'Priorizar o kernel padrão do CachyOS na UEFI?'),
             'eac-once': ('Testar CachyOS EAC', 'Selecionar a entrada assinada do CachyOS para o próximo boot?'),
-            'eac-default': ('Usar CachyOS como principal', 'Priorizar a entrada assinada do CachyOS EAC na UEFI?'),
+            'eac-default': ('Usar CachyOS EAC como principal', 'Priorizar a entrada assinada do CachyOS EAC na UEFI?'),
         }[profile]
         self.controller.confirm_action(title, text, lambda: self.controller.start('boot-profile:' + profile, True),
                                        'Aplicar')
@@ -2796,6 +2878,14 @@ class Window(QWidget):
                     'Seleção aplicada. Reinicie para iniciar pelo perfil escolhido.'
                     if self.action.startswith('boot-profile:')
                     else 'Kernel e boot verificados. Reinicie pela entrada Arch do Callas OS.')
+            if self.action.startswith('cachyos-install:'):
+                self.reboot_pending = 'CALLAS_CACHYOS_BOOTNEXT' in self.details.toPlainText().splitlines()
+                self.restart_panel.setVisible(self.reboot_pending)
+                self.status.setText(
+                    'Kernel preparado. Reinicie para testar o perfil selecionado.'
+                    if self.reboot_pending else
+                    'Componentes preparados. Confira nos detalhes o estado do boot EAC antes de testar.')
+                self.set_details_visible(not self.reboot_pending)
             if self.action in ('sistema', 'nativos', 'callas', 'flatpaks'):
                 self.reboot_pending = (self.action in ('sistema', 'callas') or
                                        reboot_needed(self.before, after, Path('/run/reboot-required').exists()))

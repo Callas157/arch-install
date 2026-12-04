@@ -49,6 +49,7 @@ FILES = (
     "assets/profile-pictures/callas-profile.png",
     "programas-callas-os/atualizador/callas-boot-theme.py",
     "programas-callas-os/atualizador/callas-secure-boot.py",
+    "programas-callas-os/atualizador/callas-cachyos-packages.py",
     "programas-callas-os/atualizador/callas-secure-boot.service",
     "programas-callas-os/atualizador/callas-secure-boot.initcpio",
     "programas-callas-os/atualizador/callas-apps.py",

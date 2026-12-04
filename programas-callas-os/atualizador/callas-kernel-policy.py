@@ -360,7 +360,7 @@ def catalog_state(refresh=False):
 
 
 def kernel_status():
-    names = ('linux', 'linux-lts', 'linux-cachyos-eac', 'systemd-boot-cachyos-signed', 'cachyos-eac-signing-key')
+    names = ('linux', 'linux-lts', 'linux-cachyos-eac', 'systemd-boot-cachyos-signed', 'cachyos-eac-signing-key', 'linux-cachyos')
     result = subprocess.run(['/usr/bin/pacman', '-Q', *names], text=True, capture_output=True, timeout=5)
     installed = dict(line.split(maxsplit=1) for line in result.stdout.splitlines() if ' ' in line)
     try:
@@ -369,10 +369,12 @@ def kernel_status():
         firmware = json.loads(status)
     except (OSError, subprocess.SubprocessError, ValueError):
         firmware = {}
+    firmware['cachyos_ready'] = bool(installed.get('linux-cachyos') and firmware.get('cachyos_ready'))
     versions, stale, error = catalog_state()
     return {'installed': installed.get('linux', ''), 'lts': installed.get('linux-lts', ''),
             'eac': installed.get('linux-cachyos-eac', ''),
-            'eac_packages': all(name in installed for name in names[2:]), **firmware,
+            'eac_packages': all(name in installed for name in names[2:5]),
+            'cachyos': installed.get('linux-cachyos', ''), **firmware,
             'running': os.uname().release, 'versions': versions, 'stale': stale, 'error': error}
 
 
