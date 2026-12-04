@@ -135,6 +135,7 @@ def clean(user):
         prune_builds()
         run(['/usr/local/libexec/callas-logs', '--prune-root'])
         storage().as_user(user, ['/usr/local/libexec/callas-logs', '--prune'])
+        storage().as_user(user, ['/usr/local/libexec/callas-kernel-policy', '--kernel-cache-clear'])
         print('Limpeza segura concluída. Órfãos, VMs, ISOs, navegador e caches de shaders não foram removidos.')
 
 def prune_builds():

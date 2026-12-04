@@ -471,6 +471,14 @@ with ThreadPoolExecutor(max_workers=4) as pool:
         pass
 CALLAS_STORAGE_STAGE
 
+CALLAS_SIGNING_STAGE="$CALLAS_SECURITY_TMP/secure-boot-keys"
+CALLAS_BOOT_MODE=$(python "$CALLAS_SECURITY_TMP/callas-secure-boot.py" --installation-check "$CALLAS_SIGNING_STAGE")
+CALLAS_BOOT_PACKAGES=()
+if [[ $CALLAS_BOOT_MODE == signed ]]; then
+  CALLAS_BOOT_PACKAGES=(sbctl sbsigntools systemd-ukify)
+  pacman -Sp -- "${CALLAS_BOOT_PACKAGES[@]}" >/dev/null
+fi
+
 # Os pares vêm do Core atual. Consulte a resolução antes de apagar discos.
 # O pacstrap instala e verifica assinaturas dos dois no mesmo conjunto de repositórios.
 kernel_plan=$(LC_ALL=C pacman -Sp --print-format '%n %v' -- linux linux-headers linux-lts linux-lts-headers)
@@ -584,7 +592,7 @@ done
 echo ">>> Instalando pacotes (isso demora)"
 pacstrap -K /mnt \
   base linux linux-headers linux-lts linux-lts-headers linux-firmware "$UCODE_PACKAGE" \
-  base-devel sudo nano git curl gnupg acl grub efibootmgr dkms pciutils usbutils usb_modeswitch libnotify \
+  base-devel sudo nano git curl gnupg acl grub efibootmgr dkms pciutils usbutils usb_modeswitch libnotify "${CALLAS_BOOT_PACKAGES[@]}" \
   networkmanager "${REDE_PACOTES[@]}" \
   plasma-desktop sddm sddm-kcm plasma-nm plasma-pa kscreen powerdevil xorg-xwayland \
   konsole dolphin kate ark gwenview okular spectacle kdeplasma-addons \
@@ -601,6 +609,11 @@ pacstrap -K /mnt \
   zram-generator ufw plasma-firewall rebuild-detector pacman-contrib gpu-screen-recorder-ui
 
 genfstab -U /mnt > /mnt/etc/fstab
+
+if [[ $CALLAS_BOOT_MODE == signed ]]; then
+  install -d -m 0700 /mnt/var/lib/sbctl/keys/db
+  install -m 0600 "$CALLAS_SIGNING_STAGE/db.key" "$CALLAS_SIGNING_STAGE/db.pem" /mnt/var/lib/sbctl/keys/db/
+fi
 
 installed_kernels=$(LC_ALL=C arch-chroot /mnt pacman -Q linux linux-headers linux-lts linux-lts-headers)
 verificar_pares_kernel "$installed_kernels"
@@ -2605,22 +2618,21 @@ trap - EXIT
 CALLAS_GRUB_CUSTOM
 chmod 0755 /usr/local/libexec/callas-grub-custom
 
-# Instala a entrada UEFI normal. Alguns firmwares/VMs recusam gravar NVRAM;
-# isso não deve impedir a instalação porque também criamos o caminho fallback.
-if ! grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=CallasOS --recheck; then
-  aviso 'Não consegui gravar a entrada UEFI na NVRAM; usando o caminho de boot fallback.'
+# A cadeia assinada arranca diretamente pela UKI. A configuração do GRUB continua
+# disponível para validar as entradas e manter os mesmos parâmetros de boot.
+if [[ ! -f /var/lib/sbctl/keys/db/db.key ]]; then
+  if ! grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=CallasOS --recheck; then
+    aviso 'Não consegui gravar a entrada UEFI na NVRAM; usando o caminho de boot fallback.'
+  fi
+  grub-install --target=x86_64-efi --efi-directory=/boot --removable --no-nvram --recheck
+  [[ -f /boot/grub/x86_64-efi/normal.mod && -f /boot/EFI/BOOT/BOOTX64.EFI ]] || {
+    echo 'ERRO: o executável fallback do GRUB não foi criado.' >&2
+    exit 1
+  }
 fi
-
-# Instala SEMPRE o fallback UEFI padrão (EFI/BOOT/BOOTX64.EFI).
-# Não adiciona espera ao boot e aumenta a chance de iniciar em firmwares/VMs chatos.
-grub-install --target=x86_64-efi --efi-directory=/boot --removable --no-nvram --recheck
-
+install -d /boot/grub
 /usr/local/libexec/callas-grub-custom
-[[ -s /boot/grub/grub.cfg && -f /boot/grub/x86_64-efi/normal.mod ]]
-[[ -f /boot/EFI/BOOT/BOOTX64.EFI ]] || {
-  echo "ERRO: o executável fallback do GRUB não foi criado." >&2
-  exit 1
-}
+[[ -s /boot/grub/grub.cfg ]]
 
 systemctl --root=/ enable NetworkManager sddm bluetooth fstrim.timer systemd-timesyncd
 
@@ -2783,6 +2795,9 @@ SUDO_USER="$usuario" bash "$CALLAS_RELEASE_DIR/callas-security.sh" "$usuario" --
 # são registradas, nunca levam a uma formatação ou reparação destrutiva.
 "$libexec/callas-storage-setup" "$usuario" "$@"
 como_usuario "$libexec/callas-nekofetch"
+if [[ -f /var/lib/sbctl/keys/db/db.key ]]; then
+  "$libexec/callas-secure-boot" --prepare-installation
+fi
 "$libexec/callas-version" --complete "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
 rm -rf -- "$CALLAS_RELEASE_DIR"
 

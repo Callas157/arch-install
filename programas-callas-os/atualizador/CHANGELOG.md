@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.42.0 — 2026-12-04
+
+- Remodela apenas a aba Kernel Linux. Mostra o estado local sem esperar o Arquivo do Arch, atualiza a lista em segundo plano e mantém um cache pequeno de metadados que a Limpeza segura pode remover.
+- Permite testar e escolher como principal uma entrada CachyOS EAC já provisionada, mantendo o kernel Arch e a recuperação LTS disponíveis.
+- Detecta Secure Boot e TPM 2.0 antes de formatar. Em uma mídia já inicializada com Secure Boot ativo e uma chave conferida, prepara as entradas Arch assinadas para o sistema novo.
+
 ## 3.41.0 — 2026-12-04
 
 - A instalação limpa e o Callas OS Update detectam Secure Boot e TPM 2.0 a cada boot. Em máquinas com ESP em `/boot`, a preparação local cria entradas UEFI assinadas para Linux e Linux LTS e mantém as imagens sincronizadas com o mkinitcpio. O cadastro do certificado no firmware é feito uma vez por máquina. Consulte [Secure Boot e TPM 2.0](../instrucoes/secure-boot-tpm2.md).

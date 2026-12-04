@@ -265,6 +265,8 @@ def action_command(action):
         return [KERNEL_POLICY, '--nvidia-repair-installed', action.split(':', 1)[1]]
     if action.startswith('kernel:'):
         return [KERNEL_POLICY, '--kernel-select', action.split(':', 1)[1]]
+    if action in ('boot-profile:arch', 'boot-profile:eac-once', 'boot-profile:eac-default'):
+        return ['/usr/local/libexec/callas-secure-boot', '--boot-profile', action.split(':', 1)[1]]
     if action == 'disks': return ['/usr/local/libexec/callas-automount', user, '--manual']
     if action.startswith('graphics:') and action.split(':', 1)[1] in GRAPHICS_PROFILES:
         return ['/usr/local/libexec/callas-native', '--graphics', action.split(':', 1)[1]]
@@ -1384,89 +1386,165 @@ class DisksDialog(QDialog):
 class KernelDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.busy = False
+        self.process = None
         self.current = ''
+        self.state = {}
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 25, 28, 24)
-        layout.setSpacing(14)
-        page_heading(layout, 'Kernel Linux', 'system-software-update', 'Seleção do kernel principal')
-        form = panel_layout(layout)
-        self.status = QLabel()
+        layout.setContentsMargins(24, 16, 24, 16)
+        layout.setSpacing(10)
+        page_heading(layout, 'Kernel Linux', 'system-software-update')
+        self.status = QLabel('Lendo kernels instalados…', objectName='subtitle')
         self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
-        form.addWidget(self.status)
-        form.addWidget(QLabel('Versão do kernel principal'))
+        layout.addWidget(self.status)
+
+        cards = QHBoxLayout()
+        layout.addLayout(cards)
+        arch = panel_layout(cards)
+        arch.addWidget(QLabel('Arch Linux', objectName='panelTitle'))
+        arch.addWidget(QLabel('Versão do kernel principal'))
         self.versions = QComboBox()
         self.versions.setEditable(True)
         self.versions.setInsertPolicy(QComboBox.NoInsert)
         self.versions.editTextChanged.connect(self.update_button)
-        form.addWidget(self.versions)
+        arch.addWidget(self.versions)
+        self.apply = QPushButton('Trocar versão', objectName='primary')
+        self.apply.clicked.connect(self.choose)
+        arch.addWidget(self.apply)
+        self.arch_default = QPushButton('Usar Arch como principal')
+        self.arch_default.clicked.connect(lambda: self.choose_profile('arch'))
+        self.arch_default.hide()
+        arch.addWidget(self.arch_default)
+        arch.addStretch()
+
+        eac = panel_layout(cards)
+        eac.addWidget(QLabel('CachyOS EAC', objectName='panelTitle'))
+        self.eac_status = QLabel('Kernel assinado para os requisitos do Fortnite.')
+        self.eac_status.setTextFormat(Qt.PlainText)
+        self.eac_status.setWordWrap(True)
+        eac.addWidget(self.eac_status)
+        self.eac_once = QPushButton('Testar no próximo boot')
+        self.eac_once.clicked.connect(lambda: self.choose_profile('eac-once'))
+        eac.addWidget(self.eac_once)
+        self.eac_default = QPushButton('Usar CachyOS como principal')
+        self.eac_default.clicked.connect(lambda: self.choose_profile('eac-default'))
+        eac.addWidget(self.eac_default)
+        eac.addStretch()
+
+        recovery = panel_layout(layout)
+        self.lts = QLabel('Arch Linux LTS · recuperação')
+        self.lts.setTextFormat(Qt.PlainText)
+        recovery.addWidget(self.lts)
+        self.catalog_status = QLabel('', objectName='subtitle')
+        self.catalog_status.setWordWrap(True)
+        self.catalog_status.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.catalog_status)
         layout.addStretch()
         row = QHBoxLayout()
-        self.reload = QPushButton('Atualizar lista')
-        self.reload.clicked.connect(self.refresh)
+        self.reload = QPushButton('Atualizar lista do Arch')
+        self.reload.clicked.connect(lambda: self.load_catalog(remote=True))
         row.addWidget(self.reload)
         row.addStretch()
         back = QPushButton('Voltar')
         back.clicked.connect(self.reject)
         row.addWidget(back)
-        self.apply = QPushButton('Trocar kernel', objectName='primary')
-        self.apply.setEnabled(False)
-        self.apply.clicked.connect(self.choose)
-        row.addWidget(self.apply)
         layout.addLayout(row)
-        QTimer.singleShot(0, self.refresh)
+        self.update_button()
+        QTimer.singleShot(0, self.load_catalog)
 
     def update_button(self, *_):
         version = self.versions.currentText().strip()
         valid = bool(re.fullmatch(r'[0-9][0-9A-Za-z_.+]*-[0-9]+(?:\.[0-9]+)*', version))
-        self.apply.setEnabled(not self.busy and valid and version != self.current)
+        self.apply.setEnabled(valid and version != self.current)
+        state = self.state
+        available = (state.get('eac_packages') and state.get('eac_diagnostic')
+                     and state.get('secure_boot') == state.get('tpm2') == 'ativo')
+        self.eac_once.setEnabled(bool(available) and not state.get('eac_next') and not state.get('eac_default'))
+        self.eac_default.setEnabled(bool(available) and state.get('running', '').endswith('-cachyos-eac')
+                                    and not state.get('eac_default'))
+        self.arch_default.setVisible(bool(state.get('eac_default') or state.get('eac_next')))
 
-    def refresh(self):
-        self.busy = True
-        self.reload.setEnabled(False)
+    def render_catalog(self, state, remote):
+        selected = self.versions.currentText()
+        if not remote:
+            self.state = state
+            self.current = state.get('installed', '')
+            preference = ('CachyOS EAC' if state.get('eac_default') else
+                          'CachyOS EAC no próximo boot' if state.get('eac_next') else 'Arch Linux')
+            self.status.setText(f"Em uso: {state.get('running', '—')}  ·  Boot: {preference}\n"
+                                f"Secure Boot: {state.get('secure_boot', '—')}  ·  TPM 2.0: {state.get('tpm2', '—')}")
+            self.lts.setText(f"Arch Linux LTS · recuperação  ·  {state.get('lts') or 'pacote ausente'}")
+            setup = (f"Versão {state['eac']} instalada." if state.get('eac_packages')
+                     else 'Perfil EAC ainda indisponível nesta instalação.')
+            self.eac_status.setText('Kernel assinado para os requisitos do Fortnite. ' + setup)
+        current = self.current
+        items = list(dict.fromkeys(v for v in (current, *state.get('versions', ())) if v))
+        self.versions.blockSignals(True)
         self.versions.clear()
+        self.versions.addItems(items)
+        self.versions.setEditText(selected or current)
+        self.versions.blockSignals(False)
+        self.catalog_status.setText(state.get('error') or '')
         self.update_button()
-        self.status.setText('Consultando os kernels instalados e o arquivo do Arch…')
-        process = QProcess(self)
+
+    def load_catalog(self, remote=False):
+        if self.process is not None:
+            return
+        self.reload.setEnabled(False)
+        if remote:
+            self.catalog_status.setText('Atualizando lista do Arch em segundo plano…')
+        process = self.process = QProcess(self)
+        deadline = QTimer(process)
+        deadline.setSingleShot(True)
+        deadline.timeout.connect(process.kill)
 
         def finish(code, *_):
-            self.busy = False
+            if self.process is not process:
+                return
+            deadline.stop()
+            self.process = None
             self.reload.setEnabled(True)
+            refresh = False
             try:
                 if code:
-                    error = bytes(process.readAllStandardError()).decode('utf-8', 'replace').strip()
-                    raise ValueError(error or 'Não consegui iniciar o gerenciador de kernels.')
+                    raise ValueError('Não consegui consultar a lista de kernels.')
                 state = json.loads(bytes(process.readAllStandardOutput()))
-                self.current = state['installed']
-                self.status.setText(f"Em uso {state['running']}\nPrincipal {self.current} · LTS {state['lts']}")
-                self.versions.addItem(self.current)
-                for version in state['versions']:
-                    if version != self.current:
-                        self.versions.addItem(version)
-                if state.get('error'):
-                    self.status.setText(self.status.text() + '\n' + state['error'])
-            except (ValueError, KeyError, TypeError) as exc:
-                self.status.setText(str(exc))
-            self.update_button()
+                self.render_catalog(state, remote)
+                refresh = not remote and state.get('stale')
+            except (ValueError, TypeError, AttributeError):
+                self.catalog_status.setText('Lista indisponível. Você pode informar uma versão completa do Arch.')
             process.deleteLater()
+            if refresh:
+                self.load_catalog(remote=True)
 
         process.finished.connect(finish)
         process.errorOccurred.connect(lambda error: finish(1) if error == QProcess.FailedToStart else None)
-        process.start(KERNEL_POLICY, ['--kernel-list'])
+        process.start(KERNEL_POLICY, ['--kernel-refresh' if remote else '--kernel-list'])
+        if self.process is process:
+            deadline.start(18000 if remote else 10000)
+
+    def reject(self):
+        if self.process is not None:
+            self.process.kill()
+        super().reject()
 
     def choose(self):
         if self.apply.isEnabled():
             version = self.versions.currentText().strip()
             self.controller.confirm_action(
                 'Trocar o kernel Linux',
-                f'Instalar Linux {version} e os headers correspondentes? O LTS permanece disponível no GRUB. '
+                f'Instalar Linux {version} e os headers correspondentes? O LTS permanece disponível. '
                 'Para iniciar com a versão escolhida, selecione Callas OS Linux ao reiniciar.',
                 lambda: self.controller.start('kernel:' + version, True), 'Trocar kernel')
 
-    def reject(self):
-        if not self.busy:
-            super().reject()
+    def choose_profile(self, profile):
+        title, text = {
+            'arch': ('Usar Arch como principal', 'Priorizar o Arch Linux na ordem de inicialização?'),
+            'eac-once': ('Testar CachyOS EAC', 'Selecionar a entrada assinada do CachyOS para o próximo boot?'),
+            'eac-default': ('Usar CachyOS como principal', 'Priorizar a entrada assinada do CachyOS EAC na UEFI?'),
+        }[profile]
+        self.controller.confirm_action(title, text, lambda: self.controller.start('boot-profile:' + profile, True),
+                                       'Aplicar')
 
 
 class G920Dialog(QDialog):
@@ -2711,10 +2789,13 @@ class Window(QWidget):
                 self.reboot_pending = True
                 self.restart_panel.show()
                 self.status.setText('Driver NVIDIA e boot verificados. Reinicie para carregar a versão escolhida.')
-            if self.action.startswith('kernel:'):
+            if self.action.startswith(('kernel:', 'boot-profile:')):
                 self.reboot_pending = True
                 self.restart_panel.show()
-                self.status.setText('Kernel e boot verificados. No GRUB, escolha Callas OS Linux para iniciar com essa versão.')
+                self.status.setText(
+                    'Seleção aplicada. Reinicie para iniciar pelo perfil escolhido.'
+                    if self.action.startswith('boot-profile:')
+                    else 'Kernel e boot verificados. Reinicie pela entrada Arch do Callas OS.')
             if self.action in ('sistema', 'nativos', 'callas', 'flatpaks'):
                 self.reboot_pending = (self.action in ('sistema', 'callas') or
                                        reboot_needed(self.before, after, Path('/run/reboot-required').exists()))

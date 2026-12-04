@@ -161,3 +161,54 @@ class FirmwareTests(unittest.TestCase):
             hook = base / 'etc/initcpio/post/90-callas-secure-boot'
             self.assertTrue(os.access(hook, os.X_OK))
             self.assertEqual(hook.read_bytes(), (UPDATER / 'callas-secure-boot.initcpio').read_bytes())
+
+    def test_active_install_requires_an_already_enrolled_certificate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / 'backup'
+            with patch.multiple(boot, hardware=lambda: ('ativo', 'ativo'), trusted_key=lambda *_: False), patch.object(Path, 'is_mount', return_value=True), patch.object(boot.os, 'statvfs', return_value=type('Mount', (), {'f_flag': 0})()):
+                with self.assertRaisesRegex(ValueError, 'certificado'):
+                    boot.installation_check(destination)
+            self.assertFalse(destination.exists())
+
+    def test_normal_install_does_not_require_keys_even_with_tpm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / 'backup'
+            with patch.object(boot, 'hardware', return_value=('desativado', 'ativo')), patch.object(Path, 'is_mount', return_value=True):
+                self.assertEqual(boot.installation_check(destination), 'normal')
+            self.assertFalse(destination.exists())
+
+    def test_installer_checks_firmware_before_disk_writes_and_signs_before_completion(self):
+        source = (ROOT.parent / 'instalar-arch.sh').read_text()
+        self.assertLess(source.index('--installation-check'), source.index('wipefs -af "$DISCO"'))
+        self.assertLess(source.index('--prepare-installation'), source.index('--complete "$CALLAS_RELEASE_DIR/VERSION"'))
+
+    def test_existing_eac_profile_requires_a_successful_boot_before_promotion(self):
+        partition = 'e30fab5f-cfb4-4878-9056-31f8fbc37303'
+        efi = ('BootOrder: 0002,0003\n'
+               f'Boot0002* Arch HD(1,GPT,{partition},0x800,0x800)/{boot.loader("linux")}\n'
+               f'Boot0003* LTS HD(1,GPT,{partition},0x800,0x800)/{boot.loader("linux-lts")}\n'
+               f'Boot0006* CachyOS EAC\tHD(1,GPT,{partition},0x800,0x800)/{boot.EAC_LOADER}\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / 'loader/entries').mkdir(parents=True)
+            (base / 'loader/entries/cachyos-eac.conf').touch()
+            diagnostic = base / 'eac-status'
+            diagnostic.touch()
+            lock = base / 'lock'
+            with patch.multiple(boot, BOOT=base, EAC_STATUS=diagnostic,
+                                esp=lambda: ('TEST', '/dev/test', 1, partition),
+                                hardware=lambda: ('ativo', 'ativo')), patch.object(
+                                    boot, 'open', side_effect=lambda *_: lock.open('a'), create=True), patch.object(
+                                    boot, 'run') as run, patch.object(
+                                    boot, 'efibootmgr', return_value=efi) as firmware, patch.object(
+                                    boot, 'trusted_key', return_value=True), patch.object(
+                                    boot, 'efi_number', side_effect=[None, '0002', '0006', None, '0006']):
+                boot.select_boot_profile('eac-once')
+                firmware.assert_called_with('--bootnext', '0006')
+                run.assert_called_with(diagnostic)
+                with self.assertRaisesRegex(ValueError, 'Inicie uma vez'):
+                    boot.select_boot_profile('eac-default')
+                self.assertNotIn(unittest.mock.call('--bootorder', '0006,0002,0003'), firmware.call_args_list)
+                with patch.object(boot.os, 'uname', return_value=type('Uname', (), {'release': '7.3-cachyos-eac'})()):
+                    boot.select_boot_profile('eac-default')
+                firmware.assert_called_with('--bootorder', '0006,0002,0003')

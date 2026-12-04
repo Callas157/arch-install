@@ -76,6 +76,24 @@ class UpdaterGuiTests(unittest.TestCase):
         self.assertEqual(gui.action_command('kernel:7.2.15.arch1-1'),
                          [gui.KERNEL_POLICY, '--kernel-select', '7.2.15.arch1-1'])
 
+    def test_kernel_refresh_keeps_selection_and_gates_eac_default(self):
+        with patch.object(gui.QTimer, 'singleShot'):
+            dialog = gui.KernelDialog()
+        dialog.render_catalog({'running': '7.3-arch', 'installed': '7.3-1', 'lts': '6.18-1',
+                               'versions': ['7.3-1', '7.2-1'], 'eac': '7.3-1', 'eac_diagnostic': True,
+                               'eac_packages': True, 'secure_boot': 'ativo', 'tpm2': 'ativo'}, False)
+        dialog.versions.setEditText('7.2-1')
+        dialog.render_catalog({'versions': ['7.3-1', '7.2-1'], 'error': 'Sem rede'}, True)
+        self.assertEqual(dialog.versions.currentText(), '7.2-1')
+        self.assertIn('6.18-1', dialog.lts.text())
+        self.assertTrue(dialog.eac_once.isEnabled())
+        self.assertFalse(dialog.eac_default.isEnabled())
+        dialog.state['running'] = '7.3-cachyos-eac'
+        dialog.update_button()
+        self.assertTrue(dialog.eac_default.isEnabled())
+        self.assertEqual(gui.action_command('boot-profile:eac-default'),
+                         ['/usr/local/libexec/callas-secure-boot', '--boot-profile', 'eac-default'])
+
     def test_monitor_list_stays_between_texts_and_secondary_actions_stay_at_bottom(self):
         with patch.object(gui.MonitorDialog, 'detect'):
             dialog = gui.MonitorDialog()

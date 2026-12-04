@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -309,6 +310,70 @@ def kernel_catalog():
                                                 for part in re.split(r'([0-9]+)', version)),
                       reverse=True)
     return {v: dict(zip(PRIMARY_PAIR, (kernel[v], headers[v]))) for v in versions}
+
+
+KERNEL_CACHE_BYTES = 128 * 1024
+KERNEL_CACHE_VERSIONS = 512
+KERNEL_CACHE_AGE = 24 * 60 * 60
+
+
+def kernel_cache():
+    return Path.home() / '.cache/callas-os/kernel-catalog.json'
+
+
+def catalog_state(refresh=False):
+    cache = kernel_cache()
+    versions, stale = [], True
+    try:
+        with cache.open('rb') as stream:
+            data = stream.read(KERNEL_CACHE_BYTES + 1)
+        if len(data) <= KERNEL_CACHE_BYTES:
+            saved = json.loads(data)
+            entries = saved['versions']
+            if (isinstance(entries, list) and len(entries) <= KERNEL_CACHE_VERSIONS
+                    and all(isinstance(v, str) and len(v) <= 120 and ARCH_VERSION.fullmatch(v) for v in entries)):
+                versions = entries
+                stale = not 0 <= time.time() - saved['timestamp'] < KERNEL_CACHE_AGE or not entries
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    if not refresh:
+        return versions, stale, ''
+    try:
+        updated = [v for v in kernel_catalog() if len(v) <= 120][:KERNEL_CACHE_VERSIONS]
+        if not updated:
+            raise ValueError('Índice vazio')
+    except (OSError, ValueError):
+        return versions, True, 'Arquivo do Arch indisponível. Você ainda pode informar a versão completa.'
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode='w', dir=cache.parent, delete=False) as output:
+            temporary = Path(output.name)
+            try:
+                json.dump({'versions': updated, 'timestamp': time.time()}, output)
+                output.close()
+                temporary.replace(cache)
+            finally:
+                temporary.unlink(missing_ok=True)
+    except OSError:
+        return updated, True, 'Lista atualizada. O cache local está indisponível.'
+    return updated, False, ''
+
+
+def kernel_status():
+    names = ('linux', 'linux-lts', 'linux-cachyos-eac', 'systemd-boot-cachyos-signed', 'cachyos-eac-signing-key')
+    result = subprocess.run(['/usr/bin/pacman', '-Q', *names], text=True, capture_output=True, timeout=5)
+    installed = dict(line.split(maxsplit=1) for line in result.stdout.splitlines() if ' ' in line)
+    try:
+        status = subprocess.check_output(['/usr/local/libexec/callas-secure-boot', '--profile-status'],
+                                         text=True, timeout=3)
+        firmware = json.loads(status)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        firmware = {}
+    versions, stale, error = catalog_state()
+    return {'installed': installed.get('linux', ''), 'lts': installed.get('linux-lts', ''),
+            'eac': installed.get('linux-cachyos-eac', ''),
+            'eac_packages': all(name in installed for name in names[2:]), **firmware,
+            'running': os.uname().release, 'versions': versions, 'stale': stale, 'error': error}
 
 
 def stage_packages(urls, directory):
@@ -790,16 +855,14 @@ def main():
         check_nvidia_hardware(Path(args[1]), INITIAL_DRIVER)
         return 0
     if args == ['--kernel-list']:
-        with contextlib.redirect_stdout(sys.stderr):
-            installed = primary_version()
-            lts = command(['/usr/bin/pacman', '-Q', 'linux-lts']).split()[1]
-        state = {'installed': installed, 'lts': lts, 'running': os.uname().release,
-                 'versions': []}
-        try:
-            state['versions'] = list(kernel_catalog())
-        except (OSError, ValueError):
-            state['error'] = 'Lista do Arquivo do Arch indisponível. Você pode digitar a versão completa do pacote.'
-        print(json.dumps(state))
+        print(json.dumps(kernel_status()))
+        return 0
+    if args == ['--kernel-cache-clear'] and os.geteuid() != 0:
+        kernel_cache().unlink(missing_ok=True)
+        return 0
+    if args == ['--kernel-refresh'] and os.geteuid() != 0:
+        versions, stale, error = catalog_state(refresh=True)
+        print(json.dumps({'versions': versions, 'stale': stale, 'error': error}))
         return 0
     if args == ['--nvidia-list']:
         try:
