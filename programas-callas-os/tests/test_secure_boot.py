@@ -182,6 +182,18 @@ class FirmwareTests(unittest.TestCase):
         self.assertLess(source.index('--installation-check'), source.index('wipefs -af "$DISCO"'))
         self.assertLess(source.index('--prepare-installation'), source.index('--complete "$CALLAS_RELEASE_DIR/VERSION"'))
 
+    def test_signed_installer_does_not_install_sbctl_with_partial_key_directory(self):
+        source = (ROOT.parent / 'instalar-arch.sh').read_text()
+        self.assertIn('CALLAS_BOOT_PACKAGES=(sbsigntools systemd-ukify)', source)
+
+    def test_unknown_secure_boot_stops_before_signing_or_formatting(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Path, 'is_mount', return_value=True):
+            base = Path(tmp)
+            with patch.multiple(boot, EFIVARS=base, TPM_CLASS=base):
+                with self.assertRaisesRegex(ValueError, 'Nenhum disco'):
+                    boot.installation_check(base / 'keys')
+                self.assertFalse((base / 'keys').exists())
+
     def test_existing_eac_profile_requires_a_successful_boot_before_promotion(self):
         partition = 'e30fab5f-cfb4-4878-9056-31f8fbc37303'
         efi = ('BootOrder: 0002,0003\n'
@@ -200,7 +212,8 @@ class FirmwareTests(unittest.TestCase):
                                 hardware=lambda: ('ativo', 'ativo')), patch.object(
                                     boot, 'open', side_effect=lambda *_: lock.open('a'), create=True), patch.object(
                                     boot, 'run') as run, patch.object(
-                                    boot, 'efibootmgr', return_value=efi) as firmware, patch.object(
+                                    boot, 'efibootmgr', side_effect=[efi, efi, efi, efi, efi, efi,
+                                      efi.replace('BootOrder: 0002,0003', 'BootOrder: 0006,0002,0003')]) as firmware, patch.object(
                                     boot, 'trusted_key', return_value=True), patch.object(
                                     boot, 'efi_number', side_effect=[None, '0002', '0006', None, '0006']):
                 boot.select_boot_profile('eac-once')
@@ -211,4 +224,4 @@ class FirmwareTests(unittest.TestCase):
                 self.assertNotIn(unittest.mock.call('--bootorder', '0006,0002,0003'), firmware.call_args_list)
                 with patch.object(boot.os, 'uname', return_value=type('Uname', (), {'release': '7.3-cachyos-eac'})()):
                     boot.select_boot_profile('eac-default')
-                firmware.assert_called_with('--bootorder', '0006,0002,0003')
+                firmware.assert_any_call('--bootorder', '0006,0002,0003')

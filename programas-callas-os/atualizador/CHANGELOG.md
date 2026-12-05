@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.44.0 — 2026-12-05
+
+- Atualizar geral resolve as versões dos perfis CachyOS instalados junto das atualizações do Arch e mantém a ordem UEFI. O perfil EAC em NVIDIA Open DKMS sincroniza o driver e os módulos assinados na mesma operação.
+- A instalação limpa usa a pilha NVIDIA Open DKMS 620.85.02 assinada. A instalação com Secure Boot ativo pode gerar as UKIs com a chave db, e a Central reconhece cópias do kernel assinadas por essa chave.
+- A Central valida o certificado e as imagens EAC antes das transações gerenciadas. A promoção do perfil EAC verifica também os grupos IOMMU ativos antes de torná-lo principal.
+
 ## 3.43.0 — 2026-12-04
 
 - A aba Kernel Linux oferece instalar o CachyOS padrão com ou sem Easy Anti-Cheat. Os componentes EAC também podem ser instalados depois, mediante ação do usuário. O Pacman utiliza os repositórios já configurados e verifica as assinaturas antes de instalar.

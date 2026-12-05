@@ -285,6 +285,37 @@ class KernelPolicyTests(unittest.TestCase):
             self.assertEqual([call.args[:2] for call in build.call_args_list],
                              [('linux', '610.57.04'), ('linux-lts', '610.57.04')])
 
+    def test_profile_update_validates_exact_plan_and_keeps_boot_order_out_of_pacman(self):
+        policy = self.load()
+        with tempfile.TemporaryDirectory() as temp:
+            hooks = Path(temp)
+            installed = {'linux-cachyos-eac': '7.3-1'}
+            targets = {'linux-cachyos-eac': ('cachyos/linux-cachyos-eac=7.3-2', '7.3-2')}
+            packages = policy.profile_packages()
+            with patch.object(policy, 'profile_packages', return_value=packages), \
+                 patch.object(policy, 'installed_packages', return_value={'linux-cachyos-eac': '7.3-2'}), \
+                 patch.object(policy.subprocess, 'run') as run:
+                with patch.multiple(packages, compatible_repositories=lambda: ['cachyos'],
+                                    profile_targets=lambda *_: targets,
+                                    output=lambda *args: '1' if args[0].endswith('vercmp')
+                                    else 'cachyos linux-cachyos-eac 7.3-2',
+                                    require_trusted_repo=lambda _: None):
+                    policy.update_profiles(['--needed'], installed, hooks, {'nvidia-utils'}, {})
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(len(commands), 2)
+                self.assertIn('-Su', commands[1])
+                self.assertIn('--ignore=nvidia-utils', commands[1])
+                self.assertNotIn('efibootmgr', ' '.join(commands[1]))
+                env = run.call_args.kwargs['env']
+                with patch.dict(policy.os.environ, env), patch.object(policy, 'profile_preflight') as preflight:
+                    policy.guard(['linux-cachyos-eac'], 'general', '')
+                    preflight.assert_called_once()
+                    with self.assertRaisesRegex(RuntimeError, 'alterou os pacotes'):
+                        policy.guard(['linux-cachyos-eac', 'nvidia-utils'], 'general', '')
+                    with patch.dict(policy.os.environ, CALLAS_PROFILE_DRIVERS='["nvidia-utils"]'):
+                        with self.assertRaisesRegex(RuntimeError, 'preserva os pacotes NVIDIA'):
+                            policy.guard(['nvidia-utils'], 'remove', '')
+
     def test_apps_do_not_trigger_kernel_compilation(self):
         policy = self.load()
         with patch.object(policy, 'verify_candidate') as build:

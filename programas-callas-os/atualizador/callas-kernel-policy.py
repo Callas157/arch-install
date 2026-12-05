@@ -9,6 +9,7 @@ hooks apply only to this process's pacman invocation.
 import contextlib
 import io
 import fcntl
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 PAIRS = {'linux': 'linux-headers', 'linux-lts': 'linux-lts-headers'}
+PROFILE_PAIRS = PAIRS | {'linux-cachyos': 'linux-cachyos-headers'}
+PROFILE_HELPER = '/usr/local/libexec/callas-secure-boot'
+PROFILE_KERNELS = ('linux-cachyos', 'linux-cachyos-eac')
 PINNED = {'nvidia-utils', 'nvidia-open-dkms', 'nvidia-open', 'nvidia-open-lts',
           'lib32-nvidia-utils', 'nvidia-settings', 'libxnvctrl', 'opencl-nvidia', 'lib32-opencl-nvidia'}
 VERSION_FILE = Path('/etc/callas-nvidia-version')
@@ -105,37 +109,44 @@ def verify_modules(root, release, version):
                 raise RuntimeError('Módulo compilado para outro kernel: ' + name)
 
 
-def verify_candidate(kernel, version, work, *, packages=None):
-    installed = command(['/usr/bin/pacman', '-Q', 'nvidia-open-dkms']).split()
-    if len(installed) != 2 or upstream_driver_version(installed[1]) != version:
-        raise RuntimeError('O pacote NVIDIA instalado mudou durante a validação.')
+def verify_candidate(kernel, version, work, *, packages=None, driver_archive=None, installed_kernel=False):
     source = SOURCE_ROOT / ('nvidia-' + version)
-    if not (source / 'dkms.conf').is_file():
-        raise RuntimeError('Fonte DKMS da NVIDIA fixada ausente; kernel preservado.')
-    if packages is None:
-        candidate_version = repository_version(kernel)
-        if candidate_version != repository_version(PAIRS[kernel]):
-            raise RuntimeError('Kernel e headers candidatos não têm a mesma versão.')
-        caches = [Path(p) for p in command(['/usr/bin/pacman-conf', 'CacheDir']).splitlines() if p]
-        if not caches:
-            raise RuntimeError('Cache do pacman indisponível; kernel preservado.')
-        packages = [archive(package, candidate_version, caches) for package in (kernel, PAIRS[kernel])]
     root = work / kernel
     root.mkdir(mode=0o700)
-    for package_path in packages:
-        # Pacman invokes this PreTransaction hook only after signature/integrity
-        # validation. Extract data only; never execute package install scripts.
-        command(['/usr/bin/bsdtar', '-xf', package_path, '-C', root, 'usr/lib/modules'])
-    modules = root / 'usr/lib/modules'
+    if driver_archive is None:
+        installed = command(['/usr/bin/pacman', '-Q', 'nvidia-open-dkms']).split()
+        if len(installed) != 2 or upstream_driver_version(installed[1]) != version:
+            raise RuntimeError('O pacote NVIDIA instalado mudou durante a validação.')
+    else:
+        command(['/usr/bin/bsdtar', '-xf', driver_archive, '-C', root, f'usr/src/{source.name}'])
+        source = root / 'usr/src' / source.name
+    if not (source / 'dkms.conf').is_file():
+        raise RuntimeError('Fonte DKMS da NVIDIA ausente; kernel preservado.')
+
+    if installed_kernel:
+        modules = MODULES
+    else:
+        if packages is None:
+            candidate_version = repository_version(kernel)
+            if candidate_version != repository_version(PROFILE_PAIRS[kernel]):
+                raise RuntimeError('Kernel e headers candidatos não têm a mesma versão.')
+            caches = [Path(p) for p in command(['/usr/bin/pacman-conf', 'CacheDir']).splitlines() if p]
+            if not caches:
+                raise RuntimeError('Cache do pacman indisponível; kernel preservado.')
+            packages = [archive(package, candidate_version, caches) for package in (kernel, PROFILE_PAIRS[kernel])]
+        for package_path in packages:
+            # Pacman runs this hook after package signature verification.
+            command(['/usr/bin/bsdtar', '-xf', package_path, '-C', root, 'usr/lib/modules'])
+        modules = root / 'usr/lib/modules'
     candidates = [p.parent for p in modules.glob('*/pkgbase') if p.read_text().strip() == kernel]
     if len(candidates) != 1 or not (candidates[0] / 'build/Makefile').is_file():
-        raise RuntimeError('Árvore de kernel/headers candidata incompleta.')
+        raise RuntimeError('Árvore de kernel/headers candidata incompleta: ' + kernel)
     release = candidates[0].name
     if not re.fullmatch(r'[a-zA-Z0-9_.+\-]+', release):
         raise RuntimeError('Release candidato inválido.')
     dkms_tree = root / 'dkms'
     dkms_tree.mkdir(mode=0o700)
-    sources = SOURCE_ROOT
+    sources = source.parent
     if version in DRIVER_COMPAT:
         sources = root / 'sources'
         candidate_source = sources / source.name
@@ -145,6 +156,7 @@ def verify_candidate(kernel, version, work, *, packages=None):
 export PATH=/usr/bin:/bin
 modules=$1 version=$2 release=$3 sources=$4 tree=$5
 mount --bind "$modules" /usr/lib/modules
+mount -o remount,bind,ro /usr/lib/modules
 mount --bind "$sources" /usr/src
 mount -o remount,bind,ro /usr/src
 dkms add -m nvidia -v "$version" --dkmstree "$tree" --sourcetree /usr/src --installtree "$modules"
@@ -175,7 +187,9 @@ ARCH_VERSION = re.compile(r'(?:[0-9]+:)?[0-9][0-9A-Za-z_.+]*-[0-9]+(?:\.[0-9]+)*
 PACKAGE_SUFFIX = re.compile(r'\.pkg\.tar\.(?:zst|xz)$')
 PRIMARY_PAIR = ('linux', PAIRS['linux'])
 INITIAL_KERNEL = '7.2.15.arch1-1'
+# Older saved installers consume --nvidia-install-default and expect 610.
 INITIAL_DRIVER = '610.57.04'
+CLEAN_DRIVER = '620.85.02'
 DRIVER_COMPAT = ('595.71.05', INITIAL_DRIVER)
 
 
@@ -283,9 +297,9 @@ def package_url(package, version):
     return f'{ARCHIVE_URL}/{package[0]}/{package}/{package}-{filename_version}-x86_64.pkg.tar.zst'
 
 
-def default_driver():
-    return {'version': INITIAL_DRIVER,
-            'packages': {p: package_url(p, INITIAL_DRIVER + '-1')
+def default_driver(version=INITIAL_DRIVER):
+    return {'version': version,
+            'packages': {p: package_url(p, version + '-1')
                          for p in (*DRIVER, 'nvidia-settings', 'libxnvctrl')}}
 
 
@@ -456,6 +470,59 @@ def prepare_transaction_hooks(work):
     return hooks
 
 
+def profile_packages():
+    path = Path(__file__).with_name('callas-cachyos-packages.py')
+    spec = importlib.util.spec_from_file_location('callas_cachyos_packages', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def update_profiles(arguments, installed, hooks, preserve, env):
+    packages = profile_packages()
+    # Refresh once. Preview and installation both use this exact sync database.
+    subprocess.run(['/usr/bin/pacman', '-Sy', '--noconfirm'], check=True, env=env)
+    repositories = packages.compatible_repositories()
+    if not repositories:
+        raise RuntimeError('Ative um repositório CachyOS compatível com esta CPU para atualizar o perfil.')
+    standard, eac = (name in installed for name in PROFILE_KERNELS)
+    profile = 'with-eac' if standard and eac else 'standard' if standard else 'eac'
+    targets = packages.profile_targets(profile, installed, repositories)
+    for name, (_, version) in targets.items():
+        if name in installed and int(packages.output('/usr/bin/vercmp', version, installed[name])) < 0:
+            raise RuntimeError(f'O repositório oferece uma versão anterior de {name}. Confira os espelhos.')
+    driver_targets = set(targets) & (packages.NVIDIA_OPEN.keys() | packages.NVIDIA_OPTIONAL.keys())
+    if driver_targets:
+        if not packages.NVIDIA_OPEN.keys() <= driver_targets:
+            raise RuntimeError('Atualize todos os componentes da pilha NVIDIA Open DKMS antes de usar EAC.')
+        if len({upstream_driver_version(targets[name][1]) for name in driver_targets}) != 1:
+            raise RuntimeError('Os repositórios ainda não oferecem uma pilha NVIDIA Open DKMS da mesma versão.')
+    selection = [target for target, _ in targets.values()]
+    pinned = preserve - driver_targets
+    options = ['-Su', *arguments]
+    if pinned:
+        options.append('--ignore=' + ','.join(sorted(pinned)))
+    preview = packages.output('/usr/bin/pacman', *options, '--print', '--print-format', '%r %n %v', '--', *selection)
+    planned = packages.parse_transaction(preview)
+    for name, (repo, version) in planned.items():
+        if repo.startswith('cachyos') and name not in (packages.PROFILE_PACKAGES | targets.keys()):
+            raise RuntimeError(f'O repositório {repo} também substituiria {name}. '
+                               'Confira a prioridade dos repositórios do Arch na configuração do Pacman.')
+        if name in targets and targets[name] != (f'{repo}/{name}={version}', version):
+            raise RuntimeError(f'O Pacman resolveu uma origem ou versão diferente para {name}.')
+    for repo in sorted({repo for repo, _ in planned.values()}):
+        packages.require_trusted_repo(repo)
+    env = dict(env, CALLAS_PROFILE_PLAN=json.dumps(planned),
+               CALLAS_PROFILE_DRIVERS=json.dumps(sorted(driver_targets)))
+    subprocess.run(['/usr/bin/pacman', '--hookdir', str(HOOK_DIRECTORY), '--hookdir', str(hooks),
+                    *options, '--', *selection], check=True, env=env)
+    current = installed_packages()
+    if any(current.get(name) != version for name, (_, version) in targets.items()):
+        raise RuntimeError('O Pacman não confirmou as versões do perfil. Confira os logs antes de reiniciar.')
+    if driver_targets:
+        write_driver_version(coherent_driver_version(installed_driver()))
+
+
 def general_update(arguments):
     if not arguments or arguments[0] != '-Syu':
         raise ValueError('A atualização geral requer uma transação pacman -Syu.')
@@ -463,13 +530,17 @@ def general_update(arguments):
     command(['/usr/bin/mountpoint', '-q', '/boot'])
     with DRIVER_LOCK.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        preserve = PINNED | {name for name in installed_packages() if protected_driver_package(name)}
+        installed = installed_packages()
+        preserve = PINNED | {name for name in installed if protected_driver_package(name)}
         env = dict(os.environ, CALLAS_KERNEL_UPDATE_CONTEXT='general', LC_ALL='C', PATH='/usr/bin:/bin')
         with tempfile.TemporaryDirectory(prefix='callas-general-update-', dir=WORK_DIRECTORY) as temp:
             hooks = prepare_transaction_hooks(Path(temp))
-            subprocess.run(['/usr/bin/pacman', '--hookdir', str(HOOK_DIRECTORY), '--hookdir', str(hooks),
-                            '-Syu', '--ignore=' + ','.join(sorted(preserve)), *arguments[1:]],
-                           check=True, env=env)
+            if any(kernel in installed for kernel in PROFILE_KERNELS):
+                update_profiles(arguments[1:], installed, hooks, preserve, env)
+            else:
+                subprocess.run(['/usr/bin/pacman', '--hookdir', str(HOOK_DIRECTORY), '--hookdir', str(hooks),
+                                '-Syu', '--ignore=' + ','.join(sorted(preserve)), *arguments[1:]],
+                               check=True, env=env)
 
 
 def select_kernel(version):
@@ -625,6 +696,10 @@ def run_driver_transaction(paths, version, work, *, expected):
         subprocess.run([KERNEL_CHECK], check=True, env=env)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         raise SelectionVerificationError(str(error), candidate) from error
+    write_driver_version(version)
+
+
+def write_driver_version(version):
     with tempfile.NamedTemporaryFile(mode='w', dir=VERSION_FILE.parent, delete=False) as marker:
         marker_path = Path(marker.name)
         try:
@@ -815,21 +890,99 @@ def repair_driver(*, adopt_installed=False, expected=None):
 
 
 
+def profile_preflight(plan, driver_targets, version):
+    packages = profile_packages()
+    installed = installed_packages()
+    changed = set(plan)
+    caches = [Path(path) for path in command(['/usr/bin/pacman-conf', 'CacheDir']).splitlines() if path]
+
+    def downloaded(name):
+        return archive(name, plan[name][1], caches)
+
+    with tempfile.TemporaryDirectory(prefix='callas-profile-preflight-', dir=WORK_DIRECTORY) as temp:
+        work = Path(temp)
+        if changed & {packages.EAC_KERNEL, *packages.EAC_TOOLS, *packages.EAC_MODULES}:
+            verify_eac_packages(changed, downloaded, work, packages)
+        driver_archive = None
+        if changed & driver_targets:
+            dkms = DRIVER[0]
+            if dkms in changed:
+                driver_archive = downloaded(dkms)
+                version = upstream_driver_version(plan[dkms][1])
+            if 'nvidia-utils' in changed:
+                check_nvidia_hardware(downloaded('nvidia-utils'), upstream_driver_version(plan['nvidia-utils'][1]))
+        if not version:
+            return
+        for kernel, headers in PROFILE_PAIRS.items():
+            if {kernel, headers} <= changed:
+                if kernel == PROFILE_KERNELS[0] and kernel not in installed and 'clang' not in installed:
+                    continue
+                verify_candidate(kernel, version, work, packages=[downloaded(kernel), downloaded(headers)],
+                                 driver_archive=driver_archive)
+            elif driver_archive is not None and kernel in installed:
+                if {kernel, headers} & changed:
+                    raise RuntimeError('Kernel e headers precisam ser validados juntos: ' + kernel)
+                verify_candidate(kernel, version, work, installed_kernel=True, driver_archive=driver_archive)
+
+
+def verify_eac_packages(changed, downloaded, work, packages):
+    certificate = Path('/usr/share/cachyos-eac/cachyos-eac-ca.crt')
+    boot = Path(PROFILE_HELPER)
+    if packages.EAC_TOOLS[1] in changed:
+        certificate = extract_package_file(downloaded(packages.EAC_TOOLS[1]), str(certificate).lstrip('/'), work)
+    command([boot, '--verify-eac-certificate', certificate])
+    paths = {
+        packages.EAC_KERNEL: None,
+        packages.EAC_TOOLS[0]: 'usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed',
+    }
+    for name, member in paths.items():
+        if name not in changed:
+            continue
+        package = downloaded(name)
+        if member is None:
+            paths_in_package = command(['/usr/bin/bsdtar', '-tf', package]).splitlines()
+            kernels = [path for path in paths_in_package if re.fullmatch(r'usr/lib/modules/[^/]+/vmlinuz', path)]
+            if len(kernels) != 1:
+                raise RuntimeError('Kernel EAC ausente ou ambíguo no pacote.')
+            member = kernels[0]
+        image = extract_package_file(package, member, work)
+        command([boot, '--verify-eac-image', certificate, image])
+
+
+def extract_package_file(package, member, directory):
+    target = directory / Path(member).name
+    with target.open('wb') as output:
+        subprocess.run(['/usr/bin/bsdtar', '-xOf', str(package), member], stdout=output, check=True)
+    return target
+
+
 def guard(targets, context, version):
     targets = set(targets)
-    if any(protected_driver_package(package) for package in targets):
+    profile_plan = os.environ.get('CALLAS_PROFILE_PLAN') if context == 'general' else None
+    driver_targets = set(json.loads(os.environ.get('CALLAS_PROFILE_DRIVERS', '[]'))) if profile_plan else set()
+    if profile_plan and targets != set(json.loads(profile_plan)):
+        raise RuntimeError('O Pacman alterou os pacotes da transação planejada. Execute Atualizar geral novamente.')
+    if any(protected_driver_package(package) for package in targets - driver_targets):
         raise RuntimeError('Esta opção da Central preserva os pacotes NVIDIA instalados.')
     kernels = {p for p in targets if p.startswith('linux') and p not in ('linux-firmware', 'linux-api-headers')
                and not p.startswith('linux-firmware-')}
-    if not kernels:
+    if not kernels and not profile_plan:
         return
     if context != 'general':
         raise RuntimeError('Kernel só pode ser atualizado pela opção 4 — Atualizar geral.')
-    if not kernels <= (set(PAIRS) | set(PAIRS.values())):
+    pairs = PROFILE_PAIRS if profile_plan else PAIRS
+    supported = set(pairs) | set(pairs.values())
+    if profile_plan:
+        packages = profile_packages()
+        supported |= {packages.EAC_KERNEL} | packages.STANDARD_MODULES | packages.EAC_MODULES
+    if not kernels <= supported:
         raise RuntimeError('Kernel fora dos pares oficiais suportados; transação preservada.')
-    for kernel, headers in PAIRS.items():
-        if (kernel in kernels) != (headers in kernels):
+    for kernel, headers in pairs.items():
+        if (kernel in kernels) != (headers in kernels) and not (profile_plan and kernel == 'linux-cachyos'):
             raise RuntimeError('Kernel e headers precisam estar juntos na transação; par incompleto preservado: ' + kernel)
+    if profile_plan:
+        profile_preflight(json.loads(profile_plan), driver_targets, version)
+        return
     if not version:
         return
     if not DRIVER_VERSION.fullmatch(version):
@@ -850,11 +1003,15 @@ def main():
     if args == ['--nvidia-install-default']:
         print(json.dumps(default_driver(), sort_keys=True))
         return 0
+    if args == ['--nvidia-install-current']:
+        print(json.dumps(default_driver(CLEAN_DRIVER), sort_keys=True))
+        return 0
     if args == ['--kernel-default']:
         print(INITIAL_KERNEL)
         return 0
-    if len(args) == 2 and args[0] == '--nvidia-check-hardware':
-        check_nvidia_hardware(Path(args[1]), INITIAL_DRIVER)
+    if len(args) == 2 and args[0] in ('--nvidia-check-hardware', '--nvidia-check-current-hardware'):
+        version = CLEAN_DRIVER if args[0] == '--nvidia-check-current-hardware' else INITIAL_DRIVER
+        check_nvidia_hardware(Path(args[1]), version)
         return 0
     if args == ['--kernel-list']:
         print(json.dumps(kernel_status()))
@@ -900,6 +1057,10 @@ def main():
     if os.geteuid() == 0 and args == ['--prepare-driver-source']:
         prepare_installed_driver_source()
         return 0
+    if os.geteuid() == 0 and args == ['--record-profile-driver']:
+        write_driver_version(coherent_driver_version(installed_driver()))
+        subprocess.run([KERNEL_CHECK, '--verify-only'], check=True)
+        return 0
     if os.geteuid() == 0 and args == ['--nvidia-installed-version']:
         version = coherent_driver_version(installed_driver(required=False))
         if version:
@@ -931,7 +1092,7 @@ def main():
         check_hooks()
         return 0
     context = os.environ.get('CALLAS_KERNEL_UPDATE_CONTEXT', '')
-    if context not in ('general', DRIVER_CONTEXT, KERNEL_CONTEXT):
+    if context not in ('general', 'profile-install', DRIVER_CONTEXT, KERNEL_CONTEXT):
         if args == ['--preflight']:
             raise RuntimeError('A verificação deve ser iniciada por uma transação da Central.')
         # Old global hooks may still be present if migration was interrupted.
@@ -955,9 +1116,17 @@ def main():
                     raise RuntimeError('A seleção de kernel não pode remover pacotes.')
                 kernel_preflight(targets, os.environ['CALLAS_KERNEL_TARGET'],
                                  Path(os.environ['CALLAS_KERNEL_PACKAGES']), os.environ['CALLAS_KERNEL_EXPECTED'])
+            elif context == 'profile-install':
+                plan = json.loads(os.environ['CALLAS_PROFILE_PLAN'])
+                drivers = set(json.loads(os.environ['CALLAS_PROFILE_DRIVERS']))
+                if removing or set(targets) != set(plan):
+                    raise RuntimeError('O Pacman alterou os alvos da instalação CachyOS.')
+                version = coherent_driver_version(installed_driver(required=False))
+                profile_preflight(plan, drivers, version)
             else:
                 version = None
-                if context == 'general' and kernel_targets and not removing:
+                planned = os.environ.get('CALLAS_PROFILE_PLAN')
+                if context == 'general' and (kernel_targets or planned) and not removing:
                     version = coherent_driver_version(installed_driver(required=False))
                     if version:
                         print('Verificando kernel candidato com a NVIDIA instalada antes de alterar pacotes.', flush=True)

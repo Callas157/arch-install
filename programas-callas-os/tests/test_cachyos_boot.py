@@ -23,7 +23,7 @@ class CachyOSBootTests(unittest.TestCase):
     def test_eac_declining_switch_does_not_select_the_next_boot(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / 'lock'
-            with patch.object(boot, 'open', side_effect=lambda *_: lock.open('a'), create=True), patch.multiple(
+            with patch.object(boot, 'open', side_effect=lambda name, *_: lock.with_name(Path(name).name).open('a'), create=True), patch.multiple(
                 boot, esp=lambda: None, package_module=lambda: SimpleNamespace(install=lambda mode: None)
             ), patch.object(boot, 'prepare_eac') as prepare, patch.object(boot, 'select_boot_profile') as select:
                 boot.install_cachyos('eac')
@@ -33,7 +33,7 @@ class CachyOSBootTests(unittest.TestCase):
     def test_regular_cachyos_does_not_prepare_eac(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / 'lock'
-            with patch.object(boot, 'open', side_effect=lambda *_: lock.open('a'), create=True), patch.multiple(
+            with patch.object(boot, 'open', side_effect=lambda name, *_: lock.with_name(Path(name).name).open('a'), create=True), patch.multiple(
                 boot, esp=lambda: None, package_module=lambda: SimpleNamespace(install=lambda mode: None)
             ), patch.object(boot, 'prepare_eac') as eac, patch.object(boot, 'prepare_cachyos') as regular, patch.object(
                 boot, 'select_boot_profile'
@@ -46,7 +46,7 @@ class CachyOSBootTests(unittest.TestCase):
     def test_components_remain_installed_if_firmware_trust_is_pending(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / 'lock'
-            with patch.object(boot, 'open', side_effect=lambda *_: lock.open('a'), create=True), patch.multiple(
+            with patch.object(boot, 'open', side_effect=lambda name, *_: lock.with_name(Path(name).name).open('a'), create=True), patch.multiple(
                 boot, esp=lambda: None, hardware=lambda: ('ativo', 'ativo'),
                 package_module=lambda: SimpleNamespace(install=lambda mode: None),
             ), patch.object(boot, 'trusted_key', return_value=False), patch.object(
@@ -71,6 +71,24 @@ class CachyOSBootTests(unittest.TestCase):
                     boot.prepare_eac()
                 self.assertEqual(other.read_text(), 'title Another system\n')
                 write.assert_not_called()
+
+    def test_iommu_rejects_untranslated_non_gpu_even_if_another_group_is_dma(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            groups = Path(tmp)
+            translated = groups / '1'
+            translated.mkdir()
+            (translated / 'type').write_text('DMA')
+            identity = groups / '2'
+            device = identity / 'devices/0000:00:04.0'
+            device.mkdir(parents=True)
+            (identity / 'type').write_text('identity')
+            (device / 'vendor').write_text('0x1002')
+            with patch.object(boot, 'IOMMU_GROUPS', groups):
+                (device / 'class').write_text('0x030000')
+                boot.validate_iommu()
+                (device / 'class').write_text('0x020000')
+                with self.assertRaisesRegex(ValueError, '0000:00:04.0'):
+                    boot.validate_iommu()
 
     def test_kernel_pair_rejects_initramfs_for_a_previous_release(self):
         with patch.multiple(boot, require_protected=lambda path: None, installed_release=lambda kernel: '2-cachyos'):

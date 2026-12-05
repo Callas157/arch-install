@@ -4,13 +4,13 @@ Leia junto com [AGENTS.md](../AGENTS.md) e [versionamento.md](versionamento.md).
 
 ## Instalação limpa
 
-O instalador busca `linux`, `linux-headers`, `linux-lts` e `linux-lts-headers` nos repositórios atuais do Arch. Confere os pares e instala os pacotes com a política de assinaturas do Arch. O kernel principal aparece primeiro no GRUB e inicia após cinco segundos. O LTS fica em segundo. Em GPUs compatíveis, a escolha inicial do Callas OS é NVIDIA Open DKMS **610.57.04**, com pacotes assinados do Arquivo do Arch. A validação verifica os módulos nos dois kernels e os arquivos de boot.
+O instalador busca `linux`, `linux-headers`, `linux-lts` e `linux-lts-headers` nos repositórios atuais do Arch. Confere os pares e instala os pacotes com a política de assinaturas do Arch. O kernel principal aparece primeiro no GRUB e inicia após cinco segundos. O LTS fica em segundo. Em GPUs compatíveis, a escolha inicial do Callas OS é NVIDIA Open DKMS **620.85.02**, com pacotes assinados do Arquivo do Arch. A validação verifica os módulos nos dois kernels e os arquivos de boot.
 
 ## Escolha no sistema instalado
 
 - **Kernel Linux** mostra o kernel em uso, os pacotes instalados e as versões disponíveis. A seleção instala ou reverte `linux` e `linux-headers` em conjunto, enquanto o LTS fica disponível no GRUB. Pode digitar a versão de pacote completa se precisar, por exemplo `7.3.6.arch1-2`.
 - **Driver NVIDIA** oferece versões do Arquivo do Arch para a pilha oficial Open DKMS, incluindo anteriores. A seleção verifica as assinaturas, a GPU e os módulos. **Reparar versão instalada** recompila a pilha selecionada no próprio sistema quando necessário. Os registros do Callas OS acompanham o estado efetivo dos pacotes após validação.
-- **Atualizar geral** pode atualizar os kernels do Arch e preserva a pilha NVIDIA instalada naquela operação. A Central registra um diagnóstico se o teste da combinação falhar. Escolher outra versão no painel ou administrar o sistema diretamente segue disponível.
+- **Atualizar geral** instala as atualizações dos kernels Arch e CachyOS instalados e mantém a entrada UEFI escolhida. Com o perfil EAC, verifica a pilha NVIDIA Open DKMS e a atualiza junto do módulo EAC se a combinação exigir. Para os demais perfis, preserva a NVIDIA escolhida. A Central mostra o motivo da interrupção se os repositórios ainda estiverem oferecendo versões incompatíveis. Escolher outra versão no painel ou administrar o sistema diretamente segue disponível.
 - **Aplicativos nativos** e **Callas OS Update** ficam no escopo de aplicativos e configurações. Se uma dependência exigir alterar kernel, headers ou NVIDIA, a Central adia essa operação e informa o motivo. A opção 5 mantém as atualizações manuais e conserva o boot quando uma migração depende de um ajuste do usuário.
 
 ## Administração direta

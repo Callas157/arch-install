@@ -124,7 +124,7 @@ GPU_PACOTES=(mesa)
 if grep -q '^10de:' <<<"$GPU_PCI"; then
   NVIDIA=1
   GPU_PACOTES+=(egl-wayland)
-  echo "GPU NVIDIA detectada: a instalação buscará a pilha Open DKMS 610.57.04 assinada."
+  echo "GPU NVIDIA detectada: a instalação buscará a pilha Open DKMS 620.85.02 assinada."
 fi
 if grep -q '^1002:' <<<"$GPU_PCI"; then
   AMD_GPU=1
@@ -475,7 +475,7 @@ CALLAS_SIGNING_STAGE="$CALLAS_SECURITY_TMP/secure-boot-keys"
 CALLAS_BOOT_MODE=$(python "$CALLAS_SECURITY_TMP/callas-secure-boot.py" --installation-check "$CALLAS_SIGNING_STAGE")
 CALLAS_BOOT_PACKAGES=()
 if [[ $CALLAS_BOOT_MODE == signed ]]; then
-  CALLAS_BOOT_PACKAGES=(sbctl sbsigntools systemd-ukify)
+  CALLAS_BOOT_PACKAGES=(sbsigntools systemd-ukify)
   pacman -Sp -- "${CALLAS_BOOT_PACKAGES[@]}" >/dev/null
 fi
 
@@ -508,11 +508,11 @@ baixar_pacote_arch() {
 }
 
 if (( NVIDIA )); then
-  echo '>>> Preparando NVIDIA 610.57.04'
+  echo '>>> Preparando NVIDIA 620.85.02'
   CALLAS_ARCHIVES=$(mktemp -d /tmp/callas-archives.XXXXXXXX)
   policy="$CALLAS_SECURITY_TMP/callas-kernel-policy.py"
   manifest="$CALLAS_SECURITY_TMP/callas-nvidia-default.json"
-  python "$policy" --nvidia-install-default > "$manifest"
+  python "$policy" --nvidia-install-current > "$manifest"
   mapfile -t nvidia_urls < <(python -c 'import json,sys; print(*json.load(open(sys.argv[1]))["packages"].values(), sep="\n")' "$manifest")
   (( ${#nvidia_urls[@]} >= 3 )) || { echo 'ERRO: pilha NVIDIA inicial incompleta.' >&2; exit 1; }
   for url in "${nvidia_urls[@]}"; do
@@ -521,7 +521,7 @@ if (( NVIDIA )); then
       exit 1
     }
   done
-  python "$policy" --nvidia-check-hardware "$CALLAS_ARCHIVES/nvidia-utils-610.57.04-1-x86_64.pkg.tar.zst"
+  python "$policy" --nvidia-check-current-hardware "$CALLAS_ARCHIVES/nvidia-utils-620.85.02-1-x86_64.pkg.tar.zst"
 fi
 
 # Revalida TODOS os dispositivos selecionados antes de qualquer gravação.
@@ -2370,7 +2370,7 @@ if (( nvidia )); then
   pacman -S --needed --noconfirm lib32-libglvnd egl-wayland egl-wayland2 egl-gbm egl-x11 jansson gtk3 libxv libvdpau
   nvidia_manifest=/usr/local/share/callas-os/security-stage/callas-nvidia-default.json
   nvidia_version=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$nvidia_manifest")
-  [[ $nvidia_version == 610.57.04 ]] || { echo 'ERRO: versão NVIDIA inicial inesperada.' >&2; exit 1; }
+  [[ $nvidia_version == 620.85.02 ]] || { echo 'ERRO: versão NVIDIA inicial inesperada.' >&2; exit 1; }
   mapfile -t nvidia_urls < <(python -c 'import json,sys; print(*json.load(open(sys.argv[1]))["packages"].values(), sep="\n")' "$nvidia_manifest")
   nvidia_pkgs=()
   for url in "${nvidia_urls[@]}"; do

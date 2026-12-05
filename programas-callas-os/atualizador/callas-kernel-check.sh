@@ -124,6 +124,7 @@ verificar_grub() {
     release=${installed_releases[$kernel]:-}
     if [[ -n $release ]]; then
       cmp -s "/usr/lib/modules/$release/vmlinuz" "/boot/vmlinuz-$kernel" ||
+        /usr/local/libexec/callas-secure-boot --verify-kernel-copy "$kernel" "$release" ||
         falha "A imagem de boot de $kernel não corresponde ao kernel instalado ($release)."
       if lsinitcpio -l "/boot/initramfs-$kernel.img" > "$stage/$kernel.contents"; then
         grep -Fq "usr/lib/modules/$release/" "$stage/$kernel.contents" ||
@@ -151,6 +152,10 @@ verificar_grub() {
     verificar_grub /boot/grub/grub.cfg || status=1
   else
     falha '/boot/grub/grub.cfg não existe.'
+  fi
+  if (( ! verify_only )) && [[ -x /usr/local/libexec/callas-secure-boot ]]; then
+    /usr/local/libexec/callas-secure-boot --check-profiles ||
+      falha 'Um perfil CachyOS preparado precisa de reparo. Confira as mensagens antes de reiniciar.'
   fi
   if (( status == 0 )); then
     printf 'Kernels padrão e LTS, initramfs e boot verificados.\n'

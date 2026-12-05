@@ -14,7 +14,8 @@ import tempfile
 
 FROZEN = frozenset(('base', 'filesystem', 'glibc', 'bash', 'coreutils', 'sudo', 'util-linux',
     'grub', 'efibootmgr', 'sddm', 'kwin', 'mesa', 'lib32-mesa', 'gdm', 'dbus', 'dbus-broker',
-    'networkmanager', 'linux-firmware', 'linux-api-headers', 'plymouth', 'dracut', 'booster', 'amd-ucode', 'intel-ucode', 'kmod', 'libxnvctrl'))
+    'networkmanager', 'linux-firmware', 'linux-api-headers', 'plymouth', 'dracut', 'booster', 'amd-ucode', 'intel-ucode', 'kmod', 'libxnvctrl',
+    'cachyos-eac-signing-key', 'sbctl', 'sbsigntools'))
 PREFIXES = ('linux', 'nvidia', 'lib32-nvidia', 'systemd', 'pacman', 'mkinitcpio', 'plasma', 'opencl-nvidia', 'lib32-opencl-nvidia', 'vulkan-', 'lib32-vulkan')
 DRIVER_RECORD = Path('/etc/callas-nvidia-version')
 DRIVER_PACKAGES = {'nvidia-utils', 'nvidia-open-dkms', 'nvidia-open', 'nvidia-open-lts',

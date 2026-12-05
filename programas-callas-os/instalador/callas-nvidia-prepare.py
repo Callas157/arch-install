@@ -347,7 +347,7 @@ def main():
         try:
             inspect_modules(release)
         except RuntimeError:
-            if not patched and kernel_family(release) >= (7, 2):
+            if not patched and PINNED in ('595.71.05', '610.57.04') and kernel_family(release) >= (7, 2):
                 main_source = Path('/usr/src') / ('nvidia-' + PINNED)
                 prepare_compat_tree(main_source, release)
                 # Some DKMS installations retain physical (non-symlink) copies

@@ -1,4 +1,5 @@
 """Scoped, signed Pacman transactions for the optional CachyOS boot profiles."""
+import json
 import os
 from pathlib import Path
 import re
@@ -9,6 +10,16 @@ CACHY_REPO = re.compile(r'cachyos(?:-v[34]|-znver[45])?')
 ARCH_REPOS = {'core', 'extra', 'multilib'}
 ARCH_TOOLS = {'systemd-ukify': 'core', 'sbsigntools': 'extra', 'tpm2-tools': 'extra',
               'efibootmgr': 'core', 'file': 'core'}
+STANDARD_KERNEL = 'linux-cachyos'
+EAC_KERNEL = 'linux-cachyos-eac'
+EAC_TOOLS = ('systemd-boot-cachyos-signed', 'cachyos-eac-signing-key')
+STANDARD_MODULES = {f'{STANDARD_KERNEL}-{module}' for module in ('nvidia-open', 'nvidia-580xx', 'zfs')}
+EAC_MODULES = {f'{EAC_KERNEL}-{module}' for module in ('nvidia-open', 'nvidia-580xx', 'zfs', 'r8125')}
+PROFILE_PACKAGES = {STANDARD_KERNEL, STANDARD_KERNEL + '-headers', EAC_KERNEL, *EAC_TOOLS,
+                    *STANDARD_MODULES, *EAC_MODULES}
+NVIDIA_OPEN = {'nvidia-open-dkms': 'extra', 'nvidia-utils': 'extra', 'lib32-nvidia-utils': 'multilib'}
+NVIDIA_OPTIONAL = {'nvidia-settings': 'extra', 'libxnvctrl': 'extra',
+                   'opencl-nvidia': 'extra', 'lib32-opencl-nvidia': 'multilib'}
 PACKAGE = re.compile(r'[a-zA-Z0-9@_+.\-]+')
 VERSION = re.compile(r'[a-zA-Z0-9_.+:\-]+')
 PCI_DEVICES = Path('/sys/bus/pci/devices')
@@ -74,6 +85,10 @@ def requested_packages(profile, installed, *, nvidia):
                         'cachyos-eac-signing-key', 'tpm2-tools'))
         if branch:
             targets.append('linux-cachyos-eac-nvidia-' + branch)
+        if branch == 'open':
+            # Match the official EAC module's userspace dependency, keeping the
+            # DKMS driver for Arch/LTS and any installed companion packages together.
+            targets.extend(sorted((NVIDIA_OPEN.keys() | NVIDIA_OPTIONAL.keys()) & installed.keys()))
         if 'zfs-utils' in installed:
             targets.append('linux-cachyos-eac-zfs')
         if 'r8125-dkms' in installed:
@@ -123,7 +138,8 @@ def compatible_repositories():
 
 
 def package_target(name, repositories):
-    for repo in ([ARCH_TOOLS[name]] if name in ARCH_TOOLS else repositories):
+    official = ARCH_TOOLS | NVIDIA_OPEN | NVIDIA_OPTIONAL
+    for repo in ([official[name]] if name in official else repositories):
         try:
             info = output('/usr/bin/pacman', '-Si', '--', f'{repo}/{name}')
         except ValueError:
@@ -141,22 +157,44 @@ def package_target(name, repositories):
                      'Confira a origem dos pacotes e a versão disponível no Pacman.')
 
 
-def check_transaction(plan, requested, installed):
+def profile_targets(profile, installed, repositories):
+    names = requested_packages(profile, installed, nvidia=has_nvidia())
+    targets = {name: package_target(name, repositories) for name in names}
+    if STANDARD_KERNEL in targets:
+        if targets[STANDARD_KERNEL][1] != targets[STANDARD_KERNEL + '-headers'][1]:
+            raise ValueError('O kernel CachyOS e seus headers precisam estar na mesma versão.')
+        # Both repositories supply pahole, but the Arch build can lag the
+        # minimum required by CachyOS headers. Explicitly resolve the tool.
+        from_repo = targets[STANDARD_KERNEL + '-headers'][0].partition('/')[0]
+        targets['pahole'] = package_target('pahole', [from_repo, *repositories, 'extra'])
+        present = installed.get('pahole')
+        if present and int(output('/usr/bin/vercmp', targets['pahole'][1], present)) < 0:
+            targets.pop('pahole')
+    return targets
+
+
+def parse_transaction(plan):
     result = {}
     for line in plan.splitlines():
         fields = line.split()
         if len(fields) != 3 or not all(PACKAGE.fullmatch(v) for v in fields[:2]) or not VERSION.fullmatch(fields[2]):
             raise ValueError('Não consegui interpretar a lista de pacotes que o Pacman pretende instalar.')
         repo, name, version = fields
+        if name in result:
+            raise ValueError(f'O Pacman retornou mais de uma origem para {name}.')
+        result[name] = (repo, version)
+    return result
+
+
+def check_transaction(plan, requested, installed):
+    result = parse_transaction(plan)
+    for name, (repo, _) in result.items():
         if repo not in ARCH_REPOS and not CACHY_REPO.fullmatch(repo):
             raise ValueError(f'A dependência {name} vem do repositório inesperado {repo}.')
         if name not in requested and (name in installed or repo not in ARCH_REPOS or
                                        name.startswith(('linux', 'nvidia', 'lib32-nvidia', 'systemd', 'mkinitcpio'))):
-            raise ValueError(f'A instalação também exige alterar {name}. Confira a versão do sistema '
-                             'ou a pilha NVIDIA antes de tentar novamente.')
-        if name in result:
-            raise ValueError(f'O Pacman retornou mais de uma origem para {name}.')
-        result[name] = (repo, version)
+            raise ValueError(f'A instalação também exige alterar {name}. Use Atualizar geral '
+                             'para alinhar o sistema antes de tentar novamente.')
     return result
 
 
@@ -202,13 +240,14 @@ def install(profile):
     if os.geteuid():
         raise ValueError('A instalação de pacotes CachyOS requer acesso administrativo.')
     installed = installed_packages()
-    names = requested_packages(profile, installed, nvidia=has_nvidia())
     repositories = compatible_repositories()
     if not repositories:
         raise ValueError('Os repositórios CachyOS disponíveis não correspondem à arquitetura desta CPU.')
-    targets = {name: package_target(name, repositories) for name in names}
-    if 'linux-cachyos' in targets and targets['linux-cachyos'][1] != targets['linux-cachyos-headers'][1]:
-        raise ValueError('O kernel CachyOS e seus headers precisam estar na mesma versão.')
+    targets = profile_targets(profile, installed, repositories)
+    drivers = set(targets) & (NVIDIA_OPEN.keys() | NVIDIA_OPTIONAL.keys())
+    if drivers and (not NVIDIA_OPEN.keys() <= drivers
+                    or len({targets[name][1].split(':', 1)[-1].rsplit('-', 1)[0] for name in drivers}) != 1):
+        raise ValueError('Os repositórios precisam oferecer a pilha NVIDIA Open DKMS completa e na mesma versão.')
 
     for name, (_, version) in targets.items():
         if name in installed and int(output('/usr/bin/vercmp', version, installed[name])) < 0:
@@ -233,11 +272,22 @@ def install(profile):
             # Let Pacman retain dependency install reasons and honor site hooks.
             configured = output('/usr/bin/pacman-conf', 'HookDir').splitlines()
             hook_options = [arg for path in (*configured, str(hooks)) for arg in ('--hookdir', path)]
+            env = dict(os.environ, LC_ALL='C')
+            if resolved.keys() & (PROFILE_PACKAGES | NVIDIA_OPEN.keys() | NVIDIA_OPTIONAL.keys()):
+                preflight = hooks / '01-callas-profile-preflight.hook'
+                preflight.write_text(
+                    '[Trigger]\nOperation = Install\nOperation = Upgrade\nType = Package\nTarget = *\n'
+                    '[Action]\nDescription = Verificar kernel, assinaturas EAC e NVIDIA\n'
+                    'When = PreTransaction\nNeedsTargets\nAbortOnFail\n'
+                    'Exec = /usr/local/libexec/callas-kernel-policy --preflight\n')
+                env.update(CALLAS_KERNEL_UPDATE_CONTEXT='profile-install', CALLAS_PROFILE_PLAN=json.dumps(resolved),
+                           CALLAS_PROFILE_DRIVERS=json.dumps(sorted(drivers)))
             command = ['/usr/bin/pacman', *hook_options, *options, '--', *selection]
-            subprocess.run(command, stdin=subprocess.DEVNULL, check=True,
-                           env=dict(os.environ, LC_ALL='C'))
+            subprocess.run(command, stdin=subprocess.DEVNULL, check=True, env=env)
     current = installed_packages()
     expected = {name: version for name, (_, version) in targets.items()}
     expected.update({name: version for name, (_, version) in resolved.items()})
     if any(current.get(name) != version for name, version in expected.items()):
         raise ValueError('O Pacman não confirmou as versões previstas para o perfil CachyOS.')
+    if drivers & resolved.keys():
+        subprocess.run(['/usr/local/libexec/callas-kernel-policy', '--record-profile-driver'], check=True)

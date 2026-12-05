@@ -23,6 +23,7 @@ EFI_X509 = uuid.UUID('a5c059a1-94e4-4aa7-87b5-ab155c2bf072').bytes_le
 ESP_TYPE = 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 EFIVARS = Path('/sys/firmware/efi/efivars')
 TPM_CLASS = Path('/sys/class/tpm')
+IOMMU_GROUPS = Path('/sys/kernel/iommu_groups')
 BOOT = Path('/boot')
 OUTPUT = BOOT / 'EFI/CallasOS-UKI'
 GRUB_ENTRIES = Path('/etc/grub.d/09_callas')
@@ -263,17 +264,18 @@ def eac_paths():
             BOOT / 'loader/entries/cachyos-eac.conf', BOOT / 'loader/loader.conf')
 
 
-def eac_certificate():
-    require_protected(EAC_CERT)
-    cert = ssl.PEM_cert_to_DER_cert(EAC_CERT.read_text())
+def eac_certificate(path=None):
+    path = path or EAC_CERT
+    require_protected(path)
+    cert = ssl.PEM_cert_to_DER_cert(path.read_text())
     if hashlib.sha256(cert).hexdigest() != EAC_FINGERPRINT:
         raise ValueError('Certificado CachyOS EAC diferente do certificado oficial esperado.')
     return cert
 
 
-def verify_vendor_signature(image):
+def verify_vendor_signature(image, certificate=None):
     require_protected(image)
-    run('/usr/bin/sbverify', '--cert', EAC_CERT, image)
+    run('/usr/bin/sbverify', '--cert', certificate or EAC_CERT, image)
     signatures = run('/usr/bin/sbverify', '--list', image, capture=True)
     if len(re.findall(r'^signature \d+', signatures, flags=re.M)) != 1:
         raise ValueError('A imagem precisa conservar apenas a assinatura original do CachyOS.')
@@ -344,6 +346,9 @@ def verify_cachyos_modules(kernel):
     release = installed_release(kernel)
     for module in ('nvidia', 'nvidia-modeset', 'nvidia-uvm', 'nvidia-drm'):
         args = ('/usr/bin/modinfo', '-k', release)
+        magic = run(*args, '-F', 'vermagic', module, capture=True).split()
+        if not magic or magic[0] != release:
+            raise ValueError(f'Módulo {module} compilado para outro kernel.')
         if run(*args, '-F', 'version', module, capture=True).strip() != version:
             raise ValueError(f'Módulo {module} incompatível com a versão NVIDIA instalada.')
         if kernel == EAC_KERNEL and not run(*args, '-F', 'signer', module, capture=True).strip():
@@ -379,14 +384,14 @@ def prepare_eac():
     managed_file(EAC_STATE, content=b'1\n')
 
 
-def validate_eac(*, running):
+def validate_eac(*, running, require_trust=True):
     if not EAC_STATE.is_file():
         require_protected(EAC_STATUS)
         run(EAC_STATUS)
         return
     cert = eac_certificate()
     release = check_kernel_pair(EAC_KERNEL)
-    if not trusted_key(EAC_CERT):
+    if require_trust and not trusted_key(EAC_CERT):
         raise ValueError('Cadastre a CA pública CachyOS EAC na base db da UEFI para iniciar esse perfil.')
     image, entry, config = eac_paths()
     verify_vendor_signature(image)
@@ -394,6 +399,7 @@ def validate_eac(*, running):
     if (entry.read_bytes() != eac_definition()
             or config.read_bytes() != b'default cachyos-eac.conf\ntimeout 0\n'):
         raise ValueError('A configuração EAC mudou. Reaplique os componentes antes de iniciar.')
+    verify_cachyos_modules(EAC_KERNEL)
     if not running:
         return
     if os.uname().release != release:
@@ -409,9 +415,7 @@ def validate_eac(*, running):
     )
     if any(expected not in Path(path).read_text().strip() for path, expected in kernel_settings):
         raise ValueError('O kernel em execução não está com os controles de integridade do EAC ativos.')
-    if not any(group.read_text().strip() in ('DMA', 'DMA-FQ')
-               for group in Path('/sys/kernel/iommu_groups').glob('*/type')):
-        raise ValueError('Ative a IOMMU no firmware e faça um novo teste de boot do CachyOS EAC.')
+    validate_iommu()
     measurements = next(Path('/sys/kernel/security').glob('tpm*/binary_bios_measurements'), None)
     if measurements is None:
         raise ValueError('O log de medições do TPM não está disponível.')
@@ -423,6 +427,21 @@ def validate_eac(*, running):
     if EAC_STATUS.is_file():
         require_protected(EAC_STATUS)
         run(EAC_STATUS)
+
+
+def validate_iommu():
+    groups = {path.parent: path.read_text().strip() for path in IOMMU_GROUPS.glob('*/type')}
+    if not any(mode in ('DMA', 'DMA-FQ') for mode in groups.values()):
+        raise ValueError('Ative a IOMMU no firmware e faça um novo teste de boot do CachyOS EAC.')
+    for group, mode in groups.items():
+        if mode != 'identity':
+            continue
+        for device in (group / 'devices').iterdir():
+            vendor = (device / 'vendor').read_text().strip()
+            device_class = (device / 'class').read_text().strip()
+            # The upstream check allows the AMD GPU's firmware-defined identity mapping.
+            if vendor != '0x1002' or not device_class.startswith('0x03'):
+                raise ValueError(f'IOMMU em passagem direta para {device.name} (grupo {group.name}).')
 
 
 def regular_signature():
@@ -477,7 +496,11 @@ def install_cachyos(profile):
     with open('/run/put-update.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         esp()
-        package_module().install(profile)
+        if profile != 'eac':
+            regular_signature()
+        with open('/run/lock/callas-nvidia-selection.lock', 'a') as driver_lock:
+            fcntl.flock(driver_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            package_module().install(profile)
         if profile != 'standard':
             prepare_eac()
         if profile != 'eac':
@@ -623,6 +646,8 @@ def select_boot_profile(profile):
         requested = [entry, *(number for number in order if number != entry)]
         if requested != order:
             efibootmgr('--bootorder', ','.join(requested))
+            if boot_order(efibootmgr('-v')) != requested:
+                raise ValueError('O firmware não confirmou a nova ordem de boot.')
         if profile == 'arch':
             pending = efi_number('BootNext')
             if pending is not None and pending in (eac, cachyos):
@@ -706,10 +731,10 @@ def installation_check(destination):
         raise ValueError('O estado de Secure Boot está ilegível. Nenhum disco foi alterado.')
     secure, tpm = hardware()
     print(f'Secure Boot: {secure} | TPM 2.0: {tpm}', file=sys.stderr)
-    if secure != 'ativo':
-        if efi_value('SecureBoot') == b'\x01':
-            raise ValueError('O estado UEFI não pôde ser confirmado. Nenhum disco foi alterado.')
+    if secure in ('desativado', 'modo de configuração'):
         return 'normal'
+    if secure != 'ativo':
+        raise ValueError('O estado UEFI não pôde ser confirmado. Nenhum disco foi alterado.')
     if os.statvfs(EFIVARS).f_flag & os.ST_RDONLY:
         raise ValueError('As variáveis UEFI estão inacessíveis para gravar as entradas de boot.')
     if not trusted_key():
@@ -724,6 +749,9 @@ def installation_check(destination):
     cert_public = run('/usr/bin/openssl', 'x509', '-in', CERT, '-pubkey', '-noout', capture=True)
     if key_public != cert_public:
         raise ValueError('A chave privada e o certificado do Secure Boot não correspondem.')
+    order = efi_value('BootOrder')
+    if not order or len(order) % 2:
+        raise ValueError('A ordem UEFI atual está indisponível. Nenhum disco foi alterado.')
     destination.mkdir(mode=0o700)
     for source in (KEY, CERT):
         copy = destination / source.name
@@ -738,11 +766,13 @@ def prepare(*, installation=False):
     if Path('/sys/firmware/efi/fw_platform_size').read_text().strip() != '64':
         raise ValueError('O firmware precisa oferecer UEFI de 64 bits.')
     _, disk, number, partuuid = esp()
-    missing = [package for package, path in TOOLS.items() if not Path(path).is_file()]
+    create_keys = not KEY.exists() and not CERT.exists() and efi_value('SecureBoot') == b'\x00'
+    missing = [package for package, path in TOOLS.items()
+               if (package != 'sbctl' or create_keys) and not Path(path).is_file()]
     if missing:
         raise ValueError('Instale as ferramentas do Arch com sudo pacman -S --needed '
                          + ' '.join(missing) + ' e repita a preparação.')
-    if not KEY.exists() and not CERT.exists() and efi_value('SecureBoot') == b'\x00':
+    if create_keys:
         run(TOOLS['sbctl'], 'create-keys')
     if not (KEY.is_file() and CERT.is_file()):
         raise ValueError('Chave de assinatura ausente ou incompleta; confira a configuração do sbctl.')
@@ -767,6 +797,52 @@ def prepare(*, installation=False):
         print('Imagens assinadas. Cadastre o certificado da máquina no firmware antes de ativar o Secure Boot.')
     else:
         print('Imagens assinadas e certificado presente na base db. Use o menu UEFI para testar as entradas Callas OS Secure Boot.')
+
+
+def verify_kernel_copy(kernel, release):
+    if kernel not in KERNELS or not re.fullmatch(r'[a-zA-Z0-9_.+-]+', release):
+        raise ValueError('Identificação do kernel inválida.')
+    source = Path('/usr/lib/modules') / release / 'vmlinuz'
+    image = BOOT / ('vmlinuz-' + kernel)
+    require_protected(image)
+    require_protected(CERT)
+    run('/usr/bin/sbverify', '--cert', CERT, image)
+    with tempfile.TemporaryDirectory(prefix='callas-verify-kernel-') as temp:
+        unsigned = Path(temp) / 'vmlinuz'
+        shutil.copyfile(image, unsigned)
+        run('/usr/bin/sbattach', '--remove', unsigned)
+        if pe_payload(source) != pe_payload(unsigned):
+            raise ValueError(f'A imagem assinada de {kernel} difere do kernel instalado ({release}).')
+
+
+def pe_payload(path):
+    # sbattach clears the certificate table, but retains the signed PE checksum.
+    data = path.read_bytes()
+    header = int.from_bytes(data[60:64], 'little')
+    checksum = header + 24 + 64
+    if data[:2] != b'MZ' or data[header:header + 4] != b'PE\0\0' or checksum + 4 > len(data):
+        raise ValueError(f'Imagem PE inválida: {path}.')
+    return data[:checksum] + data[checksum + 4:]
+
+
+def check_profiles():
+    if CACHYOS_STATE.is_file():
+        image = OUTPUT / (CACHYOS + '.efi')
+        require_protected(image)
+        check_kernel_pair(CACHYOS)
+        verify_cachyos_modules(CACHYOS)
+        if CACHYOS_STATE.read_bytes() != kernel_stamp(CACHYOS):
+            raise ValueError('A imagem de boot do CachyOS padrão está desatualizada.')
+        if regular_signature():
+            run('/usr/bin/sbverify', '--cert', CERT, image)
+    if EAC_STATE.is_file():
+        image, _, _ = eac_paths()
+        if not image.is_file() or image.read_bytes() != EAC_SIGNED_LOADER.read_bytes():
+            esp()
+            eac_certificate()
+            verify_vendor_signature(EAC_SIGNED_LOADER)
+            managed_file(image, source=EAC_SIGNED_LOADER)
+        validate_eac(running=False, require_trust=False)
 
 
 def report():
@@ -794,9 +870,27 @@ def main():
     action.add_argument('--profile-status', action='store_true', help=argparse.SUPPRESS)
     action.add_argument('--boot-profile', choices=('arch', 'cachyos-once', 'cachyos-default', 'eac-once', 'eac-default'))
     action.add_argument('--install-cachyos', choices=('standard', 'with-eac', 'eac'))
+    action.add_argument('--verify-eac-certificate', type=Path, help=argparse.SUPPRESS)
+    action.add_argument('--verify-eac-image', nargs=2, type=Path, help=argparse.SUPPRESS)
+    action.add_argument('--check-profiles', action='store_true', help=argparse.SUPPRESS)
+    action.add_argument('--verify-kernel-copy', nargs=2, metavar=('KERNEL', 'RELEASE'), help=argparse.SUPPRESS)
     action.add_argument('--prepare', action='store_true', help='assinar e registrar as entradas UEFI locais')
     action.add_argument('--refresh', metavar='INITRAMFS', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.verify_eac_certificate:
+        eac_certificate(args.verify_eac_certificate)
+        return
+    if args.verify_eac_image:
+        certificate, image = args.verify_eac_image
+        eac_certificate(certificate)
+        verify_vendor_signature(image, certificate)
+        return
+    if args.check_profiles:
+        check_profiles()
+        return
+    if args.verify_kernel_copy:
+        verify_kernel_copy(*args.verify_kernel_copy)
+        return
     if args.profile_status:
         print(json.dumps(profile_status()))
         return

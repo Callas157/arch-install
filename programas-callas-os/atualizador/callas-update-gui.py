@@ -1390,7 +1390,10 @@ class KernelDialog(QDialog):
     EAC_COMPONENTS = (
         'Os componentes incluem linux-cachyos-eac, systemd-boot-cachyos-signed e '
         'cachyos-eac-signing-key, além dos módulos compatíveis que o computador precisar. '
-        'O perfil para Fortnite e outros jogos com EAC exige Secure Boot e TPM 2.0 ativos.'
+        'O perfil para Fortnite e outros jogos com EAC exige a CA do CachyOS na UEFI, '
+        'Secure Boot, TPM 2.0 e IOMMU. Em NVIDIA Open DKMS, a instalação pode atualizar '
+        'a pilha NVIDIA para a versão exigida pelo módulo assinado. Atualizar geral '
+        'mantém os componentes do perfil sincronizados.'
     )
 
     def __init__(self, parent=None):
@@ -1518,8 +1521,8 @@ class KernelDialog(QDialog):
                                 f"Secure Boot: {state.get('secure_boot', '—')}  ·  TPM 2.0: {state.get('tpm2', '—')}")
             self.lts.setText(f"Arch Linux LTS · recuperação  ·  {state.get('lts') or 'pacote ausente'}")
             version = state.get('cachyos')
-            self.cachyos_status.setText(f'Kernel padrão {version} instalado.' if version
-                                        else 'Kernel padrão disponível para instalação.')
+            self.cachyos_status.setText(f'Kernel padrão {version} instalado. Mantido por Atualizar geral.' if version
+                                        else 'Instalação requer pacotes CachyOS de uma origem assinada configurada no Pacman.')
             setup = ('Componentes EAC instalados.' if state.get('eac_packages')
                      else 'Componentes EAC opcionais.')
             self.eac_status.setText('Kernel assinado para Fortnite e outros jogos com EAC. ' + setup)
@@ -1623,7 +1626,9 @@ class KernelDialog(QDialog):
             'cachyos-once': ('Testar CachyOS', 'Selecionar o kernel padrão do CachyOS para o próximo boot?'),
             'cachyos-default': ('Usar CachyOS como principal', 'Priorizar o kernel padrão do CachyOS na UEFI?'),
             'eac-once': ('Testar CachyOS EAC', 'Selecionar a entrada assinada do CachyOS para o próximo boot?'),
-            'eac-default': ('Usar CachyOS EAC como principal', 'Priorizar a entrada assinada do CachyOS EAC na UEFI?'),
+            'eac-default': ('Usar CachyOS EAC como principal',
+                            'Priorizar a entrada assinada do CachyOS EAC na UEFI? '
+                            'Atualizar geral manterá essa preferência e atualizará o kernel e seus componentes.'),
         }[profile]
         self.controller.confirm_action(title, text, lambda: self.controller.start('boot-profile:' + profile, True),
                                        'Aplicar')

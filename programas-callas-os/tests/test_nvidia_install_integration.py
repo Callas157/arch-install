@@ -24,7 +24,7 @@ class NvidiaInstallationIntegration(unittest.TestCase):
         script = INSTALLER.read_text()
         self.assertIn('callas-nvidia-default.json', script)
         self.assertIn('pacman-key --verify "$arquivo.sig" "$arquivo"', script)
-        self.assertLess(script.index('--nvidia-check-hardware'), script.index('wipefs -af "$DISCO"'))
+        self.assertLess(script.index('--nvidia-check-current-hardware'), script.index('wipefs -af "$DISCO"'))
         self.assertIn('programas-callas-os/instalador/callas-nvidia-prepare.py', RELEASE.read_text())
 
     def test_clean_install_checks_both_repository_pairs_before_formatting(self):
