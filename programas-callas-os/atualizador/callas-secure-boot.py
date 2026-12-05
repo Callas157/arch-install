@@ -690,7 +690,7 @@ def register_entries(disk, number, partuuid, *, prefer=False):
                  else [*existing, *(entry for entry in entries if entry not in existing)])
     if requested != existing:
         efibootmgr('--bootorder', ','.join(requested))
-        if prefer and boot_order(efibootmgr('-v')) != requested:
+        if boot_order(efibootmgr('-v')) != requested:
             raise ValueError('A UEFI não confirmou a ordem solicitada para os kernels assinados.')
 
 
@@ -781,6 +781,9 @@ def prepare(*, installation=False):
     rebuild(KERNELS)
     if CACHYOS_STATE.is_file():
         rebuild_cachyos()
+    public_certificate = OUTPUT / 'callas-db.cer'
+    der = ssl.PEM_cert_to_DER_cert(CERT.read_text())
+    managed_file(public_certificate, content=der)
     register_entries(disk, number, partuuid, prefer=installation)
     PREPARED.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', dir=PREPARED.parent, prefix='.secure-boot-',
@@ -794,9 +797,13 @@ def prepare(*, installation=False):
         finally:
             temp.unlink(missing_ok=True)
     if not trusted_key():
-        print('Imagens assinadas. Cadastre o certificado da máquina no firmware antes de ativar o Secure Boot.')
+        print(f'Cadastre o certificado público {public_certificate.relative_to(BOOT)} na base db da UEFI.')
+        owner = uuid.uuid5(uuid.NAMESPACE_OID, hashlib.sha256(der).hexdigest())
+        print(f'Se a UEFI solicitar Signature GUID, informe {owner}.')
+        print('Só ative o Secure Boot após cadastrar o certificado.')
     else:
-        print('Imagens assinadas e certificado presente na base db. Use o menu UEFI para testar as entradas Callas OS Secure Boot.')
+        print('Certificado presente na base db da UEFI.')
+    print('Teste as entradas Callas OS Secure Boot e Callas OS Secure Boot LTS no menu UEFI.')
 
 
 def verify_kernel_copy(kernel, release):
@@ -849,7 +856,8 @@ def report():
     secure, tpm = hardware()
     print(f'Secure Boot: {secure} | TPM 2.0: {tpm}')
     if not PREPARED.is_file():
-        print('Rota UEFI Callas OS: em espera. Prepare-a antes de ativar o Secure Boot no GRUB do Callas OS.')
+        print('Antes de ativar o Secure Boot, use Central Callas OS → Kernel Linux → Preparar Secure Boot '
+              'e cadastre o certificado público na base db da UEFI.')
         return
     try:
         prepared = PREPARED.read_text().strip() == certificate_digest()

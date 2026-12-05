@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.44.1 — 2026-12-05
+
+- A Central prepara as entradas assinadas do Arch e Arch LTS, exporta o certificado público para a partição EFI e confirma a ordem de boot gravada. O guia descreve como recuperar uma VM VirtualBox quando o firmware recusa o GRUB e como cadastrar o certificado antes de ativar Secure Boot.
+
 ## 3.44.0 — 2026-12-05
 
 - Atualizar geral resolve as versões dos perfis CachyOS instalados junto das atualizações do Arch e mantém a ordem UEFI. O perfil EAC em NVIDIA Open DKMS sincroniza o driver e os módulos assinados na mesma operação.

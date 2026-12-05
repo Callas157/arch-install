@@ -52,6 +52,8 @@ class FirmwareTests(unittest.TestCase):
         old_disk = entry('0005', 'linux', '00000000-0000-0000-0000-000000000000')
         frames = [previous + old_disk, previous + old_disk + entry('0006', 'linux'),
                   previous + old_disk + entry('0006', 'linux') + entry('0007', 'linux-lts')]
+        registered = previous + old_disk + entry('0006', 'linux') + entry('0007', 'linux-lts')
+        frames.append(registered.replace('BootOrder: 0002,0004', 'BootOrder: 0002,0004,0006,0007'))
         writes = []
         def efi(*args):
             if args == ('-v',):
@@ -62,6 +64,39 @@ class FirmwareTests(unittest.TestCase):
             boot.register_entries('/dev/sda', 1, partuuid)
         self.assertEqual([args[0] for args in writes], ['--create-only', '--create-only', '--bootorder'])
         self.assertEqual(writes[-1], ('--bootorder', '0002,0004,0006,0007'))
+
+    def test_preparation_reports_when_firmware_ignores_boot_order(self):
+        partuuid = 'e30fab5f-cfb4-4878-9056-31f8fbc37303'
+        output = ('BootOrder: 0002\n'
+                  f'Boot0006* Arch HD(1,GPT,{partuuid},0x800,0x800)/{boot.loader("linux")}\n'
+                  f'Boot0007* LTS HD(1,GPT,{partuuid},0x800,0x800)/{boot.loader("linux-lts")}\n')
+        with patch.object(boot, 'efibootmgr', return_value=output) as firmware:
+            with self.assertRaisesRegex(ValueError, 'UEFI não confirmou'):
+                boot.register_entries('/dev/sda', 1, partuuid)
+            firmware.assert_any_call('--bootorder', '0002,0006,0007')
+
+    def test_preparation_exports_only_the_public_certificate_to_efi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            cert, key = base / 'db.pem', base / 'db.key'
+            cert.write_text('-----BEGIN CERTIFICATE-----\nY2VydA==\n-----END CERTIFICATE-----\n')
+            key.write_text('private')
+            output = base / 'EFI/CallasOS-UKI'
+            with patch.multiple(boot, BOOT=base, OUTPUT=output, CERT=cert, KEY=key, TOOLS={},
+                                PREPARED=base / 'prepared', CACHYOS_STATE=base / 'cachyos',
+                                efi_value=lambda _: b'\x00', trusted_key=lambda: False,
+                                esp=lambda: ('ID', '/dev/sda', 1, 'partuuid')), \
+                    patch.object(Path, 'is_mount', return_value=True), \
+                    patch.object(Path, 'read_text', autospec=True,
+                                 side_effect=lambda path: '64' if path.name == 'fw_platform_size'
+                                 else path.read_bytes().decode()), \
+                    patch.object(boot, 'rebuild') as rebuild, patch.object(boot, 'register_entries') as register:
+                boot.prepare()
+            self.assertEqual({item.name for item in output.iterdir()}, {'callas-db.cer'})
+            self.assertEqual((output / 'callas-db.cer').read_bytes(), b'cert')
+            self.assertEqual(key.read_text(), 'private')
+            rebuild.assert_called_once_with(boot.KERNELS)
+            register.assert_called_once_with('/dev/sda', 1, 'partuuid', prefer=False)
 
     def test_failed_signing_leaves_both_previous_ukis(self):
         with tempfile.TemporaryDirectory() as tmp:

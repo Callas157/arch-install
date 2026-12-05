@@ -117,6 +117,21 @@ class UpdaterGuiTests(unittest.TestCase):
         confirmation[2]()
         dialog.controller.start.assert_called_once_with('cachyos-install:eac', True)
 
+    def test_secure_boot_prepare_requires_uefi_status_and_confirmation(self):
+        with patch.object(gui.QTimer, 'singleShot'):
+            dialog = gui.KernelDialog()
+        dialog.controller = Mock()
+        self.assertFalse(dialog.secure_boot_prepare.isEnabled())
+        dialog.render_catalog({'secure_boot': 'desativado'}, False)
+        dialog.secure_boot_prepare.click()
+        confirmation = dialog.controller.confirm_action.call_args.args
+        self.assertIn('certificado', confirmation[1])
+        dialog.controller.start.assert_not_called()
+        confirmation[2]()
+        dialog.controller.start.assert_called_once_with('secure-boot-prepare', True)
+        self.assertEqual(gui.action_command('secure-boot-prepare'),
+                         ['/usr/local/libexec/callas-secure-boot', '--prepare'])
+
     def test_cachyos_actions_route_only_to_named_profiles(self):
         for profile in ('standard', 'with-eac', 'eac'):
             self.assertEqual(gui.action_command('cachyos-install:' + profile),

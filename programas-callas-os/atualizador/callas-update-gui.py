@@ -265,6 +265,8 @@ def action_command(action):
         return [KERNEL_POLICY, '--nvidia-repair-installed', action.split(':', 1)[1]]
     if action.startswith('kernel:'):
         return [KERNEL_POLICY, '--kernel-select', action.split(':', 1)[1]]
+    if action == 'secure-boot-prepare':
+        return ['/usr/local/libexec/callas-secure-boot', '--prepare']
     if action in ('boot-profile:arch', 'boot-profile:cachyos-once', 'boot-profile:cachyos-default',
                   'boot-profile:eac-once', 'boot-profile:eac-default'):
         return ['/usr/local/libexec/callas-secure-boot', '--boot-profile', action.split(':', 1)[1]]
@@ -1463,6 +1465,9 @@ class KernelDialog(QDialog):
         self.lts = QLabel('Arch Linux LTS · recuperação')
         self.lts.setTextFormat(Qt.PlainText)
         recovery.addWidget(self.lts)
+        self.secure_boot_prepare = QPushButton('Preparar Secure Boot')
+        self.secure_boot_prepare.clicked.connect(self.prepare_secure_boot)
+        recovery.addWidget(self.secure_boot_prepare)
         self.catalog_status = QLabel('', objectName='subtitle')
         self.catalog_status.setWordWrap(True)
         self.catalog_status.setTextFormat(Qt.PlainText)
@@ -1485,6 +1490,8 @@ class KernelDialog(QDialog):
         valid = bool(re.fullmatch(r'[0-9][0-9A-Za-z_.+]*-[0-9]+(?:\.[0-9]+)*', version))
         self.apply.setEnabled(valid and version != self.current)
         state = self.state
+        self.secure_boot_prepare.setEnabled(state.get('secure_boot') in (
+            'ativo', 'desativado', 'modo de configuração'))
         ready = bool(state.get('cachyos_ready'))
         running = state.get('running', '')
         promote_standard = ready and running.endswith('-cachyos') and not state.get('cachyos_default')
@@ -1585,6 +1592,13 @@ class KernelDialog(QDialog):
                 f'Instalar Linux {version} e os headers correspondentes? O LTS permanece disponível. '
                 'Para iniciar com a versão escolhida, selecione Callas OS Linux ao reiniciar.',
                 lambda: self.controller.start('kernel:' + version, True), 'Trocar kernel')
+
+    def prepare_secure_boot(self):
+        self.controller.confirm_action(
+            'Preparar Secure Boot',
+            'Gerar as entradas assinadas do Arch e Arch LTS e gravar o certificado público na partição EFI? '
+            'Se o Secure Boot estiver desativado, cadastre o certificado na base db do firmware antes de ativá-lo.',
+            lambda: self.controller.start('secure-boot-prepare', True), 'Preparar')
 
     def choose_cachyos(self):
         ready = self.state.get('cachyos_ready')
@@ -2771,7 +2785,8 @@ class Window(QWidget):
         except (OSError, subprocess.SubprocessError, RuntimeError): self.before = None
         self.reboot_pending = False; self.restart_panel.hide()
         self.details.clear(); self.pending = ''; self.decoder.reset()
-        self.stage.setText('Preparando o HD500G' if action == 'hd500' else
+        self.stage.setText('Preparando as entradas assinadas' if action == 'secure-boot-prepare' else
+                           'Preparando o HD500G' if action == 'hd500' else
                            'Preparando atualização' if action not in ('report', 'games', 'orphans') else 'Preparando diagnóstico')
         self.status.setText('Aguardando autorização. Depois, acompanhe as etapas abaixo.')
         self.bar.setRange(0, 0)
@@ -2796,7 +2811,8 @@ class Window(QWidget):
         self.notifier.activated.connect(self.read_output)
         for button in self.buttons: button.setEnabled(False)
         self.details_button.show()
-        show_details = (not self.details.isHidden() or action in ('games', 'orphans', 'codex', 'hd500', 'disks')
+        show_details = (not self.details.isHidden()
+                        or action in ('games', 'orphans', 'codex', 'hd500', 'disks', 'secure-boot-prepare')
                         or action.startswith(('nvidia:', 'nvidia-repair:', 'kernel:', 'graphics:')))
         self.set_details_visible(show_details)
         if action == 'codex':
@@ -2870,6 +2886,9 @@ class Window(QWidget):
             except (OSError, subprocess.SubprocessError, RuntimeError): after = None
             if self.action.startswith('graphics:'):
                 self.status.setText('Pacotes Vulkan instalados. Reabra o menu do driver para copiar a opção do jogo.')
+            if self.action == 'secure-boot-prepare':
+                self.status.setText('Entradas assinadas prontas. Confira nos detalhes se o firmware já confia no certificado.')
+                self.set_details_visible(True)
             if self.action == 'disks':
                 self.status.setText('Consulte os detalhes para ver os volumes montados e os que precisam de atenção.')
             if self.action.startswith(('nvidia:', 'nvidia-repair:')):
