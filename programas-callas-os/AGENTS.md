@@ -2,6 +2,13 @@
 
 ## Leitura obrigatória no início do trabalho
 
+
+
+Instruções para agentes
+Economia de tokens
+No início de cada conversa, antes de analisar a tarefa, carregue $ultracave e $caveman-compress quando disponíveis. Use ultracave para responder de forma concisa, preservando os detalhes técnicos. Use caveman-compress apenas quando o usuário pedir a compressão de um arquivo e indicar seu caminho.
+
+
 Antes de planejar ou implementar alterações, consulte a `main` remota atualizada de `Callas157/arch-install`, examine a árvore do repositório e leia estas instruções, [o roteiro de versionamento](instrucoes/versionamento.md), `atualizador/VERSION` e o histórico relevante em `atualizador/CHANGELOG.md`. Leia também os arquivos e as instruções relacionados à tarefa. Repita essa consulta em cada novo chat ou retomada; não dependa da memória de conversas anteriores. A regra vale também para tarefas no instalador da raiz ou em `assets/`. Antes de alterar o instalador, cumpra o backup obrigatório no Google Drive descrito abaixo.
 
 ## Autorização para editar o README
