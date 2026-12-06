@@ -163,6 +163,32 @@ else
   echo "Water cooler Rise Mode aa88:8666 não detectado: integração será ignorada."
 fi
 
+# Diagnóstico antecipado. A checagem de confiança ocorre antes de formatar.
+python - <<'CALLAS_FIRMWARE_STATUS'
+from pathlib import Path
+
+efivars = Path('/sys/firmware/efi/efivars')
+guid = '8be4df61-93ca-11d2-aa0d-00e098032b8c'
+try:
+    secure, setup = [(efivars / f'{name}-{guid}').read_bytes()[4:]
+                     for name in ('SecureBoot', 'SetupMode')]
+except OSError:
+    secure = setup = b''
+state = {(b'\x01', b'\x00'): 'ativo',
+         (b'\x00', b'\x00'): 'desativado',
+         (b'\x00', b'\x01'): 'modo de configuração'}.get((secure, setup), 'indeterminado')
+tpm = 'não detectado'
+for path in Path('/sys/class/tpm').glob('tpm[0-9]*/tpm_version_major'):
+    try:
+        if path.read_text().strip() == '2':
+            tpm = 'detectado e ativo'
+            break
+    except OSError:
+        tpm = 'indeterminado'
+print(f'Secure Boot: {state}')
+print(f'TPM 2.0: {tpm}')
+CALLAS_FIRMWARE_STATUS
+
 # ---------------- Escolha do disco ----------------
 BOOTPART="$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null || true)"
 BOOTDISK=""
@@ -602,6 +628,9 @@ done
 
 # ---------------- Instalação base ----------------
 echo ">>> Instalando pacotes (isso demora)"
+if (( ${#CALLAS_BOOT_PACKAGES[@]} )); then
+  printf '>>> Instalando dependências de Secure Boot e TPM 2.0 selecionadas: %s\n' "${CALLAS_BOOT_PACKAGES[*]}"
+fi
 pacstrap -K /mnt \
   base linux linux-headers linux-lts linux-lts-headers linux-firmware "$UCODE_PACKAGE" \
   base-devel sudo nano git curl gnupg acl grub efibootmgr dkms pciutils usbutils usb_modeswitch libnotify "${CALLAS_BOOT_PACKAGES[@]}" \

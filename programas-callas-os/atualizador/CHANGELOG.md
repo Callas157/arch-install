@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.44.3 — 2026-12-06
+
+- A instalação limpa informa o estado de Secure Boot e TPM 2.0 antes da escolha do disco e exibe os pacotes selecionados ao iniciar a instalação das dependências.
+
 ## 3.44.2 — 2026-12-06
 
 - A instalação limpa resolve de forma independente as dependências de Secure Boot e TPM 2.0 detectados no firmware. A rota assinada inclui um fallback LTS no caminho padrão da UEFI e pode registrar as entradas quando ainda não existe uma ordem de boot.
