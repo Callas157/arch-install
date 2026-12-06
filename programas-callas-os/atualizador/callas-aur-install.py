@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Build AUR packages in an isolated workspace, including inside arch-chroot."""
+"""Build AUR packages in an isolated workspace."""
 import grp
 import json
 import os

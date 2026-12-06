@@ -2365,7 +2365,9 @@ echo ">>> Configurando o sistema"
 cat > /mnt/usr/local/share/callas-os/install-config.sh <<'CALLAS_CHROOT'
 #!/usr/bin/bash
 set -Eeuo pipefail
-trap 'code=$?; printf "ERRO: configuração interna interrompida na linha %s (código %s).\n" "$LINENO" "$code" >&2; exit "$code"' ERR
+etapa=$1
+shift
+trap 'code=$?; printf "ERRO: configuração interna interrompida na etapa %s, linha %s (código %s).\n" "$etapa" "$LINENO" "$code" >&2; exit "$code"' ERR
 usuario=$1
 fuso=$2
 locale=$3
@@ -2388,6 +2390,17 @@ aviso() {
   printf 'Aviso: %s\n' "$*" | tee -a "$avisos" >&2
 }
 
+como_usuario() {
+  runuser -u "$usuario" -- env HOME="$home" USER="$usuario" LOGNAME="$usuario" "$@"
+}
+
+case "$etapa" in
+  preparar|aplicativos|finalizar) source "/usr/local/share/callas-os/install-$etapa.sh" ;;
+  *) printf 'ERRO: etapa de instalação desconhecida: %s\n' "$etapa" >&2; exit 1 ;;
+esac
+CALLAS_CHROOT
+
+cat > /mnt/usr/local/share/callas-os/install-preparar.sh <<'CALLAS_INSTALL_PREPARE'
 ln -sf "/usr/share/zoneinfo/$fuso" /etc/localtime
 hwclock --systohc || aviso 'Relógio de hardware indisponível.'
 sed -i 's/^#pt_BR.UTF-8/pt_BR.UTF-8/; s/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
@@ -2453,10 +2466,6 @@ rm -f /var/tmp/callas-install-pacman.conf
 printf '%%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-wheel
 chmod 0440 /etc/sudoers.d/10-wheel
 visudo -cf /etc/sudoers.d/10-wheel >/dev/null
-
-como_usuario() {
-  runuser -u "$usuario" -- env HOME="$home" USER="$usuario" LOGNAME="$usuario" "$@"
-}
 
 # O SDDM inicia o Plasma em Wayland. Os monitores permanecem ativos no greeter.
 install -d /etc/sddm.conf.d /var/lib/sddm
@@ -2739,7 +2748,9 @@ if [[ -f /usr/share/applications/solaar.desktop ]]; then
   sed 's|^Exec=|Exec=env GTK_THEME=Adwaita:dark |' /usr/share/applications/solaar.desktop \
     > /usr/local/share/applications/solaar.desktop
 fi
+CALLAS_INSTALL_PREPARE
 
+cat > /mnt/usr/local/share/callas-os/install-aplicativos.sh <<'CALLAS_INSTALL_APPS'
 if flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; then
   for app in com.vysp3r.ProtonPlus io.github.kolunmi.Bazaar io.missioncenter.MissionCenter; do
     flatpak install --system --noninteractive --assumeyes flathub "$app" || aviso "Falha ao instalar $app."
@@ -2774,7 +2785,9 @@ if instalar_aur xone-dkms xone-dongle-firmware; then
   done
 fi
 if (( broadcom )); then instalar_aur broadcom-wl-dkms || :; fi
+CALLAS_INSTALL_APPS
 
+cat > /mnt/usr/local/share/callas-os/install-finalizar.sh <<'CALLAS_INSTALL_FINISH'
 # ---------------- Brave tradicional e Origin: mesma configuração ----------------
 browser_helper=/usr/local/libexec/callas-browser
 python3 "$browser_helper" --system
@@ -2844,14 +2857,64 @@ if [[ -f /var/lib/sbctl/keys/db/db.key ]]; then
 fi
 "$libexec/callas-version" --complete "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
 rm -rf -- "$CALLAS_RELEASE_DIR"
+CALLAS_INSTALL_FINISH
 
-CALLAS_CHROOT
-chmod 0700 /mnt/usr/local/share/callas-os/install-config.sh
-bash -n /mnt/usr/local/share/callas-os/install-config.sh
-arch-chroot /mnt /usr/bin/bash /usr/local/share/callas-os/install-config.sh \
-  "$USUARIO" "$FUSO" "$LOCALE" "$TECLADO" "$HOSTNAME" "$UUID_RAIZ" \
-  "$NVIDIA" "$VM" "$BROADCOM" "$GPU_PCI" "$RISEMODE" "$AMD_GPU" "$INTEL_GPU" \
-  "${CALLAS_UUIDS_FORMATADOS[@]}"
+for parte in config preparar aplicativos finalizar; do
+  arquivo="/mnt/usr/local/share/callas-os/install-$parte.sh"
+  chmod 0700 "$arquivo"
+  bash -n "$arquivo"
+done
+CALLAS_CONFIG=/usr/local/share/callas-os/install-config.sh
+CALLAS_CONFIG_ARGS=(
+  "$USUARIO" "$FUSO" "$LOCALE" "$TECLADO" "$HOSTNAME" "$UUID_RAIZ"
+  "$NVIDIA" "$VM" "$BROADCOM" "$GPU_PCI" "$RISEMODE" "$AMD_GPU" "$INTEL_GPU"
+  "${CALLAS_UUIDS_FORMATADOS[@]}")
+arch-chroot /mnt /usr/bin/bash "$CALLAS_CONFIG" preparar "${CALLAS_CONFIG_ARGS[@]}"
+
+# O kernel recusa novos namespaces de usuário quando / difere da raiz do
+# namespace de montagem. Só os aplicativos precisam entrar por pivot_root.
+echo ">>> Instalando aplicativos (Flatpak e AUR)"
+CALLAS_APPS_ROOT=$(cat <<'CALLAS_INSTALL_APPS_ROOT'
+set -Eeuo pipefail
+trap 'printf "ERRO: ambiente dos aplicativos falhou na linha %s.\n" "$LINENO" >&2' ERR
+root=$1
+shift
+mountpoint -q "$root"
+mount -t proc -o nosuid,nodev,noexec proc "$root/proc"
+mount --rbind /dev "$root/dev"
+mount --rbind /sys "$root/sys"
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$root/run"
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$root/tmp"
+
+resolver="$root/etc/resolv.conf"
+if [[ -L $resolver ]]; then
+  link=$(readlink -- "$resolver")
+  case "$link" in
+    /*) resolver="$root$link" ;;
+    *) resolver="$root/etc/$link" ;;
+  esac
+fi
+resolver=$(realpath -m -- "$resolver")
+[[ $resolver == "$root/"* ]]
+[[ -e $resolver ]] || install -D -m 0644 /dev/null "$resolver"
+[[ -f $resolver ]]
+mount --bind /etc/resolv.conf "$resolver"
+mount -o remount,bind,ro "$resolver"
+
+cd "$root"
+pivot_root . .
+umount -l .
+cd /
+export SYSTEMD_OFFLINE=1
+exec "$@"
+CALLAS_INSTALL_APPS_ROOT
+)
+unshare --mount --pid --fork --kill-child --propagation private \
+  /usr/bin/bash -c "$CALLAS_APPS_ROOT" callas-apps /mnt \
+  /usr/bin/bash "$CALLAS_CONFIG" aplicativos "${CALLAS_CONFIG_ARGS[@]}"
+
+echo ">>> Finalizando a configuração do sistema"
+arch-chroot /mnt /usr/bin/bash "$CALLAS_CONFIG" finalizar "${CALLAS_CONFIG_ARGS[@]}"
 sync -f /mnt/boot
 sync -f /mnt
 

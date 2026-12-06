@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.44.4 — 2026-12-06
+
+- Na instalação limpa, Flatpak e AUR rodam com a raiz do sistema de destino em um namespace de montagem próprio. O Bubblewrap pode criar o isolamento da conta de compilação e instalar Brave Origin e os demais pacotes AUR previstos antes da finalização do sistema.
+- O instalador mostra a etapa em andamento e identifica em qual etapa ocorreu uma falha.
+
 ## 3.44.3 — 2026-12-06
 
 - A instalação limpa informa o estado de Secure Boot e TPM 2.0 antes da escolha do disco e exibe os pacotes selecionados ao iniciar a instalação das dependências.

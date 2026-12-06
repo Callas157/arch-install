@@ -18,8 +18,9 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[2]
 UPDATER=ROOT/'programas-callas-os/atualizador'
 
-def child_script():
-    return (ROOT/'instalar-arch.sh').read_text().split("<<'CALLAS_CHROOT'\n",1)[1].split('\nCALLAS_CHROOT\n',1)[0]
+def installer_part(delimiter):
+    source = (ROOT / 'instalar-arch.sh').read_text()
+    return source.split(f"<<'{delimiter}'\n", 1)[1].split(f'\n{delimiter}\n', 1)[0]
 
 class InstallerFlowTests(unittest.TestCase):
     def test_browser_profile_is_staged_before_chroot(self):
@@ -27,14 +28,64 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertIn('bonjourr/callas-profile.json', installer)
         self.assertLess(installer.index('installer_assets/bonjourr/callas-profile.json'),
                         installer.index("<<'CALLAS_CHROOT'"))
-        self.assertNotIn('curl -fsSL --retry 2', child_script())
+        self.assertNotIn('curl -fsSL --retry 2', installer_part('CALLAS_INSTALL_FINISH'))
 
     def test_no_interactive_aur_commands_in_initial_configuration(self):
-        child=child_script()
+        child = installer_part('CALLAS_INSTALL_APPS')
         self.assertNotIn('/dev/tty',child)
         self.assertNotIn('--review',child)
         self.assertNotIn('makepkg -si',child)
         self.assertIn('callas-aur-install "$usuario"',child)
+
+    def test_app_stage_can_start_bubblewrap_after_switching_root(self):
+        if not all(shutil.which(tool) for tool in ('bwrap', 'unshare', 'pivot_root', 'chroot')):
+            self.skipTest('Linux namespace tools unavailable')
+        namespace = ['unshare', '--map-root-user', '--mount', '--pid', '--fork',
+                     '--kill-child', '--propagation', 'private']
+        probe = subprocess.run([*namespace, 'true'], capture_output=True)
+        if probe.returncode:
+            self.skipTest('user namespace unavailable')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for directory in ('usr', 'dev', 'etc', 'proc', 'run', 'sys', 'tmp'):
+                (root / directory).mkdir()
+            for link in ('bin', 'lib', 'lib64'):
+                (root / link).symlink_to(f'/usr/{link}')
+            (root / 'etc/resolv.conf').symlink_to('/run/systemd/resolve/resolv.conf')
+
+            bootstrap = '''
+mount --bind "$1" "$1"
+mount --bind /usr "$1/usr"
+if chroot "$1" /usr/bin/unshare --user -- /usr/bin/true; then
+  echo "A regular chroot unexpectedly allowed a user namespace" >&2
+  exit 1
+fi
+if [[ ! -d /sys ]]; then
+  # Some CI sandboxes do not expose sysfs. All other mounts are real.
+  mount() {
+    if [[ $1 == --rbind && $2 == /sys ]]; then
+      command mount -t tmpfs tmpfs "$3"
+    else
+      command mount "$@"
+    fi
+  }
+  export -f mount
+fi
+exec unshare --mount --pid --fork --kill-child --propagation private \\
+  /usr/bin/bash -c "$2" callas-apps "$1" /usr/bin/bash -ec "$3"
+'''
+            check = '''
+test "$SYSTEMD_OFFLINE" = 1
+test -f /etc/resolv.conf
+exec bwrap --unshare-user --disable-userns --ro-bind / / -- /usr/bin/true
+'''
+            result = subprocess.run([
+                *namespace, 'bash', '-ec', bootstrap, 'callas-test', temp,
+                installer_part('CALLAS_INSTALL_APPS_ROOT'), check,
+            ], capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse((root / 'run/systemd').exists())
+
     def test_outer_error_handler_keeps_log_and_marks_incomplete_installation(self):
         text=(ROOT/'instalar-arch.sh').read_text()
         handler=text[text.index('finish_installation() {'):text.index('exec 3>&1 4>&2')]
@@ -151,11 +202,23 @@ elif name=='kwriteconfig6':
             desktop.write_text('[Desktop Entry]\nType=Application\nName=Brave Origin\n')
             (stage/'VERSION').write_text('3.2.2\n');(stage/'commit').write_text('a'*40+'\n')
             (stage/'callas-security.sh').write_text('mkdir -p /usr/local/share/applications\nprintf "[Desktop Entry]\\nExec=/usr/local/libexec/put-update --menu\\n" > /usr/local/share/applications/io.github.Callas157.AtualizadorDoSistema.desktop\n/usr/local/libexec/callas-kernel-check\n')
-            (base/'child.sh').write_text(child_script())
+            config_dir = base / 'local/share/callas-os'
+            for name, delimiter in (
+                ('config', 'CALLAS_CHROOT'),
+                ('preparar', 'CALLAS_INSTALL_PREPARE'),
+                ('aplicativos', 'CALLAS_INSTALL_APPS'),
+                ('finalizar', 'CALLAS_INSTALL_FINISH'),
+            ):
+                (config_dir / f'install-{name}.sh').write_text(installer_part(delimiter))
             invocation=['bwrap','--unshare-user','--uid','0','--gid','0','--unshare-pid','--unshare-ipc','--unshare-uts','--die-with-parent','--tmpfs','/','--ro-bind','/usr','/usr','--symlink','usr/bin','/bin','--ro-bind','/lib','/lib','--ro-bind','/lib64','/lib64','--tmpfs','/tmp','--dir','/root','--dir','/run','--proc','/proc','--dev','/dev']
             for source,target in [('etc','/etc'),('var','/var'),('boot','/boot'),('home','/home'),('opt','/opt'),('share','/usr/share'),('local','/usr/local'),('fakebin','/callas-test-bin'),('modules','/callas-test-modules')]:
                 invocation+=['--bind',str(base/source),target]
-            invocation+=['--ro-bind',str(base/'child.sh'),'/child.sh','--setenv','PATH','/callas-test-bin:/usr/bin:/bin','--setenv','XDG_CONFIG_HOME','/home/fixture/.config','--setenv','HOME','/root','--','/usr/bin/bash','/child.sh','fixture','UTC','pt_BR.UTF-8','us','host','rootuuid','0','kvm','0','1af4:1050','0','0','0']
+            phases = '''
+for phase in preparar aplicativos finalizar; do
+  /usr/bin/bash /usr/local/share/callas-os/install-config.sh "$phase" "$@"
+done
+'''
+            invocation+=['--setenv','PATH','/callas-test-bin:/usr/bin:/bin','--setenv','XDG_CONFIG_HOME','/home/fixture/.config','--setenv','HOME','/root','--','/usr/bin/bash','-ec',phases,'callas-test','fixture','UTC','pt_BR.UTF-8','us','host','rootuuid','0','kvm','0','1af4:1050','0','0','0']
             # Replay the reported failure with the old unqualified DKMS
             # call. Then execute the same complete child with the real fixed
             # checker; only package/hardware commands remain simulated.
