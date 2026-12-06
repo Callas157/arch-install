@@ -84,7 +84,7 @@ bash <(printf '%s\\n' "$1" 'exit 99')
 usuario=fixture
 nvidia=1
 flatpak() { return 1; }
-useradd() { return 0; }
+useradd() { printf '%s\n' 'usuário de compilação já existe' >&2; return 9; }
 aviso() { printf '%s\\n' "$*"; }
 '''
             script = app_script.replace('/usr/local/libexec/callas-aur-install', str(libexec / 'callas-aur-install'))
@@ -92,7 +92,7 @@ aviso() { printf '%s\\n' "$*"; }
                                     env={**os.environ, 'libexec': str(libexec)},
                                     text=True, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
-            for app in ('steam', 'discord', 'shotcut', 'brave-origin-bin', 'spotify', 'xone-dkms'):
+            for app in ('steam', 'discord', 'shotcut', 'brave-origin-bin', 'brave-bin', 'spotify', 'xone-dkms'):
                 self.assertIn(app, result.stdout)
             self.assertIn('Pendente via AUR: spotify', result.stdout)
             self.assertIn('Catalog flatpaks', result.stdout)
@@ -262,6 +262,8 @@ elif name=='kwriteconfig6':
 ''' + marker)
             (stage / 'callas-secure-boot.py').write_text(signer)
             self.assertFalse((base / 'local/libexec/callas-secure-boot').exists())
+            shutil.copy(UPDATER/'callas-kde-defaults.py',stage/'callas-kde-defaults.py')
+            shutil.copy(ROOT/'assets/profile-pictures/callas-profile.png',stage/'callas-profile.png')
             shutil.copy(UPDATER/'callas-boot-theme.py',stage/'callas-boot-theme.py')
             boot_theme = base/'local/libexec/callas-boot-theme'
             shutil.copyfile(UPDATER/'callas-boot-theme.py', boot_theme)

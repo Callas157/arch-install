@@ -105,6 +105,13 @@
       "description": "Conversas e comunidades"
     },
     {
+      "source": "aur",
+      "name": "epic-games-launcher-bin",
+      "title": "Epic Games Launcher",
+      "icon": "EpicGamesLauncher",
+      "description": "Launcher oficial da Epic Games Store para Linux, atualmente em Preview"
+    },
+    {
       "source": "repo",
       "name": "gnome-boxes",
       "title": "Boxes",

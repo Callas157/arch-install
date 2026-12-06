@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 3.45.0 — 2026-12-06
+
+- A instalação reutiliza a conta de compilação já preparada. Instala o Brave Origin, com o Brave tradicional como alternativa se o Origin falhar. Em sistemas já instalados, os dois continuam disponíveis na aba Programas da Central.
+- Prepara os favoritos do KDE após os aplicativos e recupera as entradas instaladas no próximo login, preservando os favoritos pessoais.
+- A Central oferece o Epic Games Launcher Preview para instalação pelo AUR.
+- O NekoFetch mostra TPM 2.0 e Secure Boot em linhas separadas na seção de hardware, com Display acima da VRAM.
+
 ## 3.44.8 — 2026-12-06
 
 - Na rota assinada da instalação limpa, executa o auxiliar verificado da revisão antes da migração que o instala no sistema. A preparação cria o diretório do lock se a sessão temporária ainda não o montou.

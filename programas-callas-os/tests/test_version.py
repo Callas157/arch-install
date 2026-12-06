@@ -102,6 +102,25 @@ class VersionTests(unittest.TestCase):
         path = self.base / 'layout.jsonc'; path.write_text('{"modules":["cpu"]}')
         with self.assertRaises(ValueError): version.configure_neko(path)
         self.assertEqual(path.read_text(), '{"modules":["cpu"]}')
+
+    def test_neko_places_firmware_and_display_before_vram_without_duplicates(self):
+        path = self.base / 'layout.jsonc'
+        cpu = {'type': 'cpu', 'key': '  x CPU      '}
+        vram = {'type': 'gpu', 'key': '  x VRAM     ', 'keyColor': 'magenta'}
+        display = {'type': 'display', 'key': '  x Display  ', 'format': '{width}'}
+        path.write_text(json.dumps({'modules': [dict(type='os'), cpu, vram, display, 'memory', 'disk']}))
+        version.configure_neko(path)
+        first = path.read_text()
+        version.configure_neko(path)
+        self.assertEqual(path.read_text(), first)
+        rows = json.loads(first)['modules'][1:6]
+        self.assertEqual([row['key'][4:].strip() for row in rows],
+                         ['CPU', 'TPM 2.0', 'Secure Boot', 'Display', 'VRAM'])
+        self.assertEqual({len(row['key']) for row in rows}, {15})
+        for row, flag in zip(rows[1:3], ('tpm2', 'secure-boot')):
+            self.assertEqual(row['text'], version.HARDWARE_COMMAND + flag)
+            self.assertEqual(row['keyColor'], 'magenta')
+        self.assertEqual(rows[3]['format'], '{width}')
     def test_embedded_neko_matches_staged_helper(self):
         installer = (ROOT / 'instalar-arch.sh').read_text()
         body = installer.split("<<'CALLAS_NEKO'\n", 1)[1].split('\nCALLAS_NEKO\n', 1)[0]

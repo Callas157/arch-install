@@ -43,6 +43,11 @@ Na instalação limpa, a primeira entrada do GRUB inicia o kernel atual do Arch 
 
 **Central Callas OS → Kernel Linux** instala ou reverte o par principal escolhido. **Driver NVIDIA** permite trocar a versão de uma pilha oficial Open DKMS instalada em hardware compatível. A experiência de jogo só pode ser confirmada na GPU e no jogo em questão. A opção 5 atende a aplicativos e configurações.
 
+## Favoritos do menu do KDE
+
+- Preserve os favoritos existentes. A instalação limpa deve fixar Central Callas OS, Konsole, Configurações do Sistema, o gerenciador de tarefas (Mission Center ou Monitor do Sistema do KDE), Discord e Steam no menu Favoritos, junto dos demais favoritos aprovados disponíveis no sistema. Gere a lista após instalar os aplicativos, incluindo os Flatpaks.
+- Em correções de sistemas instalados, acrescente as entradas necessárias sem limpar a lista do usuário. Preserve a liberdade de fixar e desafixar aplicativos. O Brave Origin é o navegador padrão da instalação limpa e pertence aos atalhos do painel, conforme o perfil de desktop.
+
 ## Organização de imagens e diretórios na main
 
 Esta regra vale para ChatGPT, Codex, Claude e outros agentes ou automações. Só crie um novo diretório na raiz da `main` quando o usuário pedir explicitamente ou aprovar a criação antes da alteração. Reutilize as pastas existentes por tipo de recurso, inclusive para novas variantes dos temas Glass.

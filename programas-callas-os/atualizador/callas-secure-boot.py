@@ -921,6 +921,7 @@ def main():
     action.add_argument('--installation-check', type=Path, help=argparse.SUPPRESS)
     action.add_argument('--prepare-installation', action='store_true', help=argparse.SUPPRESS)
     action.add_argument('--profile-status', action='store_true', help=argparse.SUPPRESS)
+    action.add_argument('--hardware-status', choices=('tpm2', 'secure-boot'), help=argparse.SUPPRESS)
     action.add_argument('--boot-profile', choices=('arch', 'cachyos-once', 'cachyos-default', 'eac-once', 'eac-default'))
     action.add_argument('--install-cachyos', choices=('standard', 'with-eac', 'eac'))
     action.add_argument('--verify-eac-certificate', type=Path, help=argparse.SUPPRESS)
@@ -949,6 +950,10 @@ def main():
         return
     if args.profile_status:
         print(json.dumps(profile_status()))
+        return
+    if args.hardware_status:
+        secure, tpm = hardware()
+        print(tpm if args.hardware_status == 'tpm2' else secure)
         return
     if args.install_cachyos:
         if os.geteuid():

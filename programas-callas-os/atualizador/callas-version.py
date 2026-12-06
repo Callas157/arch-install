@@ -14,6 +14,7 @@ import tempfile
 STATE = Path('/etc/callas-os/release.json')
 SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z')
 COMMAND = '/usr/local/libexec/callas-version --label'
+HARDWARE_COMMAND = '/usr/local/libexec/callas-secure-boot --hardware-status '
 
 def read_state():
     try:
@@ -68,6 +69,39 @@ def context():
     state = read_state()
     return label(state) + ' | estado: ' + state['status'] + (' | destino: v' + state['target'] if state.get('target') else '')
 
+def configure_hardware_rows(modules):
+    vram = next((row for row in modules if isinstance(row, dict)
+                 and row.get('type') == 'gpu' and 'VRAM' in row.get('key', '').split()), None)
+    if vram is None:
+        return
+
+    labels = (('TPM 2.0', 'tpm2'), ('Secure Boot', 'secure-boot'))
+    commands = {HARDWARE_COMMAND + flag for _, flag in labels}
+    modules[:] = [row for row in modules if not isinstance(row, dict) or row.get('text') not in commands]
+    display = next((row for row in modules if isinstance(row, dict) and row.get('type') == 'display'), None)
+    if display is not None:
+        modules.remove(display)
+
+    # Keep the default NekoFetch columns aligned with the longer label.
+    old_width = len('  x ') + 9
+    new_width = len('  x Secure Boot')
+    for row in modules + ([display] if display is not None else []):
+        if isinstance(row, dict):
+            key = row.get('key', '')
+            if key.startswith('  ') and len(key) == old_width:
+                row['key'] = key.ljust(new_width)
+
+    rows = [
+        {'type': 'command', 'key': f'  {chr(0xF033E)} {name:11}',
+         'keyColor': vram.get('keyColor', '38;2;255;121;198'), 'text': HARDWARE_COMMAND + flag}
+        for name, flag in labels
+    ]
+    if display is not None:
+        rows.append(display)
+    index = modules.index(vram)
+    modules[index:index] = rows
+
+
 def configure_neko(path):
     if not path.is_file(): return False
     text = path.read_text(encoding='utf-8')
@@ -85,6 +119,7 @@ def configure_neko(path):
             row.update(type='command', text=COMMAND)
             layout['modules'][index] = row; found = True
     if not found: raise ValueError('Nekofetch: linha OS não encontrada; layout preservado')
+    configure_hardware_rows(layout['modules'])
     output = json.dumps(layout, ensure_ascii=False, indent=2) + '\n'
     if output == path.read_text(): return True
     fd, temp = tempfile.mkstemp(prefix='.callas-layout-', dir=path.parent)

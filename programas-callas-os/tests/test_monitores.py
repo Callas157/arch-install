@@ -139,6 +139,22 @@ class MonitorTests(unittest.TestCase):
             m.session_setup()
             fav.assert_called_once()
 
+    def test_favorite_repair_adds_configured_apps_without_removing_existing_links(self):
+        from unittest.mock import Mock
+        session = Mock()
+        m.STATE.mkdir(parents=True, exist_ok=True)
+        (m.STATE / 'monitor-favorites-v2').touch()
+        config = configparser.ConfigParser()
+        config.read_string('[General]\nPrepend=org.kde.konsole.desktop;steam.desktop;')
+        with patch.object(m, 'bus', return_value=session), \
+             patch.object(m.configparser, 'ConfigParser', return_value=config), \
+             patch.object(config, 'read'):
+            m.favorite()
+        changes = [call.args for call in session.call_blocking.call_args_list]
+        self.assertEqual([args[3] for args in changes], ['LinkResourceToActivity'] * 3)
+        self.assertEqual([args[5][1] for args in changes[1:]], [
+            'applications:org.kde.konsole.desktop', 'applications:steam.desktop'])
+
     def test_plasma_script_moves_panel_not_windows_or_files(self):
         captured = []
         with patch.object(m, 'run', return_value=str(self.base / 'Desktop')), \

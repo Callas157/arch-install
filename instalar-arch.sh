@@ -601,7 +601,7 @@ CALLAS_BASE_PACKAGES=(
   base linux linux-headers linux-lts linux-lts-headers linux-firmware "$UCODE_PACKAGE"
   base-devel sudo nano git curl gnupg acl grub efibootmgr dkms pciutils usbutils usb_modeswitch libnotify "${CALLAS_BOOT_PACKAGES[@]}"
   networkmanager "${REDE_PACOTES[@]}"
-  plasma-desktop sddm sddm-kcm plasma-nm plasma-pa kscreen powerdevil xorg-xwayland
+  plasma-desktop plasma-systemmonitor sddm sddm-kcm plasma-nm plasma-pa kscreen powerdevil xorg-xwayland
   konsole dolphin kate ark gwenview okular spectacle kdeplasma-addons
   unrar unarchiver zip unzip libarchive 7zip lrzip lzop arj cpio
   uv fastfetch chafa python python-dbus python-gobject pyside6 python-evdev ttf-jetbrains-mono-nerd
@@ -2364,13 +2364,6 @@ cat "$temp" > "$bashrc"
 printf '\n%s\n%s\n' "$comment" "$startup" >> "$bashrc"
 CALLAS_NEKO
 chmod 0755 /mnt/usr/local/libexec/{put-update,callas-inicio-kde,callas-kde-desligamento-login,callas-nekofetch}
-install -d /mnt/etc/xdg
-cat > /mnt/etc/xdg/kicker-extra-favoritesrc <<'KICKER_FAVORITES'
-[General]
-IgnoreDefaults=true
-Prepend=io.github.Callas157.AtualizadorDoSistema.desktop;steam.desktop;discord.desktop;systemsettings.desktop;
-KICKER_FAVORITES
-
 # O Plasma executa esta configuração uma vez, depois de criar o painel.
 plasma_updates=/mnt/usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates
 if ! install -d "$plasma_updates" ||
@@ -2806,17 +2799,14 @@ else
   aviso 'Não consegui configurar o Flathub.'
 fi
 
-# Unattended initial AUR installation. Recipes build without root/sudo;
-# the root orchestrator installs dependencies and finished packages.
-useradd --system --user-group --no-create-home --home-dir /var/empty/callas-aur \
-  --shell /usr/bin/nologin callas-aur
+# A etapa de segurança já criou e validou a conta isolada de compilação.
 instalar_aur() {
   /usr/local/libexec/callas-aur-install "$usuario" "$@" || {
     aviso "Pendente via AUR: $*. Consulte o log da instalação."; return 1;
   }
 }
 instalar_aur paru-bin || :
-instalar_aur brave-origin-bin || :
+instalar_aur brave-origin-bin || instalar_aur brave-bin || :
 if (( nvidia )); then instalar_aur nvibrant-bin || :; fi
 # O makepkg verifica a assinatura contra validpgpkeys da receita usada.
 instalar_aur spotify || :
@@ -2893,12 +2883,16 @@ como_usuario "$libexec/callas-nekofetch"
 CALLAS_INSTALL_FINISH
 
 cat > /mnt/usr/local/share/callas-os/install-personalizar.sh <<'CALLAS_INSTALL_APP_DEFAULTS'
+CALLAS_RELEASE_DIR=/usr/local/share/callas-os/security-stage
+# Após os aplicativos, os arquivos .desktop nativos e Flatpak já estão disponíveis.
+python "$CALLAS_RELEASE_DIR/callas-kde-defaults.py" "$CALLAS_RELEASE_DIR/callas-profile.png"
+
 # ---------------- Brave tradicional e Origin: mesma configuração ----------------
 browser_helper=/usr/local/libexec/callas-browser
-if [[ -f /usr/share/applications/brave-origin.desktop ]]; then
+if [[ -f /usr/share/applications/brave-origin.desktop || -f /usr/share/applications/brave-browser.desktop ]]; then
   python3 "$browser_helper" --system &&
-    como_usuario env XDG_CONFIG_HOME="$home/.config" python3 "$browser_helper" --user --default-origin ||
-    aviso 'Brave Origin instalado. Os ajustes do navegador ficaram pendentes.'
+    como_usuario env XDG_CONFIG_HOME="$home/.config" python3 "$browser_helper" --user --default-brave ||
+    aviso 'Brave instalado. Os ajustes do navegador ficaram pendentes.'
 fi
 
 if command -v nvibrant >/dev/null; then
@@ -2911,7 +2905,6 @@ VIBRANCE
 fi
 # A sessão precisa reconhecer os aplicativos já instalados antes do primeiro boot.
 como_usuario "$libexec/callas-inicio-kde" --preparar-primeiro-login
-CALLAS_RELEASE_DIR=/usr/local/share/callas-os/security-stage
 CALLAS_RELEASE_REF=$(< "$CALLAS_RELEASE_DIR/commit")
 "$libexec/callas-version" --complete "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
 rm -rf -- "$CALLAS_RELEASE_DIR"

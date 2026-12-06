@@ -515,6 +515,7 @@ fi
 if phase_needed flatpaks; then
 # Catálogo compartilhado com a instalação limpa; dados pessoais preservados.
 python "$CALLAS_RELEASE_DIR/callas-apps.py" --apply flatpaks "$usuario"
+python "$CALLAS_RELEASE_DIR/callas-kde-defaults.py" "$CALLAS_RELEASE_DIR/callas-profile.png"
 
 phase_done flatpaks
 fi

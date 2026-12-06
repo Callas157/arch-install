@@ -103,12 +103,12 @@ def configure_user(home=None, config=None):
     return pending
 
 
-def default_origin(config):
+def default_browser(config, desktop='brave-origin.desktop'):
     # Clean installation only; Update never changes the user's browser choice.
     for path, section, values in (
-        (config / 'mimeapps.list', 'Default Applications', {key: 'brave-origin.desktop' for key in
+        (config / 'mimeapps.list', 'Default Applications', {key: desktop for key in
             ('x-scheme-handler/http', 'x-scheme-handler/https', 'text/html', 'application/xhtml+xml')}),
-        (config / 'kdeglobals', 'General', {'BrowserApplication': 'brave-origin.desktop'})):
+        (config / 'kdeglobals', 'General', {'BrowserApplication': desktop})):
         check_path(path)
         parser = configparser.ConfigParser(interpolation=None, strict=False); parser.optionxform = str
         if path.exists(): parser.read_string(path.read_text())
@@ -120,21 +120,27 @@ def default_origin(config):
 
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('--system', action='store_true')
-    parser.add_argument('--user', action='store_true'); parser.add_argument('--default-origin', action='store_true')
+    parser.add_argument('--user', action='store_true')
+    default = parser.add_mutually_exclusive_group()
+    default.add_argument('--default-origin', action='store_true')
+    default.add_argument('--default-brave', action='store_true')
     args = parser.parse_args()
-    if args.system and not args.user and not args.default_origin:
+    if args.system and not args.user and not (args.default_origin or args.default_brave):
         if os.geteuid() != 0: raise ValueError('Requer autorização administrativa.')
         configure_system(); return 0
     if args.user and not args.system:
         if os.geteuid() == 0: raise ValueError('Configure o perfil como usuário normal.')
         config = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
         pending = configure_user(config=config)
-        if args.default_origin:
-            if not Path('/usr/share/applications/brave-origin.desktop').is_file():
-                raise RuntimeError('Brave Origin não está instalado; padrão anterior preservado.')
-            default_origin(config)
+        if args.default_origin or args.default_brave:
+            applications = Path('/usr/share/applications')
+            variants = ('brave-origin.desktop', 'brave-browser.desktop') if args.default_brave else ('brave-origin.desktop',)
+            desktop = next((name for name in variants if (applications / name).is_file()), None)
+            if desktop is None:
+                raise RuntimeError('Brave não está instalado; padrão anterior preservado.')
+            default_browser(config, desktop)
         return 2 if pending else 0
-    raise ValueError('Use --system ou --user [--default-origin]')
+    raise ValueError('Use --system ou --user [--default-brave]')
 
 
 if __name__ == '__main__':

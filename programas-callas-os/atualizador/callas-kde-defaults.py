@@ -8,16 +8,17 @@ import tempfile
 
 
 FAVORITES = (
-    ('steam.desktop',),
+    ('io.github.Callas157.AtualizadorDoSistema.desktop',),
+    ('org.kde.konsole.desktop',),
+    ('systemsettings.desktop', 'org.kde.systemsettings.desktop'),
+    ('io.missioncenter.MissionCenter.desktop', 'org.kde.plasma-systemmonitor.desktop'),
     ('discord.desktop', 'com.discordapp.Discord.desktop'),
+    ('steam.desktop',),
     ('spotify.desktop', 'com.spotify.Client.desktop'),
     ('com.vysp3r.ProtonPlus.desktop',),
     ('com.dec05eba.gpu_screen_recorder.desktop', 'gpu-screen-recorder-ui.desktop',
      'gpu-screen-recorder.desktop'),
     ('io.github.kolunmi.Bazaar.desktop',),
-    ('io.missioncenter.MissionCenter.desktop',),
-    ('io.github.Callas157.AtualizadorDoSistema.desktop',),
-    ('systemsettings.desktop', 'org.kde.systemsettings.desktop'),
 )
 APPLICATION_DIRS = ('usr/local/share/applications', 'usr/share/applications',
                     'var/lib/flatpak/exports/share/applications')

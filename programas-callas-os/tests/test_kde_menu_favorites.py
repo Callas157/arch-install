@@ -9,11 +9,13 @@ UPDATER = ROOT / 'programas-callas-os/atualizador'
 AVATAR = ROOT / 'assets/profile-pictures/callas-profile.png'
 HELPER = UPDATER / 'callas-kde-defaults.py'
 EXPECTED = [
-    'steam.desktop',
-    'discord.desktop',
-    'com.vysp3r.ProtonPlus.desktop',
     'io.github.Callas157.AtualizadorDoSistema.desktop',
+    'org.kde.konsole.desktop',
     'systemsettings.desktop',
+    'io.missioncenter.MissionCenter.desktop',
+    'discord.desktop',
+    'steam.desktop',
+    'com.vysp3r.ProtonPlus.desktop',
 ]
 
 
@@ -33,9 +35,9 @@ class KdeDefaultsTests(unittest.TestCase):
         defaults.provision(AVATAR, root=self.root, initial_user=initial_user)
 
     def test_defaults_include_only_installed_desktop_entries_in_approved_order(self):
-        for identifier in (*EXPECTED, 'org.kde.konsole.desktop', 'org.kde.dolphin.desktop'):
+        for identifier in (*EXPECTED, 'org.kde.dolphin.desktop'):
             directory = ('var/lib/flatpak/exports/share/applications'
-                         if identifier.startswith('com.vysp3r') else 'usr/share/applications')
+                         if identifier.startswith(('com.vysp3r', 'io.missioncenter')) else 'usr/share/applications')
             path = self.root / directory / identifier
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('[Desktop Entry]\nType=Application\nExec=fixture\n')

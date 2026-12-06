@@ -28,8 +28,12 @@ class Nvidia610Test(unittest.TestCase):
 
     def test_build_account_is_provisioned_before_installer_aur(self):
         installer = INSTALLER.read_text(encoding='utf-8')
+        security = (REPO / 'programas-callas-os/atualizador/callas-security.sh').read_text(encoding='utf-8')
         provision = 'useradd --system --user-group --no-create-home --home-dir /var/empty/callas-aur'
-        self.assertLess(installer.index(provision), installer.index('instalar_aur paru-bin'))
+        self.assertIn(provision, security)
+        self.assertNotIn(provision, installer)
+        self.assertIn('callas-security.sh" "$usuario" --installation', installer)
+        self.assertLess(installer.index('"$CALLAS_CONFIG" finalizar'), installer.index('"$CALLAS_CONFIG" aplicativos'))
         self.assertIn('passwd -l root', installer)
 
     def test_patch_only_known_driver_610_source(self):

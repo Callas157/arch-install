@@ -176,13 +176,21 @@ def choose(primary=None, expected=None, gui_auth=False):
 
 
 def favorite():
+    config = configparser.ConfigParser(interpolation=None)
+    config.read('/etc/xdg/kicker-extra-favoritesrc', encoding='utf-8')
+    defaults = config.get('General', 'Prepend', fallback='').split(';')
     session = bus()
     # Explicit signature avoids dbus-python selecting the two-argument overload.
-    for method, ident in (('UnlinkResourceFromActivity', APP_ID),
-                          ('LinkResourceToActivity', 'io.github.Callas157.AtualizadorDoSistema.desktop')):
+    def change_link(method, ident):
         session.call_blocking('org.kde.ActivityManager', '/ActivityManager/Resources/Linking',
             'org.kde.ActivityManager.ResourcesLinking', method, 'sss',
             ('org.kde.plasma.favorites.applications', 'applications:' + ident, ':global'))
+
+    if not (STATE / 'monitor-favorites-v2').exists():
+        change_link('UnlinkResourceFromActivity', APP_ID)
+    for ident in dict.fromkeys(('io.github.Callas157.AtualizadorDoSistema.desktop', *defaults)):
+        if ident.endswith('.desktop'):
+            change_link('LinkResourceToActivity', ident)
 
 
 def install_system():
@@ -214,9 +222,9 @@ X-KDE-autostart-phase=2
 def session_setup():
     # Never reassign priority or move panels each boot: KScreen persists the choice.
     # One-time favorites import supports existing Kickoff profiles and manual unpinning.
-    if not (STATE / 'monitor-favorites-v2').exists():
+    if not (STATE / 'menu-favorites-v3').exists():
         favorite()
-        atomic(STATE / 'monitor-favorites-v2', '1\n')
+        atomic(STATE / 'menu-favorites-v3', '1\n')
 
 
 def main():
