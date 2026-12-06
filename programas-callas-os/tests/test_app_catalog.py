@@ -234,7 +234,7 @@ class CatalogTests(unittest.TestCase):
         native = self.apps.native()
         for target in ('old-ui', 'linux', 'nvidia-utils', 'mesa'):
             def runner(argv):
-                hooks = Path(argv[argv.index('--hookdir', argv.index('--hookdir') + 1) + 1])
+                hooks = Path([argv[i + 1] for i, arg in enumerate(argv) if arg == '--hookdir'][-1])
                 hook = next(hooks.glob('*.hook')).read_text()
                 guard = hook.split('Exec = /usr/bin/python3 ', 1)[1].strip()
                 return subprocess.run(['python', guard], input=target+'\n', text=True, capture_output=True)
@@ -249,7 +249,7 @@ class CatalogTests(unittest.TestCase):
         seen = []
         def runner(command):
             seen.append(command)
-            hookdir = Path(command[command.index('--hookdir', command.index('--hookdir') + 1) + 1])
+            hookdir = Path([command[i + 1] for i, arg in enumerate(command) if arg == '--hookdir'][-1])
             self.assertIn('Operation = Remove', next(hookdir.glob('*.hook')).read_text())
         native.guarded_transaction(['-R', '--noconfirm', 'old-ui'], runner=runner)
         self.assertEqual(seen[0][-3:], ['-R', '--noconfirm', 'old-ui'])

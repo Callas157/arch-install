@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.44.6 — 2026-12-06
+
+- Corrige a instalação de pacotes AUR antes da criação do diretório de hooks do Pacman. Transações de aplicativos continuam usando um hook temporário e carregam os hooks do administrador quando estão presentes.
+
 ## 3.44.5 — 2026-12-06
 
 - Corrige o empacotamento do Brave Origin e de outros aplicativos AUR que preservam donos de arquivos. Na instalação limpa, o fakeroot registra a propriedade no pacote sem tentar alterar donos reais no ambiente isolado.

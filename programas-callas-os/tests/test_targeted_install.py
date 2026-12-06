@@ -24,7 +24,7 @@ class TargetedInstallTests(unittest.TestCase):
             self.assertNotIn('-Syu', argv)
             self.assertNotIn('-Sy', argv)
             self.assertEqual(argv[-1], 'gnome-boxes')
-            hooks = Path(argv[argv.index('--hookdir', argv.index('--hookdir') + 1) + 1])
+            hooks = Path([argv[i + 1] for i, arg in enumerate(argv) if arg == '--hookdir'][-1])
             hook = next(hooks.glob('*.hook')).read_text()
             self.assertIn('AbortOnFail', hook)
             self.assertIn('NeedsTargets', hook)
@@ -43,6 +43,23 @@ class TargetedInstallTests(unittest.TestCase):
         code, seen = self.transaction()
         self.assertEqual(code, 0)
         self.assertEqual(seen, ['installed'])
+
+    def test_hooks_work_before_the_system_hook_directory_exists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            system_hooks = Path(directory) / 'custom-hooks'
+            with patch.object(native, 'PACMAN_HOOKS', system_hooks):
+                def runner(argv):
+                    hookdirs = [Path(argv[index + 1]) for index, arg in enumerate(argv)
+                                if arg == '--hookdir']
+                    self.assertTrue(all(path.is_dir() for path in hookdirs))
+                    self.assertTrue((hookdirs[-1] / '00-callas-targeted-guard.hook').is_file())
+                    return hookdirs[:-1]
+
+                args = ['-U', '--noconfirm', '/fixture/app.pkg.tar.zst']
+                self.assertEqual(native.guarded_transaction(args, runner=runner), [])
+                self.assertFalse(system_hooks.exists())
+                system_hooks.mkdir()
+                self.assertEqual(native.guarded_transaction(args, runner=runner), [system_hooks])
 
     def test_base_dependency_aborts_before_any_package_is_installed(self):
         for dependency in ('linux', 'linux-lts', 'nvidia-open-dkms', 'glibc', 'systemd', 'dbus'):

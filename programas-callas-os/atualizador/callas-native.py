@@ -18,6 +18,7 @@ FROZEN = frozenset(('base', 'filesystem', 'glibc', 'bash', 'coreutils', 'sudo', 
     'cachyos-eac-signing-key', 'sbctl', 'sbsigntools'))
 PREFIXES = ('linux', 'nvidia', 'lib32-nvidia', 'systemd', 'pacman', 'mkinitcpio', 'plasma', 'opencl-nvidia', 'lib32-opencl-nvidia', 'vulkan-', 'lib32-vulkan')
 DRIVER_RECORD = Path('/etc/callas-nvidia-version')
+PACMAN_HOOKS = Path('/etc/pacman.d/hooks')
 DRIVER_PACKAGES = {'nvidia-utils', 'nvidia-open-dkms', 'nvidia-open', 'nvidia-open-lts',
                    'lib32-nvidia-utils', 'nvidia-settings', 'libxnvctrl', 'opencl-nvidia', 'lib32-opencl-nvidia'}
 
@@ -78,7 +79,11 @@ When = PreTransaction
 AbortOnFail
 Exec = /usr/bin/false
 """)
-        command = ['/usr/bin/pacman', '--hookdir', '/etc/pacman.d/hooks', '--hookdir', str(hooks), *arguments]
+        command = ['/usr/bin/pacman']
+        # Pacman rejects an explicit --hookdir whose path does not exist.
+        if PACMAN_HOOKS.is_dir():
+            command.extend(['--hookdir', str(PACMAN_HOOKS)])
+        command.extend(['--hookdir', str(hooks), *arguments])
         if runner is not None:
             return runner(command)
         env = dict(os.environ, CALLAS_KERNEL_UPDATE_CONTEXT='apps')

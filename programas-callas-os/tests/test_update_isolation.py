@@ -206,7 +206,7 @@ class SharedPolicyTests(unittest.TestCase):
                 for dependency in ('linux', 'linux-lts-headers', 'nvidia-utils', 'glibc', 'mesa', 'systemd'):
                     writes = []
                     def transaction(argv):
-                        hooks = Path(argv[argv.index('--hookdir', argv.index('--hookdir') + 1) + 1])
+                        hooks = Path([argv[i + 1] for i, arg in enumerate(argv) if arg == '--hookdir'][-1])
                         hook = next(hooks.glob('*.hook')).read_text()
                         self.assertIn('Operation = Remove', hook)
                         guard = hook.split('Exec = /usr/bin/python3 ', 1)[1].strip()
