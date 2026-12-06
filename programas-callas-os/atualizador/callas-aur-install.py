@@ -74,6 +74,10 @@ class Installer:
                'LOGNAME=' + BUILD_USER, 'LANG=C.UTF-8', 'GIT_TERMINAL_PROMPT=0',
                f'XDG_CACHE_HOME={SANDBOX_WORK}/cache', f'PKGDEST={SANDBOX_WORK}/out',
                f'SRCDEST={SANDBOX_WORK}/sources']
+        if args[0] == '/usr/bin/makepkg':
+            # Fakeroot records package ownership itself. The sandbox cannot chown
+            # files to unmapped IDs such as 0, which returns EINVAL instead of EPERM.
+            env.append('FAKEROOTDONTTRYCHOWN=1')
         sandbox = ['/usr/bin/bwrap', '--unshare-user', '--unshare-pid', '--unshare-ipc',
                    '--unshare-uts', '--disable-userns', '--new-session', '--die-with-parent',
                    '--ro-bind', '/', '/', '--proc', '/proc', '--dev', '/dev',

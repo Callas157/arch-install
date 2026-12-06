@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.44.5 — 2026-12-06
+
+- Corrige o empacotamento do Brave Origin e de outros aplicativos AUR que preservam donos de arquivos. Na instalação limpa, o fakeroot registra a propriedade no pacote sem tentar alterar donos reais no ambiente isolado.
+
 ## 3.44.4 — 2026-12-06
 
 - Na instalação limpa, Flatpak e AUR rodam com a raiz do sistema de destino em um namespace de montagem próprio. O Bubblewrap pode criar o isolamento da conta de compilação e instalar Brave Origin e os demais pacotes AUR previstos antes da finalização do sistema.

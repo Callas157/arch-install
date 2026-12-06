@@ -283,6 +283,8 @@ class InitialAurTests(unittest.TestCase):
                 command=args[args.index('--', sandbox)+1:]
                 self.assertEqual(args[1:3], ['-u', 'callas-aur'])
                 self.assertEqual(kwargs['cwd'], '/')
+                self.assertEqual('FAKEROOTDONTTRYCHOWN=1' in args[:sandbox],
+                                 command[0] == '/usr/bin/makepkg')
                 if command[0]=='/usr/bin/git':
                     if 'clone' in command:
                         (work / command[-1]).mkdir()
@@ -334,6 +336,8 @@ class InitialAurTests(unittest.TestCase):
             installer.as_user(['/usr/bin/makepkg','--noconfirm'], work=Path(temporary))
         command=run.call_args.args[0]
         self.assertIn('--no-new-privs',command);self.assertNotIn('sudo',command)
+        self.assertIn('--unshare-user', command)
+        self.assertIn('--disable-userns', command)
     def test_package_query_failures_are_not_treated_as_missing_dependencies(self):
         installer=aur.Installer('fixture')
         with patch.object(aur,'run',return_value=types.SimpleNamespace(returncode=1,stderr='broken database')):
