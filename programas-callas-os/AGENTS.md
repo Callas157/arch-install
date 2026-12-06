@@ -90,6 +90,10 @@ Brave Origin é o padrão somente da instalação limpa. Em máquinas existentes
 
 ## Primeiro boot após instalação limpa
 
+### Mídia de instalação com Ventoy
+
+- Para o ambiente do Callas, use o pendrive Ventoy existente. Automatize a geração ou reutilização da chave local, a assinatura, a preparação da mídia e a cópia para o Ventoy. Mantenha a chave privada no ambiente local protegido e valide a confiança antes de formatar. Quando a UEFI exigir cadastro local, prepare o certificado público e identifique apenas a ação que precisa ser feita no firmware. Preserve as chaves já cadastradas e o TPM 2.0.
+
 ### Revisão de alterações críticas do instalador
 
 Antes de implementar mudanças em Secure Boot, TPM 2.0, discos, kernel ou dependências essenciais, revise todo o fluxo da mídia até o primeiro login. Planeje a preparação dos pacotes e a validação de confiança antes da primeira formatação. Confira as listas de pacotes do Arch, AUR e Flatpak, inclusive fontes, assinaturas, dependências e saída quando um aplicativo falha. O boot utilizável deve estar preparado antes do provisionamento de aplicativos.
