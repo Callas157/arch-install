@@ -181,7 +181,7 @@ if [[ -z "$DISCO" ]]; then
     echo "  $((i+1))) ${LISTA[$i]}  -  $INFO"
   done
   echo
-  read -rp "Em qual disco instalar o sistema? (digite o número): " ESCOLHA
+  read -rp "Em qual disco instalar o sistema? O disco escolhido será apagado. Digite o número: " ESCOLHA
   if ! [[ "$ESCOLHA" =~ ^[1-9][0-9]{0,5}$ ]] || (( ESCOLHA > ${#LISTA[@]} )); then
     echo "Opção inválida."; exit 1
   fi
@@ -472,10 +472,22 @@ with ThreadPoolExecutor(max_workers=4) as pool:
 CALLAS_STORAGE_STAGE
 
 CALLAS_SIGNING_STAGE="$CALLAS_SECURITY_TMP/secure-boot-keys"
-CALLAS_BOOT_MODE=$(python "$CALLAS_SECURITY_TMP/callas-secure-boot.py" --installation-check "$CALLAS_SIGNING_STAGE")
+CALLAS_BOOT_PLAN=$(python "$CALLAS_SECURITY_TMP/callas-secure-boot.py" \
+  --installation-check "$CALLAS_SIGNING_STAGE" --with-tpm-status)
+read -r CALLAS_BOOT_MODE CALLAS_TPM_MODE <<< "$CALLAS_BOOT_PLAN"
+[[ $CALLAS_BOOT_MODE == signed || $CALLAS_BOOT_MODE == normal ]] &&
+  [[ $CALLAS_TPM_MODE == tpm2 || $CALLAS_TPM_MODE == sem-tpm2 ]] || {
+    echo 'ERRO: plano de firmware inválido. Nenhum disco foi alterado.' >&2
+    exit 1
+  }
 CALLAS_BOOT_PACKAGES=()
 if [[ $CALLAS_BOOT_MODE == signed ]]; then
-  CALLAS_BOOT_PACKAGES=(sbsigntools systemd-ukify)
+  CALLAS_BOOT_PACKAGES+=(sbsigntools systemd-ukify)
+fi
+if [[ $CALLAS_TPM_MODE == tpm2 ]]; then
+  CALLAS_BOOT_PACKAGES+=(tpm2-tools)
+fi
+if (( ${#CALLAS_BOOT_PACKAGES[@]} )); then
   pacman -Sp -- "${CALLAS_BOOT_PACKAGES[@]}" >/dev/null
 fi
 
@@ -609,6 +621,9 @@ pacstrap -K /mnt \
   zram-generator ufw plasma-firewall rebuild-detector pacman-contrib gpu-screen-recorder-ui
 
 genfstab -U /mnt > /mnt/etc/fstab
+if [[ $CALLAS_TPM_MODE == tpm2 ]]; then
+  arch-chroot /mnt pacman -Qq tpm2-tools >/dev/null
+fi
 
 if [[ $CALLAS_BOOT_MODE == signed ]]; then
   install -d -m 0700 /mnt/var/lib/sbctl/keys/db

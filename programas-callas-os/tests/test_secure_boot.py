@@ -98,6 +98,40 @@ class FirmwareTests(unittest.TestCase):
             rebuild.assert_called_once_with(boot.KERNELS)
             register.assert_called_once_with('/dev/sda', 1, 'partuuid', prefer=False)
 
+    def test_clean_install_registers_signed_entries_with_an_empty_boot_order(self):
+        partuuid = 'e30fab5f-cfb4-4878-9056-31f8fbc37303'
+        previous = 'BootCurrent: 0006\nBoot0006* CD\n'
+        main = f'Boot0007* Arch HD(1,GPT,{partuuid},0x800,0x800)/{boot.loader("linux")}\n'
+        lts = f'Boot0008* LTS HD(1,GPT,{partuuid},0x800,0x800)/{boot.loader("linux-lts")}\n'
+        frames = iter([previous, previous + main, previous + main + lts,
+                       'BootOrder: 0007,0008\n' + previous + main + lts])
+        with patch.object(boot, 'efibootmgr', side_effect=lambda *args: next(frames) if args == ('-v',) else '') as firmware:
+            boot.register_entries('/dev/sda', 1, partuuid, prefer=True)
+            firmware.assert_any_call('--bootorder', '0007,0008')
+
+    def test_signed_recovery_is_kept_current_without_taking_over_foreign_loader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            output = base / 'EFI/CallasOS-UKI'
+            output.mkdir(parents=True)
+            state = base / 'fallback-state'
+            image = output / 'linux-lts.efi'
+            image.write_bytes(b'signed lts 1')
+            dest = base / 'EFI/BOOT/BOOTX64.EFI'
+            with patch.multiple(boot, BOOT=base, OUTPUT=output, FALLBACK_STATE=state), patch.object(boot, 'run'):
+                boot.refresh_fallback()
+                self.assertFalse(dest.exists())
+                boot.refresh_fallback(installation=True)
+                self.assertEqual(dest.read_bytes(), b'signed lts 1')
+                image.write_bytes(b'signed lts 2')
+                boot.refresh_fallback()
+                self.assertEqual(dest.read_bytes(), b'signed lts 2')
+                dest.write_bytes(b'foreign loader')
+                image.write_bytes(b'signed lts 3')
+                with self.assertRaisesRegex(ValueError, 'outra configuração'):
+                    boot.refresh_fallback()
+                self.assertEqual(dest.read_bytes(), b'foreign loader')
+
     def test_failed_signing_leaves_both_previous_ukis(self):
         with tempfile.TemporaryDirectory() as tmp:
             destination = Path(tmp)
@@ -212,6 +246,57 @@ class FirmwareTests(unittest.TestCase):
                 self.assertEqual(boot.installation_check(destination), 'normal')
             self.assertFalse(destination.exists())
 
+    def test_installation_plan_selects_dependencies_independently(self):
+        source = (ROOT.parent / 'instalar-arch.sh').read_text()
+        begin = source.index('CALLAS_BOOT_PLAN=$(python ')
+        end = source.index('# Os pares vêm do Core atual.', begin)
+        # Only the planner and package resolution run. No devices are touched.
+        stub = """
+python() { printf '%s\\n' "$MOCK_PLAN"; }
+pacman() { :; }
+"""
+        show = 'printf "%s\\n" "${CALLAS_BOOT_PACKAGES[@]}"'
+        plans = {
+            'normal sem-tpm2': [],
+            'normal tpm2': ['tpm2-tools'],
+            'signed sem-tpm2': ['sbsigntools', 'systemd-ukify'],
+            'signed tpm2': ['sbsigntools', 'systemd-ukify', 'tpm2-tools'],
+        }
+        for plan, packages in plans.items():
+            with self.subTest(plan=plan):
+                result = subprocess.run(['bash', '-eu', '-c', stub + source[begin:end] + show],
+                                        env=dict(os.environ, MOCK_PLAN=plan, CALLAS_SECURITY_TMP='/unused',
+                                                 CALLAS_SIGNING_STAGE='/unused'),
+                                        text=True, capture_output=True, check=True)
+                self.assertEqual(result.stdout.strip().splitlines(), packages)
+
+    def test_signed_recovery_can_retry_an_interrupted_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            output = base / 'EFI/CallasOS-UKI'
+            output.mkdir(parents=True)
+            image = output / 'linux-lts.efi'
+            dest = base / 'EFI/BOOT/BOOTX64.EFI'
+            state = base / 'fallback-state'
+            atomic_write = boot.managed_file
+
+            def interrupted_write(path, **kwargs):
+                if path == dest:
+                    raise OSError('simulated interruption')
+                atomic_write(path, **kwargs)
+
+            with patch.multiple(boot, BOOT=base, OUTPUT=output, FALLBACK_STATE=state), patch.object(boot, 'run'):
+                image.write_bytes(b'first image')
+                boot.refresh_fallback(installation=True)
+                image.write_bytes(b'interrupted update')
+                with patch.object(boot, 'managed_file', side_effect=interrupted_write):
+                    with self.assertRaises(OSError):
+                        boot.refresh_fallback()
+                self.assertEqual(dest.read_bytes(), b'first image')
+                image.write_bytes(b'next update')
+                boot.refresh_fallback()
+                self.assertEqual(dest.read_bytes(), b'next update')
+
     def test_installer_checks_firmware_before_disk_writes_and_signs_before_completion(self):
         source = (ROOT.parent / 'instalar-arch.sh').read_text()
         self.assertLess(source.index('--installation-check'), source.index('wipefs -af "$DISCO"'))
@@ -219,7 +304,7 @@ class FirmwareTests(unittest.TestCase):
 
     def test_signed_installer_does_not_install_sbctl_with_partial_key_directory(self):
         source = (ROOT.parent / 'instalar-arch.sh').read_text()
-        self.assertIn('CALLAS_BOOT_PACKAGES=(sbsigntools systemd-ukify)', source)
+        self.assertIn('CALLAS_BOOT_PACKAGES+=(sbsigntools systemd-ukify)', source)
 
     def test_unknown_secure_boot_stops_before_signing_or_formatting(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(Path, 'is_mount', return_value=True):

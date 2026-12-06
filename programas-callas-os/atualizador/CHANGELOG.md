@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.44.2 — 2026-12-06
+
+- A instalação limpa resolve de forma independente as dependências de Secure Boot e TPM 2.0 detectados no firmware. A rota assinada inclui um fallback LTS no caminho padrão da UEFI e pode registrar as entradas quando ainda não existe uma ordem de boot.
+- A escolha numérica do disco principal informa antes da seleção que o disco será apagado. Os secundários elegíveis continuam com confirmação individual e a instalação não acrescenta perguntas de firmware.
+
 ## 3.44.1 — 2026-12-05
 
 - A Central prepara as entradas assinadas do Arch e Arch LTS, exporta o certificado público para a partição EFI e confirma a ordem de boot gravada. O guia descreve como recuperar uma VM VirtualBox quando o firmware recusa o GRUB e como cadastrar o certificado antes de ativar Secure Boot.

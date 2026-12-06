@@ -28,6 +28,7 @@ BOOT = Path('/boot')
 OUTPUT = BOOT / 'EFI/CallasOS-UKI'
 GRUB_ENTRIES = Path('/etc/grub.d/09_callas')
 PREPARED = Path('/var/lib/callas-os/secure-boot-prepared')
+FALLBACK_STATE = PREPARED.with_name('secure-boot-fallback')
 CERT = Path('/var/lib/sbctl/keys/db/db.pem')
 KEY = CERT.with_suffix('.key')
 KERNELS = ('linux', 'linux-lts')
@@ -655,9 +656,11 @@ def select_boot_profile(profile):
         print('Kernel principal alterado para o próximo boot.')
 
 
-def boot_order(output):
-    match = re.search(r'^BootOrder: ([a-f0-9]{4}(?:,[a-f0-9]{4})*)$', output, flags=re.I | re.M)
+def boot_order(output, *, allow_missing=False):
+    match = re.search(r'^BootOrder:[ \t]*([a-f0-9]{4}(?:,[a-f0-9]{4})*)$', output, flags=re.I | re.M)
     if not match:
+        if allow_missing and not re.search(r'^BootOrder:[ \t]*\S', output, re.M):
+            return []
         raise ValueError('Ordem UEFI existente indisponível; use o menu do firmware.')
     return match[1].upper().split(',')
 
@@ -672,7 +675,7 @@ def register_profile(firmware, path, label):
 
 def register_entries(disk, number, partuuid, *, prefer=False):
     output = efibootmgr('-v')
-    existing = boot_order(output)
+    existing = boot_order(output, allow_missing=prefer)
     entries = []
     for kernel, label in zip(KERNELS, LABELS):
         entry = boot_entry(output, partuuid, kernel)
@@ -684,7 +687,7 @@ def register_entries(disk, number, partuuid, *, prefer=False):
             if entry is None:
                 raise ValueError(f'O firmware não registrou a entrada {label}.')
         entries.append(entry)
-    if boot_order(output) != existing:
+    if boot_order(output, allow_missing=prefer) != existing:
         raise ValueError('A ordem UEFI mudou durante a preparação. Confira as entradas e repita.')
     requested = ([*entries, *(entry for entry in existing if entry not in entries)] if prefer
                  else [*existing, *(entry for entry in entries if entry not in existing)])
@@ -705,6 +708,35 @@ def rebuild(kernels):
     publish_images(OUTPUT, kernels)
 
 
+def refresh_fallback(*, installation=False):
+    if not installation and not FALLBACK_STATE.is_file():
+        return
+    fallback = BOOT / 'EFI/BOOT/BOOTX64.EFI'
+    image = OUTPUT / 'linux-lts.efi'
+
+    def digest(path):
+        with path.open('rb') as file:
+            return hashlib.file_digest(file, 'sha256').hexdigest()
+
+    check_destination(fallback)
+    desired = digest(image)
+    previous = digest(fallback) if fallback.exists() else None
+    if previous and previous != desired:
+        if FALLBACK_STATE.is_file():
+            require_protected(FALLBACK_STATE)
+            owned = FALLBACK_STATE.read_text().splitlines()
+        else:
+            owned = []
+        if previous not in owned:
+            raise ValueError('O executável de recuperação EFI pertence a outra configuração.')
+    run('/usr/bin/sbverify', '--cert', CERT, image)
+    # Keep the old digest valid if writing the EFI file is interrupted.
+    digests = [previous, desired] if previous and previous != desired else [desired]
+    managed_file(FALLBACK_STATE, content=('\n'.join(digests) + '\n').encode())
+    if previous != desired:
+        managed_file(fallback, source=image)
+
+
 def certificate_digest():
     return hashlib.sha256(CERT.read_bytes()).hexdigest()
 
@@ -720,10 +752,12 @@ def refresh(initramfs):
                 if efi_value('SecureBoot') == b'\x01' and not trusted_key():
                     raise ValueError('O certificado das imagens não está mais na base db do firmware.')
                 rebuild((kernel,))
+                if kernel == 'linux-lts':
+                    refresh_fallback()
                 break
 
 
-def installation_check(destination):
+def installation_check(destination, *, with_tpm=False):
     if not EFIVARS.is_mount():
         raise ValueError('Monte as variáveis UEFI antes de instalar. Nenhum disco foi alterado.')
     secure_variable = EFIVARS / ('SecureBoot-' + EFI_GLOBAL)
@@ -731,14 +765,17 @@ def installation_check(destination):
         raise ValueError('O estado de Secure Boot está ilegível. Nenhum disco foi alterado.')
     secure, tpm = hardware()
     print(f'Secure Boot: {secure} | TPM 2.0: {tpm}', file=sys.stderr)
+    tpm_status = (' tpm2' if tpm == 'ativo' else ' sem-tpm2') if with_tpm else ''
     if secure in ('desativado', 'modo de configuração'):
-        return 'normal'
+        return 'normal' + tpm_status
     if secure != 'ativo':
         raise ValueError('O estado UEFI não pôde ser confirmado. Nenhum disco foi alterado.')
     if os.statvfs(EFIVARS).f_flag & os.ST_RDONLY:
         raise ValueError('As variáveis UEFI estão inacessíveis para gravar as entradas de boot.')
     if not trusted_key():
-        raise ValueError('Forneça no ambiente de instalação o certificado db já cadastrado na UEFI e sua chave privada.')
+        raise ValueError('Nenhum disco foi alterado. A instalação com Secure Boot ativo requer uma mídia '
+                         'assinada e o par db.pem/db.key em /var/lib/sbctl/keys/db. '
+                         'O certificado público precisa constar na base db da UEFI.')
     require_protected(KEY)
     require_protected(CERT)
     if KEY.stat().st_mode & 0o077:
@@ -749,24 +786,31 @@ def installation_check(destination):
     cert_public = run('/usr/bin/openssl', 'x509', '-in', CERT, '-pubkey', '-noout', capture=True)
     if key_public != cert_public:
         raise ValueError('A chave privada e o certificado do Secure Boot não correspondem.')
-    order = efi_value('BootOrder')
-    if not order or len(order) % 2:
-        raise ValueError('A ordem UEFI atual está indisponível. Nenhum disco foi alterado.')
+    order_path = EFIVARS / ('BootOrder-' + EFI_GLOBAL)
+    try:
+        order = order_path.read_bytes()
+    except FileNotFoundError:
+        order = None
+    if order is not None and (len(order) < 4 or len(order) % 2):
+        raise ValueError('A ordem UEFI atual está inválida. Nenhum disco foi alterado.')
     destination.mkdir(mode=0o700)
     for source in (KEY, CERT):
         copy = destination / source.name
         shutil.copyfile(source, copy)
         copy.chmod(0o600)
-    return 'signed'
+    return 'signed' + tpm_status
 
 
 def prepare(*, installation=False):
-    if not EFIVARS.is_mount() or efi_value('SecureBoot') not in (b'\x00', b'\x01'):
+    secure = efi_value('SecureBoot')
+    if not EFIVARS.is_mount() or secure not in (b'\x00', b'\x01'):
         raise ValueError('Inicie em UEFI com acesso às variáveis do firmware.')
     if Path('/sys/firmware/efi/fw_platform_size').read_text().strip() != '64':
         raise ValueError('O firmware precisa oferecer UEFI de 64 bits.')
+    if installation and (secure, efi_value('SetupMode')) != (b'\x01', b'\x00'):
+        raise ValueError('O firmware deixou de aplicar Secure Boot durante a instalação.')
     _, disk, number, partuuid = esp()
-    create_keys = not KEY.exists() and not CERT.exists() and efi_value('SecureBoot') == b'\x00'
+    create_keys = not KEY.exists() and not CERT.exists() and secure == b'\x00'
     missing = [package for package, path in TOOLS.items()
                if (package != 'sbctl' or create_keys) and not Path(path).is_file()]
     if missing:
@@ -784,6 +828,7 @@ def prepare(*, installation=False):
     public_certificate = OUTPUT / 'callas-db.cer'
     der = ssl.PEM_cert_to_DER_cert(CERT.read_text())
     managed_file(public_certificate, content=der)
+    refresh_fallback(installation=installation)
     register_entries(disk, number, partuuid, prefer=installation)
     PREPARED.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', dir=PREPARED.parent, prefix='.secure-boot-',
@@ -884,7 +929,10 @@ def main():
     action.add_argument('--verify-kernel-copy', nargs=2, metavar=('KERNEL', 'RELEASE'), help=argparse.SUPPRESS)
     action.add_argument('--prepare', action='store_true', help='assinar e registrar as entradas UEFI locais')
     action.add_argument('--refresh', metavar='INITRAMFS', help=argparse.SUPPRESS)
+    parser.add_argument('--with-tpm-status', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.with_tpm_status and not args.installation_check:
+        parser.error('--with-tpm-status requer --installation-check')
     if args.verify_eac_certificate:
         eac_certificate(args.verify_eac_certificate)
         return
@@ -920,7 +968,7 @@ def main():
         raise ValueError('Execute a preparação como administrador.')
     os.umask(0o077)
     if args.installation_check:
-        print(installation_check(args.installation_check))
+        print(installation_check(args.installation_check, with_tpm=args.with_tpm_status))
         return
     with open('/run/lock/callas-secure-boot.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
