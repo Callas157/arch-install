@@ -247,6 +247,21 @@ elif name=='kwriteconfig6':
                 if name=='callas-inicio-kde': text=text.replace('if (( EUID == 0 )); then','if false; then')
                 path=base/'local/libexec'/name;path.write_text(text);path.chmod(0o755)
             stage=base/'local/share/callas-os/security-stage'
+            keys = base / 'var/lib/sbctl/keys/db'
+            keys.mkdir(parents=True)
+            (keys / 'db.key').write_text('fixture\n')
+            signer = (UPDATER / 'callas-secure-boot.py').read_text()
+            # Keep the real command dispatcher, root check and lock. Replace
+            # only the calls that need actual kernels and writable UEFI.
+            marker = "if __name__ == '__main__':"
+            signer = signer.replace(marker, '''def prepare(*, installation=False):
+    assert installation
+    with Path('/var/log/events').open('a') as events:
+        events.write('signed boot\\n')
+
+''' + marker)
+            (stage / 'callas-secure-boot.py').write_text(signer)
+            self.assertFalse((base / 'local/libexec/callas-secure-boot').exists())
             shutil.copy(UPDATER/'callas-boot-theme.py',stage/'callas-boot-theme.py')
             boot_theme = base/'local/libexec/callas-boot-theme'
             shutil.copyfile(UPDATER/'callas-boot-theme.py', boot_theme)
@@ -292,6 +307,7 @@ done
             self.assertNotEqual(json.loads((base/'etc/callas-os/release.json').read_text())['status'],'complete')
             (base/'etc/sudoers.d/10-wheel').chmod(0o640)
             checker_path.write_text(checker)
+            (base/'var/log/events').unlink()
             result=subprocess.run(invocation,capture_output=True,text=True,timeout=30)
             self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
             self.assertIn('Kernels padrão e LTS, initramfs e boot verificados.',result.stdout)
@@ -312,6 +328,7 @@ done
             self.assertEqual(preferences,json.loads((base/'opt/brave-origin-bin/initial_preferences').read_text()))
             self.assertIn('brave-origin.desktop',(base/'home/fixture/.config/mimeapps.list').read_text())
             self.assertIn('callas-aur-install fixture brave-origin-bin',events)
+            self.assertLess(events.index('signed boot\n'), events.index('callas-aur-install fixture brave-origin-bin'))
             self.assertNotIn('callas-aur-install fixture brave-bin',events)
             self.assertTrue((base/'local/share/applications/io.github.Callas157.Monitores.desktop').exists())
             self.assertTrue((base/'local/share/applications/io.github.Callas157.AtualizadorDoSistema.desktop').exists())

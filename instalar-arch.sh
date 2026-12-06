@@ -2451,7 +2451,8 @@ aviso() {
 }
 
 como_usuario() {
-  runuser -u "$usuario" -- env HOME="$home" USER="$usuario" LOGNAME="$usuario" "$@"
+  runuser -u "$usuario" -- env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS \
+    HOME="$home" USER="$usuario" LOGNAME="$usuario" "$@"
 }
 
 case "$etapa" in
@@ -2872,10 +2873,8 @@ como_usuario kwriteconfig6 --file kscreenlockerrc \
   --key Image "file:///usr/share/callas-os/lockscreen/background.jpg" ||
   aviso 'Não consegui definir o wallpaper da tela de bloqueio.'
 
-# A configuração de sessão vazia é preparada ainda no chroot.
 "$libexec/callas-monitores" --install-system
 "$libexec/callas-janelas" --install-system
-como_usuario "$libexec/callas-inicio-kde" --preparar-primeiro-login
 
 "$libexec/callas-kde-desligamento-login" --preparar-instalacao ||
   aviso 'O ajuste de desligamento ou do tema de login precisa ser conferido.'
@@ -2883,7 +2882,7 @@ export CALLAS_RELEASE_DIR=/usr/local/share/callas-os/security-stage
 export CALLAS_RELEASE_REF=$(< "$CALLAS_RELEASE_DIR/commit")
 python "$CALLAS_RELEASE_DIR/callas-version.py" --begin "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
 if [[ -f /var/lib/sbctl/keys/db/db.key ]]; then
-  "$libexec/callas-secure-boot" --prepare-installation
+  python "$CALLAS_RELEASE_DIR/callas-secure-boot.py" --prepare-installation
 fi
 SUDO_USER="$usuario" bash "$CALLAS_RELEASE_DIR/callas-security.sh" "$usuario" --installation
 # Monta dados internos por UUID no boot, sem senha no Dolphin. Em ext4,
@@ -2910,6 +2909,8 @@ VIBRANCE
   chown "$usuario:$usuario" "$home/.local/bin/DigitalVibrance.sh"
   chmod 0755 "$home/.local/bin/DigitalVibrance.sh"
 fi
+# A sessão precisa reconhecer os aplicativos já instalados antes do primeiro boot.
+como_usuario "$libexec/callas-inicio-kde" --preparar-primeiro-login
 CALLAS_RELEASE_DIR=/usr/local/share/callas-os/security-stage
 CALLAS_RELEASE_REF=$(< "$CALLAS_RELEASE_DIR/commit")
 "$libexec/callas-version" --complete "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"

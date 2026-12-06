@@ -970,7 +970,10 @@ def main():
     if args.installation_check:
         print(installation_check(args.installation_check, with_tpm=args.with_tpm_status))
         return
-    with open('/run/lock/callas-secure-boot.lock', 'a') as lock:
+    lock_path = Path('/run/lock/callas-secure-boot.lock')
+    lock_path.parent.mkdir(mode=0o755, exist_ok=True)
+    fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if args.prepare or args.prepare_installation:
             prepare(installation=args.prepare_installation)

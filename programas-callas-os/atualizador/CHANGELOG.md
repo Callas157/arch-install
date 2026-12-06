@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.44.8 — 2026-12-06
+
+- Na rota assinada da instalação limpa, executa o auxiliar verificado da revisão antes da migração que o instala no sistema. A preparação cria o diretório do lock se a sessão temporária ainda não o montou.
+- Evita que a configuração offline do KDE herde o diretório de sessão do root da ISO.
+- Prepara a sessão do primeiro login depois que Steam, Discord e os demais aplicativos já foram processados.
+
 ## 3.44.7 — 2026-12-06
 
 - Na instalação limpa, resolve e baixa a base do Arch antes de formatar. Prepara o boot, a recuperação LTS e o ambiente gráfico antes de instalar aplicativos. Falhas de aplicativos ficam registradas como pendências enquanto o sistema segue para o primeiro boot.
