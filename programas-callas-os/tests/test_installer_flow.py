@@ -37,6 +37,66 @@ class InstallerFlowTests(unittest.TestCase):
         self.assertNotIn('makepkg -si',child)
         self.assertIn('callas-aur-install "$usuario"',child)
 
+    def test_preflight_and_boot_precede_provisioning(self):
+        source = (ROOT / 'instalar-arch.sh').read_text()
+        self.assertLess(source.index('-Sw --noconfirm -- "${CALLAS_BASE_PACKAGES[@]}"'),
+                        source.index('wipefs -af "$DISCO"'))
+        core = source.index('"$CALLAS_CONFIG" finalizar')
+        apps = source.index('"$CALLAS_CONFIG" aplicativos', core)
+        self.assertIn('sync -f /mnt/boot', source[core:apps])
+        self.assertIn('--prepare-installation', installer_part('CALLAS_INSTALL_FINISH'))
+        self.assertNotIn('callas-apps', installer_part('CALLAS_INSTALL_FINISH'))
+
+    def test_official_entry_executes_the_regular_file_of_the_selected_revision(self):
+        source = (ROOT / 'instalar-arch.sh').read_text()
+        start = source.index('if [[ ! -f ${BASH_SOURCE[0]:-} ]]; then')
+        end = source.index('\nfi\n', start) + len('\nfi\n')
+        block = source[start:end]
+        shell = '''
+set -eu
+curl() {
+  [[ $* == *"/$CALLAS_ASSET_REF/instalar-arch.sh"* ]] || return 89
+  printf '%s\\n' 'test -f "${BASH_SOURCE[0]}"; echo "$CALLAS_ASSET_REF"' > "${@: -1}"
+}
+export -f curl
+bash <(printf '%s\\n' "$1" 'exit 99')
+'''
+        ref = 'a' * 40
+        run = subprocess.run(['bash', '-c', shell, 'callas-test', block],
+                             env={**os.environ, 'CALLAS_ASSET_REF': ref},
+                             capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), ref)
+
+    def test_brave_and_spotify_failures_log_and_allow_later_apps(self):
+        app_script = installer_part('CALLAS_INSTALL_APPS')
+        with tempfile.TemporaryDirectory() as temp:
+            libexec = Path(temp)
+            for tool, body in (
+                ('callas-aur-install', 'printf "AUR %s\\n" "$2"; exit 1'),
+                ('callas-native', 'printf "Arch %s\\n" "$2"; exit 1'),
+                ('callas-apps', 'printf "Catalog %s\\n" "$2"; exit 1'),
+            ):
+                fixture = libexec / tool
+                fixture.write_text('#!/bin/sh\n' + body + '\n')
+                fixture.chmod(0o755)
+            code = '''
+usuario=fixture
+nvidia=1
+flatpak() { return 1; }
+useradd() { return 0; }
+aviso() { printf '%s\\n' "$*"; }
+'''
+            script = app_script.replace('/usr/local/libexec/callas-aur-install', str(libexec / 'callas-aur-install'))
+            result = subprocess.run(['bash', '-ec', code + script],
+                                    env={**os.environ, 'libexec': str(libexec)},
+                                    text=True, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for app in ('steam', 'discord', 'shotcut', 'brave-origin-bin', 'spotify', 'xone-dkms'):
+                self.assertIn(app, result.stdout)
+            self.assertIn('Pendente via AUR: spotify', result.stdout)
+            self.assertIn('Catalog flatpaks', result.stdout)
+
     def test_app_stage_can_start_bubblewrap_after_switching_root(self):
         if not all(shutil.which(tool) for tool in ('bwrap', 'unshare', 'pivot_root', 'chroot')):
             self.skipTest('Linux namespace tools unavailable')
@@ -179,7 +239,7 @@ elif name=='kwriteconfig6':
                 path=base/'fakebin'/command;path.write_text(fake);path.chmod(0o755)
             (base/'fakebin/python').symlink_to('/usr/bin/python3')
             (base/'fakebin/awk').symlink_to('/usr/bin/mawk')
-            for command in ('callas-aur-install','callas-kde-desligamento-login','callas-nekofetch','callas-storage-setup'):
+            for command in ('callas-aur-install','callas-native','callas-apps','callas-kde-desligamento-login','callas-nekofetch','callas-storage-setup'):
                 path=base/'local/libexec'/command;path.write_text('#!/bin/sh\nprintf "%s\\n" "'+command+' $*" >> /var/log/events\n');path.chmod(0o755)
             for name,source in [('callas-monitores','monitores/callas-monitores.py'),('callas-janelas','janelas/callas-janelas.py'),('callas-inicio-kde','sessao/callas-inicio-kde.sh')]:
                 text=(ROOT/'programas-callas-os'/source).read_text()
@@ -208,17 +268,18 @@ elif name=='kwriteconfig6':
                 ('preparar', 'CALLAS_INSTALL_PREPARE'),
                 ('aplicativos', 'CALLAS_INSTALL_APPS'),
                 ('finalizar', 'CALLAS_INSTALL_FINISH'),
+                ('personalizar', 'CALLAS_INSTALL_APP_DEFAULTS'),
             ):
                 (config_dir / f'install-{name}.sh').write_text(installer_part(delimiter))
             invocation=['bwrap','--unshare-user','--uid','0','--gid','0','--unshare-pid','--unshare-ipc','--unshare-uts','--die-with-parent','--tmpfs','/','--ro-bind','/usr','/usr','--symlink','usr/bin','/bin','--ro-bind','/lib','/lib','--ro-bind','/lib64','/lib64','--tmpfs','/tmp','--dir','/root','--dir','/run','--proc','/proc','--dev','/dev']
             for source,target in [('etc','/etc'),('var','/var'),('boot','/boot'),('home','/home'),('opt','/opt'),('share','/usr/share'),('local','/usr/local'),('fakebin','/callas-test-bin'),('modules','/callas-test-modules')]:
                 invocation+=['--bind',str(base/source),target]
             phases = '''
-for phase in preparar aplicativos finalizar; do
+for phase in preparar finalizar aplicativos personalizar; do
   /usr/bin/bash /usr/local/share/callas-os/install-config.sh "$phase" "$@"
 done
 '''
-            invocation+=['--setenv','PATH','/callas-test-bin:/usr/bin:/bin','--setenv','XDG_CONFIG_HOME','/home/fixture/.config','--setenv','HOME','/root','--','/usr/bin/bash','-ec',phases,'callas-test','fixture','UTC','pt_BR.UTF-8','us','host','rootuuid','0','kvm','0','1af4:1050','0','0','0']
+            invocation+=['--setenv','PATH','/callas-test-bin:/usr/bin:/bin','--setenv','XDG_CONFIG_HOME','/home/fixture/.config','--setenv','HOME','/root','--','/usr/bin/bash','-ec',phases,'callas-test','fixture','UTC','pt_BR.UTF-8','us','host','rootuuid','0','0']
             # Replay the reported failure with the old unqualified DKMS
             # call. Then execute the same complete child with the real fixed
             # checker; only package/hardware commands remain simulated.
@@ -271,6 +332,17 @@ class InitialAurTests(unittest.TestCase):
                                       builder if user == 'callas-aur' else requester))
         self.enterContext(patch.object(aur.grp, 'getgrgid', return_value=types.SimpleNamespace(gr_name='callas-aur')))
         self.enterContext(patch.object(aur.os, 'getgrouplist', return_value=[gid]))
+
+    def test_workspace_provisions_a_private_keyring_with_the_public_spotify_key(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            public_key = path / 'spotify.gpg'
+            public_key.touch()
+            with patch.object(aur, 'SPOTIFY_KEY', public_key):
+                work = aur.Installer('fixture').workspace(path)
+            keyring = work / 'home/.gnupg'
+            self.assertEqual(keyring.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((keyring / 'gpg.conf').read_text(), f'keyring {public_key}\n')
 
     def test_complete_initial_build_installs_dependencies_as_root_without_prompts(self):
         installed=set(); calls=[]

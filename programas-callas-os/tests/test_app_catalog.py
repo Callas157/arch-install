@@ -47,7 +47,8 @@ class CatalogTests(unittest.TestCase):
 
         security = (UP / 'callas-security.sh').read_text()
         update = (UP / 'callas-config-update.sh').read_text()
-        self.assertIn('callas-apps.py" --apply apps "$usuario"', security)
+        installer = (UP.parents[1] / 'instalar-arch.sh').read_text()
+        self.assertIn('callas-apps" --apply "$grupo" "$usuario"', installer)
         self.assertIn('callas-apps.py" --apply apps "$usuario"', update)
         self.assertIn('[[ ${2:-} == --installation ]]', security)
 
@@ -146,8 +147,8 @@ class CatalogTests(unittest.TestCase):
         for name in ('callas-apps.py', 'callas-apps.json'):
             self.assertIn('programas-callas-os/atualizador/' + name, release)
             self.assertIn(name, security)
-        self.assertIn('--apply apps', security)
-        self.assertIn('--apply flatpaks', security)
+        self.assertIn('for grupo in apps flatpaks; do', installer)
+        self.assertIn('callas-apps" --apply "$grupo" "$usuario"', installer)
         self.assertLess(update.index('callas-apps.py" --scan'), update.index('for phase in security apps'))
 
     def test_checkpoint_detects_missing_apps_even_with_same_release_and_matching_receipt(self):

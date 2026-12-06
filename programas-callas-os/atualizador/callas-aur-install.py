@@ -18,6 +18,7 @@ NAME = re.compile(r'[A-Za-z0-9@_+][A-Za-z0-9@_.+\-]*\Z')
 DEPENDENCY = re.compile(r'[A-Za-z0-9@_+][A-Za-z0-9@_.+\-]*(?:[<>=]+[A-Za-z0-9.:_+~\-]+)?\Z')
 PINNED = {'nvidia-utils','nvidia-open-dkms','nvidia-open','nvidia-open-lts','lib32-nvidia-utils','nvidia-settings','libxnvctrl','opencl-nvidia','lib32-opencl-nvidia'}
 BUILD_USER = 'callas-aur'
+SPOTIFY_KEY = Path('/usr/local/share/callas-os/aur-keys/spotify.gpg')
 SANDBOX_WORK = Path('/tmp/callas-aur')
 METADATA_LIMIT = 1024 * 1024
 
@@ -94,6 +95,15 @@ class Installer:
             path = work / name
             path.mkdir(mode=0o700)
             os.chown(path, self.account.pw_uid, self.account.pw_gid)
+        # A fresh GnuPG home auto-enables keyboxd. Its database can retain a
+        # lock when Bubblewrap tears down the PID namespace between commands.
+        keyring = work / 'home/.gnupg'
+        keyring.mkdir(mode=0o700)
+        os.chown(keyring, self.account.pw_uid, self.account.pw_gid)
+        if SPOTIFY_KEY.is_file():
+            config = keyring / 'gpg.conf'
+            config.write_text(f'keyring {SPOTIFY_KEY}\n', encoding='ascii')
+            os.chown(config, self.account.pw_uid, self.account.pw_gid)
         os.chown(work, self.account.pw_uid, self.account.pw_gid)
         directory.chmod(0o711)
         return work
@@ -196,5 +206,11 @@ def main():
 
 if __name__=='__main__':
     try: main()
+    except subprocess.CalledProcessError as error:
+        if error.stderr:
+            print(error.stderr, file=sys.stderr, end='')
+        print(f'Instalação AUR interrompida. O comando acima terminou com código {error.returncode}.',
+              file=sys.stderr)
+        sys.exit(1)
     except Exception as error:
         print('Instalação AUR interrompida: '+str(error),file=sys.stderr); sys.exit(1)

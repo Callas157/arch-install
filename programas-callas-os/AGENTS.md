@@ -85,6 +85,12 @@ Brave Origin é o padrão somente da instalação limpa. Em máquinas existentes
 
 ## Primeiro boot após instalação limpa
 
+### Revisão de alterações críticas do instalador
+
+Antes de implementar mudanças em Secure Boot, TPM 2.0, discos, kernel ou dependências essenciais, revise todo o fluxo da mídia até o primeiro login. Planeje a preparação dos pacotes e a validação de confiança antes da primeira formatação. Confira as listas de pacotes do Arch, AUR e Flatpak, inclusive fontes, assinaturas, dependências e saída quando um aplicativo falha. O boot utilizável deve estar preparado antes do provisionamento de aplicativos.
+
+Registre a versão testada, os erros reproduzidos e os testes executados. A instalação limpa em VM com Secure Boot e TPM 2.0 ativos vem antes da máquina principal. Confira o primeiro boot pelo disco virtual, a recuperação pelo LTS e os avisos de aplicativos. Use testes isolados para reproduzir falhas e registre separadamente o que ainda precisa de validação no firmware e no hardware reais.
+
 ### Discord: preservar a última janela e evitar interferência indireta
 
 O Discord já apresentou regressões recorrentes de posição em tarefas sem relação

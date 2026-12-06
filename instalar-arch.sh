@@ -32,6 +32,17 @@ CALLAS_REF
   )
 fi
 [[ $CALLAS_ASSET_REF =~ ^[0-9a-f]{40}$ ]] || { echo 'Referência de instalação inválida.' >&2; exit 1; }
+# A chamada oficial usa uma substituição de processo. Execute uma cópia
+# regular da revisão selecionada para que o verificador possa ler seus bytes.
+if [[ ! -f ${BASH_SOURCE[0]:-} ]]; then
+  CALLAS_INSTALLER_COPY=$(mktemp /tmp/callas-installer.XXXXXXXX.sh)
+  trap 'rm -f -- "$CALLAS_INSTALLER_COPY"' EXIT
+  curl -fsSL --retry 2 --max-time 60 \
+    "https://raw.githubusercontent.com/Callas157/arch-install/$CALLAS_ASSET_REF/instalar-arch.sh" \
+    -o "$CALLAS_INSTALLER_COPY"
+  CALLAS_ASSET_REF="$CALLAS_ASSET_REF" bash "$CALLAS_INSTALLER_COPY" "$@"
+  exit 0
+fi
 # -----------------------------------------------
 
 if [[ $EUID -ne 0 ]]; then
@@ -109,7 +120,10 @@ if grep -Eiq 'broadcom.*BCM(4311|4312|4321|4322|43142|43227|43228|4331|4352|4360
 fi
 if grep -qi 'ethernet controller' <<<"$PCI_REDE"; then echo "Placa de rede cabeada detectada."; fi
 if (( TEM_WIFI )); then echo "Adaptador Wi-Fi detectado."; fi
-if (( BROADCOM )); then echo "Wi-Fi Broadcom detectado: será instalado o driver broadcom-wl-dkms."; fi
+if (( BROADCOM )); then
+  echo "Wi-Fi Broadcom detectado: será instalado o driver broadcom-wl-dkms."
+  REDE_PACOTES+=(broadcom-wl-dkms)
+fi
 
 # ---------------- Detecção gráfica ----------------
 # Suporta também máquinas com mais de uma GPU: cada fabricante encontrado
@@ -331,6 +345,7 @@ done
 CALLAS_INSTALL_LOG=$(mktemp /var/tmp/callas-install.XXXXXXXX.log)
 CALLAS_SECURITY_TMP=
 CALLAS_ARCHIVES=
+CALLAS_PACKAGE_CACHE=
 CALLAS_OWNS_TARGET=0
 finish_installation() {
   local code=$?
@@ -339,6 +354,7 @@ finish_installation() {
   wait "$CALLAS_INSTALL_LOG_PID" || :
   [[ -z ${CALLAS_SECURITY_TMP:-} ]] || rm -rf -- "$CALLAS_SECURITY_TMP"
   [[ -z ${CALLAS_ARCHIVES:-} ]] || rm -rf -- "$CALLAS_ARCHIVES"
+  [[ -z ${CALLAS_PACKAGE_CACHE:-} ]] || rm -rf -- "$CALLAS_PACKAGE_CACHE"
   if (( CALLAS_OWNS_TARGET )) && mountpoint -q /mnt; then
     install -d -m 0700 /mnt/var/log/callas-os/Instalacao
     install -d -m 0755 /mnt/var/lib/callas-os
@@ -562,6 +578,71 @@ if (( NVIDIA )); then
   python "$policy" --nvidia-check-current-hardware "$CALLAS_ARCHIVES/nvidia-utils-620.85.02-1-x86_64.pkg.tar.zst"
 fi
 
+# Dependências gráficas do Steam. O driver virtual ou de software evita
+# puxar NVIDIA em uma VM que apresenta apenas VMSVGA, Virtio ou VGA.
+gpu_multilib=(lib32-mesa)
+# O lib32-nvidia-utils vem do conjunto NVIDIA assinado montado separadamente.
+if (( AMD_GPU )); then
+  gpu_multilib+=(vulkan-radeon lib32-vulkan-radeon)
+fi
+if (( INTEL_GPU )); then
+  gpu_multilib+=(vulkan-intel lib32-vulkan-intel)
+fi
+if [[ $VM != none && -n $VM ]] && grep -q '^1af4:' <<<"$GPU_PCI"; then
+  gpu_multilib+=(vulkan-virtio lib32-vulkan-virtio)
+fi
+if (( ! NVIDIA && ! AMD_GPU && ! INTEL_GPU )); then
+  gpu_multilib+=(vulkan-swrast lib32-vulkan-swrast)
+fi
+if (( NVIDIA )); then
+  gpu_multilib+=(lib32-libglvnd egl-wayland egl-wayland2 egl-gbm egl-x11 jansson gtk3 libxv libvdpau)
+fi
+CALLAS_BASE_PACKAGES=(
+  base linux linux-headers linux-lts linux-lts-headers linux-firmware "$UCODE_PACKAGE"
+  base-devel sudo nano git curl gnupg acl grub efibootmgr dkms pciutils usbutils usb_modeswitch libnotify "${CALLAS_BOOT_PACKAGES[@]}"
+  networkmanager "${REDE_PACOTES[@]}"
+  plasma-desktop sddm sddm-kcm plasma-nm plasma-pa kscreen powerdevil xorg-xwayland
+  konsole dolphin kate ark gwenview okular spectacle kdeplasma-addons
+  unrar unarchiver zip unzip libarchive 7zip lrzip lzop arj cpio
+  uv fastfetch chafa python python-dbus python-gobject pyside6 python-evdev ttf-jetbrains-mono-nerd
+  solaar libappindicator qbittorrent gnome-boxes haruna
+  xdg-desktop-portal-kde xdg-user-dirs kvantum
+  kwallet-pam kwalletmanager
+  pipewire pipewire-alsa pipewire-pulse wireplumber
+  bluez bluez-utils
+  "${GPU_PACOTES[@]}" "${RISEMODE_PACOTES[@]}" plymouth
+  noto-fonts noto-fonts-emoji ttf-dejavu ttf-liberation
+  flatpak
+  zram-generator ufw plasma-firewall rebuild-detector pacman-contrib gpu-screen-recorder-ui
+  "${gpu_multilib[@]}" vulkan-icd-loader lib32-vulkan-icd-loader
+)
+
+# Resolve the full base as a fresh installation while keeping the ISO database
+# intact. Pacstrap reuses the cache with the Arch package verification enabled.
+CALLAS_PREFLIGHT_DB="$CALLAS_SECURITY_TMP/package-db"
+install -d -m 0700 "$CALLAS_PREFLIGHT_DB/local"
+ln -s /var/lib/pacman/sync "$CALLAS_PREFLIGHT_DB/sync"
+CALLAS_PACKAGE_CACHE=$(mktemp -d /tmp/callas-pacman-cache.XXXXXXXX)
+chmod 0755 "$CALLAS_PACKAGE_CACHE"
+CALLAS_PACSTRAP_CONFIG="$CALLAS_SECURITY_TMP/pacstrap.conf"
+sed -e '/^[[:space:]]*CacheDir[[:space:]]*=/d' \
+  -e "/^\[options\]/a CacheDir = $CALLAS_PACKAGE_CACHE" /etc/pacman.conf > "$CALLAS_PACSTRAP_CONFIG"
+printf '>>> Conferindo e baixando a base da versão %s antes de alterar os discos\n' \
+  "$(< "$CALLAS_SECURITY_TMP/VERSION")"
+CALLAS_PACKAGE_PLAN=$(LC_ALL=C pacman --dbpath "$CALLAS_PREFLIGHT_DB" \
+  --cachedir "$CALLAS_PACKAGE_CACHE" -Sp --noconfirm --print-format '%s' -- "${CALLAS_BASE_PACKAGES[@]}")
+CALLAS_CACHE_BYTES=$(awk '/^[0-9]+$/ { total += $1 } END { printf "%.0f\n", total }' <<< "$CALLAS_PACKAGE_PLAN")
+CALLAS_CACHE_FREE=$(df -B1 --output=avail -- "$CALLAS_PACKAGE_CACHE" | tail -n 1)
+if (( CALLAS_CACHE_BYTES == 0 || CALLAS_CACHE_FREE < CALLAS_CACHE_BYTES )); then
+  echo 'ERRO: não foi possível reservar espaço na sessão da ISO para baixar a base. Nenhum disco foi formatado.' >&2
+  exit 1
+fi
+if ! pacman --dbpath "$CALLAS_PREFLIGHT_DB" --cachedir "$CALLAS_PACKAGE_CACHE" \
+    -Sw --noconfirm -- "${CALLAS_BASE_PACKAGES[@]}"; then
+  echo 'ERRO: falha ao preparar os pacotes essenciais. Nenhum disco foi formatado.' >&2
+  exit 1
+fi
+
 # Revalida TODOS os dispositivos selecionados antes de qualquer gravação.
 for CALLAS_I in "${!FORMATAR_SECUNDARIOS[@]}"; do
   callas_disco_secundario_seguro "${FORMATAR_SECUNDARIOS[$CALLAS_I]}" "${FORMATAR_SECUNDARIOS_IDS[$CALLAS_I]}" || {
@@ -631,23 +712,7 @@ echo ">>> Instalando pacotes (isso demora)"
 if (( ${#CALLAS_BOOT_PACKAGES[@]} )); then
   printf '>>> Instalando dependências de Secure Boot e TPM 2.0 selecionadas: %s\n' "${CALLAS_BOOT_PACKAGES[*]}"
 fi
-pacstrap -K /mnt \
-  base linux linux-headers linux-lts linux-lts-headers linux-firmware "$UCODE_PACKAGE" \
-  base-devel sudo nano git curl gnupg acl grub efibootmgr dkms pciutils usbutils usb_modeswitch libnotify "${CALLAS_BOOT_PACKAGES[@]}" \
-  networkmanager "${REDE_PACOTES[@]}" \
-  plasma-desktop sddm sddm-kcm plasma-nm plasma-pa kscreen powerdevil xorg-xwayland \
-  konsole dolphin kate ark gwenview okular spectacle kdeplasma-addons \
-  unrar unarchiver zip unzip libarchive 7zip lrzip lzop arj cpio \
-  uv fastfetch chafa python python-dbus python-gobject ttf-jetbrains-mono-nerd \
-  solaar libappindicator qbittorrent gnome-boxes haruna \
-  xdg-desktop-portal-kde xdg-user-dirs \
-  kwallet-pam kwalletmanager \
-  pipewire pipewire-alsa pipewire-pulse wireplumber \
-  bluez bluez-utils \
-  "${GPU_PACOTES[@]}" "${RISEMODE_PACOTES[@]}" plymouth \
-  noto-fonts noto-fonts-emoji ttf-dejavu ttf-liberation \
-  flatpak \
-  zram-generator ufw plasma-firewall rebuild-detector pacman-contrib gpu-screen-recorder-ui
+pacstrap -C "$CALLAS_PACSTRAP_CONFIG" -c -K /mnt "${CALLAS_BASE_PACKAGES[@]}"
 
 genfstab -U /mnt > /mnt/etc/fstab
 if [[ $CALLAS_TPM_MODE == tpm2 ]]; then
@@ -2375,13 +2440,8 @@ teclado=$4
 hostname=$5
 uuid_raiz=$6
 nvidia=$7
-vm=$8
-broadcom=$9
-gpu_pci=${10}
-risemode=${11}
-amd_gpu=${12}
-intel_gpu=${13}
-shift 13
+risemode=$8
+shift 8
 home=/home/$usuario
 libexec=/usr/local/libexec
 avisos=/var/log/callas-instalacao-avisos.log
@@ -2395,7 +2455,7 @@ como_usuario() {
 }
 
 case "$etapa" in
-  preparar|aplicativos|finalizar) source "/usr/local/share/callas-os/install-$etapa.sh" ;;
+  preparar|finalizar|aplicativos|personalizar) source "/usr/local/share/callas-os/install-$etapa.sh" ;;
   *) printf 'ERRO: etapa de instalação desconhecida: %s\n' "$etapa" >&2; exit 1 ;;
 esac
 CALLAS_CHROOT
@@ -2424,7 +2484,6 @@ sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
 
 # A pilha NVIDIA inicial foi baixada e verificada antes de formatar.
 if (( nvidia )); then
-  pacman -S --needed --noconfirm lib32-libglvnd egl-wayland egl-wayland2 egl-gbm egl-x11 jansson gtk3 libxv libvdpau
   nvidia_manifest=/usr/local/share/callas-os/security-stage/callas-nvidia-default.json
   nvidia_version=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$nvidia_manifest")
   [[ $nvidia_version == 620.85.02 ]] || { echo 'ERRO: versão NVIDIA inicial inesperada.' >&2; exit 1; }
@@ -2519,24 +2578,6 @@ cat > /etc/systemd/zram-generator.conf <<'ZRAM'
 zram-size = ram / 2
 compression-algorithm = zstd
 ZRAM
-
-# Dependências gráficas do Steam. O driver virtual ou de software evita
-# puxar NVIDIA em uma VM que apresenta apenas VMSVGA, Virtio ou VGA.
-gpu_multilib=(lib32-mesa)
-# Em NVIDIA, lib32-nvidia-utils já foi instalado com a mesma versão do DKMS.
-if (( amd_gpu )); then
-  gpu_multilib+=(vulkan-radeon lib32-vulkan-radeon)
-fi
-if (( intel_gpu )); then
-  gpu_multilib+=(vulkan-intel lib32-vulkan-intel)
-fi
-if [[ $vm != none && -n $vm ]] && grep -q '^1af4:' <<<"$gpu_pci"; then
-  gpu_multilib+=(vulkan-virtio lib32-vulkan-virtio)
-fi
-if (( ! nvidia && ! amd_gpu && ! intel_gpu )); then
-  gpu_multilib+=(vulkan-swrast lib32-vulkan-swrast)
-fi
-pacman -S --needed --noconfirm "${gpu_multilib[@]}" vulkan-icd-loader lib32-vulkan-icd-loader steam discord shotcut
 
 # Somente prossegue ao mkinitcpio depois que o
 # DKMS selecionado foi compilado e seus quatro módulos conferidos em Linux e Linux LTS.
@@ -2751,6 +2792,11 @@ fi
 CALLAS_INSTALL_PREPARE
 
 cat > /mnt/usr/local/share/callas-os/install-aplicativos.sh <<'CALLAS_INSTALL_APPS'
+for app in steam discord shotcut; do
+  "$libexec/callas-native" --install "$app" ||
+    aviso "Pendente na Central: $app (pacote dos repositórios do Arch)."
+done
+
 if flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; then
   for app in com.vysp3r.ProtonPlus io.github.kolunmi.Bazaar io.missioncenter.MissionCenter; do
     flatpak install --system --noninteractive --assumeyes flathub "$app" || aviso "Falha ao instalar $app."
@@ -2765,15 +2811,14 @@ useradd --system --user-group --no-create-home --home-dir /var/empty/callas-aur 
   --shell /usr/bin/nologin callas-aur
 instalar_aur() {
   /usr/local/libexec/callas-aur-install "$usuario" "$@" || {
-    aviso "Falha ao instalar via AUR: $*. Consulte o log da instalação."; return 1;
+    aviso "Pendente via AUR: $*. Consulte o log da instalação."; return 1;
   }
 }
 instalar_aur paru-bin || :
-instalar_aur brave-origin-bin
+instalar_aur brave-origin-bin || :
 if (( nvidia )); then instalar_aur nvibrant-bin || :; fi
-# The AUR helper resolves the current recipe's validpgpkeys and verifies the
-# package; avoid an outdated hardcoded Spotify signing-key URL.
-instalar_aur spotify
+# O makepkg verifica a assinatura contra validpgpkeys da receita usada.
+instalar_aur spotify || :
 if instalar_aur xone-dkms xone-dongle-firmware; then
   for pkgbase in /usr/lib/modules/*/pkgbase; do
     [[ -f $pkgbase && $(< "$pkgbase") == linux ]] || continue
@@ -2784,22 +2829,13 @@ if instalar_aur xone-dkms xone-dongle-firmware; then
     fi
   done
 fi
-if (( broadcom )); then instalar_aur broadcom-wl-dkms || :; fi
+for grupo in apps flatpaks; do
+  "$libexec/callas-apps" --apply "$grupo" "$usuario" ||
+    aviso "Catálogo $grupo: há aplicativos pendentes. Confira o log."
+done
 CALLAS_INSTALL_APPS
 
 cat > /mnt/usr/local/share/callas-os/install-finalizar.sh <<'CALLAS_INSTALL_FINISH'
-# ---------------- Brave tradicional e Origin: mesma configuração ----------------
-browser_helper=/usr/local/libexec/callas-browser
-python3 "$browser_helper" --system
-como_usuario env XDG_CONFIG_HOME="$home/.config" python3 "$browser_helper" --user --default-origin
-
-if command -v nvibrant >/dev/null; then
-  cat > "$home/.local/bin/DigitalVibrance.sh" <<'VIBRANCE'
-#!/usr/bin/bash
-exec nvibrant 1023 1023 1023 1023 1023 1023
-VIBRANCE
-  chmod 0755 "$home/.local/bin/DigitalVibrance.sh"
-fi
 chown -R "$usuario:$usuario" "$home/.local" "$home/.config"
 como_usuario env LANG="$locale" xdg-user-dirs-update || aviso 'Não consegui preparar as pastas do usuário.'
 como_usuario kwriteconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage org.kde.breezedark.desktop
@@ -2846,20 +2882,41 @@ como_usuario "$libexec/callas-inicio-kde" --preparar-primeiro-login
 export CALLAS_RELEASE_DIR=/usr/local/share/callas-os/security-stage
 export CALLAS_RELEASE_REF=$(< "$CALLAS_RELEASE_DIR/commit")
 python "$CALLAS_RELEASE_DIR/callas-version.py" --begin "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
+if [[ -f /var/lib/sbctl/keys/db/db.key ]]; then
+  "$libexec/callas-secure-boot" --prepare-installation
+fi
 SUDO_USER="$usuario" bash "$CALLAS_RELEASE_DIR/callas-security.sh" "$usuario" --installation
 # Monta dados internos por UUID no boot, sem senha no Dolphin. Em ext4,
 # systemd-fsck faz a checagem segura após queda de energia; falhas graves
 # são registradas, nunca levam a uma formatação ou reparação destrutiva.
 "$libexec/callas-storage-setup" "$usuario" "$@"
 como_usuario "$libexec/callas-nekofetch"
-if [[ -f /var/lib/sbctl/keys/db/db.key ]]; then
-  "$libexec/callas-secure-boot" --prepare-installation
-fi
-"$libexec/callas-version" --complete "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
-rm -rf -- "$CALLAS_RELEASE_DIR"
 CALLAS_INSTALL_FINISH
 
-for parte in config preparar aplicativos finalizar; do
+cat > /mnt/usr/local/share/callas-os/install-personalizar.sh <<'CALLAS_INSTALL_APP_DEFAULTS'
+# ---------------- Brave tradicional e Origin: mesma configuração ----------------
+browser_helper=/usr/local/libexec/callas-browser
+if [[ -f /usr/share/applications/brave-origin.desktop ]]; then
+  python3 "$browser_helper" --system &&
+    como_usuario env XDG_CONFIG_HOME="$home/.config" python3 "$browser_helper" --user --default-origin ||
+    aviso 'Brave Origin instalado. Os ajustes do navegador ficaram pendentes.'
+fi
+
+if command -v nvibrant >/dev/null; then
+  cat > "$home/.local/bin/DigitalVibrance.sh" <<'VIBRANCE'
+#!/usr/bin/bash
+exec nvibrant 1023 1023 1023 1023 1023 1023
+VIBRANCE
+  chown "$usuario:$usuario" "$home/.local/bin/DigitalVibrance.sh"
+  chmod 0755 "$home/.local/bin/DigitalVibrance.sh"
+fi
+CALLAS_RELEASE_DIR=/usr/local/share/callas-os/security-stage
+CALLAS_RELEASE_REF=$(< "$CALLAS_RELEASE_DIR/commit")
+"$libexec/callas-version" --complete "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
+rm -rf -- "$CALLAS_RELEASE_DIR"
+CALLAS_INSTALL_APP_DEFAULTS
+
+for parte in config preparar finalizar aplicativos personalizar; do
   arquivo="/mnt/usr/local/share/callas-os/install-$parte.sh"
   chmod 0700 "$arquivo"
   bash -n "$arquivo"
@@ -2867,9 +2924,14 @@ done
 CALLAS_CONFIG=/usr/local/share/callas-os/install-config.sh
 CALLAS_CONFIG_ARGS=(
   "$USUARIO" "$FUSO" "$LOCALE" "$TECLADO" "$HOSTNAME" "$UUID_RAIZ"
-  "$NVIDIA" "$VM" "$BROADCOM" "$GPU_PCI" "$RISEMODE" "$AMD_GPU" "$INTEL_GPU"
+  "$NVIDIA" "$RISEMODE"
   "${CALLAS_UUIDS_FORMATADOS[@]}")
 arch-chroot /mnt /usr/bin/bash "$CALLAS_CONFIG" preparar "${CALLAS_CONFIG_ARGS[@]}"
+
+echo ">>> Preparando e verificando o boot do sistema"
+arch-chroot /mnt /usr/bin/bash "$CALLAS_CONFIG" finalizar "${CALLAS_CONFIG_ARGS[@]}"
+sync -f /mnt/boot
+sync -f /mnt
 
 # O kernel recusa novos namespaces de usuário quando / difere da raiz do
 # namespace de montagem. Só os aplicativos precisam entrar por pivot_root.
@@ -2909,12 +2971,15 @@ export SYSTEMD_OFFLINE=1
 exec "$@"
 CALLAS_INSTALL_APPS_ROOT
 )
-unshare --mount --pid --fork --kill-child --propagation private \
-  /usr/bin/bash -c "$CALLAS_APPS_ROOT" callas-apps /mnt \
-  /usr/bin/bash "$CALLAS_CONFIG" aplicativos "${CALLAS_CONFIG_ARGS[@]}"
+if ! unshare --mount --pid --fork --kill-child --propagation private \
+    /usr/bin/bash -c "$CALLAS_APPS_ROOT" callas-apps /mnt \
+    /usr/bin/bash "$CALLAS_CONFIG" aplicativos "${CALLAS_CONFIG_ARGS[@]}"; then
+  printf '%s\n' 'Aviso: etapa de aplicativos incompleta. Consulte o log e a Central.' |
+    tee -a /mnt/var/log/callas-instalacao-avisos.log >&2
+fi
 
-echo ">>> Finalizando a configuração do sistema"
-arch-chroot /mnt /usr/bin/bash "$CALLAS_CONFIG" finalizar "${CALLAS_CONFIG_ARGS[@]}"
+echo ">>> Finalizando a configuração dos aplicativos"
+arch-chroot /mnt /usr/bin/bash "$CALLAS_CONFIG" personalizar "${CALLAS_CONFIG_ARGS[@]}"
 sync -f /mnt/boot
 sync -f /mnt
 
@@ -2924,7 +2989,7 @@ echo
 echo "=========================================================="
 echo " Instalação concluída!"
 if [[ -s /mnt/var/log/callas-instalacao-avisos.log ]]; then
-  echo " Avisos no sistema instalado: /var/log/callas-instalacao-avisos.log"
+  echo " Aplicativos ou ajustes pendentes. Veja /var/log/callas-instalacao-avisos.log"
 fi
 echo " Remova o pendrive e digite: reboot"
 echo "=========================================================="

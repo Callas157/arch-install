@@ -81,7 +81,7 @@ udevadm() { printf '%s\\n' "$*" >> "$TEST_ROOT/reloads"; }
 
     def test_clean_installation_and_checkpoint_repair_include_g920(self):
         installer = (ROOT / 'instalar-arch.sh').read_text()
-        packages = installer.split('pacstrap -K /mnt', 1)[1].split('\ngenfstab', 1)[0]
+        packages = installer.split('CALLAS_BASE_PACKAGES=(\n', 1)[1].split('\n)\n', 1)[0]
         self.assertIn('usb_modeswitch', packages.split())
         self.assertIn('callas-security.sh" "$usuario" --installation', installer)
         state = (UP / 'callas-update-state.py').read_text()

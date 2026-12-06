@@ -34,6 +34,8 @@ for name in callas-discord.py callas-browser.py callas-defaults.py callas-uninst
 done
 [[ -f $stage/default-app-icons.json && ! -L $stage/default-app-icons.json && $(stat -c %u "$stage/default-app-icons.json") == 0 ]] || exit 1
 install -d -m 0755 /usr/local/share/callas-os
+[[ -f $stage/spotify.gpg && ! -L $stage/spotify.gpg && $(stat -c %u "$stage/spotify.gpg") == 0 ]] || exit 1
+install -D -o root -g root -m 0644 "$stage/spotify.gpg" /usr/local/share/callas-os/aur-keys/spotify.gpg
 install -o root -g root -m 0644 "$stage/default-app-icons.json" /usr/local/share/callas-os/default-app-icons.json
 install -d -m 0755 /etc/callas-os /usr/local/libexec /etc/pacman.d/hooks
 install -d -m 0700 /var/log/callas-os
@@ -421,10 +423,6 @@ SPOTIFY_HOOK
     /usr/local/libexec/callas-spotify-permissions "$usuario"
   fi
 
-  if [[ ${2:-} == --installation ]]; then
-    python "$stage/callas-apps.py" --apply apps "$usuario"
-    python "$stage/callas-apps.py" --apply flatpaks "$usuario"
-  fi
 # CALLAS_CLOCK_APPEARANCE_BEGIN
   if [[ ${2:-} == --config-update ]]; then
     uid_relogio=$(id -u "$usuario")

@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.44.7 — 2026-12-06
+
+- Na instalação limpa, resolve e baixa a base do Arch antes de formatar. Prepara o boot, a recuperação LTS e o ambiente gráfico antes de instalar aplicativos. Falhas de aplicativos ficam registradas como pendências enquanto o sistema segue para o primeiro boot.
+- O AUR usa um chaveiro próprio em cada ambiente de compilação. A chave pública oficial do Spotify é distribuída com a revisão e usada quando a receita exige seu fingerprint.
+
 ## 3.44.6 — 2026-12-06
 
 - Corrige a instalação de pacotes AUR antes da criação do diretório de hooks do Pacman. Transações de aplicativos continuam usando um hook temporário e carregam os hooks do administrador quando estão presentes.

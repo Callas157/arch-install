@@ -15,6 +15,7 @@ import sys
 import tempfile
 
 BUILD_USER = 'callas-aur'
+SPOTIFY_KEY = Path('/usr/local/share/callas-os/aur-keys/spotify.gpg')
 BUILDS_ROOT = Path('/var/lib/callas-os/aur-builds')
 PINNED = frozenset(('nvidia-utils', 'nvidia-open-dkms', 'nvidia-open', 'nvidia-open-lts',
                     'lib32-nvidia-utils', 'nvidia-settings', 'libxnvctrl', 'opencl-nvidia', 'lib32-opencl-nvidia'))
@@ -99,6 +100,13 @@ class Builder:
             path = self.work / folder
             path.mkdir(mode=0o700)
             os.chown(path, account.pw_uid, account.pw_gid)
+        keyring = self.work / 'home/.gnupg'
+        keyring.mkdir(mode=0o700)
+        os.chown(keyring, account.pw_uid, account.pw_gid)
+        if SPOTIFY_KEY.is_file():
+            config = keyring / 'gpg.conf'
+            config.write_text(f'keyring {SPOTIFY_KEY}\n', encoding='ascii')
+            os.chown(config, account.pw_uid, account.pw_gid)
 
     def run(self, args, capture=False, cwd=None, empty_ok=False):
         if empty_ok:
@@ -143,7 +151,7 @@ exit "$code"
                     raise ValueError('Fingerprint PGP inválido')
                 keys.append(value)
         spotify_key = Path('/etc/callas/spotify-aur.gpg')
-        if spotify_key.is_file():
+        if not SPOTIFY_KEY.is_file() and spotify_key.is_file():
             self.run(['/usr/bin/gpg', '--batch', '--import', str(spotify_key)])
         for fingerprint in keys:
             try:

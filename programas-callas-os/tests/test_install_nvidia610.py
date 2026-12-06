@@ -19,7 +19,7 @@ spec.loader.exec_module(module)
 class Nvidia610Test(unittest.TestCase):
     def test_clean_install_uses_both_current_arch_kernel_pairs(self):
         installer = INSTALLER.read_text(encoding='utf-8')
-        pacstrap = installer.split('pacstrap -K /mnt', 1)[1].split('\n\ngenfstab', 1)[0]
+        pacstrap = installer.split('CALLAS_BASE_PACKAGES=(\n', 1)[1].split('\n)\n', 1)[0]
         for package in ('linux', 'linux-headers', 'linux-lts', 'linux-lts-headers'):
             self.assertIn(package, pacstrap.replace('\\\n', ' ').split())
         self.assertNotIn('--kernel-default', installer)

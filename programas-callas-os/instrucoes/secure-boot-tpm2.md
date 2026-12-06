@@ -8,6 +8,10 @@ O instalador consulta Secure Boot e TPM 2.0 antes de gravar os discos. O Secure 
 
 Quando a checagem passa, o instalador cria e registra as duas UKIs Arch assinadas na nova ESP e prioriza a principal. A entrada Arch LTS fica disponível na UEFI para recuperação. Em instalações limpas assinadas a UKI LTS também fica no caminho de recuperação `EFI/BOOT/BOOTX64.EFI` e acompanha atualizações do LTS. Se a NVRAM for apagada, selecione o disco na UEFI ou inicialize pelo arquivo `EFI/CallasOS-UKI/linux-lts.efi`. Em uma inicialização normal com Secure Boot desativado, vale a preparação descrita abaixo.
 
+O instalador resolve as dependências essenciais e baixa os pacotes do Arch para um cache temporário da ISO antes de formatar. O cache precisa de espaço para a base selecionada. Depois de instalar a base, o instalador prepara o boot e só então instala os aplicativos dos repositórios do Arch, do AUR e do Flathub que ficaram para essa etapa. Falhas nesses aplicativos aparecem em `/var/log/callas-instalacao-avisos.log` e podem ser tratadas pelo catálogo da Central.
+
+Para validar uma mudança de firmware, faça a instalação limpa em VM e teste o primeiro boot pelo disco virtual com Secure Boot e TPM 2.0 ativos. Confira também a entrada de recuperação Arch LTS e o log dos aplicativos antes de testar a máquina principal.
+
 A UEFI valida a mídia antes de executar o instalador. Para manter Secure Boot ativo desde o início, use uma mídia Arch assinada e uma chave de assinatura correspondente a um certificado já confiado pela UEFI. A ISO oficial, sem essa preparação, é recusada antes de chegar ao script. [ArchWiki — mídia de instalação com Secure Boot](https://wiki.archlinux.org/title/Unified_Extensible_Firmware_Interface/Secure_Boot#Booting_an_installation_medium)
 
 ## Adicionar Secure Boot a uma instalação existente

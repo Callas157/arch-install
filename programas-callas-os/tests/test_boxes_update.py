@@ -93,10 +93,11 @@ flatpak() {
 
     def test_clean_install_requests_native_boxes_in_base_packages(self):
         installer = (ROOT.parent / 'instalar-arch.sh').read_text()
-        command = 'pacstrap -K /mnt ' + installer.split('pacstrap -K /mnt ', 1)[1].split('\ngenfstab', 1)[0]
+        command = installer.split('CALLAS_BASE_PACKAGES=(\n', 1)[1].split('\n)\n', 1)[0]
+        command = 'CALLAS_BASE_PACKAGES=(\n' + command + '\n)\nprintf "%s\\n" "${CALLAS_BASE_PACKAGES[@]}"'
         code = '''set -eu
 UCODE_PACKAGE=intel-ucode
-REDE_PACOTES=() GPU_PACOTES=() RISEMODE_PACOTES=()
+REDE_PACOTES=() GPU_PACOTES=() RISEMODE_PACOTES=() CALLAS_BOOT_PACKAGES=() gpu_multilib=()
 pacstrap() { printf '%s\\n' "$@"; }
 ''' + command
         result = subprocess.run(['bash', '-c', code], capture_output=True, text=True)

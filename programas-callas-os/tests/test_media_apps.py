@@ -112,10 +112,10 @@ class MediaAppsTests(unittest.TestCase):
 
     def test_overlay_installed_for_clean_and_existing_systems(self):
         installer=(ROOT.parent/'instalar-arch.sh').read_text()
-        packages=installer.split('pacstrap -K /mnt',1)[1].split('\ngenfstab',1)[0]
+        packages=installer.split('CALLAS_BASE_PACKAGES=(\n', 1)[1].split('\n)\n', 1)[0]
         self.assertIn('gpu-screen-recorder-ui',packages)
         self.assertNotIn('instalar_aur gpu-screen-recorder gpu-screen-recorder-gtk',installer)
-        self.assertIn('\ninstalar_aur spotify\n',installer)
+        self.assertIn('\ninstalar_aur spotify || :\n',installer)
         self.assertNotIn('pubkey_5384CE82BA52C83A.gpg',installer)
         security=(UPDATER/'callas-security.sh').read_text()
         catalog=json.loads((UPDATER/'callas-apps.json').read_text())['applications']
