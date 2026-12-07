@@ -40,6 +40,9 @@ LOGIN_WALLPAPER = THEME_CATALOG.parent / 'wallpapers/desktop/callas-wallpaper-mo
 GLASS_SDDM = Path('/etc/sddm.conf.d/90-callas-glass.conf')
 GLASS_SDDM_AFTER_LEGACY = GLASS_SDDM.with_name('99-callas-os-glass.conf')
 OS_RELEASE = Path('/etc/callas-os/release.json')
+PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
+PORTABLE_HELPER = Path(__file__).resolve().with_name('callas-central-portable.py')
+_PORTABLE_PLATFORM = None
 DEFAULT_ICONS = Path('/usr/local/share/callas-os/default-app-icons.json')
 ID = 'io.github.Callas157.AtualizadorDoSistema'
 CRITICAL = ('linux', 'linux-lts', 'linux-zen', 'linux-hardened', 'systemd', 'glibc',
@@ -187,6 +190,9 @@ def auto_update_installed_codex():
 
 
 def package_state():
+    if PORTABLE:
+        if portable_platform().get('manager') != 'pacman':
+            return None
     result = subprocess.run(['/usr/bin/pacman', '-Q', *CRITICAL], capture_output=True,
                             text=True, timeout=15)
     if result.returncode not in (0, 1):
@@ -251,6 +257,16 @@ def graphics_manifests(package):
 
 def action_command(action):
     user = pwd.getpwuid(os.getuid()).pw_name
+    if PORTABLE:
+        if action in ('sistema', 'nativos'):
+            return [sys.executable, str(PORTABLE_HELPER), '--update']
+        if action == 'flatpaks':
+            return [sys.executable, str(PORTABLE_HELPER), '--flatpak-update']
+        if action == 'clean':
+            return [sys.executable, str(PORTABLE_HELPER), '--clean']
+        if action == 'report':
+            return [sys.executable, str(PORTABLE_HELPER), '--report']
+        raise ValueError('Esta função depende do Callas OS. Use as Configurações do KDE ou o KDE Discover.')
     if action in ('nativos', 'sistema', 'flatpaks'):
         return [BACKEND, '--manual', action]
     if action in ('clean', 'report', 'orphans'):
@@ -608,6 +624,20 @@ class NativeAppsDialog(QDialog):
         self.content = QWidget(); self.stack.addWidget(self.content); self.clock_page = None
         layout = QVBoxLayout(self.content); layout.setContentsMargins(24, 16, 24, 16); layout.setSpacing(10)
         page_heading(layout, 'Programas', 'applications-all')
+        if PORTABLE:
+            distro = portable_platform().get('name') or 'Linux'
+            note = QLabel(f'Gerencie e instale programas pelo KDE Discover. A Central usa o gerenciador nativo de {distro} para atualizações do sistema e Flatpak para seus aplicativos.')
+            note.setWordWrap(True)
+            layout.addWidget(note)
+            discover = QPushButton(option_icon('applications-all'), 'Abrir KDE Discover')
+            discover.clicked.connect(lambda: getattr(self, 'controller', None).launch_discover()
+                                     if getattr(self, 'controller', None) else None)
+            layout.addWidget(discover)
+            self.status = QLabel(objectName='feedback')
+            self.status.setWordWrap(True)
+            layout.addWidget(self.status)
+            layout.addStretch()
+            return
         self.catalog_panel = QWidget(); panel = QVBoxLayout(self.catalog_panel); panel.setContentsMargins(0, 0, 0, 0)
         self.search = QLineEdit()
         self.search.setPlaceholderText('Buscar programas…')
@@ -904,6 +934,11 @@ class NativeAppsDialog(QDialog):
             process.deleteLater()
 
     def refresh(self, *_, message=''):
+        if PORTABLE:
+            distro = portable_platform().get('name') or 'Linux'
+            self.status.setText(message or f'Os aplicativos nativos são gerenciados pelo KDE Discover em {distro}.')
+            self.status.show()
+            return
         if self.busy: return
         if self.process is not None:
             self.refresh_pending = True
@@ -1891,6 +1926,9 @@ def read_json_file(path, default):
 
 
 def version_label():
+    if PORTABLE:
+        distro = portable_platform().get('name') or 'Linux com KDE Plasma'
+        return 'Central Callas OS · ' + distro
     release = read_json_file(OS_RELEASE, {})
     version = release.get('version')
     if not version:
@@ -1899,7 +1937,23 @@ def version_label():
     return f'Callas OS {version}{status}'
 
 
+def portable_platform():
+    global _PORTABLE_PLATFORM
+    if _PORTABLE_PLATFORM is None:
+        try:
+            result = subprocess.run([sys.executable, str(PORTABLE_HELPER), '--platform'],
+                                    capture_output=True, text=True, timeout=10, check=False)
+            _PORTABLE_PLATFORM = json.loads(result.stdout) if result.returncode == 0 else {}
+        except (OSError, subprocess.SubprocessError, ValueError):
+            _PORTABLE_PLATFORM = {}
+    return _PORTABLE_PLATFORM
+
+
 def central_icon():
+    if PORTABLE:
+        path = Path('/usr/share/icons/hicolor/scalable/apps/callas-update.svg')
+        if path.is_file():
+            return QIcon(str(path))
     prefix = Path(__file__).resolve().parents[2]
     for share in (prefix / 'share', Path('/usr/local/share')):
         path = share / 'icons/hicolor/scalable/apps/callas-update.svg'
@@ -2362,16 +2416,31 @@ class Window(QWidget):
             label.setWordWrap(True)
             hardware.addWidget(label)
         self.buttons = []
-        for title, icon, callback in (
-                ('Monitores', 'video-display', self.monitors),
-                ('Volante G920 e câmbio', 'input-gaming', self.g920),
-                *self.graphics_entries(),
-                ('Armazenamento', 'drive-harddisk', lambda: self.open_page(DisksDialog)),
-                ('Kernel Linux', 'system-software-update', self.kernel)):
+        workstation_actions = (
+            (('Configurações do KDE', 'preferences-system', lambda: self.launch_system_settings()),
+             ('Monitores', 'video-display', lambda: self.launch_system_settings('kcm_kscreen')),
+             ('Aparência', 'preferences-desktop-theme', lambda: self.launch_system_settings('kcm_lookandfeel')),
+             ('Kernel e drivers', 'system-software-update', self.launch_discover))
+            if PORTABLE else
+            (('Monitores', 'video-display', self.monitors),
+             ('Volante G920 e câmbio', 'input-gaming', self.g920),
+             *self.graphics_entries(),
+             ('Armazenamento', 'drive-harddisk', lambda: self.open_page(DisksDialog)),
+             ('Kernel Linux', 'system-software-update', self.kernel)))
+        for title, icon, callback in workstation_actions:
             self.add_workstation_action(hardware, title, icon, callback)
-        for title, icon, action in MAINTENANCE_ACTIONS:
+        maintenance_actions = (
+            (('Abrir KDE Discover', 'applications-all', 'discover'),
+             ('Abrir arquivos', 'folder-open', 'files'),
+             ('Limpeza segura', 'edit-clear', 'clean'),
+             ('Diagnóstico do sistema', 'view-list-details', 'report'),
+             ('Atualizar Flatpaks', 'system-software-update', 'flatpaks'))
+            if PORTABLE else MAINTENANCE_ACTIONS)
+        for title, icon, action in maintenance_actions:
             self.add_workstation_action(
-                maintenance, title, icon, lambda checked=False, key=action: self.start(key))
+                maintenance, title, icon,
+                (lambda checked=False, key=action: self.start(key)) if action in ('flatpaks', 'clean', 'report')
+                else (lambda checked=False, key=action: self.launch_desktop_action(key)))
         hardware.addStretch()
         maintenance.addStretch()
         layout.addWidget(self.workstation)
@@ -2380,17 +2449,28 @@ class Window(QWidget):
         updates = QVBoxLayout(self.updates_panel)
         updates.setContentsMargins(16, 12, 16, 12)
         updates.setSpacing(10)
-        self.add_update_option(
-            updates, 'Callas OS Update', 'system-upgrade',
-            'Aplica mudanças do Callas OS em aplicativos e configurações. Preserva o kernel e o driver NVIDIA.',
-            'Aplicar atualização', 'callas', primary=True)
-        divider = QFrame(objectName='updateDivider')
-        divider.setFixedHeight(1)
-        updates.addWidget(divider)
-        self.add_update_option(
-            updates, 'Sistema Arch', 'system-software-update',
-            'Atualiza o Arch e os aplicativos. Pode incluir uma nova versão do kernel e dos headers.',
-            'Atualizar geral', 'sistema')
+        if PORTABLE:
+            self.add_update_option(
+                updates, 'Sistema', 'system-software-update',
+                'Atualiza pelo gerenciador da distribuição. No Bazzite e em outros sistemas atômicos, a nova imagem entra após reiniciar.',
+                'Atualizar sistema', 'sistema', primary=True)
+            divider = QFrame(objectName='updateDivider'); divider.setFixedHeight(1); updates.addWidget(divider)
+            self.add_update_option(
+                updates, 'Aplicativos Flatpak', 'system-software-update',
+                'Atualiza aplicativos Flatpak sem executar uma atualização do sistema.',
+                'Atualizar Flatpaks', 'flatpaks')
+        else:
+            self.add_update_option(
+                updates, 'Callas OS Update', 'system-upgrade',
+                'Aplica mudanças do Callas OS em aplicativos e configurações. Preserva o kernel e o driver NVIDIA.',
+                'Aplicar atualização', 'callas', primary=True)
+            divider = QFrame(objectName='updateDivider')
+            divider.setFixedHeight(1)
+            updates.addWidget(divider)
+            self.add_update_option(
+                updates, 'Sistema Arch', 'system-software-update',
+                'Atualiza o Arch e os aplicativos. Pode incluir uma nova versão do kernel e dos headers.',
+                'Atualizar geral', 'sistema')
         layout.addWidget(self.updates_panel, alignment=Qt.AlignTop)
         self.show_category('home')
 
@@ -2571,7 +2651,7 @@ class Window(QWidget):
         self.category = category
         self.navigation[category].setChecked(True)
         self.home_title.setText({'home': 'Estação de trabalho', 'apps': 'Programas',
-                                 'updates': 'Atualizações'}[category])
+                                 'appearance': 'Aparência', 'updates': 'Atualizações'}[category])
         self.home_heading.setText(f'{version_label()} · Atualizações manuais' if category == 'updates'
                                   else version_label())
         self.workstation.setVisible(category == 'home')
@@ -2583,7 +2663,12 @@ class Window(QWidget):
             self.navigation[current].setChecked(True)
             return False
         if category == 'appearance':
-            if self.open_page(AppearancePage) is not None:
+            if PORTABLE:
+                self.launch_system_settings('kcm_lookandfeel')
+                self.return_home()
+                self.show_category('home')
+                self.navigation[category].setChecked(True)
+            elif self.open_page(AppearancePage) is not None:
                 self.navigation[category].setChecked(True)
         elif category == 'apps':
             self.native_apps()
@@ -2718,6 +2803,31 @@ class Window(QWidget):
         if self.open_page(NativeAppsDialog) is not None:
             self.show_category('apps')
 
+    def launch_desktop_action(self, action):
+        if action == 'discover':
+            return self.launch_discover()
+        if action == 'files':
+            return self.launch_command(('dolphin', 'xdg-open'), [str(Path.home())])
+
+    def launch_command(self, candidates, arguments=()):
+        executable = next((shutil.which(name) for name in candidates if shutil.which(name)), None)
+        if not executable:
+            self.status.setText('Aplicativo indisponível: ' + ' / '.join(candidates))
+            return False
+        try:
+            subprocess.Popen([executable, *arguments], start_new_session=True)
+            self.status.setText('Aplicativo aberto: ' + Path(executable).name)
+            return True
+        except OSError as exc:
+            self.status.setText('Não foi possível abrir o aplicativo: ' + str(exc))
+            return False
+
+    def launch_discover(self):
+        return self.launch_command(('plasma-discover', 'discover'))
+
+    def launch_system_settings(self, module=None):
+        return self.launch_command(('systemsettings', 'systemsettings6'), [module] if module else [])
+
     def g920(self): self.open_page(G920Dialog)
 
     def uninstall_apps(self): self.open_page(UninstallDialog)
@@ -2777,7 +2887,8 @@ class Window(QWidget):
                 lambda: self.start('hd500', True), 'APAGAR E TESTAR')
             return
         if not confirmed and action in ('sistema', 'repair'):
-            title, text = (('Atualizar geral', 'Atualizar o sistema e os aplicativos? Esta função inclui kernel, com as proteções existentes do Callas OS.')
+            title, text = ((('Atualizar sistema', 'Executar a atualização pelo gerenciador nativo desta distribuição? Ela pode incluir kernel e drivers; no Bazzite e em sistemas atômicos, a nova imagem será aplicada após reiniciar.')
+                            if PORTABLE else ('Atualizar geral', 'Atualizar o sistema e os aplicativos? Esta função inclui kernel, com as proteções existentes do Callas OS.'))
                 if action == 'sistema' else ('Atualizações manuais', 'Desativar os agendamentos de atualização e manter somente os botões manuais da Central?'))
             self.confirm_action(title, text, lambda: self.start(action, True)); return
         self.action = action
@@ -2798,7 +2909,8 @@ class Window(QWidget):
         env.pop('CALLAS_KERNEL_UPDATE_CONTEXT', None)
         master, slave = pty.openpty()
         try:
-            argv = command if action == 'codex' else ['/usr/bin/sudo', '-A', '--', *command]
+            unprivileged = action == 'codex' or (PORTABLE and action in ('flatpaks', 'report'))
+            argv = command if unprivileged else ['/usr/bin/sudo', '-A', '--', *command]
             self.process = subprocess.Popen(argv,
                 stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True, close_fds=True)
         except OSError as exc:
@@ -2814,6 +2926,7 @@ class Window(QWidget):
         show_details = (not self.details.isHidden()
                         or action in ('games', 'orphans', 'codex', 'hd500', 'disks', 'secure-boot-prepare')
                         or action.startswith(('nvidia:', 'nvidia-repair:', 'kernel:', 'graphics:')))
+        show_details = show_details or (PORTABLE and action == 'report')
         self.set_details_visible(show_details)
         if action == 'codex':
             self.stage.setText('Instalando Codex')
@@ -2911,10 +3024,18 @@ class Window(QWidget):
                     'Componentes preparados. Confira nos detalhes o estado do boot EAC antes de testar.')
                 self.set_details_visible(not self.reboot_pending)
             if self.action in ('sistema', 'nativos', 'callas', 'flatpaks'):
-                self.reboot_pending = (self.action in ('sistema', 'callas') or
-                                       reboot_needed(self.before, after, Path('/run/reboot-required').exists()))
+                portable_reboot = (PORTABLE and (
+                    'CALLAS_REBOOT_REQUIRED=1' in self.details.toPlainText().splitlines()
+                    or reboot_needed(self.before, after, Path('/run/reboot-required').exists())))
+                self.reboot_pending = (portable_reboot if PORTABLE else
+                    self.action in ('sistema', 'callas') or
+                    reboot_needed(self.before, after, Path('/run/reboot-required').exists()))
                 self.restart_panel.setVisible(self.reboot_pending)
-                if self.action in ('sistema', 'callas'):
+                if PORTABLE and self.reboot_pending:
+                    self.status.setText('Atualização preparada. Reinicie para iniciar pela nova versão do sistema.')
+                elif PORTABLE:
+                    self.status.setText('Atualização concluída. O sistema não solicitou reinicialização.')
+                elif self.action in ('sistema', 'callas'):
                     self.status.setText('Atualização concluída. Você pode reiniciar agora ou deixar para mais tarde.')
                 elif after is None or self.before is None:
                     self.status.setText('Concluído. Não foi possível verificar automaticamente a necessidade de reinício.')
@@ -2971,6 +3092,16 @@ def main():
         return 1
     if os.geteuid() == 0:
         QMessageBox.warning(None, 'Atualizador', 'Abra o atualizador com seu usuário normal.'); return 1
+    if PORTABLE:
+        try:
+            check = subprocess.run([sys.executable, str(PORTABLE_HELPER), '--check-plasma'],
+                                   capture_output=True, text=True, timeout=10, check=False)
+            platform = portable_platform()
+        except (OSError, subprocess.SubprocessError) as exc:
+            QMessageBox.warning(None, 'Central Callas OS', str(exc)); return 1
+        if check.returncode or not platform:
+            message = check.stderr.strip() or check.stdout.strip() or 'Distribuição KDE Plasma não suportada.'
+            QMessageBox.warning(None, 'Central Callas OS', message); return 1
     # A per-user lock prevents races; the socket activates the existing window.
     runtime = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/' + str(os.getuid())))
     lock = open(runtime / 'callas-update-gui.lock', 'a')

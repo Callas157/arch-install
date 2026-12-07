@@ -1,0 +1,110 @@
+"""Distribution-specific command selection for the standalone KDE Central."""
+import importlib.util
+from pathlib import Path
+import unittest
+
+SOURCE = Path(__file__).resolve().parents[1] / 'central' / 'callas-central-portable.py'
+spec = importlib.util.spec_from_file_location('callas_central_portable', SOURCE)
+portable = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(portable)
+
+
+class PlatformDetectionTests(unittest.TestCase):
+    def test_os_release_is_parsed_as_data_not_shell(self):
+        values = portable.parse_os_release('ID="fedora"\nNAME="Fedora KDE"\nBAD=$(touch /tmp/no)\n')
+        self.assertEqual(values, {'ID': 'fedora', 'NAME': 'Fedora KDE', 'BAD': '$(touch /tmp/no)'})
+
+    def test_arch_and_cachyos_use_pacman(self):
+        for distro_id in ('arch', 'cachyos'):
+            with self.subTest(distro_id=distro_id):
+                result = portable.platform_from_release({'ID': distro_id})
+                self.assertEqual(result['manager'], 'pacman')
+                self.assertEqual(result['family'], 'arch')
+
+    def test_fedora_derivatives_use_dnf_unless_atomic(self):
+        self.assertEqual(portable.platform_from_release({'ID': 'fedora'})['manager'], 'dnf')
+        self.assertEqual(portable.platform_from_release({'ID': 'nobara', 'ID_LIKE': 'fedora'})['manager'], 'dnf')
+        bazzite = portable.platform_from_release({'ID': 'bazzite', 'ID_LIKE': 'fedora'})
+        self.assertEqual(bazzite['manager'], 'rpm-ostree')
+        self.assertTrue(bazzite['immutable'])
+        silverblue = portable.platform_from_release({'ID': 'fedora', 'VARIANT_ID': 'silverblue'})
+        self.assertEqual(silverblue['manager'], 'rpm-ostree')
+        self.assertTrue(silverblue['immutable'])
+
+    def test_other_package_families_are_selected_from_id_like(self):
+        self.assertEqual(portable.platform_from_release({'ID': 'neon', 'ID_LIKE': 'ubuntu debian'})['manager'], 'apt')
+        self.assertEqual(portable.platform_from_release({'ID': 'tumbleweed', 'ID_LIKE': 'opensuse'})['manager'], 'zypper')
+
+    def test_unsupported_distribution_fails_with_clear_error(self):
+        with self.assertRaisesRegex(ValueError, 'distribuição'):
+            portable.platform_from_release({'ID': 'unknownlinux'})
+
+    def test_only_plasma_sessions_are_accepted(self):
+        self.assertTrue(portable.is_plasma({'XDG_CURRENT_DESKTOP': 'KDE'}))
+        self.assertTrue(portable.is_plasma({'XDG_CURRENT_DESKTOP': 'GNOME:KDE'}))
+        self.assertTrue(portable.is_plasma({'KDE_FULL_SESSION': 'true'}))
+        self.assertFalse(portable.is_plasma({'XDG_CURRENT_DESKTOP': 'GNOME'}))
+
+
+class PackageCommandTests(unittest.TestCase):
+    def test_package_install_and_removal_match_each_manager(self):
+        expected = {
+            'pacman': (['pacman', '-S', '--needed', '--noconfirm', 'firefox'],
+                       ['pacman', '-R', '--noconfirm', 'firefox']),
+            'dnf': (['dnf', 'install', '-y', 'firefox'], ['dnf', 'remove', '--noautoremove', '-y', 'firefox']),
+            'rpm-ostree': (['rpm-ostree', 'install', 'firefox'], ['rpm-ostree', 'uninstall', 'firefox']),
+            'apt': (['apt-get', 'install', '-y', 'firefox'], ['apt-get', 'remove', '-y', '--no-auto-remove', 'firefox']),
+            'zypper': (['zypper', '--non-interactive', 'install', 'firefox'],
+                       ['zypper', '--non-interactive', 'remove', '-y', 'firefox']),
+        }
+        for manager, (install, remove) in expected.items():
+            platform = {'manager': manager}
+            with self.subTest(manager=manager):
+                self.assertEqual(portable.package_command(platform, 'install', 'firefox'), install)
+                self.assertEqual(portable.package_command(platform, 'remove', 'firefox'), remove)
+
+    def test_system_update_uses_native_updater(self):
+        expected = {
+            'pacman': [['pacman', '-Syu', '--noconfirm']],
+            'dnf': [['dnf', 'upgrade', '--refresh', '-y']],
+            'rpm-ostree': [['rpm-ostree', 'upgrade']],
+            'apt': [['apt-get', 'update'], ['apt-get', 'upgrade', '-y']],
+            'zypper': [['zypper', '--non-interactive', 'refresh'], ['zypper', '--non-interactive', 'update', '-y']],
+        }
+        for manager, commands in expected.items():
+            with self.subTest(manager=manager):
+                self.assertEqual(portable.update_commands({'manager': manager}), commands)
+
+    def test_cache_cleanup_uses_safe_native_cache_commands(self):
+        expected = {
+            'pacman': ['pacman', '-Sc', '--noconfirm'],
+            'dnf': ['dnf', 'clean', 'packages'],
+            'rpm-ostree': ['rpm-ostree', 'cleanup', '--repomd'],
+            'apt': ['apt-get', 'clean'],
+            'zypper': ['zypper', 'clean', '--all'],
+        }
+        for manager, command in expected.items():
+            with self.subTest(manager=manager):
+                self.assertEqual(portable.cleanup_command({'manager': manager}), command)
+
+    def test_flatpak_update_is_distinct_from_host_update(self):
+        self.assertEqual(portable.flatpak_update_command(), ['flatpak', 'update', '--noninteractive', '--assumeyes'])
+
+    def test_package_names_cannot_inject_arguments_or_shell_syntax(self):
+        for name in ('--help', 'firefox;reboot', 'foo bar', 'firefox/1'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                portable.package_command({'manager': 'dnf'}, 'install', name)
+
+
+class DistributionTests(unittest.TestCase):
+    def test_readme_command_points_to_the_standalone_installer(self):
+        repository = Path(__file__).resolve().parents[2]
+        installer = repository / 'programas-callas-os' / 'central' / 'instalar-central.sh'
+        readme = (repository / 'README.md').read_text(encoding='utf-8')
+        self.assertTrue(installer.is_file())
+        self.assertIn('https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh', readme)
+        self.assertIn(' | bash', readme)
+
+
+if __name__ == '__main__':
+    unittest.main()

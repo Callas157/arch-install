@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.46.0 — 2026-12-07
+
+- A Central pode ser instalada separadamente em sessões KDE Plasma de distribuições Arch, Fedora, atômicas com rpm-ostree, Debian/Ubuntu e openSUSE. O modo portátil usa o gerenciador de atualizações nativo, encaminha programas ao KDE Discover, atualiza Flatpaks separadamente e substitui ajustes específicos do Callas por Configurações do KDE.
+- O instalador cria um ambiente Python isolado com PySide6 e adiciona a Central ao menu KDE sem executar o instalador do Callas OS.
+
 ## 3.45.0 — 2026-12-06
 
 - A instalação reutiliza a conta de compilação já preparada. Instala o Brave Origin, com o Brave tradicional como alternativa se o Origin falhar. Em sistemas já instalados, os dois continuam disponíveis na aba Programas da Central.

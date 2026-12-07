@@ -66,6 +66,18 @@ Para conferir a assinatura OpenPGP antes de executar o instalador, siga o [proce
 
 Os aplicativos nativos são instalados no sistema. Os marcados com **AUR** vêm do Arch User Repository, e os **Flatpaks**, do Flathub. O **Codex** é opcional e pode ser instalado na aba **Programas** da Central.
 
+## Central Callas OS em outras distribuições
+
+A Central também pode ser instalada separadamente em distribuições com **KDE Plasma**, incluindo Fedora, CachyOS e Bazzite. O instalador prepara Python e PySide6 em um ambiente isolado, cria o atalho no menu KDE e usa o gerenciador de pacotes nativo da distribuição. Programas e remoções ficam no KDE Discover; atualizações Flatpak são separadas das atualizações do sistema.
+
+**[Instalador direto da Central](https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh)**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh | bash
+```
+
+Kernel, NVIDIA, Secure Boot e as configurações exclusivas do Callas OS continuam nas ferramentas próprias da distribuição em que esses recursos existem.
+
 ## Drivers e periféricos
 
 | Hardware | Preparação do sistema |

@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Safe package-manager adapter for the standalone KDE Central."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+PACKAGE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9@.+_:-]{0,127}\Z')
+ATOMIC_IDS = frozenset(('bazzite', 'silverblue', 'kinoite', 'sericea', 'onyx',
+                        'coreos', 'fedora-coreos', 'aurora', 'bluefin', 'ublue'))
+
+
+def parse_os_release(text):
+    """Read os-release key/value pairs without evaluating shell syntax."""
+    values = {}
+    for raw in text.splitlines():
+        key, separator, value = raw.partition('=')
+        if not separator or not re.fullmatch(r'[A-Z0-9_]+', key):
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            value = value[1:-1]
+        values[key] = value
+    return values
+
+
+def platform_from_release(release):
+    distro_id = release.get('ID', '').strip().lower()
+    variant_id = release.get('VARIANT_ID', '').strip().lower()
+    likes = {part.lower() for part in re.split(r'\s+', release.get('ID_LIKE', '').strip()) if part}
+    if (distro_id in ATOMIC_IDS or distro_id.startswith(('bazzite-', 'ublue-'))
+            or variant_id in ATOMIC_IDS or 'ublue' in likes):
+        manager, family, immutable = 'rpm-ostree', 'fedora', True
+    elif distro_id in ('arch', 'cachyos', 'endeavouros', 'manjaro') or 'arch' in likes:
+        manager, family, immutable = 'pacman', 'arch', False
+    elif distro_id in ('fedora', 'nobara') or 'fedora' in likes or 'rhel' in likes:
+        manager, family, immutable = 'dnf', 'fedora', False
+    elif distro_id in ('debian', 'ubuntu', 'linuxmint', 'pop') or {'debian', 'ubuntu'} & likes:
+        manager, family, immutable = 'apt', 'debian', False
+    elif distro_id in ('opensuse', 'opensuse-leap', 'opensuse-tumbleweed', 'suse') or 'opensuse' in likes or 'suse' in likes:
+        manager, family, immutable = 'zypper', 'opensuse', False
+    else:
+        raise ValueError('A distribuição Linux não é compatível com um gerenciador suportado.')
+    return {'id': distro_id, 'name': release.get('NAME', distro_id),
+            'family': family, 'manager': manager, 'immutable': immutable}
+
+
+def host_platform(path=Path('/etc/os-release')):
+    try:
+        release = parse_os_release(path.read_text(encoding='utf-8'))
+    except OSError as exc:
+        raise ValueError('Não foi possível identificar esta distribuição Linux.') from exc
+    return platform_from_release(release)
+
+
+def is_plasma(environment=None):
+    environment = os.environ if environment is None else environment
+    desktops = {part.casefold() for part in re.split(r'[:;]', environment.get('XDG_CURRENT_DESKTOP', '')) if part}
+    return bool({'kde', 'plasma'} & desktops) or environment.get('KDE_FULL_SESSION', '').casefold() == 'true'
+
+
+def require_plasma(environment=None):
+    if not is_plasma(environment):
+        raise ValueError('A Central independente requer uma sessão KDE Plasma ativa.')
+
+
+def validate_package_name(name):
+    if not isinstance(name, str) or not PACKAGE_NAME.fullmatch(name) or name.startswith('-'):
+        raise ValueError('Nome de pacote inválido.')
+    return name
+
+
+def package_command(platform, action, name):
+    name = validate_package_name(name)
+    manager = platform.get('manager')
+    if action == 'install':
+        commands = {
+            'pacman': ['pacman', '-S', '--needed', '--noconfirm', name],
+            'dnf': ['dnf', 'install', '-y', name],
+            'rpm-ostree': ['rpm-ostree', 'install', name],
+            'apt': ['apt-get', 'install', '-y', name],
+            'zypper': ['zypper', '--non-interactive', 'install', name],
+        }
+    elif action == 'remove':
+        commands = {
+            'pacman': ['pacman', '-R', '--noconfirm', name],
+            'dnf': ['dnf', 'remove', '--noautoremove', '-y', name],
+            'rpm-ostree': ['rpm-ostree', 'uninstall', name],
+            'apt': ['apt-get', 'remove', '-y', '--no-auto-remove', name],
+            'zypper': ['zypper', '--non-interactive', 'remove', '-y', name],
+        }
+    else:
+        raise ValueError('Operação de pacote inválida.')
+    try:
+        return commands[manager]
+    except KeyError as exc:
+        raise ValueError('Gerenciador de pacotes não suportado.') from exc
+
+
+def update_commands(platform):
+    commands = {
+        'pacman': [['pacman', '-Syu', '--noconfirm']],
+        'dnf': [['dnf', 'upgrade', '--refresh', '-y']],
+        'rpm-ostree': [['rpm-ostree', 'upgrade']],
+        'apt': [['apt-get', 'update'], ['apt-get', 'upgrade', '-y']],
+        'zypper': [['zypper', '--non-interactive', 'refresh'], ['zypper', '--non-interactive', 'update', '-y']],
+    }
+    try:
+        return commands[platform['manager']]
+    except KeyError as exc:
+        raise ValueError('Gerenciador de pacotes não suportado.') from exc
+
+
+def flatpak_update_command():
+    return ['flatpak', 'update', '--noninteractive', '--assumeyes']
+
+
+def cleanup_command(platform):
+    commands = {
+        'pacman': ['pacman', '-Sc', '--noconfirm'],
+        'dnf': ['dnf', 'clean', 'packages'],
+        'rpm-ostree': ['rpm-ostree', 'cleanup', '--repomd'],
+        'apt': ['apt-get', 'clean'],
+        'zypper': ['zypper', 'clean', '--all'],
+    }
+    try:
+        return commands[platform['manager']]
+    except KeyError as exc:
+        raise ValueError('Gerenciador de pacotes não suportado.') from exc
+
+
+def system_report(platform, runner=subprocess.run):
+    kernel = os.uname().release if hasattr(os, 'uname') else 'indisponível'
+    lines = [f"Distribuição: {platform.get('name', platform.get('id', 'Linux'))}",
+             f"Gerenciador: {platform['manager']}", f'Kernel ativo: {kernel}',
+             'KDE Plasma: ativo' if is_plasma() else 'KDE Plasma: sessão não detectada']
+    try:
+        disk = shutil.disk_usage('/')
+        lines.append(f"Espaço livre em /: {disk.free // 1024**3} GiB")
+    except OSError:
+        pass
+    tpm_version = Path('/sys/class/tpm/tpm0/tpm_version_major')
+    try:
+        lines.append('TPM: versão ' + tpm_version.read_text(encoding='ascii').strip())
+    except OSError:
+        lines.append('TPM: não detectado pelo kernel')
+    if shutil.which('mokutil'):
+        try:
+            result = runner(['mokutil', '--sb-state'], capture_output=True, text=True,
+                            timeout=10, check=False)
+            detail = (result.stdout or result.stderr).strip().splitlines()
+            lines.append('Secure Boot: ' + (detail[0] if detail else 'estado indisponível'))
+        except (OSError, subprocess.SubprocessError):
+            lines.append('Secure Boot: não foi possível consultar o firmware')
+    else:
+        lines.append('Secure Boot: instale mokutil para consultar o estado')
+    return '\n'.join(lines)
+
+
+def execute(commands, runner=subprocess.run):
+    for command in commands:
+        if shutil.which(command[0]) is None:
+            raise RuntimeError(f'Comando necessário não instalado: {command[0]}')
+        result = runner(command, check=False, text=True, stdin=subprocess.DEVNULL)
+        if result.returncode:
+            return result.returncode
+    return 0
+
+
+def reboot_staged(platform):
+    if platform.get('immutable'):
+        try:
+            result = subprocess.run(['rpm-ostree', 'status', '--json'], capture_output=True,
+                                    text=True, timeout=15, check=False)
+            deployments = json.loads(result.stdout).get('deployments', []) if result.returncode == 0 else []
+            if any(not item.get('booted', False) and item.get('staged', False) for item in deployments):
+                return True
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+            pass
+    if Path('/run/reboot-required').exists() or Path('/var/run/reboot-required').exists():
+        return True
+    if shutil.which('needs-restarting'):
+        try:
+            result = subprocess.run(['needs-restarting', '-r'], capture_output=True,
+                                    text=True, timeout=15, check=False)
+            return result.returncode == 1
+        except (OSError, subprocess.SubprocessError):
+            return False
+    return False
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Central Callas OS independente')
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--check-plasma', action='store_true')
+    action.add_argument('--platform', action='store_true')
+    action.add_argument('--update', action='store_true')
+    action.add_argument('--flatpak-update', action='store_true')
+    action.add_argument('--install')
+    action.add_argument('--remove')
+    action.add_argument('--clean', action='store_true')
+    action.add_argument('--report', action='store_true')
+    args = parser.parse_args(argv)
+    try:
+        require_plasma() if args.check_plasma else None
+        platform = host_platform() if not args.check_plasma and not args.flatpak_update else None
+        if args.check_plasma:
+            print('Sessão KDE Plasma detectada.')
+            return 0
+        if args.flatpak_update:
+            if shutil.which('flatpak') is None:
+                raise RuntimeError('Flatpak não está instalado nesta distribuição.')
+            return execute([flatpak_update_command()])
+        if args.platform:
+            print(json.dumps(platform, ensure_ascii=False))
+            return 0
+        if args.report:
+            print(system_report(host_platform()))
+            return 0
+        if args.clean:
+            return execute([cleanup_command(platform)])
+        if args.update:
+            code = execute(update_commands(platform))
+            if code == 0 and reboot_staged(platform):
+                print('CALLAS_REBOOT_REQUIRED=1', flush=True)
+            return code
+        if args.install:
+            return execute([package_command(platform, 'install', args.install)])
+        if args.remove:
+            return execute([package_command(platform, 'remove', args.remove)])
+    except (ValueError, RuntimeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
