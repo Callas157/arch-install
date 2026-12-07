@@ -29,7 +29,7 @@ A instalação começa pela [ISO oficial do Arch Linux](https://archlinux.org/do
 >
 > Faça backup dos seus arquivos antes de começar e confira o modelo e o tamanho do disco.
 
-No terminal da ISO, como `root`, copie e execute **um** dos comandos abaixo.
+Para instalar o Callas OS pela ISO, no terminal da ISO como `root`, copie e execute **um dos dois comandos** abaixo.
 
 **[Link curto](https://bit.ly/archcallas157)**
 
@@ -46,6 +46,18 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/
 Escolha o disco, informe seu usuário e senha e siga as etapas na tela. Ao concluir, remova a mídia da ISO e reinicie.
 
 Para conferir a assinatura OpenPGP antes de executar o instalador, siga o [procedimento de entregas assinadas](programas-callas-os/instrucoes/assinatura-entregas.md).
+
+### Baixar somente a Central
+
+Em uma sessão **KDE Plasma** já instalada, use este comando para baixar somente a Central Callas OS e suas dependências:
+
+**[Link direto da Central Callas OS](https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh)**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh | bash
+```
+
+O instalador cria o atalho da Central no menu KDE e usa o gerenciador de pacotes da distribuição. Aplicativos são gerenciados pelo KDE Discover; atualizações Flatpak ficam separadas. Kernel, NVIDIA, Secure Boot e configurações exclusivas do Callas OS permanecem nas ferramentas nativas da distribuição.
 
 ## Aplicativos
 
@@ -65,18 +77,6 @@ Para conferir a assinatura OpenPGP antes de executar o instalador, siga o [proce
 | Acessórios e sistema | Solaar **(nativo)** · Konsole **(nativo)** · Kate **(nativo)** · Spectacle **(nativo)** · Fastfetch **(nativo)** · NekoFetch **(nativo, script do projeto)** |
 
 Os aplicativos nativos são instalados no sistema. Os marcados com **AUR** vêm do Arch User Repository, e os **Flatpaks**, do Flathub. O **Codex** é opcional e pode ser instalado na aba **Programas** da Central.
-
-## Central Callas OS em outras distribuições
-
-A Central também pode ser instalada separadamente em distribuições com **KDE Plasma**, incluindo Fedora, CachyOS e Bazzite. O instalador prepara Python e PySide6 em um ambiente isolado, cria o atalho no menu KDE e usa o gerenciador de pacotes nativo da distribuição. Programas e remoções ficam no KDE Discover; atualizações Flatpak são separadas das atualizações do sistema.
-
-**[Instalador direto da Central](https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh)**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh | bash
-```
-
-Kernel, NVIDIA, Secure Boot e as configurações exclusivas do Callas OS continuam nas ferramentas próprias da distribuição em que esses recursos existem.
 
 ## Drivers e periféricos
 
