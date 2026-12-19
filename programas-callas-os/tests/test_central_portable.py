@@ -105,6 +105,16 @@ class DistributionTests(unittest.TestCase):
         self.assertIn('https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh', readme)
         self.assertIn(' | bash', readme)
 
+    def test_standalone_installer_is_user_scoped_for_atomic_desktops(self):
+        repository = Path(__file__).resolve().parents[2]
+        installer = (repository / 'programas-callas-os' / 'central' / 'instalar-central.sh').read_text(encoding='utf-8')
+        self.assertIn('XDG_DATA_HOME', installer)
+        self.assertIn('applications="$data_home/applications"', installer)
+        self.assertIn('icons="$data_home/icons/hicolor/scalable/apps"', installer)
+        self.assertNotIn('/usr/share/applications', installer)
+        self.assertNotIn('/usr/share/icons', installer)
+        self.assertNotIn('sudo install', installer)
+
 
 if __name__ == '__main__':
     unittest.main()
