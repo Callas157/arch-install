@@ -47,6 +47,10 @@ class PlatformDetectionTests(unittest.TestCase):
 
 
 class PackageCommandTests(unittest.TestCase):
+    @staticmethod
+    def update_commands_for_test(platform):
+        return portable.update_commands(platform)
+
     def test_package_install_and_removal_match_each_manager(self):
         expected = {
             'pacman': (['pacman', '-S', '--needed', '--noconfirm', 'firefox'],
@@ -64,6 +68,7 @@ class PackageCommandTests(unittest.TestCase):
                 self.assertEqual(portable.package_command(platform, 'remove', 'firefox'), remove)
 
     def test_system_update_uses_native_updater(self):
+        self.assertEqual(self.update_commands_for_test({'id': 'bazzite', 'manager': 'rpm-ostree'}), [['ujust', 'update']])
         expected = {
             'pacman': [['pacman', '-Syu', '--noconfirm']],
             'dnf': [['dnf', 'upgrade', '--refresh', '-y']],
