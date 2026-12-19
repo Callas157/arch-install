@@ -102,6 +102,9 @@ def package_command(platform, action, name):
 
 
 def update_commands(platform):
+    # Bazzite documents ujust update as its supported host update entry point.
+    if platform.get('id', '').startswith('bazzite'):
+        return [['ujust', 'update']]
     commands = {
         'pacman': [['pacman', '-Syu', '--noconfirm']],
         'dnf': [['dnf', 'upgrade', '--refresh', '-y']],
