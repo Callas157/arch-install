@@ -19,6 +19,14 @@ from PySide6.QtWidgets import QApplication
 APP = QApplication.instance() or QApplication([])
 
 class UpdaterGuiTests(unittest.TestCase):
+    def test_hardware_summary_uses_writable_storage_on_atomic_systems(self):
+        free = {'/': 0, '/var': 457 * 1024**3}
+        for atomic, label, value in ((True, 'Espaço livre em /var', '457 GiB'), (False, 'Espaço livre em /', '0 GiB')):
+            with self.subTest(atomic=atomic), patch.object(
+                gui.Path, 'exists', return_value=atomic,
+            ), patch.object(gui.shutil, 'disk_usage', side_effect=lambda path: Mock(free=free[path])):
+                self.assertEqual(dict(gui.hardware_summary()).get(label), value)
+
     def test_graphics_vendor_detection_uses_pci_class_and_handles_hybrid(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

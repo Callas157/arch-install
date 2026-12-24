@@ -142,8 +142,10 @@ def system_report(platform, runner=subprocess.run):
              f"Gerenciador: {platform['manager']}", f'Kernel ativo: {kernel}',
              'KDE Plasma: ativo' if is_plasma() else 'KDE Plasma: sessão não detectada']
     try:
-        disk = shutil.disk_usage('/')
-        lines.append(f"Espaço livre em /: {disk.free // 1024**3} GiB")
+        # Em sistemas atômicos, / é uma imagem somente leitura sempre cheia.
+        mount = '/var' if platform.get('immutable') else '/'
+        disk = shutil.disk_usage(mount)
+        lines.append(f"Espaço livre em {mount}: {disk.free // 1024**3} GiB")
     except OSError:
         pass
     tpm_version = Path('/sys/class/tpm/tpm0/tpm_version_major')

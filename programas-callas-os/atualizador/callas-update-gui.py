@@ -2295,8 +2295,10 @@ def hardware_summary():
     except OSError:
         pass
     try:
-        disk = shutil.disk_usage('/')
-        yield 'Espaço livre em /', f'{disk.free // 1024**3} GiB'
+        # Em sistemas atômicos, / é uma imagem somente leitura sempre cheia.
+        mount = '/var' if Path('/run/ostree-booted').exists() else '/'
+        disk = shutil.disk_usage(mount)
+        yield f'Espaço livre em {mount}', f'{disk.free // 1024**3} GiB'
     except OSError:
         pass
 

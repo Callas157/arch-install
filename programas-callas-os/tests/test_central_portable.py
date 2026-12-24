@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest.mock import Mock, patch
 
 SOURCE = Path(__file__).resolve().parents[1] / 'central' / 'callas-central-portable.py'
 spec = importlib.util.spec_from_file_location('callas_central_portable', SOURCE)
@@ -99,6 +100,17 @@ class PackageCommandTests(unittest.TestCase):
         for name in ('--help', 'firefox;reboot', 'foo bar', 'firefox/1'):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 portable.package_command({'manager': 'dnf'}, 'install', name)
+
+
+class SystemReportTests(unittest.TestCase):
+    def test_free_space_uses_writable_storage_on_atomic_systems(self):
+        free = {'/': 0, '/var': 457 * 1024**3}
+        for immutable, expected in ((True, 'Espaço livre em /var: 457 GiB'), (False, 'Espaço livre em /: 0 GiB')):
+            platform = {'name': 'Teste', 'manager': 'teste', 'immutable': immutable}
+            with self.subTest(immutable=immutable), patch.object(
+                portable.shutil, 'disk_usage', side_effect=lambda path: Mock(free=free[path]),
+            ), patch.object(portable.shutil, 'which', return_value=None):
+                self.assertIn(expected, portable.system_report(platform).splitlines())
 
 
 class DistributionTests(unittest.TestCase):
