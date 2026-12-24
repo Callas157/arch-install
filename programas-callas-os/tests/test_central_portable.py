@@ -121,6 +121,11 @@ class DistributionTests(unittest.TestCase):
         self.assertTrue(installer.is_file())
         self.assertIn('https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh', readme)
         self.assertIn(' | bash', readme)
+        self.assertTrue(installer.with_name('desinstalar-central.sh').is_file())
+        self.assertIn('/programas-callas-os/central/desinstalar-central.sh | bash', readme)
+        self.assertIn('bit.ly/archcallas157', readme)
+        for removed in ('instalar-claude.sh', 'main/instalar-arch.sh'):
+            self.assertNotIn(removed, readme)
 
     def test_standalone_installer_is_user_scoped_for_atomic_desktops(self):
         repository = Path(__file__).resolve().parents[2]

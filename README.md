@@ -29,53 +29,39 @@ A instalação começa pela [ISO oficial do Arch Linux](https://archlinux.org/do
 >
 > Faça backup dos seus arquivos antes de começar e confira o modelo e o tamanho do disco.
 
-Para instalar o Callas OS pela ISO, no terminal da ISO como `root`, copie e execute **um dos dois comandos** abaixo.
-
-**[Link curto](https://bit.ly/archcallas157)**
+No terminal da ISO, como `root`, copie e execute o comando do **[link curto](https://bit.ly/archcallas157)**:
 
 ```bash
 bash <(curl -sL bit.ly/archcallas157)
-```
-
-**[Link direto do GitHub](https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)**
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)
 ```
 
 Escolha o disco, informe seu usuário e senha e siga as etapas na tela. Ao concluir, remova a mídia da ISO e reinicie.
 
 Para conferir a assinatura OpenPGP antes de executar o instalador, siga o [procedimento de entregas assinadas](programas-callas-os/instrucoes/assinatura-entregas.md).
 
-### Baixar somente a Central
+### Baixar a Central
 
-Em uma sessão **KDE Plasma** já instalada, use este comando para baixar somente a Central Callas OS e suas dependências:
+Para usar somente a Central em outra distribuição com **KDE Plasma**, como CachyOS, Bazzite e Arch Linux, execute no terminal, sem `sudo`:
 
-**[Link direto da Central Callas OS](https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh)**
+**[Link da Central Callas OS](https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh)**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh | bash
 ```
 
-O instalador cria o atalho da Central no menu KDE e usa o gerenciador de pacotes da distribuição. A aba **Programas** mostra os aplicativos do Callas OS em versão nativa ou Flatpak, conforme o sistema, e a aba **Aparência** aplica os temas Glass no seu perfil. As atualizações Flatpak ficam separadas. Kernel, NVIDIA, Secure Boot e configurações exclusivas do Callas OS permanecem nas ferramentas nativas da distribuição.
+O instalador cria o atalho da Central no menu KDE e usa o gerenciador de pacotes da distribuição. A aba **Programas** mostra os aplicativos do Callas OS em versão nativa ou Flatpak, conforme o sistema, começando pelo **Claude Code**. A aba **Aparência** aplica os temas Glass no seu perfil. As atualizações Flatpak ficam separadas. Kernel, NVIDIA, Secure Boot e configurações exclusivas do Callas OS permanecem nas ferramentas nativas da distribuição.
 
-### Baixar o Claude (Chat e Claude Code)
+### Desinstalar a Central
 
-Instala o aplicativo oficial do Claude, da Anthropic, com a mesma interface do site e o **Claude Code** integrado, para trabalhar nas pastas e no terminal do computador. Funciona no **Callas OS**, no **Arch Linux e derivados** e no **Bazzite**.
+Feche a Central e execute no terminal, sem `sudo`:
 
-**[Link direto do instalador do Claude](https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/claude/instalar-claude.sh)**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/claude/instalar-claude.sh | bash
-```
-
-Para atualizar, feche o Claude e execute o mesmo comando. Para remover, mantendo suas conversas:
+**[Link do desinstalador da Central](https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/desinstalar-central.sh)**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/claude/instalar-claude.sh | bash -s -- --remover
+curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/desinstalar-central.sh | bash
 ```
 
-O instalador baixa o pacote dos servidores da Anthropic e confere a assinatura antes de instalar. O Claude Code exige um plano pago. A Anthropic oferece suporte oficial apenas para Debian e Ubuntu.
+O desinstalador restaura a aparência anterior e remove a Central e os temas dela. Os aplicativos instalados e seus arquivos pessoais são preservados. No Callas OS, a Central faz parte do sistema e não é removida por este comando.
 
 ## Aplicativos
 
@@ -94,7 +80,7 @@ O instalador baixa o pacote dos servidores da Anthropic e confere a assinatura a
 | Baterias de periféricos | Callas Baterias **(aplicativo do projeto)**, para FreeWolf F75 e variantes Attack Shark suportadas |
 | Acessórios e sistema | Solaar **(nativo)** · Konsole **(nativo)** · Kate **(nativo)** · Spectacle **(nativo)** · Fastfetch **(nativo)** · NekoFetch **(nativo, script do projeto)** |
 
-Os aplicativos nativos são instalados no sistema. Os marcados com **AUR** vêm do Arch User Repository, e os **Flatpaks**, do Flathub. O **Codex** é opcional e pode ser instalado na aba **Programas** da Central.
+Os aplicativos nativos são instalados no sistema. Os marcados com **AUR** vêm do Arch User Repository, e os **Flatpaks**, do Flathub. O **Claude Code** e o **Codex** são opcionais e podem ser instalados na aba **Programas** da Central.
 
 ## Drivers e periféricos
 

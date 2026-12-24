@@ -57,6 +57,7 @@ FILES = (
     "programas-callas-os/atualizador/callas-apps.json",
     "programas-callas-os/atualizador/callas-update-gui.py",
     "programas-callas-os/atualizador/callas-update-gui-install.py",
+    "programas-callas-os/claude/instalar-claude.sh",
     "programas-callas-os/baterias/callas-baterias-install.py",
     "programas-callas-os/baterias/callas-baterias.tar.gz",
     "programas-callas-os/atualizador/VERSION",

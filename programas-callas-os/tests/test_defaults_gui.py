@@ -40,7 +40,7 @@ class DefaultsGuiTests(unittest.TestCase):
             with patch.object(gui, 'DEFAULTS_HELPER', str(helper)):
                 dialog.reload.click(); wait(dialog)
             self.assertTrue(dialog.catalog_panel.isVisible())
-            self.assertEqual({row['id'] for row, _ in dialog.card_widgets}, {'native:spotify', 'native:haruna', 'codex'})
+            self.assertEqual({row['id'] for row, _ in dialog.card_widgets}, {'native:spotify', 'native:haruna', 'codex', 'claude'})
             dialog.select_available(True)
             self.assertEqual(dialog.selected_ids(), ['native:spotify'])
             self.assertFalse(dialog.checks['native:haruna'].isEnabled())

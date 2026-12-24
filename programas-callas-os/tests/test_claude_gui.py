@@ -1,0 +1,97 @@
+"""Claude Code como primeiro item de Programas."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+from test_defaults_gui import APP, ROWS, gui  # noqa: E402
+
+
+class ClaudeGuiTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.data = Path(temporary.name)
+        for patcher in (patch.dict(os.environ, XDG_DATA_HOME=str(self.data)),
+                        patch.object(gui, 'CLAUDE_PACKAGE', self.data / 'pacote'),
+                        patch.object(gui, 'DEFAULT_ICONS', ROOT.parent / 'assets/central-callas-os/default-app-icons.json'),
+                        patch.object(gui, 'CLAUDE_SCRIPT', ROOT / 'claude/instalar-claude.sh')):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def install(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('#!/bin/sh\n')
+        path.chmod(0o755)
+        return path
+
+    def personal(self):
+        self.install(self.data / 'callas-claude/app/claude-desktop')
+        launcher = self.install(self.data / 'callas-claude/abrir')
+        (self.data / 'callas-claude/versao').write_text('1.2.3\n')
+        return launcher
+
+    def dialog(self):
+        dialog = gui.NativeAppsDialog()
+        self.addCleanup(dialog.deleteLater)
+        with patch.object(dialog, 'run_helper') as run:
+            dialog.refresh()
+        run.call_args.args[2](0, __import__('json').dumps(ROWS), '')
+        return dialog
+
+    def test_first_item_installs_with_the_shipped_script(self):
+        dialog = self.dialog()
+        app = dialog.card_widgets[0][0]
+        self.assertEqual((app['id'], app['title'], app['installed']), ('claude', 'Claude Code', False))
+        self.assertNotIn('claude', dialog.checks)
+        self.assertFalse(gui.default_app_icon('claude', fallback=False).isNull())
+        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.No) as ask, \
+                patch.object(dialog, 'run_helper') as run:
+            dialog.launch_or_install(app)
+            run.assert_not_called()
+            self.assertIn('plano pago', ask.call_args.args[2])
+            ask.return_value = gui.QMessageBox.Yes
+            dialog.launch_or_install(app)
+            self.assertEqual(run.call_args.args[:2], ([str(gui.CLAUDE_SCRIPT)], False))
+            self.assertTrue(run.call_args.kwargs['helper'].endswith('bash'))
+
+    def test_installed_opens_and_updates(self):
+        launcher = self.personal()
+        dialog = self.dialog()
+        app = dialog.card_widgets[0][0]
+        self.assertEqual(app['version'], '1.2.3')
+        with patch.object(gui.subprocess, 'Popen') as process:
+            dialog.launch_or_install(app)
+            self.assertEqual(process.call_args.args[0], [str(launcher)])
+        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.Yes), \
+                patch.object(dialog, 'run_helper') as run:
+            dialog.update_program(app)
+            self.assertEqual(run.call_args.args[0], [str(gui.CLAUDE_SCRIPT)])
+
+    def test_third_party_package_is_only_opened(self):
+        self.install(gui.CLAUDE_PACKAGE)
+        with patch.object(gui.Path, 'is_file', return_value=False):
+            app = gui.claude_program()
+        self.assertTrue(app['installed'])
+        self.assertFalse(app['managed'])
+
+    def test_uninstall_uses_the_same_script(self):
+        self.personal()
+        dialog = gui.UninstallDialog()
+        self.addCleanup(dialog.deleteLater)
+        with patch.object(dialog, 'run_helper') as run:
+            dialog.refresh()
+            run.call_args.args[2](0, '[]', '')
+            dialog.table.selectRow(0)
+            self.assertEqual(dialog.selected()['name'], 'Claude Code')
+            dialog.uninstall(True)
+            self.assertEqual(run.call_args.args[:2], ([str(gui.CLAUDE_SCRIPT), '--remover'], False))
+
+
+if __name__ == '__main__':
+    unittest.main()

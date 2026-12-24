@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Instala ou atualiza o aplicativo oficial do Claude (Chat e Claude Code) no
-# Callas OS, Arch Linux e derivados, Bazzite e Fedora. O pacote é baixado da
-# Anthropic, conferido e instalado sem modificações na pasta do usuário.
+# Callas OS, Arch Linux e derivados, Bazzite, Fedora e openSUSE. O pacote é
+# baixado da Anthropic, conferido e instalado sem modificações na pasta do
+# usuário. No Debian e no Ubuntu, o mesmo pacote é entregue ao APT.
 # Remover: instalar-claude.sh --remover
 set -euo pipefail
 
@@ -19,6 +20,25 @@ etapa() { printf '==> %s\n' "$*"; }
 limpar() {
     [[ -z $tmp ]] || rm -rf -- "$tmp"
     [[ -z $novo ]] || rm -rf -- "$novo"
+}
+
+# A Central não tem terminal: nela a senha é pedida pela janela do SUDO_ASKPASS.
+elevar() { sudo ${SUDO_ASKPASS:+-A} "$@"; }
+
+gerenciador() {
+    if command -v pacman >/dev/null; then echo pacman
+    elif [[ -e /run/ostree-booted ]]; then echo imagem
+    elif command -v dnf >/dev/null; then echo dnf
+    elif command -v zypper >/dev/null; then echo zypper
+    elif command -v apt-get >/dev/null; then echo apt
+    else echo outro; fi
+}
+
+versao_apt() { dpkg-query -W -f '${db:Status-Status} ${Version}\n' claude-desktop 2>/dev/null | sed -n 's/^installed //p'; }
+
+versao_instalada() {
+    if [[ -n $pelo_apt ]]; then versao_apt
+    elif [[ -x $app/claude-desktop ]]; then cat "$raiz/versao" 2>/dev/null || true; fi
 }
 
 baixar() { curl -fsSL --retry 3 --connect-timeout 20 "$1" -o "$2"; }
@@ -51,6 +71,12 @@ apagar_atalhos() {
 }
 
 remover() {
+    if [[ -n $pelo_apt ]]; then
+        [[ -n $(versao_apt) ]] || falhar 'O Claude não está instalado.'
+        elevar apt-get remove -y claude-desktop || falhar 'O APT não removeu o Claude.'
+        printf 'Claude removido. Suas conversas e configurações foram preservadas.\n'
+        return
+    fi
     exigir_fechado
     local autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/claude-desktop.desktop" icone
     if [[ -f $autostart ]] && grep -qF "$app/" "$autostart"; then rm -f -- "$autostart"; fi
@@ -65,24 +91,43 @@ remover() {
 
 preparar_dependencias() {
     local -a faltam=()
-    if command -v pacman >/dev/null; then
+    local pacote comando
+    if [[ -n $pelo_apt ]]; then
+        # As bibliotecas e a permissão da sandbox vêm com o próprio pacote.
+        for pacote in curl gnupg; do
+            [[ $(dpkg-query -W -f '${db:Status-Status}' "$pacote" 2>/dev/null || true) == installed ]] || faltam+=("$pacote")
+        done
+        etapa 'Atualizando a lista de pacotes'
+        elevar apt-get update || printf 'Aviso: a lista de pacotes não foi atualizada por completo.\n' >&2
+        if ((${#faltam[@]})); then
+            elevar apt-get install -y "${faltam[@]}" || falhar 'O APT não instalou as dependências.'
+        fi
+        return
+    fi
+    if [[ $sistema == pacman ]]; then
         mapfile -t faltam < <(pacman -T curl gnupg tar xz zstd git gtk3 nss alsa-lib libnotify libsecret libxss libxtst at-spi2-core mesa xdg-utils || true)
         if ((${#faltam[@]})); then
             etapa "Instalando dependências: ${faltam[*]}"
-            sudo pacman -S --needed --noconfirm "${faltam[@]}" ||
+            elevar pacman -S --needed --noconfirm "${faltam[@]}" ||
                 falhar 'O Pacman não instalou as dependências. Atualize o sistema e execute o comando novamente.'
         fi
-    elif command -v dnf >/dev/null && [[ ! -e /run/ostree-booted ]]; then
-        local pacote
+    elif [[ $sistema == dnf ]]; then
         for pacote in curl gnupg2 tar xz zstd git-core gtk3 nss alsa-lib libnotify libsecret libXScrnSaver libXtst at-spi2-core mesa-libgbm xdg-utils; do
             rpm -q --whatprovides "$pacote" >/dev/null 2>&1 || faltam+=("$pacote")
         done
         if ((${#faltam[@]})); then
             etapa "Instalando dependências: ${faltam[*]}"
-            sudo dnf install -y "${faltam[@]}" || falhar 'O DNF não instalou as dependências.'
+            elevar dnf install -y "${faltam[@]}" || falhar 'O DNF não instalou as dependências.'
+        fi
+    elif [[ $sistema == zypper ]]; then
+        for pacote in curl gpg2 tar xz zstd git-core libgtk-3-0 mozilla-nss libasound2 libnotify4 libsecret-1-0 libXss1 libXtst6 libatspi0 libgbm1 xdg-utils; do
+            rpm -q --whatprovides "$pacote" >/dev/null 2>&1 || faltam+=("$pacote")
+        done
+        if ((${#faltam[@]})); then
+            etapa "Instalando dependências: ${faltam[*]}"
+            elevar zypper --non-interactive install "${faltam[@]}" || falhar 'O Zypper não instalou as dependências.'
         fi
     fi
-    local comando
     for comando in curl gpg tar xz zstd sha256sum unshare; do
         command -v "$comando" >/dev/null || falhar "O comando $comando não está disponível no sistema."
     done
@@ -149,11 +194,11 @@ baixar_pacote() {
     }' "$tmp/Packages" | sort -t $'\t' -k1,1V > "$tmp/versoes"
     IFS=$'\t' read -r versao arquivo esperado < <(tail -n 1 "$tmp/versoes") || falhar 'Nenhuma versão do Claude foi encontrada.'
 
-    if [[ -x $app/claude-desktop && $(cat "$raiz/versao" 2>/dev/null || true) == "$versao" ]]; then
-        return 0
-    fi
+    [[ $(versao_instalada) != "$versao" ]] || return 0
     etapa "Baixando o Claude $versao"
-    curl -fL --progress-bar --retry 3 --connect-timeout 20 "$BASE/apt/stable/$arquivo" -o "$novo/claude.deb" ||
+    local progresso=--progress-bar
+    [[ -t 2 ]] || progresso=-sS
+    curl -fL "$progresso" --retry 3 --connect-timeout 20 "$BASE/apt/stable/$arquivo" -o "$novo/claude.deb" ||
         falhar 'O download do Claude falhou.'
     [[ $(sha256 "$novo/claude.deb") == "$esperado" ]] || falhar 'O pacote baixado não corresponde à soma SHA-256 oficial.'
 }
@@ -250,12 +295,15 @@ DESKTOP
 
 main() {
     ((EUID != 0)) || falhar 'Execute como usuário comum, sem sudo.'
-    local data_home="${XDG_DATA_HOME:-$HOME/.local/share}" versao=''
+    local data_home="${XDG_DATA_HOME:-$HOME/.local/share}" versao='' sistema pelo_apt=''
     [[ $data_home = /* ]] || falhar 'XDG_DATA_HOME precisa ser um caminho absoluto.'
     raiz="$data_home/callas-claude"
     app="$raiz/app"
     applications="$data_home/applications"
     icons="$data_home/icons/hicolor"
+    sistema=$(gerenciador)
+    # Uma instalação anterior na pasta do usuário continua sendo atualizada nela.
+    [[ $sistema != apt || -d $app ]] || pelo_apt=1
 
     case "${1:-}" in
         '') ;;
@@ -268,17 +316,30 @@ main() {
         aarch64) arch=arm64 ;;
         *) falhar 'O Claude só está disponível para x86_64 e ARM de 64 bits.' ;;
     esac
-    [[ ! -e /usr/lib/claude-desktop/claude-desktop ]] ||
+    [[ -n $pelo_apt || ! -e /usr/lib/claude-desktop/claude-desktop ]] ||
         falhar 'O Claude já está instalado pelo gerenciador de pacotes. Remova esse pacote antes de usar este instalador.'
 
     preparar_dependencias
     trap limpar EXIT
     tmp=$(mktemp -d)
-    install -d "$raiz"
-    novo=$(mktemp -d "$raiz/.novo.XXXXXX")
+    if [[ -n $pelo_apt ]]; then
+        novo="$tmp/pacote"
+        mkdir "$novo"
+    else
+        install -d "$raiz"
+        novo=$(mktemp -d "$raiz/.novo.XXXXXX")
+    fi
 
     etapa 'Conferindo a versão oficial'
     baixar_pacote
+    if [[ -n $pelo_apt ]]; then
+        if [[ -f $novo/claude.deb ]]; then
+            etapa 'Instalando'
+            elevar env DEBIAN_FRONTEND=noninteractive apt-get install -y "$novo/claude.deb" || falhar 'O APT não instalou o Claude.'
+        fi
+        printf 'Claude %s instalado. Abra-o pelo menu de aplicativos e entre na sua conta.\n' "$versao"
+        return
+    fi
     if [[ -f $novo/claude.deb ]]; then
         etapa 'Instalando'
         mkdir "$novo/pacote"

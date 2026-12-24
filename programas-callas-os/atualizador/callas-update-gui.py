@@ -79,6 +79,26 @@ CODEX_OVERLAY = {
 }
 CODEX_ICON = '<svg\n  width="32"\n  height="32"\n  viewBox="0 0 20 20"\n  fill="none"\n  xmlns="http://www.w3.org/2000/svg"\n>\n  <path\n    d="M13.333 11.418C13.7002 11.418 13.9978 11.7159 13.998 12.083C13.998 12.4503 13.7003 12.748 13.333 12.748H10.833C10.4657 12.748 10.168 12.4503 10.168 12.083C10.1682 11.7159 10.4659 11.418 10.833 11.418H13.333Z"\n    fill="#88caff"\n  />\n  <path\n    d="M6.74121 7.34668C7.0561 7.15796 7.46442 7.26036 7.65332 7.5752L8.90332 9.6582C9.02949 9.86874 9.02961 10.1323 8.90332 10.3428L7.65332 12.4258C7.46441 12.7403 7.05597 12.8427 6.74121 12.6543C6.42637 12.4654 6.32396 12.0561 6.5127 11.7412L7.55664 10L6.5127 8.25879C6.324 7.94395 6.4265 7.53562 6.74121 7.34668Z"\n    fill="#88caff"\n  />\n  <path\n    fill-rule="evenodd"\n    clip-rule="evenodd"\n    d="M9.00195 1.75C10.1157 1.75021 11.1362 2.15467 11.9238 2.82227C12.1849 2.77516 12.455 2.74903 12.7295 2.74902C15.2262 2.74978 17.2507 4.77449 17.251 7.27148C17.2509 7.54581 17.2238 7.81473 17.1768 8.0752C17.8448 8.86317 18.2499 9.88479 18.25 10.999C18.2496 12.9609 16.9996 14.6284 15.2549 15.2549C14.6285 16.9998 12.9608 18.2497 10.999 18.25C9.88486 18.25 8.86411 17.8448 8.07617 17.1768C7.8155 17.2239 7.54592 17.2509 7.27148 17.251C4.77445 17.2507 2.7504 15.2257 2.75 12.7285C2.75003 12.4539 2.77608 12.1848 2.82324 11.9238C2.20237 11.1913 1.80895 10.2574 1.75684 9.23438L1.75 9.00098C1.75022 7.03932 2.99952 5.36992 4.74414 4.74316C5.37104 2.99851 7.04034 1.75002 9.00195 1.75ZM9.00195 3.07812C7.52474 3.07814 6.27967 4.08156 5.91504 5.44531C5.85362 5.67419 5.67418 5.85363 5.44531 5.91504C4.08208 6.27984 3.07836 7.52408 3.07812 9.00098C3.07826 9.88321 3.43594 10.682 4.01465 11.2607C4.1816 11.4283 4.24663 11.6728 4.18555 11.9014C4.11505 12.1653 4.07719 12.4429 4.07715 12.7285C4.07755 14.4925 5.50753 15.9225 7.27148 15.9229C7.55712 15.9228 7.83548 15.886 8.09961 15.8154L8.18652 15.7979C8.38833 15.7722 8.59297 15.8403 8.73926 15.9863C9.31801 16.5649 10.1168 16.9218 10.999 16.9219C12.4759 16.9216 13.7203 15.9183 14.085 14.5547L14.1133 14.4707C14.1918 14.2821 14.3542 14.1386 14.5547 14.085C15.9181 13.7203 16.9225 12.4758 16.9229 10.999C16.9228 10.1168 16.5648 9.31802 15.9863 8.73926C15.819 8.57175 15.7544 8.3274 15.8154 8.09863C15.886 7.83454 15.9238 7.5568 15.9238 7.27148C15.9235 5.50751 14.4924 4.07762 12.7285 4.07715C12.4424 4.0772 12.164 4.11412 11.9004 4.18457C11.672 4.24541 11.4282 4.18048 11.2607 4.01367C10.7183 3.47141 9.98306 3.12271 9.16699 3.08105L9.00195 3.07812Z"\n    fill="#88caff"\n  />\n</svg>\n'
 
+# Official Anthropic app, installed and updated by a script shipped beside this file.
+CLAUDE_SCRIPT = Path(__file__).resolve().with_name('instalar-claude.sh')
+CLAUDE_PACKAGE = Path('/usr/lib/claude-desktop/claude-desktop')
+
+
+def claude_program():
+    """Return the Claude row; packages made by third parties can only be opened."""
+    folder = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share') / 'callas-claude'
+    personal = os.access(folder / 'app/claude-desktop', os.X_OK) and os.access(folder / 'abrir', os.X_OK)
+    package = not personal and os.access(CLAUDE_PACKAGE, os.X_OK)
+    version = ''
+    if personal:
+        try: version = (folder / 'versao').read_text(encoding='utf-8').strip()
+        except (OSError, UnicodeError): pass
+    return dict(id='claude', name='claude-desktop', title='Claude Code', icon='claude', source='claude',
+                description='Chat e Claude Code no aplicativo oficial da Anthropic', installed=personal or package,
+                version=version, managed=not package or Path('/usr/bin/apt-get').is_file(),
+                desktop=str(folder / 'abrir' if personal else CLAUDE_PACKAGE) if personal or package else '')
+
+
 def helper_command(helper, *arguments):
     """Portable helpers need the isolated Python that ships PySide6."""
     command = [str(helper), *map(str, arguments)]
@@ -776,7 +796,7 @@ class NativeAppsDialog(QDialog):
             title.setObjectName('stage')
             title.setWordWrap(True)
             header.addWidget(title, 1)
-            if app['source'] != 'codex':
+            if app['source'] not in ('codex', 'claude'):
                 check = QCheckBox()
                 check.setAccessibleName('Selecionar ' + app['title'])
                 check.setEnabled(not app['installed'])
@@ -792,7 +812,8 @@ class NativeAppsDialog(QDialog):
             box.addWidget(description)
             source = {'repo': 'Arch', 'aur': 'AUR', 'flatpak': 'Flatpak',
                       'native': 'Nativo', 'local': 'Instalado por você',
-                      'plasmoid': 'Widget do Plasma', 'codex': 'Perfil do usuário'}[app['source']]
+                      'plasmoid': 'Widget do Plasma', 'codex': 'Perfil do usuário',
+                      'claude': 'Anthropic'}[app['source']]
             version = app['version'] if app['installed'] else ''
             info = QLabel(f'{source} · {version or ("Instalado" if app["installed"] else "Disponível")}',
                           objectName='subtitle')
@@ -808,7 +829,7 @@ class NativeAppsDialog(QDialog):
             actions.addWidget(primary, 1)
             if not widget:
                 upgrade = QPushButton('Atualizar')
-                upgrade.setEnabled(app['installed'] and app['source'] not in ('native', 'local'))
+                upgrade.setEnabled(app['installed'] and app['source'] not in ('native', 'local') and app.get('managed', True))
                 if app['source'] == 'native':
                     upgrade.setToolTip('Atualizado junto com o sistema, na aba Atualizações.')
                 upgrade.clicked.connect(lambda checked=False, item=app: self.update_program(item))
@@ -820,7 +841,7 @@ class NativeAppsDialog(QDialog):
     def launch_or_install(self, app):
         if self.busy: return
         if not app['installed']:
-            if app['source'] == 'codex':
+            if app['source'] in ('codex', 'claude'):
                 self.change_program(app, 'Instalar', confirmed=False)
             else:
                 self.install_ids([app['id']])
@@ -831,6 +852,8 @@ class NativeAppsDialog(QDialog):
         try:
             if app['source'] == 'codex':
                 command = [str(codex_launcher())]
+            elif app['source'] == 'claude':
+                command = [app['desktop']]
             elif app['source'] == 'flatpak':
                 command = ['/usr/bin/flatpak', 'run', *([] if PORTABLE else ['--system']), app['name']]
             elif app['source'] in ('native', 'local'):
@@ -854,6 +877,10 @@ class NativeAppsDialog(QDialog):
         if not confirmed:
             text = (f'{title}? Feche o aplicativo antes de atualizar.'
                     if action == 'Atualizar' else
+                    f'{title}? O download tem cerca de 190 MB e vem direto da Anthropic. '
+                    'É preciso ter uma conta, e o Claude Code exige um plano pago. '
+                    'A senha de administrador pode ser pedida para preparar o sistema.'
+                    if app['source'] == 'claude' else
                     f'{title} no seu perfil? O ditado baixa um modelo de voz de aproximadamente 1,5 GB.')
             callback = lambda: self.change_program(app, action, confirmed=True)
             controller = getattr(self, 'controller', None)
@@ -880,6 +907,10 @@ class NativeAppsDialog(QDialog):
             mode = '--update-codex-program' if action == 'Atualizar' else '--install-codex'
             self.run_helper([str(Path(__file__).resolve()), mode], False, finished,
                             helper='/usr/bin/python3', stream=True)
+        elif app['source'] == 'claude':
+            if not CLAUDE_SCRIPT.is_file():
+                finished(1, '', 'Atualize a Central para habilitar o Claude Code.'); return
+            self.run_helper([str(CLAUDE_SCRIPT)], False, finished, helper=shutil.which('bash') or '/bin/bash', stream=True)
         else:
             user = pwd.getpwuid(os.getuid()).pw_name
             self.run_helper(['--update', user, app['id']], True, finished)
@@ -979,7 +1010,7 @@ class NativeAppsDialog(QDialog):
                              version='.'.join(map(str, version)) if version else '')
                 # The Codex installer prepares Arch dependencies.
                 extra = [codex] if installed or not PORTABLE else []
-                rows = sorted([*apps, *extra], key=lambda app: app['title'].casefold())
+                rows = [claude_program(), *sorted([*apps, *extra], key=lambda app: app['title'].casefold())]
                 if rows != self.apps:
                     self.apps = rows
                     self.render_cards()
@@ -1140,9 +1171,10 @@ class UninstallDialog(QDialog):
         self.table.setEnabled(not busy); self.search.setEnabled(not busy); self.protected.setEnabled(not busy)
         self.progress.setVisible(busy); self.selection_changed()
 
-    def run_helper(self, args, privileged, callback):
+    def run_helper(self, args, privileged, callback, *, helper=None):
         if self.process is not None: return
-        if not Path(UNINSTALL_HELPER).is_file():
+        helper = helper or UNINSTALL_HELPER
+        if not Path(helper).is_file():
             self.status.setText('Atualize a Central pelo Callas OS Update para instalar o auxiliar de desinstalação.')
             self.set_busy(False); return
         self.set_busy(True)
@@ -1167,7 +1199,7 @@ class UninstallDialog(QDialog):
             callback(code, output, error)
         process.finished.connect(finished)
         process.errorOccurred.connect(lambda error: finished(1) if error == QProcess.FailedToStart else None)
-        argv = helper_command(UNINSTALL_HELPER, *args)
+        argv = helper_command(helper, *args)
         if privileged and not PORTABLE: argv = ['/usr/bin/sudo', '-A', '--', *argv]
         process.start(argv[0], argv[1:])
         process.closeWriteChannel()
@@ -1180,6 +1212,12 @@ class UninstallDialog(QDialog):
                 if code: raise RuntimeError(error or 'Não foi possível consultar os aplicativos.')
                 apps = json.loads(output)
                 if not isinstance(apps, list): raise ValueError('Lista de aplicativos inválida.')
+                claude = claude_program()
+                if claude['installed'] and claude['managed'] and CLAUDE_SCRIPT.is_file():
+                    apps = [app for app in apps if (app['kind'], app['id']) != ('native', claude['name'])]
+                    apps.append(dict(claude, kind='claude', name=claude['title'], source='Anthropic', blocked=False,
+                                     reason='Remove o aplicativo. Preserva conversas e configurações.'))
+                    apps.sort(key=lambda app: app['name'].casefold())
                 self.apps = apps; self.filter_apps()
                 count = sum(not app['blocked'] for app in apps)
                 self.status.setText((message + '\n' if message else '') + f'{count} aplicativos disponíveis. Componentes protegidos ficam ocultos.')
@@ -1228,7 +1266,10 @@ class UninstallDialog(QDialog):
                 self.controller.refresh_programs()
             if not code:
                 self.refresh(message=app['name'] + ' desinstalado. Dados pessoais preservados.')
-        self.run_helper(['--remove', app['kind'], app['id']], admin, removed)
+        if app['kind'] == 'claude':
+            self.run_helper([str(CLAUDE_SCRIPT), '--remover'], False, removed, helper=shutil.which('bash') or '/bin/bash')
+        else:
+            self.run_helper(['--remove', app['kind'], app['id']], admin, removed)
 
     def reject(self):
         if not self.busy: super().reject()

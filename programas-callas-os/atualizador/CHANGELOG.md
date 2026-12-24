@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 3.55.0 — 2026-12-24
+
+- O **Claude Code** é o primeiro item da aba **Programas**, com instalar, abrir, atualizar e desinstalar. A Central baixa o aplicativo oficial da Anthropic e confere a assinatura. Funciona no Callas OS, Arch Linux, CachyOS e Bazzite, e também em Fedora, openSUSE, Debian e Ubuntu.
+- No Debian e no Ubuntu, o Claude é instalado pelo APT e passa a ser atualizado junto com o sistema.
+- Um novo comando desinstala a Central de outras distribuições: restaura a aparência anterior, remove a Central e os temas dela e preserva seus aplicativos e arquivos.
+- O README ficou com três links: instalar o Callas OS, baixar a Central e desinstalar a Central.
+
 ## 3.54.0 — 2026-12-24
 
 - No tema **Black Glass**, as pastas do Dolphin e o ícone dele na dock agora são grafite escuro com borda prateada, em vez de quase brancos.

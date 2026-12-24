@@ -73,6 +73,7 @@ programs=(
     temas/callas-dolphin.py
     central/callas-central-portable.py
     central/callas-portable-apps.py
+    claude/instalar-claude.sh
 )
 resources=(
     programas-callas-os/atualizador/callas-apps.json

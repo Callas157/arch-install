@@ -244,5 +244,55 @@ class ClaudeInstallTests(unittest.TestCase):
         self.assert_refused(self.run_script(), 'SHA-256')
 
 
+    def isolate(self, manager):
+        """Expose only one package manager, whatever this machine has."""
+        text = SCRIPT.read_text()
+        start = text.index('gerenciador() {')
+        end = text.index('\n}\n', start) + 3
+        self.assertIn('echo ' + manager, text[start:end])
+        return text[:start] + 'gerenciador() { echo ' + manager + '; }\n' + text[end:]
+
+    def run_as(self, manager, *args, **extra):
+        text = self.isolate(manager)
+        text = text.replace("BASE='https://downloads.claude.ai/claude-desktop'", f"BASE='file://{self.repo}'")
+        text = text.replace(OFFICIAL_KEY, self.fingerprint).replace('((EUID != 0))', 'true').replace('$(uname -m)', 'x86_64')
+        env = {'HOME': str(self.home), 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'LANG': 'C.UTF-8', **extra}
+        return subprocess.run(['bash', '-s', '--', *args], input=text, text=True, capture_output=True, env=env, timeout=60)
+
+    def test_central_asks_for_the_password_in_its_own_window(self):
+        self.stub('pacman', '[ "$1" != -T ] || { echo nss; exit 127; }')
+        result = self.run_as('pacman', SUDO_ASKPASS='/bin/false')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.home / 'sudo.log').read_text(), '-A pacman -S --needed --noconfirm nss\n')
+        self.assertNotIn('#', result.stderr)
+
+    def test_debian_hands_the_verified_package_to_apt(self):
+        self.stub('dpkg-query', 'case "$*" in *claude-desktop*) cat "$HOME/apt" 2>/dev/null;; *) printf installed;; esac')
+        self.stub('sudo', 'echo "$*" >> "$HOME/sudo.log"\ncase "$*" in\n'
+                  '*claude.deb) for p; do :; done; [ -s "$p" ] && echo "installed 1.9.0" > "$HOME/apt";;\n'
+                  '*remove*) rm "$HOME/apt";; esac')
+        result = self.run_as('apt')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Claude 1.9.0 instalado', result.stdout)
+        self.assertFalse((self.data / 'callas-claude').exists())
+        log = self.home / 'sudo.log'
+        self.assertIn('apt-get install -y /', log.read_text())
+        log.unlink()
+        self.assertEqual(self.run_as('apt').returncode, 0)
+        self.assertNotIn('install', log.read_text())
+        self.assertIn('removido', self.run_as('apt', '--remover').stdout)
+        self.assertFalse((self.home / 'apt').exists())
+        self.assertNotEqual(self.run_as('apt', '--remover').returncode, 0)
+
+    def test_opensuse_and_atomic_systems(self):
+        self.stub('rpm', 'exit 1')
+        result = self.run_as('zypper')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('zypper --non-interactive install curl', (self.home / 'sudo.log').read_text())
+        (self.home / 'sudo.log').unlink()
+        self.assertEqual(self.run_as('imagem').returncode, 0)
+        self.assertFalse((self.home / 'sudo.log').exists())
+
+
 if __name__ == '__main__':
     unittest.main()

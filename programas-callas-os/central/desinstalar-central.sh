@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Remove a Central Callas OS instalada por instalar-central.sh neste usuário.
+# Os aplicativos instalados por ela e os arquivos pessoais são preservados.
+# Se o tema anterior não puder ser restaurado: desinstalar-central.sh --sem-restaurar
+set -euo pipefail
+
+fail() { printf 'Erro: %s\n' "$*" >&2; exit 1; }
+
+central_aberta() {
+    local processo argumento
+    for processo in /proc/[0-9]*; do
+        [[ -O $processo ]] || continue
+        while IFS= read -r -d '' argumento; do
+            [[ $argumento != "$app/callas-update-gui.py" ]] || return 0
+        done 2>/dev/null < "$processo/cmdline" || true
+    done
+    return 1
+}
+
+tema_callas() {
+    local valor
+    for valor in "$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null || true)" \
+        "$(kreadconfig6 --file kdeglobals --group Icons --key Theme 2>/dev/null || true)" \
+        "$(kreadconfig6 --file plasmarc --group Theme --key name 2>/dev/null || true)"; do
+        [[ $valor != Callas-* ]] || return 0
+    done
+    return 1
+}
+
+restaurar_aparencia() {
+    if [[ -f $state_home/callas-appearance/settings.json ]] &&
+        python3 -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1], encoding="utf-8")).get("original"))' \
+            "$state_home/callas-appearance/settings.json" 2>/dev/null; then
+        printf 'Restaurando a aparência anterior...\n'
+        python3 "$app/callas-appearance.py" restore ||
+            fail 'Não consegui restaurar a aparência anterior. Nada foi removido. Execute em uma sessão KDE Plasma ou use --sem-restaurar.'
+    fi
+    # Tema escolhido direto nas Configurações do Sistema: volta ao Breeze.
+    tema_callas || return 0
+    printf 'Voltando ao tema Breeze...\n'
+    local trocar
+    for trocar in /usr/lib/plasma-changeicons /usr/libexec/plasma-changeicons \
+        /usr/lib64/libexec/plasma-changeicons /usr/lib/*/libexec/plasma-changeicons; do
+        [[ ! -x $trocar ]] || { "$trocar" breeze-dark || true; break; }
+    done
+    plasma-apply-colorscheme BreezeDark || true
+    plasma-apply-desktoptheme default || true
+    ! tema_callas || fail 'Um tema do Callas OS ainda está em uso. Escolha outro nas Configurações do Sistema ou use --sem-restaurar.'
+}
+
+main() {
+    ((EUID != 0)) || fail 'Execute como usuário comum, sem sudo.'
+    local restaurar=1 data_home="${XDG_DATA_HOME:-$HOME/.local/share}" theme
+    config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+    state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
+    case "${1:-}" in
+        '') ;;
+        --sem-restaurar) restaurar='' ;;
+        *) fail "Opção desconhecida: $1" ;;
+    esac
+    [[ $data_home = /* && $config_home = /* && $state_home = /* ]] || fail 'As pastas XDG precisam ser caminhos absolutos.'
+    app="$data_home/callas-central"
+    if [[ ! -d $app ]]; then
+        [[ ! -e /etc/callas-os/release.json ]] || fail 'No Callas OS a Central faz parte do sistema e não é removida por este comando.'
+        fail 'A Central Callas OS não está instalada neste usuário.'
+    fi
+    ! central_aberta || fail 'A Central está aberta. Feche-a e execute o comando novamente.'
+    [[ -z $restaurar ]] || restaurar_aparencia
+
+    local dolphin="$data_home/applications/org.kde.dolphin.desktop" kvantum="$config_home/Kvantum"
+    # Só remove o atalho do Dolphin criado pela Central, nunca um pessoal.
+    if [[ -f $dolphin ]] && head -n 1 "$dolphin" | grep -qxF '# Gerenciado pelo Callas OS Glass'; then rm -f -- "$dolphin"; fi
+    rm -f -- "$config_home/autostart/callas-appearance.desktop" \
+        "$data_home/applications/io.github.Callas157.AtualizadorDoSistema.desktop" \
+        "$data_home/icons/hicolor/scalable/apps/callas-update.svg" \
+        "$data_home/icons/hicolor/scalable/apps/callas-kde-menu.png"
+    for theme in blue black crimson emerald sunset violet; do
+        rm -rf -- "$data_home/icons/Callas-$theme" "$data_home/plasma/desktoptheme/Callas-$theme" \
+            "$data_home/plasma/look-and-feel/org.callasos.glass.$theme"
+        rm -f -- "$data_home/color-schemes/Callas-$theme.colors"
+    done
+    if [[ -d $kvantum/CallasOSGlassDolphin ]]; then
+        rm -rf -- "$kvantum/CallasOSGlassDolphin"
+        kwriteconfig6 --file "$kvantum/kvantum.kvconfig" --group Applications --key CallasOSGlassDolphin --delete || true
+    fi
+    rm -rf -- "$state_home/callas-appearance" "$state_home/callas-central" "$app"
+    if command -v update-desktop-database >/dev/null; then update-desktop-database "$data_home/applications" 2>/dev/null || true; fi
+    if command -v kbuildsycoca6 >/dev/null; then kbuildsycoca6 >/dev/null 2>&1 || true; fi
+    printf 'Central Callas OS desinstalada. Seus aplicativos e arquivos pessoais foram preservados.\n'
+}
+
+main "$@"

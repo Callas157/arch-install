@@ -36,7 +36,7 @@ class OptionalCodexTests(unittest.TestCase):
             window.navigate('apps')
             page = window.active_page
             helper.call_args.args[2](0, '[]', '')
-            row, card = page.card_widgets[0]
+            row, card = next(item for item in page.card_widgets if item[0]['source'] != 'claude')
             self.assertEqual(row['id'], 'codex')
             self.assertTrue(any(label.pixmap() and not label.pixmap().isNull()
                                 for label in card.findChildren(gui.QLabel)))
