@@ -2293,13 +2293,14 @@ class AppearancePage(HelperPage):
         preferences = panel_layout(self.content)
         preferences.addWidget(QLabel('Aplicação do tema', objectName='panelTitle'))
         self.wallpapers = QCheckBox('Trocar wallpaper da área de trabalho')
-        self.layout_choice = QCheckBox('Dock arredondada e flutuante, com o menu do Callas' if PORTABLE
+        self.layout_choice = QCheckBox('Dock arredondada e flutuante' if PORTABLE
                                        else 'Aplicar layout do painel')
+        self.icon_choice = QCheckBox('Ícone do Callas no menu iniciar')
         self.lock_choice = QCheckBox('Wallpaper do Callas na tela de bloqueio')
         self.dolphin_choice = QCheckBox('Vidro no Dolphin')
         self.rotate = QCheckBox('Alternar tema ao iniciar o computador')
         self.rotate_wallpaper = QCheckBox('Trocar também o wallpaper do desktop na rotação')
-        for choice in (self.wallpapers, self.layout_choice, self.lock_choice, self.dolphin_choice,
+        for choice in (self.wallpapers, self.layout_choice, self.icon_choice, self.lock_choice, self.dolphin_choice,
                        self.rotate, self.rotate_wallpaper):
             preferences.addWidget(choice)
         self.wallpapers.setChecked(True)
@@ -2322,7 +2323,7 @@ class AppearancePage(HelperPage):
         self.rotate.toggled.connect(self.save_rotation)
         self.rotate_wallpaper.toggled.connect(self.save_rotation)
         self.rotate_wallpaper.setEnabled(False)
-        self.controls = [*self.theme_buttons.buttons(), self.layout_choice, self.wallpapers,
+        self.controls = [*self.theme_buttons.buttons(), self.layout_choice, self.icon_choice, self.wallpapers,
                          self.apply_button, self.rotate, self.rotate_wallpaper,
                          self.lock_choice, self.restore_button, self.dolphin_choice]
         QTimer.singleShot(0, self, lambda: self.run([APPEARANCE_HELPER, 'status'], self.loaded))
@@ -2375,6 +2376,8 @@ class AppearancePage(HelperPage):
             login.append('--activate')
         if self.layout_choice.isChecked():
             desktop.append('--layout')
+        if self.icon_choice.isChecked():
+            desktop.append('--menu-icon')
         if self.wallpapers.isChecked():
             desktop.append('--desktop')
         if PORTABLE:

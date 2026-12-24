@@ -84,6 +84,26 @@ class PortableAppearanceTests(unittest.TestCase):
         self.assertNotIn('original', self.session.read())
         self.assertNotIn('ExceptionPattern', (self.config / 'breezerc').read_text())
 
+    def test_menu_icon_changes_only_when_chosen(self):
+        self.provision()
+        icon = str(self.module.MENU_ICON)
+        self.session.apply_portable('black', colors=True, layout=True)
+        self.assertFalse(any(icon in call[-1] for call in self.calls))
+        self.session.apply_portable('black', colors=True, menu_icon=True)
+        self.assertTrue(any(icon in call[-1] for call in self.calls))
+
+    def test_black_theme_is_neutral_and_dark(self):
+        self.provision()
+        text = (self.data / 'color-schemes/Callas-black.colors').read_text()
+        for line in text.partition('[Colors:Selection]')[0].splitlines():
+            if line.startswith('BackgroundNormal='):
+                red, green, blue = map(int, line.partition('=')[2].split(','))
+                self.assertTrue(red == green == blue <= 26, line)
+        panel = (self.data / 'plasma/desktoptheme/Callas-black/widgets/panel-background.svg').read_text()
+        self.assertIn('fill="#0a0a0a" fill-opacity="0.92"', panel)
+        panel = (self.data / 'plasma/desktoptheme/Callas-violet/widgets/panel-background.svg').read_text()
+        self.assertIn('fill-opacity="0.76"', panel)
+
     def test_nothing_changes_when_the_current_look_cannot_be_recorded(self):
         self.provision()
         self.session.run = lambda argv: self.calls.append(argv) or ''

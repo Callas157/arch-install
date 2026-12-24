@@ -99,13 +99,14 @@ def central():
         'fill="none" stroke="#57cff4" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>', 64)
 
 
-def install(stage, share, theme, palette, *, panel, menu, write, search=None):
+def install(stage, share, theme, palette, *, panel, menu, write, search=None,
+            opacity=('0.76', '0.88')):
     name, accent, _, highlight = palette
     identifier = f'Callas-{theme}'
     style = share / 'plasma/desktoptheme' / identifier
     for variant in ('', 'translucent', 'opaque', 'solid'):
         base = style / variant
-        panel_opacity, menu_opacity = ('1', '1') if variant in ('opaque', 'solid') else ('0.76', '0.88')
+        panel_opacity, menu_opacity = ('1', '1') if variant in ('opaque', 'solid') else opacity
         write(base / 'dialogs/background.svg', frame(menu, accent, menu_opacity))
         write(base / 'widgets/panel-background.svg',
               frame(panel, accent, panel_opacity, horizontal_margin=12, vertical_margin=6))

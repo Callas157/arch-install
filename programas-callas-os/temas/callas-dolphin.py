@@ -106,6 +106,9 @@ def configure(kvantum, palette, *, template=TEMPLATE):
     background, accent, highlight = (palette[key] for key in ('background', 'accent', 'highlight'))
     if not all(re.fullmatch(r'#[0-9a-fA-F]{6}', value) for value in (background, accent, highlight)):
         return False
+    opacity = palette.get('opacity', '.66')
+    if not re.fullmatch(r'[01]?\.\d{1,2}', opacity):
+        return False
     button = blend(background, '#ffffff', .05)
     hover = blend(background, '#ffffff', .11)
     border = blend(background, '#ffffff', .15)
@@ -155,7 +158,7 @@ def configure(kvantum, palette, *, template=TEMPLATE):
     artwork = re.sub(r'#[0-9a-fA-F]{6}(?![0-9a-fA-F])',
                      lambda match: colors.get(match[0].lower(), match[0]), artwork)
     # Keep only this SVG surface translucent, leaving Qt's window opacity at 100%.
-    glass = f'<rect id="callas-window-normal" width="32" height="32" fill="{background}" fill-opacity=".66"/>'
+    glass = f'<rect id="callas-window-normal" width="32" height="32" fill="{background}" fill-opacity="{opacity}"/>'
     toolbar_svg = f'<rect id="callas-toolbar-normal" width="32" height="32" fill="{toolbar}"/>'
     selection = selection_svg(accent, blend(background, accent, .20))
     output = StringIO()

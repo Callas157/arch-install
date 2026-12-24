@@ -138,7 +138,8 @@ class CentralGlassTests(unittest.TestCase):
         window.resize(1600, 1000)
         window.show()
         APP.processEvents()
-        choices = (page.wallpapers, page.layout_choice, page.rotate, page.rotate_wallpaper)
+        self.assertFalse(page.icon_choice.isChecked())
+        choices = (page.wallpapers, page.layout_choice, page.icon_choice, page.rotate, page.rotate_wallpaper)
         for choice in choices:
             self.assertTrue(choice.isVisible())
             self.assertGreater(page.apply_button.mapToGlobal(QPoint(0, 0)).y(), choice.mapToGlobal(QPoint(0, 0)).y())

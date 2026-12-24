@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.52.0 — 2026-12-24
+
+- O tema **Black Glass** agora é preto de verdade: janelas pretas, dock e menus quase pretos, sem o tom cinza-azulado, e menos transparência para o wallpaper não clarear o fundo. Pastas e seleção usam prata neutro.
+- **Ícone do Callas no menu iniciar** virou uma opção separada na aba **Aparência** e começa desmarcada. A opção da dock não troca mais o ícone.
+- **Voltar à aparência anterior** preserva um ícone do menu que você tenha escolhido depois do tema.
+
 ## 3.51.0 — 2026-12-24
 
 - A Central verifica ao abrir se existe uma versão nova e pergunta, no centro da janela, se você quer atualizar. **Mais tarde** lembra de novo em uma hora; **Não** volta a perguntar na próxima abertura. Sem internet, ela abre normalmente.

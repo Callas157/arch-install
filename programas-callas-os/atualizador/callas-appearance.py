@@ -24,7 +24,7 @@ THEMES = {
     'violet': ('Violet Glass', '#a879f5', '#27232e', '#c5a5ff'),
     'emerald': ('Emerald Glass', '#10b981', '#172923', '#6ee7b7'),
     'crimson': ('Crimson Glass', '#ef4444', '#2c1d21', '#fca5a5'),
-    'black': ('Black Glass', '#91a8bf', '#14181e', '#d0e0ed'),
+    'black': ('Black Glass', '#a8a8a8', '#000000', '#e2e2e2'),
 }
 # Floating panel and popup backgrounds, in that order.
 PLASMA_SURFACES = {
@@ -33,8 +33,11 @@ PLASMA_SURFACES = {
     'violet': ('#3b2f51', '#29243a'),
     'emerald': ('#214238', '#192f2a'),
     'crimson': ('#47272f', '#342128'),
-    'black': ('#293642', '#1e272f'),
+    'black': ('#0a0a0a', '#050505'),
 }
+# Panel, popup and Dolphin opacity. Black needs more, or a bright wallpaper turns it grey.
+GLASS_OPACITY = {'black': ('0.92', '0.95', '.90')}
+DEFAULT_OPACITY = ('0.76', '0.88', '.66')
 BLUE_DESKTOP = 'wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg'
 BLUE_GREETER = 'login/background.png'
 DARK_GREETER = 'wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png'
@@ -47,7 +50,7 @@ SDDM_MAIN_CONFIG = Path('/etc/sddm.conf')
 SDDM_SYSTEM_CONFIG = Path('/usr/lib/sddm/sddm.conf.d')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
 SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
-VISUAL_REVISION = 5
+VISUAL_REVISION = 6
 MENU_ICON = Path('/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png')
 BLACK_MENU_ICON = MENU_ICON.with_name('callas-kde-menu-black.png')
 LEGACY_MENU_ICON = Path('/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png')
@@ -366,14 +369,15 @@ def provision_themes(stage, share, art, search):
         identifier = f'Callas-{theme}'
         atomic(share / 'color-schemes' / f'{identifier}.colors', scheme(theme).encode())
         style = share / 'plasma/desktoptheme' / identifier
-        metadata = {'KPlugin': {'Id': identifier, 'Name': THEMES[theme][0], 'Version': '1.0',
+        metadata = {'KPlugin': {'Id': identifier, 'Name': THEMES[theme][0], 'Version': f'1.{VISUAL_REVISION}',  # Plasma drops its cached frames.
                                  'License': 'GPL-2.0-or-later', 'EnabledByDefault': True},
                     'X-Plasma-API': '5.0'}
         atomic(style / 'metadata.json', json.dumps(metadata).encode())
         atomic(style / 'plasmarc', b'[Settings]\nFallbackTheme=breeze-dark\n')
         atomic(style / 'colors', scheme(theme).encode())
         panel, menu = PLASMA_SURFACES[theme]
-        art['install'](stage, share, theme, THEMES[theme], panel=panel, menu=menu, write=atomic, search=search)
+        art['install'](stage, share, theme, THEMES[theme], panel=panel, menu=menu, write=atomic, search=search,
+                       opacity=GLASS_OPACITY.get(theme, DEFAULT_OPACITY)[:2])
         package_id = f'org.callasos.glass.{theme}'
         package = share / 'plasma/look-and-feel' / package_id
         metadata['KPackageStructure'] = 'Plasma/LookAndFeel'
@@ -394,6 +398,7 @@ def write_catalog(resources):
          'login': str(wallpaper(ASSETS, theme, 'login')),
          'accent': accent, 'background': background, 'highlight': highlight,
          'surface': mix(background, accent, .04),
+         'opacity': GLASS_OPACITY.get(theme, DEFAULT_OPACITY)[2],
          'panel': PLASMA_SURFACES[theme][0], 'menu': PLASMA_SURFACES[theme][1]}
         for theme, (name, accent, background, highlight) in THEMES.items()
     ]
@@ -633,6 +638,7 @@ panels().forEach(panel => panel.widgets('org.kde.plasma.kickoff').forEach(menu =
 """
 RESTORE_SCRIPT = """
 const saved = %s;
+const callasIcon = %s;
 panels().forEach(panel => {
     const old = saved.panels.find(item => item.id === panel.id);
     if (!old) return;
@@ -644,6 +650,8 @@ panels().forEach(panel => {
         const icon = old.menus.find(item => item.id === menu.id);
         if (!icon) return;
         menu.currentConfigGroup = ['General'];
+        // An icon chosen by hand after the theme stays.
+        if (String(menu.readConfig('icon', '')) !== callasIcon) return;
         menu.writeConfig('icon', icon.icon);
         menu.reloadConfig();
     });
@@ -714,12 +722,14 @@ class Session:
             state.update(rotation=enabled, rotate_wallpaper=wallpaper_enabled)
             self.write(state)
 
-    def apply(self, theme, *, colors=False, layout=False, desktop=False, boot_id=None):
+    def apply(self, theme, *, colors=False, layout=False, desktop=False, menu_icon=False, boot_id=None):
         with self.lock():
             state = self.read()
             if colors and boot_id:
                 state['skip_boot'] = boot_id
             self._apply(theme, state, colors=colors, layout=layout, desktop=desktop)
+            if menu_icon:
+                self.run(plasma(MENU_SCRIPT % json.dumps(str(MENU_ICON))))
 
     def migrate_lock_wallpaper(self):
         with self.lock():
@@ -801,7 +811,8 @@ class Session:
         except (OSError, subprocess.SubprocessError):
             pass  # The locker also reads the setting on the next login.
 
-    def apply_portable(self, theme, *, colors=False, layout=False, desktop=False, lock=False, dolphin=None, boot_id=None):
+    def apply_portable(self, theme, *, colors=False, layout=False, desktop=False, lock=False, dolphin=None,
+                       menu_icon=False, boot_id=None):
         with self.lock():
             state = self.read()
             if 'original' not in state:
@@ -818,7 +829,7 @@ class Session:
             if colors:
                 self.portable_dolphin(glass=state.get('dolphin_glass', kvantum_available()))
             self._apply(theme, state, colors=colors, layout=layout, desktop=desktop)
-            if layout:
+            if menu_icon:
                 self.run(plasma(MENU_SCRIPT % json.dumps(str(MENU_ICON))))
             if lock:
                 self.write_lock('org.kde.image', SYSTEM_LOCK.as_uri())
@@ -836,7 +847,8 @@ class Session:
                 self.run(['kwriteconfig6', '--file', 'kdeglobals', '--group', 'General',
                           '--key', 'AccentColor', original['accent']])
             self.run(['plasma-apply-desktoptheme', original['style']])
-            self.run(plasma(RESTORE_SCRIPT % json.dumps(original['plasma'])))
+            self.run(plasma(RESTORE_SCRIPT % (json.dumps(original['plasma']),
+                                               json.dumps(str(MENU_ICON)))))
             self.write_lock(original['lock']['plugin'], original['lock']['image'])
             self.portable_dolphin(glass=False)
             decoration = self.config / 'breezerc'
@@ -1087,7 +1099,7 @@ def portable_main(args):
     if args.command == 'apply':
         session.apply_portable(args.theme, colors=args.colors, layout=args.layout, desktop=args.desktop,
                                lock=args.lock, dolphin={'on': True, 'off': False}.get(args.dolphin),
-                               boot_id=boot_id)
+                               menu_icon=args.menu_icon, boot_id=boot_id)
     elif args.command == 'rotation':
         session.set_rotation(args.enabled == 'on', args.wallpaper == 'on', boot_id=boot_id)
         session.autostart(args.enabled == 'on')
@@ -1106,7 +1118,7 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     apply = commands.add_parser('apply')
     apply.add_argument('theme', choices=THEMES)
-    for option in ('colors', 'layout', 'desktop'):
+    for option in ('colors', 'layout', 'desktop', 'menu-icon'):
         apply.add_argument(f'--{option}', action='store_true')
     # A Central antiga pode continuar aberta durante a instalação desta versão.
     apply.add_argument('--lock', action='store_true', help=argparse.SUPPRESS)
@@ -1157,7 +1169,7 @@ def main():
         boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         if args.command == 'apply':
             session.apply(args.theme, colors=args.colors, layout=args.layout, desktop=args.desktop,
-                          boot_id=boot_id)
+                          menu_icon=args.menu_icon, boot_id=boot_id)
         elif args.command == 'rotation':
             session.set_rotation(args.enabled == 'on', args.wallpaper == 'on', boot_id=boot_id)
         elif args.command == 'startup':
