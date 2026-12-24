@@ -59,6 +59,24 @@ curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/program
 
 O instalador cria o atalho da Central no menu KDE e usa o gerenciador de pacotes da distribuição. Aplicativos são gerenciados pelo KDE Discover; atualizações Flatpak ficam separadas. Kernel, NVIDIA, Secure Boot e configurações exclusivas do Callas OS permanecem nas ferramentas nativas da distribuição.
 
+### Baixar o Claude (Chat e Claude Code)
+
+Instala o aplicativo oficial do Claude, da Anthropic, com a mesma interface do site e o **Claude Code** integrado, para trabalhar nas pastas e no terminal do computador. Funciona no **Callas OS**, no **Arch Linux e derivados** e no **Bazzite**.
+
+**[Link direto do instalador do Claude](https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/claude/instalar-claude.sh)**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/claude/instalar-claude.sh | bash
+```
+
+Para atualizar, feche o Claude e execute o mesmo comando. Para remover, mantendo suas conversas:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/claude/instalar-claude.sh | bash -s -- --remover
+```
+
+O instalador baixa o pacote dos servidores da Anthropic e confere a assinatura antes de instalar. O Claude Code exige um plano pago. A Anthropic oferece suporte oficial apenas para Debian e Ubuntu.
+
 ## Aplicativos
 
 | Para quê | O que vem no Callas OS |

@@ -1,0 +1,197 @@
+"""Instalador do Claude contra um repositório APT falso e assinado (offline)."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'claude/instalar-claude.sh'
+OFFICIAL_KEY = '31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE'
+TOOLS = ('gpg', 'curl', 'xz', 'zstd', 'unshare')
+
+
+def ar_member(name, data):
+    header = f'{name:<16}{0:<12}{0:<6}{0:<6}{"100644":<8}{len(data):<10}`\n'.encode()
+    return header + data + (b'\n' if len(data) % 2 else b'')
+
+
+@unittest.skipUnless(all(map(shutil.which, TOOLS)), 'ferramentas ausentes')
+class ClaudeInstallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.keys = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.keys.cleanup)
+        cls.addClassCleanup(lambda: subprocess.run(
+            ['gpgconf', '--homedir', cls.keys.name, '--kill', 'all'], check=False))
+        cls.gpg('--quick-gen-key', '--passphrase', '', 'teste', 'ed25519', 'sign', 'never')
+        listing = cls.gpg('--list-keys', '--with-colons').stdout.decode()
+        cls.fingerprint = next(x.split(':')[9] for x in listing.splitlines() if x.startswith('fpr'))
+
+    @classmethod
+    def gpg(cls, *args):
+        return subprocess.run(['gpg', '--homedir', cls.keys.name, '--batch', '--yes', *args],
+                              check=True, capture_output=True)
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.home = self.root / 'casa com espaço'
+        self.home.mkdir()
+        self.repo = self.root / 'repo'
+        self.data = self.home / '.local/share'
+        self.app = self.data / 'callas-claude/app/claude-desktop'
+        self.desktop = self.data / 'applications/com.exemplo.Claude.desktop'
+        self.bin = self.root / 'bin'
+        self.bin.mkdir()
+        # Isola o teste do sistema: nenhum gerenciador de pacotes real é usado.
+        self.stub('pacman', 'exit 0')
+        self.stub('sudo', 'echo "$@" >> "$HOME/sudo.log"')
+        self.stub('unshare', 'exit 0')
+        self.stub('xdg-mime', 'echo "$@" >> "$HOME/mime.log"')
+        self.publish('1.9.0')
+
+    def stub(self, name, body):
+        path = self.bin / name
+        path.write_text(f'#!/bin/sh\n{body}\n')
+        path.chmod(0o755)
+
+    def publish(self, *versions, compression='xz', valid_until='Fri, 01 Jan 2100 00:00:00 UTC'):
+        shutil.rmtree(self.repo, ignore_errors=True)
+        stable = self.repo / 'apt/stable'
+        binary = stable / 'dists/stable/main/binary-amd64'
+        binary.mkdir(parents=True)
+        stanzas = []
+        for version in versions:
+            tree = self.root / f'tree-{version}'
+            shutil.rmtree(tree, ignore_errors=True)
+            package = tree / 'usr/lib/claude-desktop'
+            (package / 'resources').mkdir(parents=True)
+            shutil.copy2('/bin/sleep', package / 'claude-desktop')
+            (package / 'resources/app.asar').write_bytes(
+                b'\0\1{"name":"x","desktopName": "com.exemplo.Claude.desktop"}\xff')
+            icon = tree / 'usr/share/icons/hicolor/48x48/apps/claude-desktop.png'
+            icon.parent.mkdir(parents=True)
+            icon.write_bytes(b'png')
+            tar = self.root / 'data.tar'
+            with tarfile.open(tar, 'w') as archive:
+                archive.add(tree / 'usr', './usr')
+            command = ['xz', '-c'] if compression == 'xz' else ['zstd', '-qc']
+            payload = subprocess.run([*command, str(tar)], check=True, capture_output=True).stdout
+            deb = (b'!<arch>\n' + ar_member('debian-binary', b'2.0\n') +
+                   ar_member('control.tar.xz', b'impar') +
+                   ar_member('data.tar.' + ('xz' if compression == 'xz' else 'zst'), payload))
+            name = f'pool/claude-desktop_{version}_amd64.deb'
+            (stable / 'pool').mkdir(exist_ok=True)
+            (stable / name).write_bytes(deb)
+            stanzas.append(f'Package: claude-desktop\nVersion: {version}\nFilename: {name}\n'
+                           f'SHA256: {hashlib.sha256(deb).hexdigest()}\n')
+        packages = '\n'.join(stanzas).encode()
+        (binary / 'Packages').write_bytes(packages)
+        release = self.root / 'Release'
+        release.write_text(
+            f'Suite: stable\nValid-Until: {valid_until}\nSHA256:\n'
+            f' {hashlib.sha256(packages).hexdigest()} {len(packages)} main/binary-amd64/Packages\n')
+        self.gpg('--clearsign', '--output', str(stable / 'dists/stable/InRelease'), str(release))
+        (self.repo / 'key.asc').write_bytes(self.gpg('--armor', '--export').stdout)
+
+    def run_script(self, *args, key=None):
+        text = SCRIPT.read_text()
+        self.assertIn(OFFICIAL_KEY, text)
+        text = text.replace("BASE='https://downloads.claude.ai/claude-desktop'", f"BASE='file://{self.repo}'")
+        text = text.replace(OFFICIAL_KEY, key or self.fingerprint)
+        text = text.replace('((EUID != 0))', 'true').replace('$(uname -m)', 'x86_64')
+        env = {'HOME': str(self.home), 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'LANG': 'C.UTF-8'}
+        return subprocess.run(['bash', '-s', '--', *args], input=text, text=True,
+                              capture_output=True, env=env, timeout=60)
+
+    def assert_refused(self, result, message):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
+        self.assertFalse(self.app.exists())
+
+    def test_installs_latest_and_registers_login_handler(self):
+        self.publish('1.9.0', '1.10.0', '1.2.0', compression='zst')
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Claude 1.10.0 instalado', result.stdout)
+        self.assertTrue(os.access(self.app, os.X_OK))
+        entry = self.desktop.read_text()
+        self.assertIn(f'Exec="{self.app}" %u', entry)
+        self.assertIn('StartupWMClass=com.exemplo.Claude\n', entry)
+        self.assertIn('MimeType=x-scheme-handler/claude;', entry)
+        self.assertIn('default com.exemplo.Claude.desktop x-scheme-handler/claude',
+                      (self.home / 'mime.log').read_text())
+        self.assertTrue((self.data / 'icons/hicolor/48x48/apps/claude-desktop.png').exists())
+        self.assertFalse((self.home / 'sudo.log').exists())
+        self.assertEqual(list((self.data / 'callas-claude').glob('.novo.*')), [])
+
+    def test_update_replaces_previous_and_same_version_is_not_downloaded(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        again = self.run_script()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotIn('Baixando', again.stdout)
+        self.publish('1.9.0', '2.0.0')
+        updated = self.run_script()
+        self.assertIn('Claude 2.0.0 instalado', updated.stdout, updated.stderr)
+
+    def test_running_application_is_preserved(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        process = subprocess.Popen([str(self.app), '60'])
+        try:
+            self.publish('2.0.0')
+            for args in ((), ('--remover',)):
+                result = self.run_script(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('está aberto', result.stderr)
+                self.assertTrue(self.app.exists())
+        finally:
+            process.kill()
+            process.wait()
+
+    def test_removal_keeps_conversations_and_other_shortcuts(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        config = self.home / '.config/Claude/conversas'
+        config.parent.mkdir(parents=True)
+        config.write_text('x')
+        other = self.data / 'applications/outro.desktop'
+        other.write_text('[Desktop Entry]\n')
+        result = self.run_script('--remover')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.data / 'callas-claude').exists())
+        self.assertFalse(self.desktop.exists())
+        self.assertTrue(config.exists() and other.exists())
+
+    def test_missing_arch_packages_do_not_sync_or_upgrade(self):
+        self.stub('pacman', 'echo gtk3; exit 127')
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual((self.home / 'sudo.log').read_text(), 'pacman -S --needed --noconfirm gtk3\n')
+
+    def test_rejects_wrong_key(self):
+        self.assert_refused(self.run_script(key='0' * 40), 'chave oficial')
+
+    def test_rejects_tampered_index(self):
+        path = self.repo / 'apt/stable/dists/stable/InRelease'
+        path.write_text(path.read_text().replace('Suite: stable', 'Suite: outra'))
+        self.assert_refused(self.run_script(), 'assinatura do índice')
+
+    def test_rejects_expired_index(self):
+        self.publish('1.9.0', valid_until='Sat, 01 Jan 2000 00:00:00 UTC')
+        self.assert_refused(self.run_script(), 'vencido')
+
+    def test_rejects_tampered_packages_and_deb(self):
+        path = self.repo / 'apt/stable/dists/stable/main/binary-amd64/Packages'
+        original = path.read_bytes()
+        path.write_bytes(original + b'\n')
+        self.assert_refused(self.run_script(), 'índice assinado')
+        path.write_bytes(original)
+        deb = next((self.repo / 'apt/stable/pool').iterdir())
+        deb.write_bytes(deb.read_bytes() + b'x')
+        self.assert_refused(self.run_script(), 'SHA-256')
+
+
+if __name__ == '__main__':
+    unittest.main()
