@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 3.50.0 — 2026-12-24
+
+- A Central portátil traz a aba **Aparência** do Callas OS em qualquer distribuição com KDE Plasma: os seis temas Glass, a dock arredondada e flutuante, as pastas coloridas do Dolphin, os wallpapers, a tela de bloqueio e a rotação. Antes, a aba abria os temas do KDE. Tudo fica no perfil do usuário, sem alterar o sistema.
+- **Voltar à aparência anterior** restaura as cores, os ícones, o painel e os wallpapers usados antes do primeiro tema do Callas.
+- O fundo de vidro do Dolphin é opcional fora do Callas OS e depende do Kvantum. A tela de login permanece com a distribuição.
+- A aba **Programas** mostra os aplicativos padrão do Callas OS e escolhe a versão de cada sistema: nativa no Arch e no CachyOS; Flatpak no Bazzite e nas demais distribuições. Aplicativos sem versão para o sistema ficam ocultos.
+- A **Estação de trabalho** portátil define o monitor principal, desinstala aplicativos e mostra o driver de vídeo em uso.
+- O espaço livre é medido em `/var` nos sistemas atômicos. Antes, a Central mostrava 0 GiB no Bazzite.
+
 ## 3.49.0 — 2026-12-24
 
 - O Update retém um pacote do AUR quando o mantenedor muda e explica como conferir e aceitar o novo. Os demais pacotes continuam sendo atualizados. A proteção responde à onda de pacotes órfãos sequestrados no AUR em 2026.

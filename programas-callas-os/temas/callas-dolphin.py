@@ -20,6 +20,22 @@ CATALOG = Path('/usr/local/share/callas-os/glass/catalog.json')
 THEME = 'CallasOSGlassDolphin'
 PLUGIN_DIR = Path('/usr/local/lib/callas-os/qt6/plugins')
 PLUGIN = PLUGIN_DIR / 'styles/libcallas-dolphin-style.so'
+PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
+if PORTABLE:
+    CATALOG = Path(__file__).resolve().with_name('glass') / 'catalog.json'
+KVANTUM = tuple(Path(folder, 'styles/libkvantum.so') for folder in (
+    '/usr/lib/qt6/plugins', '/usr/lib64/qt6/plugins', '/usr/lib/x86_64-linux-gnu/qt6/plugins',
+    '/usr/lib/aarch64-linux-gnu/qt6/plugins'))
+
+
+def glass_style():
+    if PLUGIN.is_file():
+        return 'callas-glass'
+    # Without the compiled plugin, Kvantum gives the same look and follows a
+    # new palette the next time Dolphin opens.
+    if PORTABLE and any(path.is_file() for path in KVANTUM):
+        return 'kvantum'
+    return None
 
 
 def settings(path):
@@ -166,7 +182,7 @@ def blur_available():
 
 
 def configure_current_palette(*, refresh=False):
-    if not PLUGIN.is_file() or not (TEMPLATE / f'{TEMPLATE_NAME}.kvconfig').is_file():
+    if not glass_style() or not (TEMPLATE / f'{TEMPLATE_NAME}.kvconfig').is_file():
         return False
     config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
     kvantum = config / 'Kvantum'
@@ -187,8 +203,11 @@ def configure_current_palette(*, refresh=False):
 
 
 def style_arguments():
-    if not PLUGIN.is_file() or not blur_available() or not configure_current_palette():
+    style = glass_style()
+    if not style or not blur_available() or not configure_current_palette():
         return []
+    if style == 'kvantum':
+        return ['-style', style]
     plugin_path = os.environ.get('QT_PLUGIN_PATH')
     os.environ['QT_PLUGIN_PATH'] = os.pathsep.join(filter(None, (str(PLUGIN_DIR), plugin_path)))
     return ['-style', 'callas-glass']

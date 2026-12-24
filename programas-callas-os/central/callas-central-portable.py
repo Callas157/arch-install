@@ -101,6 +101,31 @@ def package_command(platform, action, name):
         raise ValueError('Gerenciador de pacotes não suportado.') from exc
 
 
+def dolphin_glass_command(platform):
+    """Kvantum has this package name only in the families listed here."""
+    if platform.get('manager') not in ('pacman', 'dnf', 'rpm-ostree'):
+        raise ValueError('O vidro do Dolphin ainda não tem pacote conhecido nesta distribuição.')
+    return package_command(platform, 'install', 'kvantum')
+
+
+def graphics_drivers(runner=subprocess.run):
+    """Name each GPU and the kernel driver in use."""
+    if not shutil.which('lspci'):
+        return []
+    try:
+        output = runner(['lspci', '-k'], capture_output=True, text=True, timeout=10, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    result, name = [], None
+    for line in output.splitlines():
+        if line[:1].strip():
+            name = line.partition(': ')[2] if re.search(r'VGA|3D|Display controller', line) else None
+        elif name and 'Kernel driver in use:' in line:
+            result.append((name, line.partition(':')[2].strip()))
+            name = None
+    return result
+
+
 def update_commands(platform):
     # Bazzite documents ujust update as its supported host update entry point.
     if platform.get('id', '').startswith('bazzite'):
@@ -148,6 +173,7 @@ def system_report(platform, runner=subprocess.run):
         lines.append(f"Espaço livre em {mount}: {disk.free // 1024**3} GiB")
     except OSError:
         pass
+    lines.extend(f'Vídeo: {name} — driver {driver}' for name, driver in graphics_drivers())
     tpm_version = Path('/sys/class/tpm/tpm0/tpm_version_major')
     try:
         lines.append('TPM: versão ' + tpm_version.read_text(encoding='ascii').strip())
@@ -208,6 +234,7 @@ def main(argv=None):
     action.add_argument('--install')
     action.add_argument('--remove')
     action.add_argument('--clean', action='store_true')
+    action.add_argument('--install-dolphin-glass', action='store_true')
     action.add_argument('--report', action='store_true')
     args = parser.parse_args(argv)
     try:
@@ -231,6 +258,11 @@ def main(argv=None):
         if args.update:
             code = execute(update_commands(platform))
             if code == 0 and reboot_staged(platform):
+                print('CALLAS_REBOOT_REQUIRED=1', flush=True)
+            return code
+        if args.install_dolphin_glass:
+            code = execute([dolphin_glass_command(platform)])
+            if code == 0 and platform.get('immutable'):
                 print('CALLAS_REBOOT_REQUIRED=1', flush=True)
             return code
         if args.install:

@@ -44,6 +44,15 @@ PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
 PORTABLE_HELPER = Path(__file__).resolve().with_name('callas-central-portable.py')
 _PORTABLE_PLATFORM = None
 DEFAULT_ICONS = Path('/usr/local/share/callas-os/default-app-icons.json')
+MONITORS_HELPER = '/usr/local/libexec/callas-monitores'
+if PORTABLE:
+    _APP = Path(__file__).resolve().parent
+    APPEARANCE_HELPER = _APP / 'callas-appearance.py'
+    THEME_CATALOG = _APP / 'glass/catalog.json'
+    LOCK_WALLPAPER = THEME_CATALOG.parent / 'wallpapers/lockscreen/background.jpg'
+    DEFAULT_ICONS = _APP / 'default-app-icons.json'
+    WIDGET_HELPER = str(_APP / 'callas-widget.py')
+    DEFAULTS_HELPER = UNINSTALL_HELPER = MONITORS_HELPER = str(_APP / 'callas-portable-apps.py')
 ID = 'io.github.Callas157.AtualizadorDoSistema'
 CRITICAL = ('linux', 'linux-lts', 'linux-zen', 'linux-hardened', 'systemd', 'glibc',
             'nvidia-utils', 'nvidia-open-dkms', 'mesa', 'linux-firmware')
@@ -67,6 +76,12 @@ CODEX_OVERLAY = {
     'installer.py': 'e1bf7e4f12c65e57c72e1c8f4ecee13e8f7adf2b',
 }
 CODEX_ICON = '<svg\n  width="32"\n  height="32"\n  viewBox="0 0 20 20"\n  fill="none"\n  xmlns="http://www.w3.org/2000/svg"\n>\n  <path\n    d="M13.333 11.418C13.7002 11.418 13.9978 11.7159 13.998 12.083C13.998 12.4503 13.7003 12.748 13.333 12.748H10.833C10.4657 12.748 10.168 12.4503 10.168 12.083C10.1682 11.7159 10.4659 11.418 10.833 11.418H13.333Z"\n    fill="#88caff"\n  />\n  <path\n    d="M6.74121 7.34668C7.0561 7.15796 7.46442 7.26036 7.65332 7.5752L8.90332 9.6582C9.02949 9.86874 9.02961 10.1323 8.90332 10.3428L7.65332 12.4258C7.46441 12.7403 7.05597 12.8427 6.74121 12.6543C6.42637 12.4654 6.32396 12.0561 6.5127 11.7412L7.55664 10L6.5127 8.25879C6.324 7.94395 6.4265 7.53562 6.74121 7.34668Z"\n    fill="#88caff"\n  />\n  <path\n    fill-rule="evenodd"\n    clip-rule="evenodd"\n    d="M9.00195 1.75C10.1157 1.75021 11.1362 2.15467 11.9238 2.82227C12.1849 2.77516 12.455 2.74903 12.7295 2.74902C15.2262 2.74978 17.2507 4.77449 17.251 7.27148C17.2509 7.54581 17.2238 7.81473 17.1768 8.0752C17.8448 8.86317 18.2499 9.88479 18.25 10.999C18.2496 12.9609 16.9996 14.6284 15.2549 15.2549C14.6285 16.9998 12.9608 18.2497 10.999 18.25C9.88486 18.25 8.86411 17.8448 8.07617 17.1768C7.8155 17.2239 7.54592 17.2509 7.27148 17.251C4.77445 17.2507 2.7504 15.2257 2.75 12.7285C2.75003 12.4539 2.77608 12.1848 2.82324 11.9238C2.20237 11.1913 1.80895 10.2574 1.75684 9.23438L1.75 9.00098C1.75022 7.03932 2.99952 5.36992 4.74414 4.74316C5.37104 2.99851 7.04034 1.75002 9.00195 1.75ZM9.00195 3.07812C7.52474 3.07814 6.27967 4.08156 5.91504 5.44531C5.85362 5.67419 5.67418 5.85363 5.44531 5.91504C4.08208 6.27984 3.07836 7.52408 3.07812 9.00098C3.07826 9.88321 3.43594 10.682 4.01465 11.2607C4.1816 11.4283 4.24663 11.6728 4.18555 11.9014C4.11505 12.1653 4.07719 12.4429 4.07715 12.7285C4.07755 14.4925 5.50753 15.9225 7.27148 15.9229C7.55712 15.9228 7.83548 15.886 8.09961 15.8154L8.18652 15.7979C8.38833 15.7722 8.59297 15.8403 8.73926 15.9863C9.31801 16.5649 10.1168 16.9218 10.999 16.9219C12.4759 16.9216 13.7203 15.9183 14.085 14.5547L14.1133 14.4707C14.1918 14.2821 14.3542 14.1386 14.5547 14.085C15.9181 13.7203 16.9225 12.4758 16.9229 10.999C16.9228 10.1168 16.5648 9.31802 15.9863 8.73926C15.819 8.57175 15.7544 8.3274 15.8154 8.09863C15.886 7.83454 15.9238 7.5568 15.9238 7.27148C15.9235 5.50751 14.4924 4.07762 12.7285 4.07715C12.4424 4.0772 12.164 4.11412 11.9004 4.18457C11.672 4.24541 11.4282 4.18048 11.2607 4.01367C10.7183 3.47141 9.98306 3.12271 9.16699 3.08105L9.00195 3.07812Z"\n    fill="#88caff"\n  />\n</svg>\n'
+
+def helper_command(helper, *arguments):
+    """Portable helpers need the isolated Python that ships PySide6."""
+    command = [str(helper), *map(str, arguments)]
+    return [sys.executable, *command] if PORTABLE and command[0].endswith('.py') else command
+
 
 def codex_launcher():
     return Path.home() / '.local/bin/callas-chat'
@@ -266,6 +281,8 @@ def action_command(action):
             return [sys.executable, str(PORTABLE_HELPER), '--clean']
         if action == 'report':
             return [sys.executable, str(PORTABLE_HELPER), '--report']
+        if action == 'dolphin-glass':
+            return [sys.executable, str(PORTABLE_HELPER), '--install-dolphin-glass']
         raise ValueError('Esta função depende do Callas OS. Use as Configurações do KDE ou o KDE Discover.')
     if action in ('nativos', 'sistema', 'flatpaks'):
         return [BACKEND, '--manual', action]
@@ -416,7 +433,8 @@ class MonitorDialog(QDialog):
             process.deleteLater()
         process.finished.connect(finished)
         process.errorOccurred.connect(lambda error: finished(1) if error == QProcess.FailedToStart else None)
-        process.start('/usr/local/libexec/callas-monitores', args)
+        command = helper_command(MONITORS_HELPER, *args)
+        process.start(command[0], command[1:])
 
     def detect(self):
         if self.worker is not None: return
@@ -445,11 +463,13 @@ class MonitorDialog(QDialog):
     def select(self, name, confirmed=False):
         if self.worker is not None: return
         if not confirmed:
-            text = f'Definir {name} como principal para o painel, notificações e login?'
+            text = (f'Definir {name} como o monitor principal?' if PORTABLE else
+                    f'Definir {name} como principal para o painel, notificações e login?')
             if getattr(self, 'controller', None):
                 self.controller.confirm_action('Definir monitor principal', text, lambda: self.select(name, True), 'Aplicar'); return
             if QMessageBox.question(self, 'Definir monitor principal', text) != QMessageBox.Yes: return
-        self.message.setText('Aplicando configuração. Autorize o ajuste do login quando solicitado…')
+        self.message.setText('Aplicando configuração…' if PORTABLE else
+                             'Aplicando configuração. Autorize o ajuste do login quando solicitado…')
         self.execute(['--set-primary', name, '--expected', json.dumps([o['name'] for o in self.snapshot]),
                       '--gui-auth'], self.applied)
 
@@ -461,7 +481,8 @@ class MonitorDialog(QDialog):
             else: QMessageBox.warning(self, 'Monitores', (error + '\n' + output).strip())
         else:
             self.detect()
-            if getattr(self, 'controller', None): self.message.setText('Monitor principal configurado. Confira o login na próxima entrada.\n' + self.message.text())
+            if PORTABLE: self.message.setText('Monitor principal configurado.')
+            elif getattr(self, 'controller', None): self.message.setText('Monitor principal configurado. Confira o login na próxima entrada.\n' + self.message.text())
             else: QMessageBox.information(self, 'Monitores', 'Monitor principal configurado. Confira o login na próxima entrada.')
 
     def reject(self):
@@ -626,20 +647,6 @@ class NativeAppsDialog(QDialog):
         self.content = QWidget(); self.stack.addWidget(self.content); self.clock_page = None
         layout = QVBoxLayout(self.content); layout.setContentsMargins(24, 16, 24, 16); layout.setSpacing(10)
         page_heading(layout, 'Programas', 'applications-all')
-        if PORTABLE:
-            distro = portable_platform().get('name') or 'Linux'
-            note = QLabel(f'Gerencie e instale programas pelo KDE Discover. A Central usa o gerenciador nativo de {distro} para atualizações do sistema e Flatpak para seus aplicativos.')
-            note.setWordWrap(True)
-            layout.addWidget(note)
-            discover = QPushButton(option_icon('applications-all'), 'Abrir KDE Discover')
-            discover.clicked.connect(lambda: getattr(self, 'controller', None).launch_discover()
-                                     if getattr(self, 'controller', None) else None)
-            layout.addWidget(discover)
-            self.status = QLabel(objectName='feedback')
-            self.status.setWordWrap(True)
-            layout.addWidget(self.status)
-            layout.addStretch()
-            return
         self.catalog_panel = QWidget(); panel = QVBoxLayout(self.catalog_panel); panel.setContentsMargins(0, 0, 0, 0)
         self.search = QLineEdit()
         self.search.setPlaceholderText('Buscar programas…')
@@ -688,10 +695,15 @@ class NativeAppsDialog(QDialog):
         footer = QHBoxLayout()
         self.uninstall_button = QPushButton(option_icon('edit-delete'), 'Desinstalar aplicativos')
         self.uninstall_button.clicked.connect(self.open_uninstall)
-        self.update_button = QPushButton(option_icon('system-software-update'), 'Atualizar aplicativos nativos')
+        self.update_button = QPushButton(option_icon('system-software-update'),
+                                         'Atualizar Flatpaks' if PORTABLE else 'Atualizar aplicativos nativos')
         self.update_button.clicked.connect(self.update_apps)
         footer.addWidget(self.uninstall_button)
         footer.addWidget(self.update_button)
+        if PORTABLE:
+            discover = QPushButton(option_icon('applications-all'), 'Mais programas no Discover')
+            discover.clicked.connect(lambda: self.controller.launch_discover())
+            footer.addWidget(discover)
         footer.addStretch()
         layout.addLayout(footer)
 
@@ -711,7 +723,7 @@ class NativeAppsDialog(QDialog):
         if self.busy: return
         host = getattr(self, 'controller', None) or self.parentWidget()
         self.accept()
-        if host: host.start('nativos')
+        if host: host.start('flatpaks' if PORTABLE else 'nativos')
 
     def selected_ids(self): return [key for key, check in self.checks.items() if check.isChecked()]
 
@@ -775,6 +787,7 @@ class NativeAppsDialog(QDialog):
             description.setWordWrap(True)
             box.addWidget(description)
             source = {'repo': 'Arch', 'aur': 'AUR', 'flatpak': 'Flatpak',
+                      'native': 'Nativo', 'local': 'Instalado por você',
                       'plasmoid': 'Widget do Plasma', 'codex': 'Perfil do usuário'}[app['source']]
             version = app['version'] if app['installed'] else ''
             info = QLabel(f'{source} · {version or ("Instalado" if app["installed"] else "Disponível")}',
@@ -791,7 +804,9 @@ class NativeAppsDialog(QDialog):
             actions.addWidget(primary, 1)
             if not widget:
                 upgrade = QPushButton('Atualizar')
-                upgrade.setEnabled(app['installed'])
+                upgrade.setEnabled(app['installed'] and app['source'] not in ('native', 'local'))
+                if app['source'] == 'native':
+                    upgrade.setToolTip('Atualizado junto com o sistema, na aba Atualizações.')
                 upgrade.clicked.connect(lambda checked=False, item=app: self.update_program(item))
                 actions.addWidget(upgrade, 1)
             box.addLayout(actions)
@@ -813,7 +828,11 @@ class NativeAppsDialog(QDialog):
             if app['source'] == 'codex':
                 command = [str(codex_launcher())]
             elif app['source'] == 'flatpak':
-                command = ['/usr/bin/flatpak', 'run', '--system', app['name']]
+                command = ['/usr/bin/flatpak', 'run', *([] if PORTABLE else ['--system']), app['name']]
+            elif app['source'] in ('native', 'local'):
+                if not app['desktop']:
+                    raise ValueError(f'Atalho de {app["title"]} indisponível no menu do sistema.')
+                command = ['/usr/bin/gio', 'launch', app['desktop']]
             else:
                 command = ['/usr/bin/gio', 'launch', app_desktop_entry(app)]
             subprocess.Popen(command, start_new_session=True)
@@ -915,8 +934,9 @@ class NativeAppsDialog(QDialog):
             callback(code, output.decode('utf-8', 'replace'), error.decode('utf-8', 'replace'))
         process.finished.connect(finished)
         process.errorOccurred.connect(lambda value: finished(1) if value == QProcess.FailedToStart else None)
-        argv = [helper, *args]
-        if privileged: argv = ['/usr/bin/sudo', '-A', '--', *argv]
+        argv = helper_command(helper, *args)
+        # The portable helper asks for authorization only when a package needs it.
+        if privileged and not PORTABLE: argv = ['/usr/bin/sudo', '-A', '--', *argv]
         process.start(argv[0], argv[1:]); process.closeWriteChannel()
 
     def set_catalog_controls(self):
@@ -936,11 +956,6 @@ class NativeAppsDialog(QDialog):
             process.deleteLater()
 
     def refresh(self, *_, message=''):
-        if PORTABLE:
-            distro = portable_platform().get('name') or 'Linux'
-            self.status.setText(message or f'Os aplicativos nativos são gerenciados pelo KDE Discover em {distro}.')
-            self.status.show()
-            return
         if self.busy: return
         if self.process is not None:
             self.refresh_pending = True
@@ -958,7 +973,9 @@ class NativeAppsDialog(QDialog):
                 codex = dict(id='codex', name='codex', title='Codex', icon='codex', source='codex',
                              description='Cliente Codex para Linux', installed=installed,
                              version='.'.join(map(str, version)) if version else '')
-                rows = sorted([*apps, codex], key=lambda app: app['title'].casefold())
+                # The Codex installer prepares Arch dependencies.
+                extra = [codex] if installed or not PORTABLE else []
+                rows = sorted([*apps, *extra], key=lambda app: app['title'].casefold())
                 if rows != self.apps:
                     self.apps = rows
                     self.render_cards()
@@ -991,8 +1008,10 @@ class NativeAppsDialog(QDialog):
             question = QMessageBox(self); question.setWindowTitle('Instalar aplicativos padrão')
             question.setTextFormat(Qt.PlainText)
             question.setText('Instalar os aplicativos selecionados?\n\n' + '\n'.join(app['title'] for app in selected) +
-                             '\n\nSomente estes aplicativos serão restaurados. A preferência de desinstalação será desfeita '
-                             'após cada instalação confirmada. Pode ser necessária autorização administrativa.')
+                             ('\n\nSomente estes aplicativos serão instalados. Pode ser necessária autorização administrativa.'
+                              if PORTABLE else
+                              '\n\nSomente estes aplicativos serão restaurados. A preferência de desinstalação será desfeita '
+                              'após cada instalação confirmada. Pode ser necessária autorização administrativa.'))
             question.setStandardButtons(QMessageBox.Yes | QMessageBox.No); question.setDefaultButton(QMessageBox.No)
             question.button(QMessageBox.Yes).setText('Instalar'); question.button(QMessageBox.No).setText('Cancelar')
             if getattr(self, 'controller', None):
@@ -1143,8 +1162,8 @@ class UninstallDialog(QDialog):
             callback(code, output, error)
         process.finished.connect(finished)
         process.errorOccurred.connect(lambda error: finished(1) if error == QProcess.FailedToStart else None)
-        argv = [UNINSTALL_HELPER, *args]
-        if privileged: argv = ['/usr/bin/sudo', '-A', '--', *argv]
+        argv = helper_command(UNINSTALL_HELPER, *args)
+        if privileged and not PORTABLE: argv = ['/usr/bin/sudo', '-A', '--', *argv]
         process.start(argv[0], argv[1:])
         process.closeWriteChannel()
 
@@ -1161,7 +1180,7 @@ class UninstallDialog(QDialog):
                 self.status.setText((message + '\n' if message else '') + f'{count} aplicativos disponíveis. Componentes protegidos ficam ocultos.')
             except (ValueError, RuntimeError) as exc:
                 self.apps = []; self.filter_apps(); self.status.setText(str(exc))
-        self.run_helper(['--list'], False, loaded)
+        self.run_helper(['--list-removable' if PORTABLE else '--list'], False, loaded)
 
     def uninstall(self, confirmed=False):
         app = self.selected()
@@ -1173,8 +1192,8 @@ class UninstallDialog(QDialog):
             confirmation = QMessageBox(self)
             confirmation.setWindowTitle('Confirmar desinstalação'); confirmation.setTextFormat(Qt.PlainText)
             confirmation.setText(f"Desinstalar {app['name']}?\n\nOrigem: {app['source']}\n{app['id']}\n\n"
-                                 'Feche o aplicativo antes de continuar. Seus dados pessoais serão preservados.\n'
-                                 'O Callas OS Update respeitará esta escolha.' +
+                                 'Feche o aplicativo antes de continuar. Seus dados pessoais serão preservados.\n' +
+                                 ('' if PORTABLE else 'O Callas OS Update respeitará esta escolha.') +
                                  ('\nA autorização administrativa será solicitada se necessário.' if admin else ''))
             confirmation.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
             confirmation.setDefaultButton(QMessageBox.No)
@@ -1949,7 +1968,8 @@ def read_json_file(path, default):
 def version_label():
     if PORTABLE:
         distro = portable_platform().get('name') or 'Linux com KDE Plasma'
-        return 'Central Callas OS · ' + distro
+        version = read_json_file(Path(__file__).resolve().with_name('portable.json'), {}).get('version', '')
+        return f'Central Callas OS {version} · {distro}'.replace('  ', ' ')
     release = read_json_file(OS_RELEASE, {})
     version = release.get('version')
     if not version:
@@ -1972,7 +1992,7 @@ def portable_platform():
 
 def central_icon():
     if PORTABLE:
-        path = Path('/usr/share/icons/hicolor/scalable/apps/callas-update.svg')
+        path = Path(__file__).resolve().parents[1] / 'icons/hicolor/scalable/apps/callas-update.svg'
         if path.is_file():
             return QIcon(str(path))
     prefix = Path(__file__).resolve().parents[2]
@@ -2042,7 +2062,7 @@ class HelperPage(QDialog):
         if not command[0].is_file():
             self.feedback.setText(failure_prefix + 'O componente necessário ainda não está instalado.')
             return
-        argv = [str(item) for item in command]
+        argv = helper_command(*command)
         if root:
             argv = ['/usr/bin/sudo', '-A', '--', *argv]
         worker = self.worker = QProcess(self)
@@ -2142,7 +2162,7 @@ class AppearancePage(HelperPage):
         self.login_preview = ThemePreview(login=True)
         previews = QHBoxLayout()
         for label, preview in (('Área de trabalho', self.desktop_preview),
-                               ('Tela de login', self.login_preview)):
+                               ('Tela de bloqueio' if PORTABLE else 'Tela de login', self.login_preview)):
             card = QFrame(objectName='card')
             layout = QVBoxLayout(card)
             layout.setContentsMargins(8, 8, 8, 8)
@@ -2186,10 +2206,30 @@ class AppearancePage(HelperPage):
         self.advanced_options = QWidget()
         options = QVBoxLayout(self.advanced_options)
         options.setContentsMargins(0, 0, 0, 0)
-        self.layout_choice = QCheckBox('Aplicar layout do painel')
+        self.layout_choice = QCheckBox('Dock arredondada e flutuante, com o menu do Callas' if PORTABLE
+                                       else 'Aplicar layout do painel')
+        self.lock_choice = QCheckBox('Wallpaper do Callas na tela de bloqueio')
+        self.restore_button = QPushButton('Voltar à aparência anterior', objectName='quiet')
+        self.dolphin_button = QPushButton('Ativar vidro no Dolphin', objectName='quiet')
+        for control in (self.lock_choice, self.restore_button, self.dolphin_button):
+            control.setParent(self)
+            control.hide()
+        if PORTABLE:
+            for choice in (self.layout_choice, self.lock_choice):
+                choice.setChecked(True)
+                preferences.insertWidget(preferences.count() - 1, choice)
+            self.lock_choice.show()
+            extras = QHBoxLayout()
+            extras.addWidget(self.restore_button)
+            extras.addWidget(self.dolphin_button)
+            extras.addStretch()
+            preferences.insertLayout(preferences.count() - 1, extras)
+            self.restore_button.clicked.connect(self.restore)
+            self.dolphin_button.clicked.connect(self.enable_dolphin)
         self.rotate = QCheckBox('Alternar tema ao iniciar o computador')
         self.rotate_wallpaper = QCheckBox('Trocar também o wallpaper do desktop na rotação')
-        for choice in (self.layout_choice, self.rotate, self.rotate_wallpaper):
+        for choice in ((self.rotate, self.rotate_wallpaper) if PORTABLE else
+                       (self.layout_choice, self.rotate, self.rotate_wallpaper)):
             options.addWidget(choice)
         preferences.addWidget(self.advanced_options)
         self.advanced_options.hide()
@@ -2200,7 +2240,8 @@ class AppearancePage(HelperPage):
         self.rotate_wallpaper.toggled.connect(self.save_rotation)
         self.rotate_wallpaper.setEnabled(False)
         self.controls = [*self.theme_buttons.buttons(), self.layout_choice, self.wallpapers,
-                         self.apply_button, self.rotate, self.rotate_wallpaper]
+                         self.apply_button, self.rotate, self.rotate_wallpaper,
+                         self.lock_choice, self.restore_button, self.dolphin_button]
         QTimer.singleShot(0, self, lambda: self.run([APPEARANCE_HELPER, 'status'], self.loaded))
 
     def show_preview(self, index):
@@ -2209,10 +2250,14 @@ class AppearancePage(HelperPage):
         accent = theme.get('accent', '#67c7ff')
         background = theme.get('background', '#10192d')
         self.desktop_preview.set_theme(desktop, accent, theme.get('panel', background))
-        self.login_preview.set_theme(str(LOGIN_WALLPAPER), accent, background)
+        self.login_preview.set_theme(str(LOCK_WALLPAPER if PORTABLE else LOGIN_WALLPAPER), accent, background)
 
     def loaded(self, output):
         settings = json.loads(output)
+        if PORTABLE:
+            self.restore_button.setVisible(bool(settings.get('original')))
+            self.dolphin_button.setVisible(not settings.get('kvantum') and portable_platform().get('manager')
+                                           in ('pacman', 'dnf', 'rpm-ostree'))
         self.rotation_loaded = False
         self.rotate.setChecked(bool(settings.get('rotation')))
         self.rotate_wallpaper.setChecked(bool(settings.get('rotate_wallpaper')))
@@ -2249,6 +2294,12 @@ class AppearancePage(HelperPage):
             desktop.append('--layout')
         if self.wallpapers.isChecked():
             desktop.append('--desktop')
+        if PORTABLE:
+            # The login screen belongs to the distribution and stays as it is.
+            if self.lock_choice.isChecked():
+                desktop.append('--lock')
+            self.run(desktop, lambda _: self.reload(theme['name'] + ' aplicado.'))
+            return
 
         feedback = ('Tema aplicado e wallpaper da área de trabalho atualizado.'
                     if self.wallpapers.isChecked()
@@ -2268,6 +2319,26 @@ class AppearancePage(HelperPage):
                 apply_both, 'Aplicar tema')
         else:
             apply_both()
+
+    def reload(self, message):
+        def refreshed(output):
+            self.loaded(output)
+            self.feedback.setText(message)
+        self.run([APPEARANCE_HELPER, 'status'], refreshed)
+
+    def restore(self):
+        self.controller.confirm_action(
+            'Voltar à aparência anterior',
+            'Restaurar as cores, os ícones, o painel e os wallpapers que você usava antes do primeiro tema do Callas?',
+            lambda: self.run([APPEARANCE_HELPER, 'restore'], lambda _: self.reload('Aparência anterior restaurada.')),
+            'Restaurar')
+
+    def enable_dolphin(self):
+        text = 'Instalar o Kvantum, que desenha o fundo de vidro do Dolphin? Depois, aplique o tema novamente.'
+        if portable_platform().get('immutable'):
+            text += '\n\nNeste sistema, o pacote é acrescentado à imagem e passa a valer depois de reiniciar.'
+        self.controller.confirm_action('Ativar vidro no Dolphin', text,
+                                       lambda: self.controller.start('dolphin-glass'), 'Instalar')
 
     def save_rotation(self):
         if not self.rotation_loaded:
@@ -2440,10 +2511,11 @@ class Window(QWidget):
             hardware.addWidget(label)
         self.buttons = []
         workstation_actions = (
-            (('Configurações do KDE', 'preferences-system', lambda: self.launch_system_settings()),
-             ('Monitores', 'video-display', lambda: self.launch_system_settings('kcm_kscreen')),
-             ('Aparência', 'preferences-desktop-theme', lambda: self.launch_system_settings('kcm_lookandfeel')),
-             ('Kernel e drivers', 'system-software-update', self.launch_discover))
+            (('Monitores', 'video-display', self.monitors),
+             ('Armazenamento', 'drive-harddisk',
+              lambda: self.launch_command(('gnome-disks', 'partitionmanager'))),
+             ('Kernel e drivers', 'system-software-update', lambda: self.start('report')),
+             ('Configurações do KDE', 'computer', lambda: self.launch_system_settings()))
             if PORTABLE else
             (('Monitores', 'video-display', self.monitors),
              ('Volante G920 e câmbio', 'input-gaming', self.g920),
@@ -2453,7 +2525,7 @@ class Window(QWidget):
         for title, icon, callback in workstation_actions:
             self.add_workstation_action(hardware, title, icon, callback)
         maintenance_actions = (
-            (('Abrir KDE Discover', 'applications-all', 'discover'),
+            (('Desinstalar aplicativos', 'edit-delete', 'uninstall'),
              ('Abrir arquivos', 'folder-open', 'files'),
              ('Limpeza segura', 'edit-clear', 'clean'),
              ('Diagnóstico do sistema', 'view-list-details', 'report'),
@@ -2686,12 +2758,7 @@ class Window(QWidget):
             self.navigation[current].setChecked(True)
             return False
         if category == 'appearance':
-            if PORTABLE:
-                self.launch_system_settings('kcm_lookandfeel')
-                self.return_home()
-                self.show_category('home')
-                self.navigation[category].setChecked(True)
-            elif self.open_page(AppearancePage) is not None:
+            if self.open_page(AppearancePage) is not None:
                 self.navigation[category].setChecked(True)
         elif category == 'apps':
             self.native_apps()
@@ -2827,8 +2894,8 @@ class Window(QWidget):
             self.show_category('apps')
 
     def launch_desktop_action(self, action):
-        if action == 'discover':
-            return self.launch_discover()
+        if action == 'uninstall':
+            return self.uninstall_apps()
         if action == 'files':
             return self.launch_command(('dolphin', 'xdg-open'), [str(Path.home())])
 
@@ -3052,7 +3119,7 @@ class Window(QWidget):
                     if self.reboot_pending else
                     'Componentes preparados. Confira nos detalhes o estado do boot EAC antes de testar.')
                 self.set_details_visible(not self.reboot_pending)
-            if self.action in ('sistema', 'nativos', 'callas', 'flatpaks'):
+            if self.action in ('sistema', 'nativos', 'callas', 'flatpaks', 'dolphin-glass'):
                 portable_reboot = (PORTABLE and (
                     'CALLAS_REBOOT_REQUIRED=1' in self.details.toPlainText().splitlines()
                     or reboot_needed(self.before, after, Path('/run/reboot-required').exists())))

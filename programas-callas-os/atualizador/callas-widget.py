@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Install the optional clock as the desktop user; never rewrite Plasma's rc file."""
 import argparse
+import ast
 from contextlib import contextmanager
 import fcntl
 import json
@@ -17,6 +18,9 @@ import zipfile
 PLUGIN = 'com.github.prayag2.modernclock'
 PAYLOAD = Path('/usr/local/share/callas-os/relogio-moderno.plasmoid')
 HELPER = Path('/usr/local/libexec/callas-widget')
+if Path(__file__).resolve().with_name('portable.json').is_file():
+    PAYLOAD = Path(__file__).resolve().with_name(PAYLOAD.name)
+    HELPER = Path(__file__).resolve()
 CORNERS = ('top-left', 'top-right', 'bottom-left', 'bottom-right')
 _qt_application = None
 
@@ -131,9 +135,22 @@ def plasma_object():
     return dbus.SessionBus().get_object('org.kde.plasmashell', '/PlasmaShell')
 
 
+def gdbus(method, *arguments):
+    """The isolated Python of the standalone Central does not include dbus-python."""
+    result = subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.kde.plasmashell',
+                             '--object-path', '/PlasmaShell', '--method', method, *arguments],
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode: raise RuntimeError(result.stderr.strip() or 'O Plasma não respondeu.')
+    return result.stdout.strip()
+
+
 def evaluate(script):
-    import dbus
-    result = str(dbus.Interface(plasma_object(), 'org.kde.PlasmaShell').evaluateScript(script, timeout=30))
+    try:
+        import dbus
+    except ImportError:
+        result = str(ast.literal_eval(gdbus('org.kde.PlasmaShell.evaluateScript', script))[0])
+    else:
+        result = str(dbus.Interface(plasma_object(), 'org.kde.PlasmaShell').evaluateScript(script, timeout=30))
     if 'CALLAS_WIDGET_OK:' not in result:
         raise RuntimeError('O Plasma não confirmou a operação do relógio: ' + result)
     return result
@@ -279,7 +296,13 @@ def rollback_move(plan, recovery):
 
 
 def leave_edit_mode():
-    import dbus
+    try:
+        import dbus
+    except ImportError:
+        if 'true' in gdbus('org.freedesktop.DBus.Properties.Get', 'org.kde.PlasmaShell', 'editMode'):
+            gdbus('org.freedesktop.DBus.Properties.Set', 'org.kde.PlasmaShell', 'editMode', '<false>')
+            time.sleep(.35)
+        return
     properties=dbus.Interface(plasma_object(),'org.freedesktop.DBus.Properties')
     if properties.Get('org.kde.PlasmaShell','editMode'):
         properties.Set('org.kde.PlasmaShell','editMode',dbus.Boolean(False))
@@ -418,8 +441,12 @@ def main():
         elif args.repair_appearance: repair_appearance()
         elif args.migrate_appearance: repair_appearance(migrate=True)
         elif args.edit:
-            import dbus
-            dbus.Interface(plasma_object(), 'org.freedesktop.DBus.Properties').Set('org.kde.PlasmaShell','editMode',dbus.Boolean(True))
+            try:
+                import dbus
+            except ImportError:
+                gdbus('org.freedesktop.DBus.Properties.Set', 'org.kde.PlasmaShell', 'editMode', '<true>')
+            else:
+                dbus.Interface(plasma_object(), 'org.freedesktop.DBus.Properties').Set('org.kde.PlasmaShell','editMode',dbus.Boolean(True))
         print('Relógio Moderno: operação concluída.')
 
 

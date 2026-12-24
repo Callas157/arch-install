@@ -132,6 +132,15 @@ class DistributionTests(unittest.TestCase):
         self.assertNotIn('/usr/share/icons', installer)
         self.assertNotIn('sudo install', installer)
 
+    def test_installer_delivers_every_file_it_lists(self):
+        repository = Path(__file__).resolve().parents[2]
+        installer = (repository / 'programas-callas-os/central/instalar-central.sh').read_text(encoding='utf-8')
+        for name, prefix in (('programs', 'programas-callas-os/'), ('resources', ''), ('theme_files', '')):
+            files = installer.split(name + '=(\n', 1)[1].split('\n)', 1)[0].split()
+            self.assertTrue(files)
+            for file in files:
+                self.assertTrue((repository / (prefix + file)).is_file(), file)
+
 
 if __name__ == '__main__':
     unittest.main()

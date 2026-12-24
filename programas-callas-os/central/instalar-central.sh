@@ -52,12 +52,54 @@ if ! python3 -m venv "$tmp/check-venv" >/dev/null 2>&1; then
     python3 -m venv "$tmp/check-venv" >/dev/null 2>&1 || fail 'Não foi possível preparar um ambiente Python isolado.'
 fi
 
-commit=$(curl -fsSL "$api" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')
-[[ $commit =~ ^[0-9a-f]{40}$ ]] || fail 'O GitHub retornou uma revisão inválida.'
-base="https://raw.githubusercontent.com/$repo/$commit"
-fetch() { curl -fsSL "$base/$1" -o "$tmp/$2"; }
-fetch programas-callas-os/atualizador/callas-update-gui.py callas-update-gui.py
-fetch programas-callas-os/central/callas-central-portable.py callas-central-portable.py
+# CALLAS_CENTRAL_SOURCE instala a partir de uma cópia local do repositório, para testes.
+source_dir="${CALLAS_CENTRAL_SOURCE:-}"
+if [[ -n $source_dir ]]; then
+    commit=local
+    fetch() { cp -- "$source_dir/$1" "$tmp/$2"; }
+else
+    commit=$(curl -fsSL "$api" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail 'O GitHub retornou uma revisão inválida.'
+    base="https://raw.githubusercontent.com/$repo/$commit"
+    fetch() { curl -fsSL --retry 3 "$base/$1" -o "$tmp/$2" || fail "Não consegui baixar $1. Nada foi instalado."; }
+fi
+
+programs=(
+    atualizador/callas-update-gui.py
+    atualizador/callas-appearance.py
+    atualizador/callas-widget.py
+    temas/callas-dolphin.py
+    central/callas-central-portable.py
+    central/callas-portable-apps.py
+)
+resources=(
+    programas-callas-os/atualizador/callas-apps.json
+    programas-callas-os/central/callas-portable-apps.json
+    programas-callas-os/relogio/relogio-moderno.plasmoid
+    assets/central-callas-os/default-app-icons.json
+)
+# Usados só para gerar os temas; a Central guarda as cópias finais no perfil.
+theme_files=(
+    programas-callas-os/temas/glass-art.py
+    assets/logo/callas-plasma-icon.png
+    assets/logo/callas-kde-menu.png
+    assets/wallpapers/lockscreen/background.jpg
+    assets/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png
+    assets/wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg
+    assets/wallpapers/desktop/callas-wallpaper-black.jpg
+    assets/wallpapers/desktop/callas-wallpaper-crimson.jpg
+    assets/wallpapers/desktop/callas-wallpaper-emerald.jpg
+    assets/wallpapers/desktop/callas-wallpaper-sunset.jpg
+    assets/wallpapers/desktop/callas-wallpaper-violet.jpg
+)
+printf 'Baixando a Central, os temas e os wallpapers do Callas OS...\n'
+mkdir "$tmp/stage"
+fetch programas-callas-os/atualizador/VERSION VERSION
+for file in "${programs[@]}"; do fetch "programas-callas-os/$file" "${file##*/}"; done
+for file in "${resources[@]}"; do fetch "$file" "${file##*/}"; done
+for file in "${theme_files[@]}"; do fetch "$file" "stage/${file##*/}"; done
+version=$(tr -d '[:space:]' < "$tmp/VERSION")
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'A versão publicada da Central é inválida.'
 
 python3 "$tmp/callas-central-portable.py" --check-plasma
 platform=$(python3 "$tmp/callas-central-portable.py" --platform) || fail 'Esta distribuição não está na lista de gerenciadores compatíveis.'
@@ -71,11 +113,14 @@ app="$data_home/callas-central"
 applications="$data_home/applications"
 icons="$data_home/icons/hicolor/scalable/apps"
 install -d -m 0755 "$app" "$applications" "$icons"
-install -m 0755 "$tmp/callas-update-gui.py" "$app/callas-update-gui.py"
-install -m 0755 "$tmp/callas-central-portable.py" "$app/callas-central-portable.py"
-printf '{"mode":"portable","distribution":%s}\n' "$(printf '%s' "$distribution" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" > "$app/portable.json"
+for file in "${programs[@]}"; do install -m 0755 "$tmp/${file##*/}" "$app/${file##*/}"; done
+for file in "${resources[@]}"; do install -m 0644 "$tmp/${file##*/}" "$app/${file##*/}"; done
+printf '{"mode":"portable","version":"%s","distribution":%s}\n' "$version" "$(printf '%s' "$distribution" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" > "$app/portable.json"
 python3 -m venv "$app/venv"
 "$app/venv/bin/python" -m pip install --disable-pip-version-check --no-input 'PySide6>=6.7,<7'
+
+# Os temas ficam disponíveis no perfil, mas nenhum é aplicado durante a instalação.
+python3 "$app/callas-appearance.py" provision "$tmp/stage"
 
 cat > "$tmp/callas-update-askpass" <<ASKPASS
 #!/bin/sh
@@ -90,7 +135,7 @@ Name=Central Callas OS
 Comment=Programas, atualizações e configurações para KDE Plasma
 Exec="$app/venv/bin/python" "$app/callas-update-gui.py"
 TryExec=$app/venv/bin/python
-Icon=callas-update
+Icon=$icons/callas-update.svg
 Terminal=false
 Categories=System;
 Keywords=Callas;Plasma;Fedora;CachyOS;Bazzite;Flatpak;
@@ -103,6 +148,7 @@ SVG
 install -m 0644 "$tmp/io.github.Callas157.AtualizadorDoSistema.desktop" "$applications/io.github.Callas157.AtualizadorDoSistema.desktop"
 install -m 0644 "$tmp/callas-update.svg" "$icons/callas-update.svg"
 if command -v update-desktop-database >/dev/null; then update-desktop-database "$applications" || true; fi
-printf 'Central Callas OS instalada para %s. Abra-a pelo menu do KDE Plasma.\n' "$distribution"
+if command -v kbuildsycoca6 >/dev/null; then kbuildsycoca6 >/dev/null 2>&1 || true; fi
+printf 'Central Callas OS %s instalada para %s. Abra-a pelo menu do KDE Plasma.\n' "$version" "$distribution"
 printf 'Instalação por usuário: %s\n' "$app"
 printf 'Revisão instalada: %s\n' "$commit"

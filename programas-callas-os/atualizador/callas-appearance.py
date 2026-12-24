@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Glass Collection resources and per-session Plasma 6 application."""
 import argparse
+import ast
 from configparser import ConfigParser, Error as ConfigError
 from contextlib import contextmanager
 import fcntl
@@ -150,6 +151,7 @@ GLASS_LOCK_STYLE = """        // Callas Glass: decoration only; the native MainB
 """
 DOLPHIN_LAUNCHER = Path('/usr/local/libexec/callas-dolphin')
 DOLPHIN_STYLE = Path('/usr/local/lib/callas-os/qt6/plugins/styles/libcallas-dolphin-style.so')
+CHANGE_ICONS = '/usr/lib/plasma-changeicons'
 DOLPHIN_CLASS = r'(?i)^(?:org[.]kde[.])?dolphin(?: +(?:org[.]kde[.])?dolphin)?$'
 LAYOUT_SCRIPT = """
 const existing = panels();
@@ -163,6 +165,23 @@ selected.forEach(panel => {
     panel.floating = true;
 });
 """
+
+# The standalone Central keeps every resource in the user's own folders.
+PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
+USER_DATA = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+if PORTABLE:
+    APP = Path(__file__).resolve().parent
+    ASSETS = APP / 'glass'
+    SYSTEM_LOCK = ASSETS / 'wallpapers/lockscreen/background.jpg'
+    MENU_ICON = USER_DATA / 'icons/hicolor/scalable/apps/callas-kde-menu.png'
+    DOLPHIN_LAUNCHER = APP / 'callas-dolphin.py'
+    CHANGE_ICONS = next((path for path in (
+        '/usr/lib/plasma-changeicons', '/usr/libexec/plasma-changeicons',
+        '/usr/lib64/libexec/plasma-changeicons', '/usr/lib/x86_64-linux-gnu/libexec/plasma-changeicons',
+        '/usr/lib/aarch64-linux-gnu/libexec/plasma-changeicons') if Path(path).is_file()), None)
+DOLPHIN_MARKER = '# Gerenciado pelo Callas OS Glass\n'
+KVANTUM_STYLES = ('/usr/lib/qt6/plugins', '/usr/lib64/qt6/plugins', '/usr/lib/x86_64-linux-gnu/qt6/plugins',
+                  '/usr/lib/aarch64-linux-gnu/qt6/plugins')
 
 
 def source_wallpaper(theme, role):
@@ -311,43 +330,11 @@ def provision_resources(stage, root):
     backgrounds.update((BLUE_GREETER, LEGACY_BLACK_GREETER))
     for name in sorted(backgrounds):
         atomic(resources / name, (stage / Path(name).name).read_bytes())
-    for theme in THEMES:
-        identifier = f'Callas-{theme}'
-        share = root / 'usr/local/share'
-        atomic(share / 'color-schemes' / f'{identifier}.colors', scheme(theme).encode())
-        style = share / 'plasma/desktoptheme' / identifier
-        metadata = {'KPlugin': {'Id': identifier, 'Name': THEMES[theme][0], 'Version': '1.0',
-                                 'License': 'GPL-2.0-or-later', 'EnabledByDefault': True},
-                    'X-Plasma-API': '5.0'}
-        atomic(style / 'metadata.json', json.dumps(metadata).encode())
-        atomic(style / 'plasmarc', b'[Settings]\nFallbackTheme=breeze-dark\n')
-        atomic(style / 'colors', scheme(theme).encode())
-        panel, menu = PLASMA_SURFACES[theme]
-        art['install'](stage, share, theme, THEMES[theme], panel=panel, menu=menu, write=atomic, search=search)
-        package_id = f'org.callasos.glass.{theme}'
-        package = share / 'plasma/look-and-feel' / package_id
-        metadata['KPackageStructure'] = 'Plasma/LookAndFeel'
-        metadata['KPlugin']['Id'] = package_id
-        metadata.pop('X-Plasma-API', None)
-        atomic(package / 'metadata.json', json.dumps(metadata).encode())
-        defaults = (
-            f'[kdeglobals][General]\nColorScheme={identifier}\n'
-            f'\n[kdeglobals][Icons]\nTheme={identifier}\n'
-            f'\n[plasmarc][Theme]\nname={identifier}\n'
-        )
-        atomic(package / 'contents/defaults', defaults.encode())
+    provision_themes(stage, root / 'usr/local/share', art, search)
     # Keep the other default path used by earlier installations in sync.
     default_lock = resources / source_wallpaper('blue', 'lock')
     atomic(root / SYSTEM_LOCK.relative_to('/'), default_lock.read_bytes())
-    catalog = [
-        {'id': theme, 'name': name, 'desktop': str(wallpaper(ASSETS, theme, 'desktop')),
-         'login': str(wallpaper(ASSETS, theme, 'login')),
-         'accent': accent, 'background': background, 'highlight': highlight,
-         'surface': mix(background, accent, .04),
-         'panel': PLASMA_SURFACES[theme][0], 'menu': PLASMA_SURFACES[theme][1]}
-        for theme, (name, accent, background, highlight) in THEMES.items()
-    ]
-    atomic(resources / 'catalog.json', json.dumps(catalog, ensure_ascii=False).encode())
+    write_catalog(resources)
     provision_dolphin(stage, root)
     greeter = root / GREETER.relative_to('/')
     for name in ('Main.qml', 'metadata.desktop'):
@@ -372,6 +359,56 @@ Exec=/usr/local/libexec/callas-appearance startup
 NoDisplay=true
 '''
     atomic(root / 'etc/xdg/autostart/callas-appearance.desktop', entry)
+
+
+def provision_themes(stage, share, art, search):
+    for theme in THEMES:
+        identifier = f'Callas-{theme}'
+        atomic(share / 'color-schemes' / f'{identifier}.colors', scheme(theme).encode())
+        style = share / 'plasma/desktoptheme' / identifier
+        metadata = {'KPlugin': {'Id': identifier, 'Name': THEMES[theme][0], 'Version': '1.0',
+                                 'License': 'GPL-2.0-or-later', 'EnabledByDefault': True},
+                    'X-Plasma-API': '5.0'}
+        atomic(style / 'metadata.json', json.dumps(metadata).encode())
+        atomic(style / 'plasmarc', b'[Settings]\nFallbackTheme=breeze-dark\n')
+        atomic(style / 'colors', scheme(theme).encode())
+        panel, menu = PLASMA_SURFACES[theme]
+        art['install'](stage, share, theme, THEMES[theme], panel=panel, menu=menu, write=atomic, search=search)
+        package_id = f'org.callasos.glass.{theme}'
+        package = share / 'plasma/look-and-feel' / package_id
+        metadata['KPackageStructure'] = 'Plasma/LookAndFeel'
+        metadata['KPlugin']['Id'] = package_id
+        metadata.pop('X-Plasma-API', None)
+        atomic(package / 'metadata.json', json.dumps(metadata).encode())
+        defaults = (
+            f'[kdeglobals][General]\nColorScheme={identifier}\n'
+            f'\n[kdeglobals][Icons]\nTheme={identifier}\n'
+            f'\n[plasmarc][Theme]\nname={identifier}\n'
+        )
+        atomic(package / 'contents/defaults', defaults.encode())
+
+
+def write_catalog(resources):
+    catalog = [
+        {'id': theme, 'name': name, 'desktop': str(wallpaper(ASSETS, theme, 'desktop')),
+         'login': str(wallpaper(ASSETS, theme, 'login')),
+         'accent': accent, 'background': background, 'highlight': highlight,
+         'surface': mix(background, accent, .04),
+         'panel': PLASMA_SURFACES[theme][0], 'menu': PLASMA_SURFACES[theme][1]}
+        for theme, (name, accent, background, highlight) in THEMES.items()
+    ]
+    atomic(resources / 'catalog.json', json.dumps(catalog, ensure_ascii=False).encode())
+
+
+def provision_portable(stage):
+    """Install the same collection for one user, without touching the system."""
+    art = runpy.run_path(str(stage / 'glass-art.py'))
+    atomic(MENU_ICON, (stage / MENU_ICON.name).read_bytes())
+    backgrounds = {source_wallpaper(theme, role) for theme in THEMES for role in ('desktop', 'login', 'lock')}
+    for name in sorted(backgrounds):
+        atomic(ASSETS / name, (stage / Path(name).name).read_bytes())
+    provision_themes(stage, USER_DATA, art, art['stock_search_field'](Path('/')))
+    write_catalog(ASSETS)
 
 
 def migrate_greeter_wallpaper(path, key, legacy_paths, replacement):
@@ -573,6 +610,73 @@ currentPanels.forEach(panel => panel.widgets('org.kde.plasma.kickoff').forEach(m
 """ % (json.dumps(legacy), json.dumps(str(MENU_ICON)))
 
 
+SNAPSHOT_SCRIPT = """
+print('CALLAS_SNAPSHOT:' + JSON.stringify({
+    panels: panels().map(panel => ({id: panel.id, location: panel.location, height: panel.height,
+        opacity: panel.opacity, floating: panel.floating,
+        menus: panel.widgets('org.kde.plasma.kickoff').map(menu => {
+            menu.currentConfigGroup = ['General'];
+            return {id: menu.id, icon: String(menu.readConfig('icon', 'start-here-kde-symbolic'))};
+        })})),
+    desktops: desktops().map(desktop => {
+        desktop.currentConfigGroup = ['Wallpaper', 'org.kde.image', 'General'];
+        return {id: desktop.id, plugin: desktop.wallpaperPlugin, image: String(desktop.readConfig('Image', ''))};
+    })
+}));
+"""
+MENU_SCRIPT = """
+panels().forEach(panel => panel.widgets('org.kde.plasma.kickoff').forEach(menu => {
+    menu.currentConfigGroup = ['General'];
+    menu.writeConfig('icon', %s);
+    menu.reloadConfig();
+}));
+"""
+RESTORE_SCRIPT = """
+const saved = %s;
+panels().forEach(panel => {
+    const old = saved.panels.find(item => item.id === panel.id);
+    if (!old) return;
+    panel.location = old.location;
+    panel.height = old.height;
+    panel.opacity = old.opacity;
+    panel.floating = old.floating;
+    panel.widgets('org.kde.plasma.kickoff').forEach(menu => {
+        const icon = old.menus.find(item => item.id === menu.id);
+        if (!icon) return;
+        menu.currentConfigGroup = ['General'];
+        menu.writeConfig('icon', icon.icon);
+        menu.reloadConfig();
+    });
+});
+desktops().forEach(desktop => {
+    const old = saved.desktops.find(item => item.id === desktop.id);
+    if (!old) return;
+    desktop.currentConfigGroup = ['Wallpaper', 'org.kde.image', 'General'];
+    desktop.writeConfig('Image', old.image);
+    desktop.wallpaperPlugin = old.plugin;
+    desktop.reloadConfig();
+});
+"""
+
+
+def plasma_reply(output):
+    """Decode the string tuple printed by gdbus."""
+    try:
+        text = ast.literal_eval(output.strip())[0]
+        # Plasma joins consecutive print() calls without a line break.
+        reply, _ = json.JSONDecoder().raw_decode(text.split('CALLAS_SNAPSHOT:', 1)[1])
+        if not reply['desktops']:
+            raise ValueError('nenhuma área de trabalho')
+        return reply
+    except (ValueError, SyntaxError, LookupError, TypeError) as error:
+        raise ValueError('O Plasma não informou a aparência atual; nada foi alterado.') from error
+
+
+def kvantum_available():
+    return (Path('/usr/share/Kvantum/KvArcDark/KvArcDark.kvconfig').is_file()
+            and any(Path(folder, 'styles/libkvantum.so').is_file() for folder in KVANTUM_STYLES))
+
+
 class Session:
     def __init__(self, config, state, assets=ASSETS, *, data=None, run=command):
         self.config = config
@@ -664,6 +768,112 @@ class Session:
             updated = text[:current.start()] + 'Icon=callas-update' + text[current.end():]
             atomic(entry, updated.encode(), stat.S_IMODE(entry.stat().st_mode))
 
+    def key(self, file, group, name, default=''):
+        return self.run(['kreadconfig6', '--file', file, '--group', group, '--key', name,
+                         '--default', default]).rstrip('\n')
+
+    def lock_key(self, *groups):
+        base = ['--file', 'kscreenlockerrc', '--group', 'Greeter']
+        for group in groups:
+            base += ['--group', group]
+        return base
+
+    def snapshot(self):
+        """Record what the first Callas theme replaces, so the user can go back."""
+        plugin = self.run(['kreadconfig6', *self.lock_key(), '--key', 'WallpaperPlugin',
+                           '--default', 'org.kde.image']).rstrip('\n')
+        image = self.run(['kreadconfig6', *self.lock_key('Wallpaper', 'org.kde.image', 'General'),
+                          '--key', 'Image']).rstrip('\n')
+        return {'scheme': self.key('kdeglobals', 'General', 'ColorScheme', 'BreezeDark'),
+                'accent': self.key('kdeglobals', 'General', 'AccentColor'),
+                'icons': self.key('kdeglobals', 'Icons', 'Theme', 'breeze-dark'),
+                'style': self.key('plasmarc', 'Theme', 'name', 'default'),
+                'lock': {'plugin': plugin, 'image': image},
+                'plasma': plasma_reply(self.run(plasma(SNAPSHOT_SCRIPT)))}
+
+    def write_lock(self, plugin, image):
+        target = self.lock_key('Wallpaper', 'org.kde.image', 'General')
+        self.run(['kwriteconfig6', *target, '--key', 'Image', *([image] if image else ['--delete'])])
+        self.run(['kwriteconfig6', *self.lock_key(), '--key', 'WallpaperPlugin', plugin])
+        try:
+            self.run(['gdbus', 'call', '--session', '--dest', 'org.kde.screensaver',
+                      '--object-path', '/ScreenSaver', '--method', 'org.kde.screensaver.configure'])
+        except (OSError, subprocess.SubprocessError):
+            pass  # The locker also reads the setting on the next login.
+
+    def apply_portable(self, theme, *, colors=False, layout=False, desktop=False, lock=False, boot_id=None):
+        with self.lock():
+            state = self.read()
+            if 'original' not in state:
+                original = self.snapshot()
+                if original['scheme'].startswith('Callas-'):
+                    original.update(scheme='BreezeDark', icons='breeze-dark', style='default')
+                state['original'] = original
+                self.write(state)
+            if colors and boot_id:
+                state['skip_boot'] = boot_id
+            if colors:
+                self.portable_dolphin()
+            self._apply(theme, state, colors=colors, layout=layout, desktop=desktop)
+            if layout:
+                self.run(plasma(MENU_SCRIPT % json.dumps(str(MENU_ICON))))
+            if lock:
+                self.write_lock('org.kde.image', SYSTEM_LOCK.as_uri())
+
+    def restore_portable(self):
+        with self.lock():
+            state = self.read()
+            original = state.get('original')
+            if not original:
+                raise ValueError('Nenhuma aparência anterior foi registrada neste perfil.')
+            if CHANGE_ICONS:
+                self.run([CHANGE_ICONS, original['icons']])
+            self.run(['plasma-apply-colorscheme', original['scheme']])
+            if original['accent']:
+                self.run(['kwriteconfig6', '--file', 'kdeglobals', '--group', 'General',
+                          '--key', 'AccentColor', original['accent']])
+            self.run(['plasma-apply-desktoptheme', original['style']])
+            self.run(plasma(RESTORE_SCRIPT % json.dumps(original['plasma'])))
+            self.write_lock(original['lock']['plugin'], original['lock']['image'])
+            self.portable_dolphin(remove=True)
+            decoration = self.config / 'breezerc'
+            if decoration.is_file() and not decoration.is_symlink():
+                text = decoration.read_text(encoding='utf-8')
+                trimmed = re.sub(r'\n*\[Windeco Exception \d+\]\nEnabled=true\nExceptionType=0\nExceptionPattern='
+                                 + re.escape(DOLPHIN_CLASS) + r'\nMask=16\nBorderSize=0\nHideTitleBar=false\n\Z',
+                                 '\n', text).lstrip('\n')
+                if trimmed != text:
+                    atomic(decoration, trimmed.encode(), stat.S_IMODE(decoration.stat().st_mode))
+            self.run(['kbuildsycoca6', '--noincremental'])
+            self.autostart(False)
+            for name in ('original', 'active', 'rotation', 'rotate_wallpaper', 'planned_boot', 'planned_theme', 'error'):
+                state.pop(name, None)
+            self.write(state)
+
+    def autostart(self, enabled):
+        path = self.config / 'autostart/callas-appearance.desktop'
+        if enabled:
+            atomic(path, ('[Desktop Entry]\nName=Callas OS Glass\nType=Application\nOnlyShowIn=KDE;\n'
+                          f'Exec="{Path(__file__).resolve()}" startup\nNoDisplay=true\n').encode())
+        else:
+            path.unlink(missing_ok=True)
+
+    def portable_dolphin(self, *, remove=False):
+        """Open Dolphin with the glass style where the distribution provides Kvantum."""
+        entry = self.data / 'applications/org.kde.dolphin.desktop'
+        if entry.is_symlink() or (entry.is_file()
+                                  and not entry.read_text(encoding='utf-8').startswith(DOLPHIN_MARKER)):
+            return
+        source = Path('/usr/share/applications/org.kde.dolphin.desktop')
+        if remove or not source.is_file() or not kvantum_available():
+            entry.unlink(missing_ok=True)
+            return
+        text, changed = re.subn(r'(?m)^Exec=(?:/usr/bin/)?dolphin(?=\s|$)', lambda _: f'Exec="{DOLPHIN_LAUNCHER}"',
+                                source.read_text(encoding='utf-8'))
+        if changed:
+            text = re.sub(r'(?mi)^DBusActivatable=true$', 'DBusActivatable=false', text)
+            atomic(entry, (DOLPHIN_MARKER + text).encode())
+
     def round_dolphin(self, path):
         if path.is_symlink():
             return
@@ -726,7 +936,8 @@ class Session:
                               '--key', 'ColorScheme', ''])
                 # Dolphin re-renders cached folder pixmaps on a palette change. Its
                 # icon loader must already point at the new theme when that happens.
-                self.run(['/usr/lib/plasma-changeicons', identifier])
+                if CHANGE_ICONS:
+                    self.run([CHANGE_ICONS, identifier])
                 self.run(['plasma-apply-colorscheme', identifier])
                 self.run(['plasma-apply-desktoptheme', identifier])
             if layout or desktop:
@@ -840,6 +1051,10 @@ class Session:
                 time.sleep(delay)
             try:
                 self.run(plasma(''))
+                if PORTABLE:
+                    # Another distribution's look is never migrated automatically.
+                    self.rotate(boot_id)
+                    return
                 self.migrate_lock_wallpaper()
                 self.startup(boot_id)
                 self.migrate_menu_icon()
@@ -853,6 +1068,32 @@ class Session:
                 state['error'] = (getattr(last_error, 'stderr', None) or str(last_error)).strip()
                 self.write(state)
         raise last_error
+
+
+def portable_main(args):
+    if os.geteuid() == 0:
+        raise ValueError('Use a conta da sessão gráfica para alterar a aparência.')
+    if args.command == 'provision':
+        provision_portable(args.stage)
+        return
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
+    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'callas-appearance'
+    session = Session(config, state, assets=ASSETS, data=USER_DATA)
+    boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    if args.command == 'apply':
+        session.apply_portable(args.theme, colors=args.colors, layout=args.layout, desktop=args.desktop,
+                               lock=args.lock, boot_id=boot_id)
+    elif args.command == 'rotation':
+        session.set_rotation(args.enabled == 'on', args.wallpaper == 'on', boot_id=boot_id)
+        session.autostart(args.enabled == 'on')
+    elif args.command == 'startup':
+        session.startup_when_ready(boot_id)
+    elif args.command == 'restore':
+        session.restore_portable()
+    elif args.command == 'status':
+        print(json.dumps({**session.read(), 'kvantum': kvantum_available()}, ensure_ascii=False))
+    else:
+        raise ValueError('Esta função depende do Callas OS instalado.')
 
 
 def main():
@@ -878,10 +1119,14 @@ def main():
     activation = greeter.add_mutually_exclusive_group()
     activation.add_argument('--activate', action='store_true')
     activation.add_argument('--deactivate', action='store_true')
-    for option in ('startup', 'status', 'mark-clean', 'migrate-menu-icon', 'migrate-lock-wallpaper', 'refresh-lock-style'):
+    for option in ('startup', 'status', 'mark-clean', 'migrate-menu-icon', 'migrate-lock-wallpaper', 'refresh-lock-style',
+                   'restore'):
         commands.add_parser(option)
     args = parser.parse_args()
     try:
+        if PORTABLE:
+            portable_main(args)
+            return
         if args.command == 'sddm':
             sddm(args.theme, set_wallpaper=args.wallpaper, keep_palette=args.keep_palette,
                  activate=args.activate, deactivate=args.deactivate, primary_output=args.primary_output)

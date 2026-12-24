@@ -1,0 +1,108 @@
+"""Glass Collection in the standalone Central: user files only, and a way back."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+PROGRAMS = ROOT / 'programas-callas-os'
+SNAPSHOT = {'panels': [{'id': 2, 'location': 'top', 'height': 40, 'opacity': 'adaptive', 'floating': False,
+                        'menus': [{'id': 3, 'icon': 'distro'}]}],
+            'desktops': [{'id': 1, 'plugin': 'example.video', 'image': ''}]}
+KEYS = {'ColorScheme': 'Vapor', 'Theme': 'breeze-dark', 'name': 'Vapor', 'WallpaperPlugin': 'org.kde.image',
+        'Image': 'file:///old.png'}
+
+
+class PortableAppearanceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        self.data = self.home / 'data'
+        app = self.data / 'callas-central'
+        app.mkdir(parents=True)
+        (app / 'portable.json').write_text('{}')
+        shutil.copy(PROGRAMS / 'atualizador/callas-appearance.py', app)
+        environment = patch.dict(os.environ, XDG_DATA_HOME=str(self.data))
+        environment.start()
+        self.addCleanup(environment.stop)
+        spec = importlib.util.spec_from_file_location('portable_appearance', app / 'callas-appearance.py')
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+        self.module.CHANGE_ICONS = '/usr/libexec/plasma-changeicons'
+        self.calls = []
+        self.config = self.home / 'config'
+        self.config.mkdir()
+        self.session = self.module.Session(self.config, self.home / 'state', assets=self.module.ASSETS,
+                                           data=self.data, run=self.run_command)
+
+    def run_command(self, argv):
+        self.calls.append(argv)
+        if argv[0] == 'kreadconfig6':
+            return KEYS.get(argv[argv.index('--key') + 1], '') + '\n'
+        if 'CALLAS_SNAPSHOT' in argv[-1]:
+            return repr(('CALLAS_SNAPSHOT:' + json.dumps(SNAPSHOT) + 'CALLAS_APPLIED',)) + '\n'
+        return ''
+
+    def provision(self):
+        stage = self.home / 'stage'
+        stage.mkdir()
+        files = [PROGRAMS / 'temas/glass-art.py', ROOT / 'assets/logo/callas-plasma-icon.png',
+                 ROOT / 'assets/logo/callas-kde-menu.png', ROOT / 'assets/wallpapers/lockscreen/background.jpg',
+                 ROOT / 'assets' / self.module.DARK_GREETER]
+        files += [ROOT / 'assets' / self.module.source_wallpaper(theme, 'desktop') for theme in self.module.THEMES]
+        for file in files:
+            shutil.copy(file, stage)
+        self.module.provision_portable(stage)
+
+    def test_collection_is_installed_only_in_the_user_profile(self):
+        self.provision()
+        catalog = json.loads((self.module.ASSETS / 'catalog.json').read_text())
+        self.assertEqual({item['id'] for item in catalog}, set(self.module.THEMES))
+        for item in catalog:
+            self.assertTrue(Path(item['desktop']).is_file())
+            self.assertTrue(item['desktop'].startswith(str(self.data)))
+            self.assertTrue((self.data / f"color-schemes/Callas-{item['id']}.colors").is_file())
+            self.assertTrue((self.data / f"icons/Callas-{item['id']}/index.theme").is_file())
+
+    def test_restore_returns_to_the_look_before_the_first_theme(self):
+        self.provision()
+        self.session.apply_portable('blue', colors=True, layout=True, desktop=True, lock=True)
+        self.session.apply_portable('crimson', colors=True)
+        original = self.session.read()['original']
+        self.assertEqual((original['scheme'], original['style'], original['plasma']), ('Vapor', 'Vapor', SNAPSHOT))
+        self.calls.clear()
+        self.session.restore_portable()
+        self.assertIn(['plasma-apply-colorscheme', 'Vapor'], self.calls)
+        self.assertIn(['plasma-apply-desktoptheme', 'Vapor'], self.calls)
+        self.assertTrue(any('example.video' in call[-1] for call in self.calls))
+        self.assertTrue(any(call[0] == 'kwriteconfig6' and call[-1] == 'file:///old.png' for call in self.calls))
+        self.assertNotIn('original', self.session.read())
+        self.assertNotIn('ExceptionPattern', (self.config / 'breezerc').read_text())
+
+    def test_nothing_changes_when_the_current_look_cannot_be_recorded(self):
+        self.provision()
+        self.session.run = lambda argv: self.calls.append(argv) or ''
+        with self.assertRaises(ValueError):
+            self.session.apply_portable('blue', colors=True, layout=True)
+        self.assertFalse(any(call[0].startswith('plasma-apply') for call in self.calls))
+
+    def test_startup_never_themes_another_distribution_by_itself(self):
+        self.session.startup_when_ready('boot-1')
+        self.assertFalse(any(call[0].startswith('plasma-apply') for call in self.calls))
+
+    def test_personal_dolphin_shortcut_is_preserved(self):
+        entry = self.data / 'applications/org.kde.dolphin.desktop'
+        entry.parent.mkdir(parents=True)
+        entry.write_text('[Desktop Entry]\nExec=dolphin --personal\n')
+        self.session.portable_dolphin()
+        self.session.portable_dolphin(remove=True)
+        self.assertIn('--personal', entry.read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()
