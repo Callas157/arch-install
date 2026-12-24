@@ -75,7 +75,7 @@ def stock_search_field(root):
     return None
 
 
-def folder(accent, highlight, glyph):
+def folder(accent, highlight, glyph, rim=None):
     body = (
         f'<defs><linearGradient id="color" x2="0" y2="1" gradientUnits="objectBoundingBox">'
         f'<stop stop-color="{highlight}"/><stop offset="1" stop-color="{accent}"/></linearGradient></defs>'
@@ -83,6 +83,12 @@ def folder(accent, highlight, glyph):
         f'<path fill="{highlight}" d="M8 19h48v9H8z"/>'
         '<rect x="5" y="23" width="54" height="30" rx="5" fill="url(#color)"/>'
     )
+    if rim:
+        # Dark folders need a light edge to stand out from a black window.
+        body += (f'<path fill="none" stroke="{rim}" stroke-opacity=".55" stroke-width="1.5" stroke-linejoin="round" '
+                 'd="M6.2 24V16a5 5 0 0 1 5-4.8h13.6l5 5H52a5.5 5.5 0 0 1 5.5 5.5V24"/>'
+                 f'<rect x="5.75" y="23.75" width="52.5" height="28.5" rx="4.5" fill="none" stroke="{rim}" '
+                 'stroke-width="1.5"/>')
     if glyph:
         body += (
             f'<g fill="none" stroke-linejoin="round" stroke-linecap="round">'
@@ -100,8 +106,9 @@ def central():
 
 
 def install(stage, share, theme, palette, *, panel, menu, write, search=None,
-            opacity=('0.76', '0.88')):
+            opacity=('0.76', '0.88'), folders=None):
     name, accent, _, highlight = palette
+    folders = folders or (accent, highlight, None)
     identifier = f'Callas-{theme}'
     style = share / 'plasma/desktoptheme' / identifier
     for variant in ('', 'translucent', 'opaque', 'solid'):
@@ -120,6 +127,8 @@ def install(stage, share, theme, palette, *, panel, menu, write, search=None,
     write(icons / 'index.theme', index.encode())
     write(icons / 'scalable/apps/callas-plasma-icon.png', (stage / 'callas-plasma-icon.png').read_bytes())
     write(icons / 'scalable/apps/callas-update.svg', central())
-    write(icons / 'scalable/apps/org.kde.dolphin.svg', folder(accent, highlight, FOLDERS['folder']))
+    # The dock and the menu use the first name; Dolphin's own titlebar asks for the second.
+    for icon in ('org.kde.dolphin', 'system-file-manager'):
+        write(icons / 'scalable/apps' / f'{icon}.svg', folder(*folders[:2], FOLDERS['folder'], folders[2]))
     for icon, glyph in FOLDERS.items():
-        write(icons / 'scalable/places' / f'{icon}.svg', folder(accent, highlight, glyph))
+        write(icons / 'scalable/places' / f'{icon}.svg', folder(*folders[:2], glyph, folders[2]))

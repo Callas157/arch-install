@@ -37,6 +37,8 @@ PLASMA_SURFACES = {
 }
 # Panel, popup and Dolphin opacity. Black needs more, or a bright wallpaper turns it grey.
 GLASS_OPACITY = {'black': ('0.92', '0.95', '.90')}
+# Folder base, front and edge colours; the other themes use their accent.
+FOLDER_COLORS = {'black': ('#262626', '#525252', '#9e9e9e')}
 DEFAULT_OPACITY = ('0.76', '0.88', '.66')
 BLUE_DESKTOP = 'wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg'
 BLUE_GREETER = 'login/background.png'
@@ -50,7 +52,7 @@ SDDM_MAIN_CONFIG = Path('/etc/sddm.conf')
 SDDM_SYSTEM_CONFIG = Path('/usr/lib/sddm/sddm.conf.d')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
 SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
-VISUAL_REVISION = 6
+VISUAL_REVISION = 7
 MENU_ICON = Path('/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png')
 BLACK_MENU_ICON = MENU_ICON.with_name('callas-kde-menu-black.png')
 LEGACY_MENU_ICON = Path('/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png')
@@ -152,6 +154,7 @@ GLASS_LOCK_STYLE = """        // Callas Glass: decoration only; the native MainB
 
         }
 """
+ICON_NOTICE_DELAY = .3
 DOLPHIN_LAUNCHER = Path('/usr/local/libexec/callas-dolphin')
 DOLPHIN_STYLE = Path('/usr/local/lib/callas-os/qt6/plugins/styles/libcallas-dolphin-style.so')
 CHANGE_ICONS = '/usr/lib/plasma-changeicons'
@@ -377,7 +380,7 @@ def provision_themes(stage, share, art, search):
         atomic(style / 'colors', scheme(theme).encode())
         panel, menu = PLASMA_SURFACES[theme]
         art['install'](stage, share, theme, THEMES[theme], panel=panel, menu=menu, write=atomic, search=search,
-                       opacity=GLASS_OPACITY.get(theme, DEFAULT_OPACITY)[:2])
+                       opacity=GLASS_OPACITY.get(theme, DEFAULT_OPACITY)[:2], folders=FOLDER_COLORS.get(theme))
         package_id = f'org.callasos.glass.{theme}'
         package = share / 'plasma/look-and-feel' / package_id
         metadata['KPackageStructure'] = 'Plasma/LookAndFeel'
@@ -890,6 +893,19 @@ class Session:
             text = re.sub(r'(?mi)^DBusActivatable=true$', 'DBusActivatable=false', text)
             atomic(entry, (DOLPHIN_MARKER + text).encode())
 
+    def refresh_titlebar_icons(self):
+        """Tell KWin the new icon theme first, then make it drop the icons already drawn."""
+        try:
+            self.run(['gdbus', 'emit', '--session', '--object-path', '/KGlobalSettings',
+                      '--signal', 'org.kde.KGlobalSettings.notifyChange', '5', '0'])
+            time.sleep(ICON_NOTICE_DELAY)
+            # The first group updates the theme name; the others redraw with it.
+            for group in range(6):
+                self.run(['gdbus', 'emit', '--session', '--object-path', '/KIconLoader',
+                          '--signal', 'org.kde.KIconLoader.iconChanged', str(group)])
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f'O ícone da janela muda no próximo login ({error}).', flush=True)
+
     def round_dolphin(self, path):
         if path.is_symlink():
             return
@@ -944,8 +960,9 @@ class Session:
                 try:
                     config.read(self.config / 'kdeglobals', encoding='utf-8')
                     current = config.get('General', 'ColorScheme', fallback='')
+                    icons = config.get('Icons', 'Theme', fallback='')
                 except (OSError, ConfigError, UnicodeError):
-                    current = ''
+                    current = icons = ''
                 if current == identifier:
                     # Plasma skips opening the updated scheme when its existing ID matches.
                     self.run(['kwriteconfig6', '--file', 'kdeglobals', '--group', 'General',
@@ -953,6 +970,9 @@ class Session:
                 # Dolphin re-renders cached folder pixmaps on a palette change. Its
                 # icon loader must already point at the new theme when that happens.
                 if CHANGE_ICONS:
+                    if icons.startswith('Callas-'):
+                        # The dock and KWin keep cached icons between two themes of the collection.
+                        self.run([CHANGE_ICONS, 'breeze-dark'])
                     self.run([CHANGE_ICONS, identifier])
                 self.run(['plasma-apply-colorscheme', identifier])
                 self.run(['plasma-apply-desktoptheme', identifier])
@@ -967,6 +987,7 @@ class Session:
                 self.run(['kbuildsycoca6', '--noincremental'])
             if colors:
                 self.round_dolphin(decoration)
+                self.refresh_titlebar_icons()
             state.pop('error', None)
             if colors:
                 state.update(active=theme, migrated=True, visual_revision=VISUAL_REVISION)

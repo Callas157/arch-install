@@ -104,6 +104,26 @@ class PortableAppearanceTests(unittest.TestCase):
         panel = (self.data / 'plasma/desktoptheme/Callas-violet/widgets/panel-background.svg').read_text()
         self.assertIn('fill-opacity="0.76"', panel)
 
+    def test_black_folders_are_graphite_and_every_theme_covers_dolphin_titlebar(self):
+        self.provision()
+        for theme in self.module.THEMES:
+            icons = self.data / f'icons/Callas-{theme}/scalable'
+            self.assertEqual((icons / 'apps/system-file-manager.svg').read_bytes(),
+                             (icons / 'apps/org.kde.dolphin.svg').read_bytes())
+            for name in ('apps/org.kde.dolphin.svg', 'places/folder.svg', 'places/folder-music.svg'):
+                self.assertEqual('#525252' in (icons / name).read_text(), theme == 'black')
+
+    def test_cached_icons_are_dropped_between_two_callas_themes(self):
+        self.provision()
+        for current, expected in (('breeze-dark', ['Callas-black']), ('Callas-black', ['breeze-dark', 'Callas-black']),
+                                  ('Callas-blue', ['breeze-dark', 'Callas-black'])):
+            (self.config / 'kdeglobals').write_text(f'[Icons]\nTheme={current}\n')
+            self.calls.clear()
+            self.session.apply_portable('black', colors=True)
+            self.assertEqual([call[1] for call in self.calls if call[0] == self.module.CHANGE_ICONS], expected)
+            signals = [call[call.index('--signal') + 1].rpartition('.')[2] for call in self.calls if '--signal' in call]
+            self.assertEqual(signals[-7:], ['notifyChange'] + ['iconChanged'] * 6)
+
     def test_nothing_changes_when_the_current_look_cannot_be_recorded(self):
         self.provision()
         self.session.run = lambda argv: self.calls.append(argv) or ''

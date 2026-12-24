@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.54.0 — 2026-12-24
+
+- No tema **Black Glass**, as pastas do Dolphin e o ícone dele na dock agora são grafite escuro com borda prateada, em vez de quase brancos.
+- O ícone no topo da janela do Dolphin acompanha a cor do tema nos seis temas. Antes, ele podia aparecer no azul padrão do KDE.
+
 ## 3.53.0 — 2026-12-24
 
 - A Central lembra as opções que você marca ou desmarca na aba **Aparência** e em **Desinstalar aplicativos**, mesmo depois de fechar. A escolha é salva na hora do clique.
