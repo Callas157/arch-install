@@ -17,7 +17,7 @@ class DolphinGlassTests(unittest.TestCase):
             root = Path(scratch)
             template = root / 'stock'
             template.mkdir()
-            stock_config = '[%General]\n[GeneralColors]\n[Hacks]\n[ItemView]\n[Toolbar]\n'
+            stock_config = '[%General]\n[GeneralColors]\n[Hacks]\n[Focus]\nframe=true\nframe.element=focus\n[ItemView]\n[Toolbar]\n'
             stock_svg = ('<svg xmlns="http://www.w3.org/2000/svg">'
                          '<rect id="itemview-toggled" style="fill:#5294e2"/>'
                          '<rect id="dock-normal" style="fill:#383c4a"/>'
@@ -38,6 +38,7 @@ class DolphinGlassTests(unittest.TestCase):
             for key in ('menu_blur_radius', 'tooltip_blur_radius'):
                 self.assertEqual(config['%General'].getint(key), 10)
             self.assertEqual(config['ItemView']['text.press.color'], '#15151a')
+            self.assertEqual(dict(config['Focus']), {'frame': 'false', 'interior': 'false'})
             self.assertEqual(config['WindowTranslucent']['interior.element'], 'callas-window')
             self.assertEqual(config.get('DialogTranslucent', 'interior.element', fallback=None), 'callas-window')
 

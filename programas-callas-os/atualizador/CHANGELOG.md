@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.55.1 — 2026-12-24
+
+- No Dolphin com vidro, o quadrado tracejado não aparece mais em volta de um arquivo ou pasta que não foi selecionado. A cor de seleção continua igual.
+
 ## 3.55.0 — 2026-12-24
 
 - O **Claude Code** é o primeiro item da aba **Programas**, com instalar, abrir, atualizar e desinstalar. A Central baixa o aplicativo oficial da Anthropic e confere a assinatura. Funciona no Callas OS, Arch Linux, CachyOS e Bazzite, e também em Fedora, openSUSE, Debian e Ubuntu.

@@ -143,6 +143,9 @@ def configure(kvantum, palette, *, template=TEMPLATE):
         'text.normal.color': '#f5f5f5', 'text.press.color': '#15151a', 'text.toggle.color': '#15151a',
     })
 
+    # Dolphin always keeps one current item; the dashed box made it look selected.
+    config['Focus'] = {'frame': 'false', 'interior': 'false'}
+
     svg = (template / f'{TEMPLATE_NAME}.svg').read_text(encoding='utf-8')
     artwork, close, tail = svg.rpartition('</svg>')
     if not close:
