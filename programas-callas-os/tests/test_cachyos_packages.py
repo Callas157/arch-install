@@ -28,6 +28,12 @@ class CachyosPackagesTests(unittest.TestCase):
         self.assertNotIn('linux-cachyos-eac-headers', eac)
         self.assertNotIn('nvidia-580xx-utils', eac)
 
+    def test_fortnite_setup_adds_only_the_signing_tools_to_eac(self):
+        eac = set(packages.requested_packages('eac', {}, nvidia=False))
+        setup = set(packages.requested_packages('eac-setup', {}, nvidia=False))
+        self.assertEqual(setup - eac, {'sbctl', 'systemd-ukify'})
+        self.assertNotIn('linux-cachyos', setup)
+
     def test_gpu_without_driver_branch_has_actionable_error(self):
         with self.assertRaisesRegex(ValueError, 'NVIDIA'):
             packages.requested_packages('eac', {}, nvidia=True)

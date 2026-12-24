@@ -25,6 +25,16 @@ A preparação distribui duas imagens de kernel UEFI (UKIs), uma para o Linux pr
 
 Confirme o estado atual com `sudo /usr/local/libexec/callas-secure-boot`. Para verificar o boot medido, consulte `bootctl status`. Para consultar o diagnóstico deste boot, use `journalctl -b -u callas-secure-boot.service`.
 
+## Preparar para Fortnite
+
+**Kernel Linux → Preparar para Fortnite** reúne as etapas do perfil EAC. A Central instala os pacotes, prepara as entradas assinadas do Arch como primeiras da ordem UEFI, habilita o serviço temporário `callas-eac-setup.service` e pede o próximo reinício na BIOS. O usuário ativa TPM 2.0 e IOMMU, limpa as chaves do Secure Boot, deixa o Secure Boot ativado e salva.
+
+No boot seguinte, com o firmware em modo de configuração, o serviço cadastra as chaves locais, as da Microsoft e a CA CachyOS EAC com o `sbctl`, sem `--firmware-builtin`, que pode impedir o boot em placas ASUS e Gigabyte. Depois reinicia, seleciona a entrada EAC, valida o boot e a torna principal. O serviço se remove ao concluir ou falhar. Se faltar um passo na BIOS, ele aguarda e a Central mostra qual é.
+
+A tela azul do MokManager, usada pelo Bazzite, não se aplica: o carregador e o kernel EAC do CachyOS são verificados pela base `db`, e o EAC exige que toda MOK cadastrada seja de um fornecedor reconhecido.
+
+- [CachyOS — Easy Anti-Cheat](https://wiki.cachyos.org/configuration/easy_anti_cheat/)
+
 ## VirtualBox com o Callas OS já instalado
 
 Se a tela mostrar `Access Denied` ao carregar `EFI/CallasOS/grubx64.efi`, desligue a VM, desmarque **Secure Boot** e mantenha **EFI** habilitado. Isso permite voltar pelo GRUB e preparar as duas entradas assinadas sem formatar nem reinstalar o disco virtual.

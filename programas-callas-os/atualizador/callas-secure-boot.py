@@ -41,6 +41,9 @@ EAC_KERNEL = 'linux-cachyos-eac'
 PROFILE_STATE = PREPARED.parent
 CACHYOS_STATE = PROFILE_STATE / 'cachyos-uki'
 EAC_STATE = PROFILE_STATE / 'cachyos-eac'
+EAC_SETUP = PROFILE_STATE / 'eac-setup'
+EAC_SETUP_MESSAGE = PROFILE_STATE / 'eac-setup-message'
+EAC_SETUP_UNIT = Path('/etc/systemd/system/callas-eac-setup.service')
 EAC_CERT = Path('/usr/share/cachyos-eac/cachyos-eac-ca.crt')
 EAC_FINGERPRINT = '2decb6430e3ad1221a4e6fd32000297f13be51dc76ab76f41f26fe44c5e836ad'
 EAC_SIGNED_LOADER = Path('/usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed')
@@ -356,6 +359,16 @@ def verify_cachyos_modules(kernel):
             raise ValueError(f'O módulo {module} do kernel EAC precisa da assinatura do fornecedor.')
 
 
+def restore_eac_kernel():
+    """Local signing tools may append a second signature that EAC refuses."""
+    source = Path('/usr/lib/modules') / installed_release(EAC_KERNEL) / 'vmlinuz'
+    image = BOOT / ('vmlinuz-' + EAC_KERNEL)
+    if image.exists() and image.read_bytes() == source.read_bytes():
+        return
+    verify_vendor_signature(source)
+    managed_file(image, source=source)
+
+
 def prepare_eac():
     firmware = esp()
     image, entry, config = eac_paths()
@@ -373,6 +386,7 @@ def prepare_eac():
             or (not config.exists() and (foreign_loader or foreign_entry))):
         raise ValueError('A ESP já tem outra configuração de boot. O padrão existente foi preservado.')
     eac_certificate()
+    restore_eac_kernel()
     check_kernel_pair(EAC_KERNEL)
     verify_vendor_signature(BOOT / ('vmlinuz-' + EAC_KERNEL))
     verify_vendor_signature(EAC_SIGNED_LOADER)
@@ -497,7 +511,7 @@ def install_cachyos(profile):
     with open('/run/put-update.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         esp()
-        if profile != 'eac':
+        if profile not in ('eac', 'eac-setup'):
             regular_signature()
         with open('/run/lock/callas-nvidia-selection.lock', 'a') as driver_lock:
             fcntl.flock(driver_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -506,10 +520,12 @@ def install_cachyos(profile):
             packages.install(profile)
         if profile != 'standard':
             prepare_eac()
-        if profile != 'eac':
+        if profile not in ('eac', 'eac-setup'):
             prepare_cachyos()
     if profile == 'standard':
         select_boot_profile('cachyos-once')
+    elif profile == 'eac-setup':
+        return
     elif profile == 'eac':
         print('Componentes EAC instalados. Use a aba Kernel Linux para testar a entrada.')
         return
@@ -519,6 +535,141 @@ def install_cachyos(profile):
     else:
         select_boot_profile('eac-once')
     print('CALLAS_CACHYOS_BOOTNEXT')
+
+
+EAC_SETUP_SERVICE = """[Unit]
+Description=Conclui a preparacao do Callas OS para Easy Anti-Cheat
+After=local-fs.target systemd-modules-load.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/callas-secure-boot --continue-eac-setup
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target
+"""
+EAC_FIRMWARE_STEPS = ('Na BIOS: ative TPM 2.0 e IOMMU, limpe as chaves do Secure Boot, deixe o Secure Boot '
+                      'ativado, salve e saia.')
+
+
+def eac_keys_trusted():
+    return trusted_key() and trusted_key(EAC_CERT)
+
+
+def enroll_eac_keys():
+    """Enroll the local keys, Microsoft's and the CachyOS EAC CA. False needs a firmware visit."""
+    if eac_keys_trusted():
+        return True
+    eac_certificate()
+    secure, _ = hardware()
+    if secure == 'modo de configuração':
+        # Without --firmware-builtin: ASUS and Gigabyte boards may refuse to boot with it.
+        run(TOOLS['sbctl'], 'enroll-keys', '--microsoft', '--custom', '--ignore-immutable')
+    elif trusted_key():
+        run(TOOLS['sbctl'], 'enroll-keys', '--append', '--partial', 'db', '--custom', '--ignore-immutable')
+    else:
+        return False
+    if not eac_keys_trusted():
+        raise ValueError('O firmware não confirmou o cadastro das chaves do Secure Boot.')
+    return True
+
+
+def eac_setup_state(step, message):
+    for path, value in ((EAC_SETUP, step), (EAC_SETUP_MESSAGE, message)):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name('.' + path.name)
+        temporary.write_text(value + '\n')
+        temporary.chmod(0o644)
+        temporary.replace(path)
+    print(message)
+
+
+def finish_eac_setup(message=None):
+    run('/usr/bin/systemctl', 'disable', EAC_SETUP_UNIT.name)
+    EAC_SETUP_UNIT.unlink(missing_ok=True)
+    EAC_SETUP.unlink(missing_ok=True)
+    if message is None:
+        EAC_SETUP_MESSAGE.unlink(missing_ok=True)
+    else:
+        eac_setup_state('', message)
+        EAC_SETUP.unlink(missing_ok=True)
+
+
+def setup_eac():
+    """Prepare everything after one click. The boot service finishes after the firmware visit."""
+    if os.uname().release.endswith('-cachyos-eac') and hardware() == ('ativo', 'ativo'):
+        select_boot_profile('eac-default')
+        return
+    install_cachyos('eac-setup')
+    with open('/run/lock/callas-secure-boot.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        # Signed entries come first: active Secure Boot refuses the unsigned GRUB.
+        prepare(prefer=True)
+        ready = enroll_eac_keys()
+    if ready and hardware() == ('ativo', 'ativo'):
+        select_boot_profile('eac-once')
+        step, message = 'scheduled', 'Reinicie para entrar no kernel do Fortnite.'
+    else:
+        step = 'enrolled' if ready else 'firmware'
+        message = 'Na BIOS: ative Secure Boot, TPM 2.0 e IOMMU, salve e saia.' if ready else EAC_FIRMWARE_STEPS
+        try:
+            run('/usr/bin/bootctl', 'reboot-to-firmware', 'true')
+        except (OSError, subprocess.CalledProcessError):
+            message = 'Reinicie e entre na BIOS (tecla Del ou F2). ' + message
+    managed_file_text(EAC_SETUP_UNIT, EAC_SETUP_SERVICE)
+    run('/usr/bin/systemctl', 'daemon-reload')
+    run('/usr/bin/systemctl', 'enable', EAC_SETUP_UNIT.name)
+    eac_setup_state(step, message)
+    print('CALLAS_EAC_REBOOT')
+
+
+def managed_file_text(path, content):
+    with tempfile.NamedTemporaryFile('w', dir=path.parent, prefix='.callas-', delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(content)
+            stream.flush()
+            os.fchmod(stream.fileno(), 0o644)
+            os.fsync(stream.fileno())
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def continue_eac_setup():
+    """Each step advances once, so a refused step can never cause a reboot loop."""
+    step = EAC_SETUP.read_text().strip()
+    try:
+        secure, tpm = hardware()
+        if os.uname().release.endswith('-cachyos-eac') and secure == 'ativo':
+            select_boot_profile('eac-default')
+            finish_eac_setup()
+            return
+        if step == 'scheduled':
+            raise ValueError('O computador não iniciou pelo kernel do Fortnite.')
+        if tpm != 'ativo':
+            eac_setup_state(step, 'TPM 2.0 desativado. ' + EAC_FIRMWARE_STEPS)
+            return
+        if not eac_keys_trusted():
+            if step == 'enrolled':
+                raise ValueError('O firmware descartou as chaves cadastradas.')
+            if not enroll_eac_keys():
+                eac_setup_state(step, 'As chaves do Secure Boot não foram limpas. ' + EAC_FIRMWARE_STEPS)
+                return
+            eac_setup_state('enrolled', 'Chaves cadastradas. Ative o Secure Boot na BIOS se ele estiver desativado.')
+        elif secure != 'ativo':
+            eac_setup_state('enrolled', 'Falta ativar o Secure Boot na BIOS.')
+            return
+        else:
+            select_boot_profile('eac-once')
+            eac_setup_state('scheduled', 'Entrando no kernel do Fortnite.')
+        os.sync()
+        run('/usr/bin/systemctl', 'reboot', '--no-block')
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        finish_eac_setup(f'Preparação para Fortnite interrompida: {error}')
+        raise
 
 
 def efibootmgr(*args):
@@ -550,6 +701,7 @@ def profile_status():
     secure, tpm = hardware()
     status = {'secure_boot': secure, 'tpm2': tpm, 'eac_default': False, 'eac_next': False,
               'eac_diagnostic': EAC_STATUS.is_file() or EAC_STATE.is_file(),
+              'eac_setup': EAC_SETUP_MESSAGE.read_text().strip() if EAC_SETUP_MESSAGE.is_file() else '',
               'cachyos_ready': CACHYOS_STATE.is_file(), 'cachyos_default': False, 'cachyos_next': False}
     # No mount or package-manager query is needed while rendering the selector.
     try:
@@ -803,7 +955,7 @@ def installation_check(destination, *, with_tpm=False):
     return 'signed' + tpm_status
 
 
-def prepare(*, installation=False):
+def prepare(*, installation=False, prefer=False):
     secure = efi_value('SecureBoot')
     if not EFIVARS.is_mount() or secure not in (b'\x00', b'\x01'):
         raise ValueError('Inicie em UEFI com acesso às variáveis do firmware.')
@@ -831,7 +983,7 @@ def prepare(*, installation=False):
     der = ssl.PEM_cert_to_DER_cert(CERT.read_text())
     managed_file(public_certificate, content=der)
     refresh_fallback(installation=installation)
-    register_entries(disk, number, partuuid, prefer=installation)
+    register_entries(disk, number, partuuid, prefer=installation or prefer)
     PREPARED.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', dir=PREPARED.parent, prefix='.secure-boot-',
                                      delete=False) as state:
@@ -890,6 +1042,7 @@ def check_profiles():
         if regular_signature():
             run('/usr/bin/sbverify', '--cert', CERT, image)
     if EAC_STATE.is_file():
+        restore_eac_kernel()
         image, _, _ = eac_paths()
         if not image.is_file() or image.read_bytes() != EAC_SIGNED_LOADER.read_bytes():
             esp()
@@ -926,6 +1079,8 @@ def main():
     action.add_argument('--hardware-status', choices=('tpm2', 'secure-boot'), help=argparse.SUPPRESS)
     action.add_argument('--boot-profile', choices=('arch', 'cachyos-once', 'cachyos-default', 'eac-once', 'eac-default'))
     action.add_argument('--install-cachyos', choices=('standard', 'with-eac', 'eac'))
+    action.add_argument('--setup-eac', action='store_true', help=argparse.SUPPRESS)
+    action.add_argument('--continue-eac-setup', action='store_true', help=argparse.SUPPRESS)
     action.add_argument('--verify-eac-certificate', type=Path, help=argparse.SUPPRESS)
     action.add_argument('--verify-eac-image', nargs=2, type=Path, help=argparse.SUPPRESS)
     action.add_argument('--check-profiles', action='store_true', help=argparse.SUPPRESS)
@@ -956,6 +1111,12 @@ def main():
     if args.hardware_status:
         secure, tpm = hardware()
         print(tpm if args.hardware_status == 'tpm2' else secure)
+        return
+    if args.setup_eac or args.continue_eac_setup:
+        if os.geteuid():
+            raise ValueError('A preparação para Fortnite requer acesso administrativo.')
+        os.umask(0o077)
+        setup_eac() if args.setup_eac else continue_eac_setup()
         return
     if args.install_cachyos:
         if os.geteuid():

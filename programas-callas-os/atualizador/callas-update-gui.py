@@ -283,6 +283,8 @@ def action_command(action):
         return [KERNEL_POLICY, '--kernel-select', action.split(':', 1)[1]]
     if action == 'secure-boot-prepare':
         return ['/usr/local/libexec/callas-secure-boot', '--prepare']
+    if action == 'eac-setup':
+        return ['/usr/local/libexec/callas-secure-boot', '--setup-eac']
     if action in ('boot-profile:arch', 'boot-profile:cachyos-once', 'boot-profile:cachyos-default',
                   'boot-profile:eac-once', 'boot-profile:eac-default'):
         return ['/usr/local/libexec/callas-secure-boot', '--boot-profile', action.split(':', 1)[1]]
@@ -1485,6 +1487,9 @@ class KernelDialog(QDialog):
         self.eac_status.setTextFormat(Qt.PlainText)
         self.eac_status.setWordWrap(True)
         cachyos.addWidget(self.eac_status)
+        self.eac_setup = QPushButton('Preparar para Fortnite', objectName='primary')
+        self.eac_setup.clicked.connect(self.setup_eac)
+        cachyos.addWidget(self.eac_setup)
         self.eac_install = QPushButton('Baixar componentes EAC')
         self.eac_install.clicked.connect(self.install_eac)
         cachyos.addWidget(self.eac_install)
@@ -1540,6 +1545,8 @@ class KernelDialog(QDialog):
         self.eac_install.setText('Verificar componentes EAC' if state.get('eac_packages')
                                  else 'Baixar componentes EAC')
         self.eac_install.setEnabled(bool(state))
+        self.eac_setup.setVisible(not state.get('eac_default'))
+        self.eac_setup.setEnabled(bool(state))
         running_eac = running.endswith('-cachyos-eac')
         test_eac = bool(available) and not running_eac and not state.get('eac_default')
         promote_eac = bool(available) and running_eac and not state.get('eac_default')
@@ -1567,7 +1574,8 @@ class KernelDialog(QDialog):
                                         else 'Não instalado. A Central usa o repositório oficial assinado do CachyOS.')
             setup = ('Componentes EAC instalados.' if state.get('eac_packages')
                      else 'Componentes EAC opcionais.')
-            self.eac_status.setText('Kernel assinado para Fortnite e outros jogos com EAC. ' + setup)
+            self.eac_status.setText(state.get('eac_setup') or
+                                    'Kernel assinado para Fortnite e outros jogos com EAC. ' + setup)
         current = self.current
         items = list(dict.fromkeys(v for v in (current, *state.get('versions', ())) if v))
         self.versions.blockSignals(True)
@@ -1663,6 +1671,17 @@ class KernelDialog(QDialog):
             'Reparar ou atualizar CachyOS',
             'Consultar os pacotes disponíveis e preparar novamente a entrada UEFI do CachyOS padrão?',
             lambda: self.controller.start('cachyos-install:standard', True), 'Reparar ou atualizar')
+
+    def setup_eac(self):
+        self.controller.confirm_action(
+            'Preparar para Fortnite',
+            'A Central instala o kernel assinado e o computador reinicia na BIOS. Lá:\n\n'
+            '1. Ative TPM 2.0 (fTPM ou PTT) e IOMMU.\n'
+            '2. Em Secure Boot, limpe as chaves (Clear Secure Boot Keys) e deixe o Secure Boot ativado.\n'
+            '3. Salve e saia.\n\n'
+            'O resto é automático e o computador reinicia sozinho até duas vezes. '
+            'Se houver Windows com BitLocker, tenha a chave de recuperação em mãos.',
+            lambda: self.controller.start('eac-setup', True), 'Preparar')
 
     def install_eac(self):
         self.controller.confirm_action(
@@ -3015,6 +3034,12 @@ class Window(QWidget):
                     'Seleção aplicada. Reinicie para iniciar pelo perfil escolhido.'
                     if self.action.startswith('boot-profile:')
                     else 'Kernel e boot verificados. Reinicie pela entrada Arch do Callas OS.')
+            if self.action == 'eac-setup':
+                lines = self.details.toPlainText().splitlines()
+                self.reboot_pending = 'CALLAS_EAC_REBOOT' in lines
+                self.restart_panel.setVisible(self.reboot_pending)
+                self.status.setText(lines[lines.index('CALLAS_EAC_REBOOT') - 1] if self.reboot_pending
+                                    else 'O kernel do Fortnite já é o principal.')
             if self.action.startswith('cachyos-install:'):
                 self.reboot_pending = 'CALLAS_CACHYOS_BOOTNEXT' in self.details.toPlainText().splitlines()
                 self.restart_panel.setVisible(self.reboot_pending)

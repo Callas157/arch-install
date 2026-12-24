@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.48.0 — 2026-12-24
+
+- A aba Kernel Linux oferece **Preparar para Fortnite**. O botão instala o kernel CachyOS EAC, assina as entradas do Arch e reinicia na BIOS. Depois que o usuário limpa as chaves e ativa o Secure Boot, o sistema cadastra os certificados, testa o boot EAC e o torna principal sem outra intervenção.
+- Cada etapa avança uma única vez. Se o firmware recusar as chaves ou a entrada, a preparação para e mostra o motivo, sem ciclo de reinícios.
+- O kernel EAC volta à assinatura original quando outra ferramenta acrescenta a assinatura local.
+
 ## 3.47.0 — 2026-12-24
 
 - A instalação limpa usa o driver NVIDIA mais recente dos repositórios do Arch, junto dos kernels atuais, sem versão fixada. AMD e Intel continuam com o Mesa atual.

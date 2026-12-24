@@ -9,7 +9,7 @@ import tempfile
 CACHY_REPO = re.compile(r'cachyos(?:-v[34]|-znver[45])?')
 ARCH_REPOS = {'core', 'extra', 'multilib'}
 ARCH_TOOLS = {'systemd-ukify': 'core', 'sbsigntools': 'extra', 'tpm2-tools': 'extra',
-              'efibootmgr': 'core', 'file': 'core'}
+              'efibootmgr': 'core', 'file': 'core', 'sbctl': 'extra'}
 STANDARD_KERNEL = 'linux-cachyos'
 EAC_KERNEL = 'linux-cachyos-eac'
 EAC_TOOLS = ('systemd-boot-cachyos-signed', 'cachyos-eac-signing-key')
@@ -79,10 +79,12 @@ def nvidia_branch(installed):
 
 
 def requested_packages(profile, installed, *, nvidia):
-    if profile not in {'standard', 'with-eac', 'eac'}:
+    if profile not in {'standard', 'with-eac', 'eac', 'eac-setup'}:
         raise ValueError('Perfil CachyOS inválido.')
     branch = nvidia_branch(installed) if nvidia else None
     targets = ['efibootmgr', 'sbsigntools', 'file']
+    if profile == 'eac-setup':
+        targets.extend(('sbctl', 'systemd-ukify'))
     if profile in {'standard', 'with-eac'}:
         targets.extend(('linux-cachyos', 'linux-cachyos-headers', 'systemd-ukify'))
         dkms = 'nvidia-open-dkms' if branch == 'open' else 'nvidia-580xx-dkms'
@@ -90,7 +92,7 @@ def requested_packages(profile, installed, *, nvidia):
             targets.append('linux-cachyos-nvidia-' + branch)
         if 'zfs-utils' in installed and 'zfs-dkms' not in installed:
             targets.append('linux-cachyos-zfs')
-    if profile in {'eac', 'with-eac'}:
+    if profile in {'eac', 'with-eac', 'eac-setup'}:
         if 'linux-cachyos-eac-headers' in installed:
             raise ValueError('O kernel EAC precisa dos módulos oficiais assinados. '
                              'Remova os headers EAC pelo seu gerenciador antes de instalar o perfil.')

@@ -117,6 +117,24 @@ class UpdaterGuiTests(unittest.TestCase):
         confirmation[2]()
         dialog.controller.start.assert_called_once_with('cachyos-install:eac', True)
 
+    def test_fortnite_setup_explains_the_firmware_steps_and_confirms(self):
+        with patch.object(gui.QTimer, 'singleShot'):
+            dialog = gui.KernelDialog()
+        dialog.controller = Mock()
+        self.assertFalse(dialog.eac_setup.isEnabled())
+        dialog.render_catalog({'secure_boot': 'desativado', 'eac_setup': 'Falta ativar o Secure Boot na BIOS.'}, False)
+        self.assertEqual(dialog.eac_status.text(), 'Falta ativar o Secure Boot na BIOS.')
+        dialog.eac_setup.click()
+        confirmation = dialog.controller.confirm_action.call_args.args
+        self.assertIn('limpe as chaves', confirmation[1])
+        dialog.controller.start.assert_not_called()
+        confirmation[2]()
+        dialog.controller.start.assert_called_once_with('eac-setup', True)
+        self.assertEqual(gui.action_command('eac-setup'),
+                         ['/usr/local/libexec/callas-secure-boot', '--setup-eac'])
+        dialog.render_catalog({'eac_default': True}, False)
+        self.assertTrue(dialog.eac_setup.isHidden())
+
     def test_secure_boot_prepare_requires_uefi_status_and_confirmation(self):
         with patch.object(gui.QTimer, 'singleShot'):
             dialog = gui.KernelDialog()
