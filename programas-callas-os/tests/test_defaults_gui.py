@@ -43,22 +43,75 @@ class DefaultsGuiTests(unittest.TestCase):
             self.assertEqual({row['id'] for row, _ in dialog.card_widgets}, {'native:spotify', 'native:haruna', 'codex', 'claude'})
             dialog.select_available(True)
             self.assertEqual(dialog.selected_ids(), ['native:spotify'])
-            self.assertFalse(dialog.checks['native:haruna'].isEnabled())
+            self.assertNotIn('native:haruna', dialog.checks)
             self.assertTrue(dialog.install_selected.isEnabled())
+            self.assertTrue(dialog.selection.isVisible())
             with patch.object(dialog, 'install_ids') as install:
                 dialog.install_checked(); install.assert_called_once_with(['native:spotify'])
             dialog.select_available(False); self.assertEqual(dialog.selected_ids(), [])
-            with patch.object(gui.QMessageBox, 'exec', return_value=gui.QMessageBox.No), patch.object(dialog, 'run_helper') as run:
+            self.assertFalse(dialog.selection.isVisible())
+            with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.No), patch.object(dialog, 'run_helper') as run:
                 dialog.install_ids(['native:spotify']); run.assert_not_called()
 
-    def test_existing_update_action_remains_separate(self):
-        parent = gui.Window(); dialog = gui.NativeAppsDialog(parent)
-        with patch.object(parent, 'start') as start:
-            dialog.update_button.click(); start.assert_called_once_with('nativos')
+    def test_update_all_runs_each_source_and_reports_only_the_failures(self):
+        extra = dict(id='extra:epic', name='epic', title='Epic', icon='', description='', source='extra', origin='AppImage',
+                     version='', installed=True, managed=True, removable=True, desktop='')
+        flatpak = dict(ROWS[1], id='flatpak:org.x.Y', name='org.x.Y', source='flatpak')
+        dialog = gui.NativeAppsDialog(); dialog.apps = [*map(dict, ROWS), flatpak, extra]; dialog.render_cards()
+        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.No), \
+                patch.object(dialog, 'run_helper') as run:
+            dialog.update_all(); run.assert_not_called()
+        calls = []
+        def run(arguments, privileged, callback, *, helper=None, stream=False):
+            calls.append((arguments, privileged, helper))
+            callback(*((1, '', 'Não foram atualizados: Epic') if helper == gui.EXTRAS_HELPER else (0, 'ok', '')))
+        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.Yes), \
+                patch.object(dialog, 'run_helper', side_effect=run), patch.object(dialog, 'refresh') as refresh:
+            dialog.update_all()
+        self.assertEqual(calls, [(['--manual', 'nativos'], True, gui.BACKEND), (['--manual', 'flatpaks'], True, gui.BACKEND),
+                                 (['--update-all'], False, gui.EXTRAS_HELPER)])
+        refresh.assert_called_once_with(message='Não foram atualizados: Epic')
+        self.assertFalse(dialog.details.isHidden())
+        calls.clear()
+        with patch.object(gui, 'PORTABLE', True), patch.object(dialog, 'run_helper', side_effect=run), \
+                patch.object(dialog, 'refresh'):
+            dialog.update_all(True)
+        self.assertEqual(calls[0][0][0], '--update')
+        self.assertEqual(calls[0][0][2:], ['native:haruna', 'flatpak:org.x.Y'])
+
+    def test_each_program_is_removed_the_way_it_was_installed(self):
+        removal = dict(kind='native', id='haruna', blocked=False, reason='')
+        extra = dict(id='extra:discord', name='discord', source='extra', installed=True, managed=True, removable=True)
+        way = gui.NativeAppsDialog.uninstaller
+        self.assertEqual(way(dict(ROWS[1], removal=removal)), (['--remove', 'native', 'haruna'], True, gui.UNINSTALL_HELPER))
+        self.assertEqual(way(dict(source='flatpak', removal=dict(removal, kind='flatpak-user', id='app/a/b/c'))),
+                         (['--remove', 'flatpak-user', 'app/a/b/c'], False, gui.UNINSTALL_HELPER))
+        self.assertIsNone(way(dict(ROWS[1], removal=dict(removal, blocked=True))))
+        self.assertEqual(way(extra), (['--remove', 'discord'], False, gui.EXTRAS_HELPER))
+        self.assertIsNone(way(dict(extra, removable=False)))
+        self.assertEqual(way(dict(source='local', name='epic-games-launcher-bin')), (['--remove', 'epic'], False, gui.EXTRAS_HELPER))
+        self.assertEqual(way(dict(source='plasmoid')), (['--uninstall'], False, gui.WIDGET_HELPER))
+        self.assertEqual(way(dict(source='codex'))[0], ['--remove', 'codex', 'callas-chat'])
+
+    def test_uninstall_asks_first_and_shows_why_it_failed(self):
+        app = dict(ROWS[1], removal=dict(kind='native', id='haruna', blocked=False, reason=''))
+        dialog = gui.NativeAppsDialog(); dialog.apps = [app]; dialog.render_cards()
+        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.No) as ask, \
+                patch.object(dialog, 'run_helper') as run, patch.object(gui, 'write_log', return_value=True), \
+                patch.object(dialog, 'refresh') as refresh:
+            dialog.uninstall_program(app); run.assert_not_called()
+            ask.return_value = gui.QMessageBox.Yes
+            dialog.uninstall_program(app)
+            self.assertEqual(run.call_args.args[:2], (['--remove', 'native', 'haruna'], True))
+            run.call_args.args[2](1, '', 'Aplicativo em uso. Feche-o antes de desinstalar.')
+            self.assertIn('Aplicativo em uso', refresh.call_args.kwargs['message'])
+            self.assertFalse(dialog.details.isHidden())
+            run.call_args.args[2](0, 'ok', '')
+            self.assertIn('Haruna desinstalado', refresh.call_args.kwargs['message'])
 
     def test_restore_uses_only_confirmed_ids_and_refreshes_after_failure(self):
         dialog = gui.NativeAppsDialog(); dialog.apps = [dict(ROWS[0])]; dialog.render_cards()
-        with patch.object(gui.QMessageBox, 'exec', return_value=gui.QMessageBox.Yes), \
+        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.Yes), \
                 patch.object(dialog, 'run_helper') as run:
             dialog.install_ids(['native:spotify'])
             args, privileged, callback = run.call_args.args

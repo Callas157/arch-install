@@ -70,6 +70,7 @@ programs=(
     atualizador/callas-update-gui.py
     atualizador/callas-appearance.py
     atualizador/callas-widget.py
+    atualizador/callas-uninstall.py
     temas/callas-dolphin.py
     central/callas-central-portable.py
     central/callas-portable-apps.py

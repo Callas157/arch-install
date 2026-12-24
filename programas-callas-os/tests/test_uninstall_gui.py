@@ -29,6 +29,11 @@ def wait(dialog):
 
 
 class UninstallGuiTests(unittest.TestCase):
+    def setUp(self):
+        # The options remembered on this computer must not decide the result.
+        state = tempfile.TemporaryDirectory(); self.addCleanup(state.cleanup)
+        choices = patch.dict(os.environ, XDG_STATE_HOME=state.name); choices.start(); self.addCleanup(choices.stop)
+
     def tearDown(self):
         from PySide6.QtCore import QCoreApplication, QEvent
         for widget in APP.topLevelWidgets(): widget.deleteLater()

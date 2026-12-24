@@ -138,6 +138,22 @@ def catalog():
     return defaults['defaults'], sources['applications']
 
 
+def updatable(kind, platform):
+    """Whether this program can be updated alone; pacman and system images move everything together."""
+    return kind in ('flatpak', 'aur') or platform['manager'] in ('dnf', 'apt', 'zypper')
+
+
+def removal(kind, name, platform, flatpaks):
+    """What --remove receives for this installed program, or why it stays."""
+    if kind == 'flatpak':
+        return {'kind': 'flatpak-' + flatpaks[name]['scope'], 'id': 'app/' + flatpaks[name]['ref'],
+                'blocked': False, 'reason': 'Remove só o aplicativo. Dados pessoais e runtimes são preservados.'}
+    blocked = bool(platform.get('immutable'))
+    return {'kind': 'native', 'id': name, 'blocked': blocked,
+            'reason': 'Faz parte da imagem do sistema e não pode ser removido aqui.' if blocked else
+                      'Remove somente este pacote; dependências de outros programas bloqueiam a operação.'}
+
+
 def rows():
     entries, sources = catalog()
     platform = module('callas-central-portable').host_platform()
@@ -183,6 +199,8 @@ def rows():
             if kind != 'flatpak' and installed:
                 identifier = sources[entry['name']].get('flatpak', '')
                 row['desktop'] = desktop_file((name, entry['name'], entry['icon'], identifier, 'org.kde.' + entry['icon']))
+        if installed:
+            row.update(updatable=updatable(kind, platform), removal=removal(kind, name, platform, flatpaks))
         needs = {'aur': ['paru'], 'flatpak': ['flatpak']}.get(row['source'], [])
         row['missing'] = extras.missing(platform, *needs)
         row['id'] = row['source'] + ':' + row['name']
@@ -239,15 +257,30 @@ def install(ids):
         raise RuntimeError('Não foram instalados: ' + ', '.join(failed))
 
 
-def update(key):
-    row = next((row for row in rows() if row['id'] == key and row['installed']), None)
-    if row is None or row['source'] not in ('flatpak', 'aur'):
+def update(keys):
+    choices = {row['id']: row for row in rows() if row['installed'] and row.get('updatable')}
+    if not keys or any(key not in choices for key in keys):
         raise ValueError('Este aplicativo é atualizado junto com o sistema.')
-    if row['source'] == 'aur':
-        aur_package(row['name'])
-    else:
-        run(['flatpak', 'update', '--noninteractive', '--assumeyes', 'app/' + row['name']])
-    print(row['title'] + ': atualização verificada.', flush=True)
+    chosen, failed = [choices[key] for key in dict.fromkeys(keys)], []
+    if any(row['source'] == 'native' for row in chosen) and shutil.which('apt-get'):
+        # Without a fresh list, APT answers that the old version is the newest one.
+        run(['sudo', '-A', '--', 'apt-get', 'update'])
+    for row in chosen:
+        print('==> Atualizando ' + row['title'], flush=True)
+        try:
+            if row['source'] == 'aur':
+                aur_package(row['name'])
+            elif row['source'] == 'flatpak':
+                run(['flatpak', 'update', '--noninteractive', '--assumeyes', 'app/' + row['name']])
+            else:
+                # In dnf, apt and zypper, installing a present package brings its newest version.
+                native_transaction('install', row['name'])
+            print(row['title'] + ': atualização verificada.', flush=True)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            failed.append(row['title'])
+            print(f"{row['title']}: {error}", file=sys.stderr, flush=True)
+    if failed:
+        raise RuntimeError('Não foram atualizados: ' + ', '.join(failed))
 
 
 def removable():
@@ -257,11 +290,8 @@ def removable():
                'source': 'Flatpak — ' + ('usuário' if app['scope'] == 'user' else 'sistema'), 'blocked': False,
                'reason': 'Remove só o aplicativo. Dados pessoais e runtimes são preservados.'}
               for identifier, app in flatpak_inventory().items()]
-    immutable = bool(platform.get('immutable'))
-    result.extend({'kind': 'native', 'id': row['name'], 'name': row['title'], 'version': row['version'],
-                   'icon': row['icon'], 'source': 'Nativo', 'blocked': immutable,
-                   'reason': 'Faz parte da imagem do sistema e não pode ser removido aqui.' if immutable else
-                             'Remove somente este pacote; dependências de outros programas bloqueiam a operação.'}
+    result.extend({**row['removal'], 'name': row['title'], 'version': row['version'],
+                   'icon': row['icon'], 'source': 'Nativo'}
                   for row in rows() if row['source'] in ('native', 'aur') and row['installed'])
     return sorted(result, key=lambda app: app['name'].casefold())
 
@@ -310,8 +340,8 @@ def main(arguments):
             print(json.dumps(rows(), ensure_ascii=False))
         case ['--restore', _, *ids]:
             install(ids)
-        case ['--update', _, key]:
-            update(key)
+        case ['--update', _, *keys]:
+            update(keys)
         case ['--list-removable']:
             print(json.dumps(removable(), ensure_ascii=False))
         case ['--remove', kind, identifier]:

@@ -28,7 +28,8 @@ class WidgetGuiTests(unittest.TestCase):
         dialog.apps = [dict(ROW)]
         dialog.render_cards()
         card = dialog.card_widgets[0][1]
-        self.assertEqual([button.text() for button in card.findChildren(gui.QPushButton)], ['Configurar'])
+        self.assertEqual([button.text() or button.toolTip() for button in card.findChildren(gui.QPushButton)],
+                         ['Configurar', 'Desinstalar'])
         dialog.apps[0]['installed'] = False
         dialog.render_cards()
         card = dialog.card_widgets[0][1]

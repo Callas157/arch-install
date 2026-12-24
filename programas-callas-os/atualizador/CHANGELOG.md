@@ -1,5 +1,15 @@
 # Histórico do Callas OS
 
+## 3.62.0 — 2026-12-24
+
+- A aba **Programas** foi redesenhada: cartões menores, quatro por linha no tamanho inicial da janela, que se reorganizam quando ela muda de tamanho.
+- Cada programa instalado tem **Desinstalar** no próprio cartão, ao lado de **Abrir** ou **Configurar** e de **Atualizar**. A Central remove do jeito que o programa foi instalado em cada distribuição: Flatpak, pacote do sistema, AUR, AppImage, site oficial ou widget. O que vem na imagem do Bazzite aparece como **Do sistema** e não pode ser removido.
+- **Desinstalar aplicativos** continua igual, com a lista completa do computador.
+- **Atualizar todos** atualiza os programas instalados da lista, um por vez. No lugar de **Atualizar Flatpaks**, que continua em **Atualizações**.
+- Clicar em **Programas** limpa a busca e volta para a lista completa. O botão de voltar do mouse e a tecla Esc fazem o mesmo antes de sair da aba.
+- A busca não depende de acentos, começa ao digitar e tem um botão para limpar. **Todos**, **Instalados** e **Disponíveis** mostram quantos programas há em cada grupo.
+- Os botões de seleção só aparecem quando há o que selecionar. As confirmações abrem em um pop-up, e os detalhes técnicos só aparecem quando algo falha ou quando você pede.
+
 ## 3.61.0 — 2026-12-24
 
 - **Callas OS**: o Callas Periféricos entra no lugar do Callas Baterias e do Solaar, na instalação limpa e no **Callas OS Update**. O novo é instalado primeiro; só depois os antigos saem, com serviço, atalhos, regras e o ajuste do painel. Se algo falhar, os antigos ficam.

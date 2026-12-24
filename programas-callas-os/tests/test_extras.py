@@ -60,6 +60,23 @@ class CatalogTests(ExtrasCase):
             self.x.install('nvibrant', ARCH)
 
 
+class UpdateAllTests(ExtrasCase):
+    def test_updates_only_what_is_behind_and_continues_after_a_failure(self):
+        def row(name, version='1', installed=True, managed=True):
+            return dict(name=name, title=name, version=version, installed=installed, managed=managed)
+        done = []
+        def epic(): raise RuntimeError('sem rede')
+        self.put('rows', lambda platform: [row('discord'), row('risemode', ''), row('epic'), row('smart-video', '2.0'),
+                                           row('relogio-japones', managed=False), row('nvibrant', installed=False)])
+        self.put('published_video', lambda: ('2.1', '', ''))
+        self.put('installers', lambda platform: {'epic': epic, 'smart-video': lambda: done.append('smart-video')})
+        with self.assertRaisesRegex(RuntimeError, 'atualizados: epic$'):
+            self.x.update_all({})
+        self.assertEqual(done, ['smart-video'])
+        self.put('published_video', lambda: ('2.0', '', ''))
+        self.assertTrue(self.x.already_current(row('smart-video', '2.0'), {}))
+
+
 class DiscordTests(ExtrasCase):
     def existing(self, folder):
         folder.mkdir(parents=True)

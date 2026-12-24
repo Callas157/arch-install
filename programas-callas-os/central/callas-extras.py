@@ -683,15 +683,22 @@ def store_file(item):
     return str(data.get('version', '')), *max(files, key=lambda file: file[0])[1:]
 
 
+def published_video():
+    """Version, link and checksum of the package the KDE Store offers now."""
+    with tempfile.TemporaryDirectory(prefix='callas-video-') as scratch:
+        item = Path(scratch) / 'item.json'
+        download(VIDEO_STORE, item, 4 * 1024 * 1024)
+        return store_file(read_json(item, {}))
+
+
 def install_video():
     folder = video_folder()
     if folder and not folder.is_relative_to(DATA):
         raise RuntimeError('O Smart Video veio com o sistema e é atualizado junto com ele.')
     print('==> Consultando a KDE Store', flush=True)
+    version, link, checksum = published_video()
     with tempfile.TemporaryDirectory(prefix='callas-video-') as scratch:
         scratch = Path(scratch)
-        download(VIDEO_STORE, scratch / 'item.json', 4 * 1024 * 1024)
-        version, link, checksum = store_file(read_json(scratch / 'item.json', {}))
         print(f'==> Baixando o Smart Video Wallpaper {version} da KDE Store', flush=True)
         if download(link, scratch / 'video.tar.gz', algorithm='md5') != checksum:
             raise RuntimeError('O pacote baixado não confere com o da KDE Store. Nada foi alterado.')
@@ -1050,7 +1057,9 @@ def root_peripherals(action):
 
 def peripherals_current():
     """Whether the installed app is the one of this release, so that a running one is left alone."""
-    expected = {path: text.encode() for path, (text, _) in peripherals_files(system_python()).items()}
+    private = PERIPHERALS / 'venv/bin/python'
+    python = str(private) if private.is_file() else system_python()
+    expected = {path: text.encode() for path, (text, _) in peripherals_files(python).items()}
     with tarfile.open(PERIPHERALS_PACKAGE, 'r:gz') as package:
         expected |= {PERIPHERALS / member.name: package.extractfile(member).read()
                      for member in package.getmembers() if member.isfile()}
@@ -1293,10 +1302,49 @@ def rows(platform):
     return result
 
 
+def installers(platform):
+    return {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'discord': install_discord,
+            'nvibrant': lambda: install_nvibrant(platform), 'perifericos': lambda: install_peripherals(platform),
+            'epic': install_epic, 'risemode': lambda: install_rise(platform)}
+
+
+def already_current(row, platform):
+    """Skip a long download, a build or a Plasma restart that would end in the same version."""
+    match row['name']:
+        case 'discord':
+            return True  # The official build updates itself when it opens.
+        case 'nvibrant':
+            return bool(platform.get('native'))  # Callas OS updates it together with the other packages.
+        case 'perifericos':
+            return peripherals_current()
+        case 'risemode':
+            # Without a version, the person built it; replacing it is a choice for its own button.
+            return row['version'] in ('', RISE_TAG.removeprefix('v'))
+        case 'smart-video':
+            return bool(row['version']) and published_video()[0] == row['version']
+    return False
+
+
+def update_all(platform):
+    failed, actions = [], installers(platform)
+    for row in rows(platform):
+        if not row['installed'] or not row['managed']:
+            continue
+        try:
+            if already_current(row, platform):
+                print(row['title'] + ': nada para atualizar.', flush=True)
+                continue
+            print('==> Atualizando ' + row['title'], flush=True)
+            actions[row['name']]()
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tarfile.TarError) as error:
+            failed.append(row['title'])
+            print(f"{row['title']}: {error}", file=sys.stderr, flush=True)
+    if failed:
+        raise RuntimeError('Não foram atualizados: ' + ', '.join(failed))
+
+
 def install(key, platform):
-    actions = {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'discord': install_discord,
-               'nvibrant': lambda: install_nvibrant(platform), 'perifericos': lambda: install_peripherals(platform),
-               'epic': install_epic, 'risemode': lambda: install_rise(platform)}
+    actions = installers(platform)
     if key not in actions or 'extra:' + key not in {row['id'] for row in rows(platform)}:
         raise ValueError('Este item não está disponível nesta distribuição.')
     actions[key]()
@@ -1636,6 +1684,8 @@ def main(arguments):
             print(json.dumps(rows(host()), ensure_ascii=False))
         case ['--install', key]:
             install(key, host())
+        case ['--update-all']:
+            update_all(host())
         case ['--remove', key]:
             remove(key)
         case ['--callas-os', ('com-solaar' | 'sem-solaar') as solaar]:

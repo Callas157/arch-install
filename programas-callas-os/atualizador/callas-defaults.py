@@ -128,10 +128,27 @@ def metadata(entry, installed, *, local_only=False):
     return row
 
 
+def removals():
+    """What callas-uninstall accepts for each installed program, by catalog identity."""
+    path = Path(__file__).with_name('callas-uninstall.py')
+    if not path.exists(): path = path.with_suffix('')
+    try:
+        loader = SourceFileLoader('defaults_uninstall', str(path))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec); loader.exec_module(module)
+        found = {'native:' + app['id']: app for app in module.native_apps()}
+        found.update({'flatpak:' + app['id'].split('/')[1]: app for app in module.flatpak_apps('system')})
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return {}  # The list still opens; the complete uninstaller remains available.
+    return {key: {name: app[name] for name in ('kind', 'id', 'blocked', 'reason')} for key, app in found.items()}
+
+
 def list_defaults(*, local_only=False):
     entries = defaults(); installed = apps_module().inventory()
     if local_only:
-        return [metadata(entry, installed, local_only=True) for entry in entries]
+        known = removals()
+        rows = [metadata(entry, installed, local_only=True) for entry in entries]
+        return [dict(row, removal=known[row['id']]) if row['installed'] and row['id'] in known else row for row in rows]
     with ThreadPoolExecutor(max_workers=4) as pool:
         return list(pool.map(lambda entry: metadata(entry, installed), entries))
 

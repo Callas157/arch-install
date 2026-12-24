@@ -61,8 +61,28 @@ class SourceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 apps.install(['native:linux'])
             with self.assertRaises(ValueError):
-                apps.update('native:linux')
+                apps.update(['native:linux'])
         run.assert_not_called()
+
+    def test_removal_and_update_follow_the_distribution(self):
+        self.assertTrue(apps.removal('native', 'steam', BAZZITE, {})['blocked'])
+        self.assertEqual(apps.removal('native', 'okular', FEDORA, {})['id'], 'okular')
+        self.assertFalse(apps.removal('native', 'okular', ARCH, {})['blocked'])
+        installed = {'org.kde.okular': {'scope': 'user', 'ref': 'org.kde.okular/x86_64/stable'}}
+        removal = apps.removal('flatpak', 'org.kde.okular', BAZZITE, installed)
+        self.assertEqual((removal['kind'], removal['id'], removal['blocked']),
+                         ('flatpak-user', 'app/org.kde.okular/x86_64/stable', False))
+        self.assertEqual([apps.updatable('native', platform) for platform in (FEDORA, ARCH, BAZZITE)], [True, False, False])
+        self.assertTrue(apps.updatable('flatpak', BAZZITE) and apps.updatable('aur', ARCH))
+
+    def test_one_failed_update_does_not_stop_the_others(self):
+        rows = [dict(id='flatpak:' + name, name=name, title=name, source='flatpak', installed=True, updatable=True)
+                for name in ('a.b.C', 'd.e.F')]
+        with patch.object(apps, 'rows', return_value=rows), \
+                patch.object(apps, 'run', side_effect=[RuntimeError('sem rede'), None]) as run:
+            with self.assertRaisesRegex(RuntimeError, r'atualizados: a\.b\.C$'):
+                apps.update([row['id'] for row in rows])
+        self.assertEqual(run.call_count, 2)
 
     def test_native_packages_are_never_changed_in_an_atomic_image(self):
         class Portable:

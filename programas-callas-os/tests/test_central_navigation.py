@@ -97,13 +97,16 @@ class NavigationTests(unittest.TestCase):
                           description='Programa', source='repo', installed=i == 0,
                           version='1', size='1 MiB', download='1 MiB') for i in range(4)]
         page.render_cards()
-        for width, column in ((900, 2), (690, 0)):
+        window.setMinimumSize(1, 1)
+        for width, column in ((900, 2), (690, 2), (480, 0)):
             window.resize(width, 770)
             APP.processEvents()
             self.assertEqual(page.grid.getItemPosition(page.grid.indexOf(page.card_widgets[2][1]))[1],
                              column)
-        buttons = {button.text() for button in page.card_widgets[0][1].findChildren(gui.QPushButton)}
-        self.assertEqual(buttons, {'Abrir', 'Atualizar'})
+            self.assertLessEqual(max(card.geometry().right() for _, card in page.card_widgets),
+                                 page.scroll.viewport().width())
+        buttons = [button.text() or button.toolTip() for button in page.card_widgets[0][1].findChildren(gui.QPushButton)]
+        self.assertEqual(buttons, ['Abrir', 'Atualizar', 'Desinstalar'])
         with patch.object(gui.QTimer, 'singleShot'):
             page.uninstall_button.click()
             self.assertIsInstance(window.active_page, gui.UninstallDialog)
@@ -121,10 +124,44 @@ class NavigationTests(unittest.TestCase):
         page = window.active_page
         page.search.setText('Spotify')
         window.navigation['home'].click()
-        window.navigation['apps'].click()
+        QTest.mouseClick(window.navigation['home'], gui.Qt.BackButton)
         self.assertIs(window.active_page, page)
         self.assertEqual(page.search.text(), 'Spotify')
         gui.NativeAppsDialog.refresh.assert_called_once()
+
+    def test_search_filters_and_the_tab_brings_the_whole_list_back(self):
+        window = gui.Window(); window.show()
+        window.navigation['apps'].click()
+        page = window.active_page
+        row = dict(icon='', description='', source='repo', version='1')
+        page.apps = [dict(row, id='1', name='a', title='Relógio Moderno', installed=True),
+                     dict(row, id='2', name='b', title='Relógio Japonês', installed=False),
+                     dict(row, id='3', name='c', title='Steam', installed=True)]
+        page.render_cards()
+        def visible(): return [app['id'] for app, card in page.card_widgets if not card.isHidden()]
+        QTest.keyClicks(page.search, 'relogio')
+        self.assertEqual(visible(), ['1', '2'])
+        self.assertEqual([button.text() for button in page.filters.values()], ['Todos 2', 'Instalados 1', 'Disponíveis 1'])
+        page.filters['available'].click()
+        self.assertEqual(visible(), ['2'])
+        window.navigation['apps'].click()
+        self.assertEqual((visible(), page.search.text()), (['1', '2', '3'], ''))
+        self.assertTrue(page.filters['all'].isChecked())
+        for leave in (lambda: QTest.mouseClick(page.cards, gui.Qt.BackButton), lambda: QTest.keyClick(page.search, gui.Qt.Key_Escape)):
+            page.search.setText('steam'); leave()
+            self.assertEqual((visible(), window.category), (['1', '2', '3'], 'apps'))
+        page.search.setText('xyz')
+        self.assertTrue(page.empty.isVisible())
+        with patch.object(page, 'refresh') as refresh:
+            QTest.keyClick(page.search, gui.Qt.Key_Return)
+            refresh.assert_not_called()
+        page.reset_view()
+        page.update_button.setFocus()
+        QTest.keyClicks(page.update_button, 'st')
+        self.assertEqual((page.search.text(), visible()), ('st', ['3']))
+        QTest.mouseClick(window.navigation['home'], gui.Qt.LeftButton)
+        window.navigation['apps'].click()
+        self.assertEqual(page.search.text(), '')
 
     def test_mouse_side_buttons_follow_tab_history_from_child_widgets(self):
         window = gui.Window()
@@ -233,9 +270,20 @@ class NavigationTests(unittest.TestCase):
             window.maintenance(); window.active_page.choose('clean')
             self.assertIs(window.pages.currentWidget(), window.home_page)
             start.assert_called_once_with('clean')
-            start.reset_mock(); window.native_apps(); window.active_page.update_button.click()
-            self.assertIs(window.pages.currentWidget(), window.home_page)
-            start.assert_called_once_with('nativos')
+            start.reset_mock(); window.native_apps(); page = window.active_page
+            page.apps = [dict(id='native:steam', name='steam', title='Steam', icon='', description='', source='native',
+                              version='1', installed=True, updatable=False)]
+            page.render_cards(); page.update_program(page.apps[0])
+            self.assertIn('junto com o sistema', window.notice.title.text())
+            window.notice.buttons[0].click()
+            self.assertEqual(window.category, 'updates')
+            start.assert_not_called()
+
+    def test_enter_on_the_uninstall_question_cancels(self):
+        window = gui.Window(); window.show(); calls = []
+        window.show_notice('Desinstalar?', '', (('Desinstalar', lambda: calls.append(1)), ('Cancelar', lambda: None)))
+        QTest.keyClick(window.notice, gui.Qt.Key_Return)
+        self.assertFalse(window.notice.isVisible()); self.assertEqual(calls, [])
 
     def test_uninstall_name_cell_has_icon_and_keeps_package_identity(self):
         with patch.object(gui.QTimer, 'singleShot'):

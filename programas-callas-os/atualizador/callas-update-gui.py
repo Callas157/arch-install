@@ -19,9 +19,10 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 
 from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QRectF, QEvent, QProcess, QProcessEnvironment
-from PySide6.QtGui import QIcon, QPalette, QColor, QFont, QPixmap, QPainter, QPainterPath
+from PySide6.QtGui import QIcon, QKeySequence, QPalette, QColor, QFont, QPixmap, QPainter, QPainterPath
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
     QGridLayout, QPushButton, QComboBox, QLabel, QProgressBar, QPlainTextEdit, QFrame,
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, 
 
 BACKEND = '/usr/local/libexec/put-update'
 KERNEL_POLICY = '/usr/local/libexec/callas-kernel-policy'
-UNINSTALL_HELPER = '/usr/local/libexec/callas-uninstall'
+UNINSTALL_HELPER = PERSONAL_UNINSTALL_HELPER = '/usr/local/libexec/callas-uninstall'
 DEFAULTS_HELPER = '/usr/local/libexec/callas-defaults'
 WIDGET_HELPER = '/usr/local/libexec/callas-widget'
 HD500_HELPER = '/usr/local/libexec/callas-hd500-reparar'
@@ -54,6 +55,7 @@ if PORTABLE:
     LOCK_WALLPAPER = THEME_CATALOG.parent / 'wallpapers/lockscreen/background.jpg'
     DEFAULT_ICONS = _APP / 'default-app-icons.json'
     WIDGET_HELPER = str(_APP / 'callas-widget.py')
+    PERSONAL_UNINSTALL_HELPER = str(_APP / 'callas-uninstall.py')
     DEFAULTS_HELPER = UNINSTALL_HELPER = MONITORS_HELPER = str(_APP / 'callas-portable-apps.py')
 ID = 'io.github.Callas157.AtualizadorDoSistema'
 CRITICAL = ('linux', 'linux-lts', 'linux-zen', 'linux-hardened', 'systemd', 'glibc',
@@ -379,6 +381,7 @@ def option_icon(name):
         'drive-harddisk': '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 14h18m-13 3h.1m4 0h.1"/>',
         'input-gaming': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M3 10h7m4 0h7m-9 4v7"/>',
         'copy': '<rect x="7" y="7" width="14" height="14" rx="2"/><path d="M3 17V3h14"/>',
+        'window-close': '<path d="m6 6 12 12M18 6 6 18"/>',
         'go-next': '<path d="M3 12h18m-7-7 7 7-7 7"/>',
     }
     if name not in paths: return QIcon.fromTheme(name)
@@ -392,7 +395,7 @@ def back_button(slot, text='Voltar'):
     return button
 
 
-def page_heading(layout, title, icon, description='', *, back=None):
+def page_heading(layout, title, icon, description='', *, back=None, action=None):
     banner = QFrame(objectName='workstationBanner')
     row = QHBoxLayout(banner)
     row.setContentsMargins(16, 12, 16, 12)
@@ -414,6 +417,8 @@ def page_heading(layout, title, icon, description='', *, back=None):
     row.addLayout(text, 1)
     if back is not None:
         row.insertWidget(0, back)
+    if action is not None:
+        row.addWidget(action)
     layout.addWidget(banner)
     return heading
 
@@ -807,191 +812,361 @@ def app_desktop_entry(app):
     raise ValueError(f'Atalho de {app["title"]} indisponível no menu do sistema.')
 
 
+class ElidedLabel(QLabel):
+    """One line that shortens with … instead of forcing the card to grow."""
+    def __init__(self, text, **options):
+        super().__init__(text, **options)
+        self.full = text
+        self.setTextFormat(Qt.PlainText)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        shown = self.fontMetrics().elidedText(self.full, Qt.ElideRight, self.width())
+        if shown != self.text():
+            self.setText(shown)
+            self.setToolTip(self.full if shown != self.full else '')
+
+
+def plain(text):
+    """Text for searching: 'relogio' finds 'Relógio'."""
+    return ''.join(char for char in unicodedata.normalize('NFKD', text.casefold()) if not unicodedata.combining(char))
+
+
+def write_log(text):
+    """Keep the operation in the Callas OS logs; False only when writing failed."""
+    logger = Path('/usr/local/libexec/callas-logs')
+    if not logger.is_file(): return True
+    try:
+        subprocess.run([str(logger), '--write', 'Aplicativos'], input=text.encode(),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError): return False
+    return True
+
+
 class NativeAppsDialog(QDialog):
+    FILTERS = (('all', 'Todos'), ('installed', 'Instalados'), ('available', 'Disponíveis'))
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Programas — Central Callas OS')
         self.resize(900, 720)
         self.process = None; self.busy = False; self.apps = []; self.checks = {}; self.card_widgets = []
-        self.columns = 0
+        self.columns = 0; self.shown = 'all'
         self.refresh_pending = False
         self.catalog_stale = True
         root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0)
         self.stack = QStackedWidget(); root.addWidget(self.stack)
         self.content = QWidget(); self.stack.addWidget(self.content); self.config_pages = {}
-        layout = QVBoxLayout(self.content); layout.setContentsMargins(24, 16, 24, 16); layout.setSpacing(10)
-        page_heading(layout, 'Programas', 'applications-all')
-        self.catalog_panel = QWidget(); panel = QVBoxLayout(self.catalog_panel); panel.setContentsMargins(0, 0, 0, 0)
+        layout = QVBoxLayout(self.content); layout.setContentsMargins(24, 16, 24, 12); layout.setSpacing(12)
+        self.update_button = QPushButton(option_icon('system-software-update'), 'Atualizar todos')
+        self.update_button.setToolTip('Atualiza os programas instalados desta lista')
+        self.update_button.clicked.connect(lambda: self.update_all())
+        page_heading(layout, 'Programas', 'applications-all', action=self.update_button)
+        self.catalog_panel = QWidget(); panel = QVBoxLayout(self.catalog_panel)
+        panel.setContentsMargins(0, 0, 0, 0); panel.setSpacing(12)
+        toolbar = QHBoxLayout(); toolbar.setSpacing(6)
         self.search = QLineEdit()
         self.search.setPlaceholderText('Buscar programas…')
         self.search.textChanged.connect(self.filter_cards)
-        toolbar = QHBoxLayout()
+        self.erase = self.search.addAction(option_icon('window-close'), QLineEdit.TrailingPosition)
+        self.erase.setToolTip('Limpar busca'); self.erase.setVisible(False)
+        self.erase.triggered.connect(self.search.clear)
         toolbar.addWidget(self.search, 1)
-        self.reload = QPushButton('Recarregar lista')
-        self.reload.clicked.connect(self.refresh)
-        toolbar.addWidget(self.reload)
+        toolbar.addSpacing(6)
+        self.filters = {}
+        group = QButtonGroup(self)
+        for key, label in self.FILTERS:
+            button = QPushButton(label, objectName='filter')
+            button.setCheckable(True); button.setChecked(key == 'all')
+            button.clicked.connect(lambda checked=False, value=key: self.show_only(value))
+            group.addButton(button); toolbar.addWidget(button); self.filters[key] = button
         panel.addLayout(toolbar)
-        self.empty = QLabel('Nenhum programa encontrado.', objectName='subtitle')
+        self.empty = QLabel('', objectName='subtitle')
+        self.empty.setTextFormat(Qt.PlainText); self.empty.setAlignment(Qt.AlignCenter); self.empty.setWordWrap(True)
+        self.empty.setContentsMargins(0, 28, 0, 0)
         self.empty.hide()
         panel.addWidget(self.empty)
-        self.scroll = QScrollArea()
+        self.scroll = QScrollArea(objectName='programScroll')
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.viewport().installEventFilter(self)
         self.cards = QWidget()
-        self.grid = QGridLayout(self.cards)
-        self.grid.setContentsMargins(0, 0, 5, 0)
-        self.grid.setAlignment(Qt.AlignTop)
+        column = QVBoxLayout(self.cards); column.setContentsMargins(0, 0, 4, 0)
+        self.grid = QGridLayout(); column.addLayout(self.grid)
+        column.addStretch(1)  # Few results keep their height instead of filling the page.
         self.grid.setSpacing(10)
         self.scroll.setWidget(self.cards)
         panel.addWidget(self.scroll, 1)
-        selection = QHBoxLayout()
-        self.select_all = QPushButton('Selecionar disponíveis')
+        # Only on screen while there is something to select.
+        self.selection = QFrame(objectName='card')
+        selection = QHBoxLayout(self.selection); selection.setContentsMargins(14, 8, 8, 8)
+        self.selected_text = QLabel('')
+        selection.addWidget(self.selected_text, 1)
+        self.select_all = QPushButton('Selecionar todos', objectName='quiet')
         self.select_all.clicked.connect(lambda: self.select_available(True))
-        self.clear = QPushButton('Desmarcar todos')
+        self.clear = QPushButton('Limpar seleção', objectName='quiet')
         self.clear.clicked.connect(lambda: self.select_available(False))
-        self.install_selected = QPushButton('Instalar selecionados', objectName='install')
+        self.install_selected = QPushButton('Instalar', objectName='install'); self.install_selected.setMinimumWidth(110)
         self.install_selected.clicked.connect(self.install_checked)
         for button in (self.select_all, self.clear, self.install_selected):
             selection.addWidget(button)
-        selection.addStretch()
-        panel.addLayout(selection)
+        self.selection.hide()
+        panel.addWidget(self.selection)
         layout.addWidget(self.catalog_panel, 1)
+        self.activity = QFrame(objectName='card')
+        activity = QVBoxLayout(self.activity); activity.setContentsMargins(14, 8, 8, 8); activity.setSpacing(8)
+        line = QHBoxLayout()
         self.status = QLabel(objectName='feedback')
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.status)
-        self.status.hide()
+        line.addWidget(self.status, 1)
+        self.details_button = QPushButton('Ver detalhes', objectName='quiet')
+        self.details_button.clicked.connect(lambda: self.show_details(self.details.isHidden()))
+        self.details_button.hide()
+        line.addWidget(self.details_button)
+        self.dismiss = QPushButton('Fechar', objectName='quiet')
+        self.dismiss.clicked.connect(lambda: self.report(''))
+        line.addWidget(self.dismiss)
+        activity.addLayout(line)
         self.progress = QProgressBar(); self.progress.setRange(0, 0); self.progress.setTextVisible(False); self.progress.hide()
-        layout.addWidget(self.progress)
+        activity.addWidget(self.progress)
         self.details = QPlainTextEdit(); self.details.setReadOnly(True); self.details.setMaximumBlockCount(4000)
-        self.details.setMaximumHeight(125); self.details.hide(); layout.addWidget(self.details)
-        footer = QHBoxLayout()
-        self.uninstall_button = QPushButton(option_icon('edit-delete'), 'Desinstalar aplicativos')
+        self.details.setFixedHeight(125); self.details.hide(); activity.addWidget(self.details)
+        self.activity.hide()
+        layout.addWidget(self.activity)
+        footer = QHBoxLayout(); footer.setSpacing(4)
+        self.uninstall_button = QPushButton(option_icon('edit-delete'), 'Desinstalar aplicativos', objectName='link')
+        self.uninstall_button.setToolTip('Lista completa do sistema, com os programas que a Central não instalou')
         self.uninstall_button.clicked.connect(self.open_uninstall)
-        self.update_button = QPushButton(option_icon('system-software-update'),
-                                         'Atualizar Flatpaks' if PORTABLE else 'Atualizar aplicativos nativos')
-        self.update_button.clicked.connect(self.update_apps)
         footer.addWidget(self.uninstall_button)
-        footer.addWidget(self.update_button)
         if PORTABLE:
-            discover = QPushButton(option_icon('applications-all'), 'Mais programas no Discover')
+            discover = QPushButton(option_icon('applications-all'), 'Mais programas no Discover', objectName='link')
             discover.clicked.connect(lambda: self.controller.launch_discover())
             footer.addWidget(discover)
         footer.addStretch()
+        self.reload = QPushButton('Recarregar lista', objectName='link')
+        self.reload.clicked.connect(self.refresh)
+        footer.addWidget(self.reload)
         layout.addLayout(footer)
 
     def eventFilter(self, watched, event):
         if watched is self.scroll.viewport() and event.type() == QEvent.Resize:
-            columns = max(1, min(3, (event.size().width() + 5) // 250))
+            width = event.size().width() + 6
+            # Four across from the initial window size on; more only where each one stays wide.
+            columns = max(1, min(4, width // 205), min(6, width // 310))
             if self.columns != columns:
                 self.columns = columns
                 self.filter_cards()
         return super().eventFilter(watched, event)
 
+    def keyPressEvent(self, event):
+        on_list = self.stack.currentWidget() is self.content
+        focused = QApplication.focusWidget()
+        if event.key() == Qt.Key_Escape and not on_list:
+            self.close_config()
+        elif event.key() == Qt.Key_Escape and self.filtered():
+            self.reset_view()
+        elif event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            # Without this, Enter in the search would press the first button of the page.
+            if isinstance(focused, QPushButton): focused.click()
+        elif on_list and event.matches(QKeySequence.Find):
+            self.search.setFocus(); self.search.selectAll()
+        elif (on_list and event.text().strip() and event.text().isprintable() and focused is not self.search
+              and self.search.isEnabled() and not event.modifiers() & (Qt.ControlModifier | Qt.AltModifier)):
+            self.search.setFocus(); self.search.insert(event.text())
+        else:
+            super().keyPressEvent(event)
+
     def open_uninstall(self):
         if not self.busy and getattr(self, 'controller', None):
             self.controller.uninstall_apps()
 
-    def update_apps(self):
-        if self.busy: return
-        host = getattr(self, 'controller', None) or self.parentWidget()
-        self.accept()
-        if host: host.start('flatpaks' if PORTABLE else 'nativos')
+    def report(self, text):
+        """The strip under the list: what is running or how it ended."""
+        self.status.setText(text)
+        self.activity.setVisible(bool(text))
+
+    def show_details(self, visible):
+        self.details.setVisible(visible)
+        self.details_button.setText('Ocultar detalhes' if visible else 'Ver detalhes')
+
+    def begin(self, text):
+        self.details.clear(); self.show_details(False)
+        self.details_button.show()
+        self.report(text)
+
+    def ask(self, title, text, label, callback):
+        controller = getattr(self, 'controller', None)
+        if controller is not None:
+            controller.show_notice(title, text, ((label, callback), ('Cancelar', lambda: None)))
+        elif QMessageBox.question(self, title, text) == QMessageBox.Yes:
+            callback()
+
+    def filtered(self):
+        return bool(self.search.text()) or self.shown != 'all'
+
+    def show_only(self, key):
+        self.shown = key
+        self.filters[key].setChecked(True)
+        self.filter_cards()
+        self.scroll.verticalScrollBar().setValue(0)
+
+    def reset_view(self):
+        """The whole list again, from the top."""
+        self.close_config()
+        self.search.clear()
+        self.show_only('all')
 
     def selected_ids(self): return [key for key, check in self.checks.items() if check.isChecked()]
 
     def selection_changed(self):
         count = len(self.selected_ids())
-        self.install_selected.setText(f'Instalar selecionados ({count})')
+        self.selected_text.setText('Marque os programas que deseja instalar' if not count else
+                                   '1 programa selecionado' if count == 1 else f'{count} programas selecionados')
+        self.clear.setVisible(count > 0)
+        self.install_selected.setVisible(count > 0)
         self.install_selected.setEnabled(count > 0 and not self.busy and not self.catalog_stale and self.process is None)
+        self.selection.setVisible(count > 0 or self.shown == 'available' and len(self.checks) > 1)
 
     def select_available(self, checked):
         if self.busy: return
         for app, card in self.card_widgets:
             check = self.checks.get(app['id'])
-            if check and check.isEnabled() and (not checked or not card.isHidden()):
+            if check and (not checked or not card.isHidden()):
                 check.setChecked(checked)
 
     def filter_cards(self, *_):
-        query = self.search.text().casefold().strip()
-        visible = 0
-        columns = self.columns or 3
-        for column in range(3):
+        words = plain(self.search.text()).split()
+        self.erase.setVisible(bool(self.search.text()))
+        columns = self.columns or 4
+        for column in range(6):
             self.grid.setColumnStretch(column, int(column < columns))
+        count = dict.fromkeys(self.filters, 0)
         for app, card in self.card_widgets:
-            show = query in (app['title'] + ' ' + app['name'] + ' ' + app['description']).casefold()
+            text = plain(' '.join((app['title'], app['name'], app['description'])))
+            groups = ('all', 'installed' if app['installed'] else 'available') if all(word in text for word in words) else ()
             self.grid.removeWidget(card)
-            if show:
-                self.grid.addWidget(card, visible // columns, visible % columns)
-                visible += 1
-            card.setVisible(show)
-        self.empty.setVisible(bool(query) and visible == 0)
+            if self.shown in groups:
+                self.grid.addWidget(card, count[self.shown] // columns, count[self.shown] % columns)
+            card.setVisible(self.shown in groups)
+            for group in groups: count[group] += 1
+        for key, label in self.FILTERS:
+            self.filters[key].setText(f'{label} {count[key]}' if self.card_widgets else label)
+        self.empty.setText(f'Nenhum programa encontrado para “{self.search.text().strip()}”.' if words else
+                           'Todos os programas da lista já estão instalados.' if self.shown == 'available' else
+                           'Nenhum programa da lista está instalado.')
+        empty = bool(self.card_widgets) and not count[self.shown]
+        self.empty.setVisible(empty); self.scroll.setVisible(not empty)
+        self.selection_changed()
+
+    @staticmethod
+    def updatable(app):
+        """Whether this program is updated alone, instead of together with the system."""
+        if app['source'] in ('claude', 'extra'): return app['managed']
+        return app.get('updatable', app['source'] in ('repo', 'aur', 'flatpak', 'codex'))
+
+    @staticmethod
+    def uninstaller(app):
+        """(arguments, administrator, helper) that remove this program; None when it stays."""
+        source, removal = app['source'], app.get('removal') or {}
+        if source == 'claude':
+            if not app['managed'] or not CLAUDE_SCRIPT.is_file(): return None
+            return [str(CLAUDE_SCRIPT), '--remover'], False, shutil.which('bash') or '/bin/bash'
+        if source == 'codex':
+            return ['--remove', 'codex', 'callas-chat'], False, PERSONAL_UNINSTALL_HELPER
+        if source == 'extra':
+            return (['--remove', app['name']], False, EXTRAS_HELPER) if app['removable'] else None
+        if source == 'plasmoid':
+            return ['--uninstall'], False, WIDGET_HELPER
+        if source == 'local':  # Put in the profile by the person: Discord or the Epic AppImage.
+            return ['--remove', 'epic' if 'epic' in app['name'].casefold() else 'discord'], False, EXTRAS_HELPER
+        if removal and not removal['blocked']:
+            return (['--remove', removal['kind'], removal['id']],
+                    removal['kind'] in ('native', 'flatpak-system'), UNINSTALL_HELPER)
+        return None
+
+    def program_card(self, app, selected):
+        card = QFrame(self.cards, objectName='card')
+        card.setMinimumWidth(1)  # Every column keeps the same width, whatever the text.
+        box = QVBoxLayout(card)
+        box.setContentsMargins(12, 12, 12, 12); box.setSpacing(8)
+        header = QHBoxLayout(); header.setSpacing(10)
+        icon = QLabel()
+        picture = option_icon('codex') if app['source'] == 'codex' else default_app_icon(app['icon'])
+        icon.setPixmap(picture.pixmap(36, 36))
+        icon.setFixedSize(36, 36); icon.setAlignment(Qt.AlignCenter)
+        header.addWidget(icon, alignment=Qt.AlignTop)
+        names = QVBoxLayout(); names.setSpacing(1)
+        title = QLabel(app['title'], objectName='programTitle')
+        title.setTextFormat(Qt.PlainText); title.setWordWrap(True)
+        names.addWidget(title)
+        source = {'repo': 'Arch', 'aur': 'AUR', 'flatpak': 'Flatpak',
+                  'native': 'Nativo', 'local': 'Instalado por você',
+                  'plasmoid': 'Widget do Plasma', 'codex': 'Perfil do usuário',
+                  'claude': 'Anthropic', 'extra': app.get('origin', '')}[app['source']]
+        system = app['source'] == 'native' and app.get('removal', {}).get('blocked') and not self.updatable(app)
+        if system: source = 'Do sistema'
+        version = app['version'] if app['installed'] and app['version'] != 'Não informada' else ''
+        names.addWidget(ElidedLabel(f'{source} · {version}' if version else source, objectName='programInfo'))
+        header.addLayout(names, 1)
+        if not app['installed'] and app['source'] not in ('codex', 'claude', 'extra'):
+            check = QCheckBox(objectName='programCheck')
+            check.setAccessibleName('Selecionar ' + app['title'])
+            check.setToolTip('Selecionar para instalar vários de uma vez')
+            def mark(checked, frame=card):
+                frame.setProperty('chosen', checked)
+                frame.style().unpolish(frame); frame.style().polish(frame)
+            check.toggled.connect(mark)
+            check.setChecked(app['id'] in selected)
+            self.checks[app['id']] = check
+            check.toggled.connect(self.selection_changed)
+            header.addWidget(check, alignment=Qt.AlignTop)
+        box.addLayout(header)
+        description = QLabel(app['description'], objectName='programText')
+        description.setTextFormat(Qt.PlainText)
+        description.setWordWrap(True)
+        box.addWidget(description)
+        box.addStretch(1)
+        configure = app['source'] == 'plasmoid' or app.get('configure', False)
+        background = app['source'] == 'extra' and not configure and not app['desktop']
+        # The filled button stands only for something new to install.
+        primary = QPushButton(('Configurar' if configure else 'Em uso' if background else 'Abrir')
+                              if app['installed'] else 'Instalar', objectName='open' if app['installed'] else 'install')
+        primary.setAccessibleName(primary.text() + ' ' + app['title'])
+        if background and app['installed']:
+            primary.setEnabled(False)
+            primary.setToolTip('Funciona sozinho, sem janela para abrir.')
+        elif system:
+            primary.setToolTip('Vem com o sistema: é atualizado na aba Atualizações e não pode ser removido.')
+        primary.clicked.connect(lambda checked=False, item=app: self.launch_or_install(item))
+        actions = QHBoxLayout(); actions.setSpacing(6)
+        actions.addWidget(primary, 1)
+        extra = []
+        if app['installed'] and not system:
+            if self.updatable(app) or app['source'] == 'native':
+                extra.append(('Atualizar', 'system-software-update', 'cardAction', self.update_program))
+            if self.uninstaller(app) or app['source'] in ('repo', 'aur', 'flatpak') and not app.get('removal'):
+                extra.append(('Desinstalar', 'edit-delete', 'cardRemove', self.uninstall_program))
+        for text, glyph, style, slot in extra:
+            button = QPushButton(option_icon(glyph), '', objectName=style)
+            button.setIconSize(QSize(18, 18)); button.setFixedWidth(34)
+            button.setToolTip(text); button.setAccessibleName(f'{text} {app["title"]}')
+            button.clicked.connect(lambda checked=False, item=app, run=slot: run(item))
+            actions.addWidget(button)
+        box.addLayout(actions)
+        return card
 
     def render_cards(self):
         selected = set(self.selected_ids())
+        position = self.scroll.verticalScrollBar().value()
         for _, card in self.card_widgets: card.deleteLater()
-        self.checks = {}; self.card_widgets = []
+        self.checks = {}
         while self.grid.count(): self.grid.takeAt(0)
-        for app in self.apps:
-            card = QFrame(self.cards, objectName='card')
-            box = QVBoxLayout(card)
-            box.setContentsMargins(12, 12, 12, 12)
-            header = QHBoxLayout()
-            icon = QLabel()
-            picture = option_icon('codex') if app['source'] == 'codex' else default_app_icon(app['icon'])
-            icon.setPixmap(picture.pixmap(34, 34))
-            header.addWidget(icon)
-            title = QLabel(app['title']); title.setTextFormat(Qt.PlainText)
-            title.setObjectName('stage')
-            title.setWordWrap(True)
-            header.addWidget(title, 1)
-            if app['source'] not in ('codex', 'claude', 'extra'):
-                check = QCheckBox()
-                check.setAccessibleName('Selecionar ' + app['title'])
-                check.setEnabled(not app['installed'])
-                check.setVisible(not app['installed'])
-                check.setChecked(app['id'] in selected and not app['installed'])
-                self.checks[app['id']] = check
-                check.toggled.connect(self.selection_changed)
-                header.addWidget(check)
-            box.addLayout(header)
-            description = QLabel(app['description'])
-            description.setTextFormat(Qt.PlainText)
-            description.setWordWrap(True)
-            box.addWidget(description)
-            source = {'repo': 'Arch', 'aur': 'AUR', 'flatpak': 'Flatpak',
-                      'native': 'Nativo', 'local': 'Instalado por você',
-                      'plasmoid': 'Widget do Plasma', 'codex': 'Perfil do usuário',
-                      'claude': 'Anthropic', 'extra': app.get('origin', '')}[app['source']]
-            version = app['version'] if app['installed'] else ''
-            info = QLabel(f'{source} · {version or ("Instalado" if app["installed"] else "Disponível")}',
-                          objectName='subtitle')
-            info.setTextFormat(Qt.PlainText)
-            info.setWordWrap(True)
-            box.addWidget(info)
-            box.addStretch()
-            widget = app['source'] == 'plasmoid'
-            configure = widget or app.get('configure', False)
-            background = app['source'] == 'extra' and not configure and not app['desktop']
-            primary = QPushButton(('Configurar' if configure else 'Em uso' if background else 'Abrir')
-                                  if app['installed'] else 'Instalar', objectName='install')
-            if background and app['installed']:
-                primary.setEnabled(False)
-                primary.setToolTip('Funciona sozinho, sem janela para abrir.')
-            primary.clicked.connect(lambda checked=False, item=app: self.launch_or_install(item))
-            actions = QHBoxLayout()
-            actions.addWidget(primary, 1)
-            if not widget and (app['source'] != 'extra' or app['managed']):
-                upgrade = QPushButton('Atualizar')
-                upgrade.setEnabled(app['installed'] and app['source'] not in ('native', 'local') and app.get('managed', True))
-                if app['source'] == 'native':
-                    upgrade.setToolTip('Atualizado junto com o sistema, na aba Atualizações.')
-                upgrade.clicked.connect(lambda checked=False, item=app: self.update_program(item))
-                actions.addWidget(upgrade, 1)
-            box.addLayout(actions)
-            self.card_widgets.append((app, card))
-        self.filter_cards(); self.selection_changed()
+        self.card_widgets = [(app, self.program_card(app, selected)) for app in self.apps]
+        self.filter_cards()
+        # The new cards only have their size after the layout runs.
+        QTimer.singleShot(0, self.scroll, lambda: self.scroll.verticalScrollBar().setValue(position))
 
     def launch_or_install(self, app):
         if self.busy: return
@@ -1019,12 +1194,96 @@ class NativeAppsDialog(QDialog):
                 command = ['/usr/bin/gio', 'launch', app_desktop_entry(app)]
             subprocess.Popen(command, start_new_session=True)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            self.status.setText(str(exc))
-            self.status.show()
+            self.report(str(exc))
 
     def update_program(self, app):
-        if not self.busy and app['installed']:
+        if self.busy or not app['installed']: return
+        if self.updatable(app):
             self.change_program(app, 'Atualizar', confirmed=False)
+        elif getattr(self, 'controller', None):
+            self.ask('Atualizado junto com o sistema',
+                     f'{app["title"]} recebe versões novas quando o sistema é atualizado. Abrir a aba Atualizações?',
+                     'Abrir Atualizações', lambda: self.controller.navigate('updates'))
+
+    def update_all(self, confirmed=False):
+        """Update every installed program of the list, one source at a time."""
+        if self.busy: return
+        apps = [app for app in self.apps if app['installed']]
+        chosen = [app for app in apps if self.updatable(app)]
+        if not chosen:
+            self.report('Nenhum programa instalado para atualizar.'); return
+        if not confirmed:
+            system = [app['title'] for app in apps if app['source'] == 'native' and app not in chosen]
+            text = ('Os programas instalados desta lista serão atualizados, um de cada vez. '
+                    'Feche os que estiverem abertos. A senha de administrador pode ser pedida.')
+            if system: text += '\n\nFicam para a aba Atualizações, junto com o sistema: ' + ', '.join(system) + '.'
+            self.ask('Atualizar todos os programas?', text, 'Atualizar todos', lambda: self.update_all(True))
+            return
+        user = pwd.getpwuid(os.getuid()).pw_name
+        sources = {app['source'] for app in chosen}
+        steps = []
+        if PORTABLE:
+            ids = [app['id'] for app in chosen if app['source'] not in ('claude', 'codex', 'extra')]
+            if ids: steps.append(('aplicativos', ['--update', user, *ids], True, None))
+        else:
+            # The same helper of the Atualizações page: backup, protections and logs included.
+            if sources & {'repo', 'aur'}: steps.append(('aplicativos', ['--manual', 'nativos'], True, BACKEND))
+            if 'flatpak' in sources: steps.append(('Flatpaks', ['--manual', 'flatpaks'], True, BACKEND))
+        if 'extra' in sources: steps.append(('itens da Central', ['--update-all'], False, EXTRAS_HELPER))
+        if 'claude' in sources and CLAUDE_SCRIPT.is_file():
+            steps.append(('Claude Code', [str(CLAUDE_SCRIPT)], False, shutil.which('bash') or '/bin/bash'))
+        if 'codex' in sources:
+            steps.append(('Codex', [str(Path(__file__).resolve()), '--update-codex-program'], False, '/usr/bin/python3'))
+        self.begin('')
+        failed, waiting = [], False
+
+        def step(index):
+            if index == len(steps):
+                message = ('Não foram atualizados: ' + '; '.join(failed) if failed else
+                           'Alguns programas aguardam a atualização do sistema, na aba Atualizações.' if waiting else
+                           'Programas atualizados.')
+                self.show_details(bool(failed) or waiting)
+                self.refresh(message=message)
+                return
+            name, arguments, privileged, helper = steps[index]
+            self.report(f'Atualizando {name}… ({index + 1} de {len(steps)})')
+
+            def finished(code, output, error):
+                nonlocal waiting
+                if code == 2 and helper == BACKEND: waiting = True
+                elif code:
+                    lines = (error or output).strip().splitlines()
+                    failed.append(lines[-1].removeprefix('Não foram atualizados: ') if lines else name)
+                step(index + 1)
+            self.run_helper(arguments, privileged, finished, helper=helper, stream=True)
+        step(0)
+
+    def uninstall_program(self, app, confirmed=False):
+        if self.busy or not app['installed']: return
+        command = self.uninstaller(app)
+        if command is None:
+            # Installed, but this list does not know how: the complete uninstaller does.
+            self.open_uninstall()
+            page = getattr(getattr(self, 'controller', None), 'active_page', None)
+            if isinstance(page, UninstallDialog): page.search.setText(app['title'])
+            return
+        arguments, privileged, helper = command
+        if not confirmed:
+            text = 'Feche o programa antes de continuar. Seus arquivos e configurações pessoais serão preservados.'
+            if privileged: text += ' A senha de administrador pode ser pedida.'
+            if not PORTABLE and app.get('removal'): text += '\n\nO Callas OS Update respeita esta escolha.'
+            self.ask(f'Desinstalar {app["title"]}?', text, 'Desinstalar', lambda: self.uninstall_program(app, True))
+            return
+        self.begin(f'Desinstalando {app["title"]}…')
+
+        def removed(code, output, error):
+            if not write_log(f'Desinstalar: {app["title"]} | {app["id"]}\nCódigo: {code}\n{output}\n{error}'):
+                self.details.appendPlainText('Não foi possível salvar o log em Documentos.')
+            lines = (error or output).strip().splitlines()
+            if code: self.show_details(True)
+            self.refresh(message=f'{app["title"]} desinstalado. Seus dados pessoais foram preservados.' if not code else
+                         f'{app["title"]} não foi desinstalado. {lines[-1] if lines else ""}'.strip())
+        self.run_helper(arguments, privileged, removed, helper=helper, stream=True)
 
     def ask_missing(self, apps, proceed):
         """Ask before downloading what these programs need; False when nothing is missing."""
@@ -1039,13 +1298,13 @@ class NativeAppsDialog(QDialog):
 
         def ready(code, output, error):
             if code:
+                self.show_details(True)
                 self.refresh(message=((error or output).strip().splitlines() or ['A dependência não foi instalada.'])[-1])
             else:
                 proceed()
 
         def download():
-            self.details.clear(); self.details.show()
-            self.status.setText(f'Baixando {names}…'); self.status.show()
+            self.begin(f'Baixando {names}…')
             self.run_helper(['--dependencies', *missing], False, ready, helper=EXTRAS_HELPER, stream=True)
 
         controller = getattr(self, 'controller', None)
@@ -1061,25 +1320,18 @@ class NativeAppsDialog(QDialog):
         if not confirmed and self.ask_missing([app], lambda: self.change_program(app, action, confirmed=True)):
             return
         if not confirmed:
-            text = (f"{title}? {app['notice']}"
+            text = (app['notice']
                     if app['source'] == 'extra' else
-                    f'{title}? Feche o aplicativo antes de atualizar.'
+                    'Feche o programa antes de atualizar.'
                     if action == 'Atualizar' else
-                    f'{title}? O download tem cerca de 190 MB e vem direto da Anthropic. '
+                    f'O download tem cerca de 190 MB e vem direto da Anthropic. '
                     'É preciso ter uma conta, e o Claude Code exige um plano pago. '
                     'A senha de administrador pode ser pedida para preparar o sistema.'
                     if app['source'] == 'claude' else
-                    f'{title} no seu perfil? O ditado baixa um modelo de voz de aproximadamente 1,5 GB.')
-            callback = lambda: self.change_program(app, action, confirmed=True)
-            controller = getattr(self, 'controller', None)
-            if controller is not None:
-                controller.confirm_action(title, text, callback, action)
-            elif QMessageBox.question(self, title, text) == QMessageBox.Yes:
-                callback()
+                    'O ditado baixa um modelo de voz de aproximadamente 1,5 GB.')
+            self.ask(title + '?', text, action, lambda: self.change_program(app, action, confirmed=True))
             return
-        self.details.clear()
-        self.details.show()
-        self.status.setText(title + '…')
+        self.begin(('Atualizando ' if action == 'Atualizar' else 'Instalando ') + app['title'] + '…')
 
         def finished(code, output, error):
             summary = (error or output).strip().splitlines()
@@ -1089,6 +1341,7 @@ class NativeAppsDialog(QDialog):
                 message = f'{title}: {summary[-1]}' if summary else title + ' falhou.'
             else:
                 message = (output.strip().splitlines() or [title + ' concluído.'])[-1]
+            if code: self.show_details(True)
             self.refresh(message=message)
 
         if app['source'] == 'codex':
@@ -1107,8 +1360,9 @@ class NativeAppsDialog(QDialog):
 
     def set_busy(self, busy):
         self.busy = busy
-        for widget in (self.cards, self.search, self.select_all, self.clear, self.reload,
+        for widget in (self.cards, self.search, *self.filters.values(), self.select_all, self.clear, self.reload,
                        self.uninstall_button, self.update_button): widget.setEnabled(not busy)
+        self.dismiss.setVisible(not busy)
         self.progress.setVisible(busy)
         if not busy: self.set_catalog_controls()
         self.selection_changed()
@@ -1173,7 +1427,7 @@ class NativeAppsDialog(QDialog):
 
     def set_catalog_controls(self):
         available = self.process is None and not self.catalog_stale
-        for widget in (self.cards, self.select_all, self.clear):
+        for widget in (self.cards, self.select_all, self.clear, self.update_button):
             widget.setEnabled(available)
         self.reload.setEnabled(self.process is None)
         self.selection_changed()
@@ -1192,8 +1446,9 @@ class NativeAppsDialog(QDialog):
         if self.process is not None:
             self.refresh_pending = True
             return
-        self.status.setText('Atualizando a lista…' if self.apps else 'Consultando programas instalados…')
-        self.status.show()
+        # A result stays readable while the list is read again.
+        self.reload.setText('Recarregando…')
+        if message or not self.apps: self.report(message or 'Consultando programas instalados…')
         def loaded(code, output, error):
             if code: show(code, output, error, [])
             else: with_extras(self, lambda extras: show(code, output, error, extras))
@@ -1218,11 +1473,11 @@ class NativeAppsDialog(QDialog):
                     self.apps = rows
                     self.render_cards()
                 self.catalog_stale = False
-                self.status.setText(message)
-                self.status.setVisible(bool(message))
+                self.report(message)
             except (ValueError, RuntimeError) as exc:
-                self.status.setText(str(exc))
+                self.report(str(exc))
                 self.catalog_stale = True
+            self.reload.setText('Recarregar lista')
             self.set_catalog_controls()
             if self.refresh_pending:
                 self.refresh_pending = False
@@ -1245,30 +1500,20 @@ class NativeAppsDialog(QDialog):
         if not confirmed and self.ask_missing(selected, lambda: self.install_ids(ids, True)):
             return
         if not confirmed:
-            question = QMessageBox(self); question.setWindowTitle('Instalar aplicativos padrão')
-            question.setTextFormat(Qt.PlainText)
-            question.setText('Instalar os aplicativos selecionados?\n\n' + '\n'.join(app['title'] for app in selected) +
-                             ('\n\nSomente estes aplicativos serão instalados. Pode ser necessária autorização administrativa.'
-                              if PORTABLE else
-                              '\n\nSomente estes aplicativos serão restaurados. A preferência de desinstalação será desfeita '
-                              'após cada instalação confirmada. Pode ser necessária autorização administrativa.'))
-            question.setStandardButtons(QMessageBox.Yes | QMessageBox.No); question.setDefaultButton(QMessageBox.No)
-            question.button(QMessageBox.Yes).setText('Instalar'); question.button(QMessageBox.No).setText('Cancelar')
-            if getattr(self, 'controller', None):
-                self.controller.confirm_action(question.windowTitle(), question.text(), lambda: self.install_ids(ids, True), 'Instalar')
-                question.deleteLater(); return
-            if question.exec() != QMessageBox.Yes: return
-        self.details.clear(); self.details.show(); self.status.setText('Instalando os aplicativos selecionados…')
+            one = len(selected) == 1
+            text = '' if one else ', '.join(app['title'] for app in selected) + '.\n\n'
+            text += 'A senha de administrador pode ser pedida.'
+            if not PORTABLE: text += ' O Callas OS Update volta a manter ' + ('este programa.' if one else 'estes programas.')
+            self.ask(f'Instalar {selected[0]["title"]}?' if one else f'Instalar {len(selected)} programas?',
+                     text, 'Instalar', lambda: self.install_ids(ids, True))
+            return
+        self.begin('Instalando ' + (selected[0]['title'] if len(selected) == 1 else f'{len(selected)} programas') + '…')
         def installed(code, output, error):
-            logger = Path('/usr/local/libexec/callas-logs')
-            if logger.is_file():
-                try:
-                    subprocess.run([str(logger), '--write', 'Aplicativos'],
-                        input=('Restaurar: ' + ', '.join(ids) + f'\nCódigo: {code}\n' + output + '\n' + error).encode(),
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-                except (OSError, subprocess.SubprocessError): self.details.appendPlainText('Não foi possível salvar o log em Documentos.')
-            message = ('Aplicativos selecionados instalados. Os demais foram preservados.' if code == 0 else
-                       'Instalação não concluída para todos os itens. Consulte os detalhes; instalações confirmadas foram preservadas.')
+            if not write_log('Restaurar: ' + ', '.join(ids) + f'\nCódigo: {code}\n' + output + '\n' + error):
+                self.details.appendPlainText('Não foi possível salvar o log em Documentos.')
+            if code: self.show_details(True)
+            message = ('Instalação não concluída para todos os itens. Os detalhes mostram o motivo.' if code else
+                       f'{selected[0]["title"]} instalado.' if len(selected) == 1 else f'{len(selected)} programas instalados.')
             self.refresh(message=message)
         personal = [app['id'] for app in selected if app['source'] == 'plasmoid']
         packages = [app['id'] for app in selected if app['source'] != 'plasmoid']
@@ -1462,14 +1707,8 @@ class UninstallDialog(QDialog):
         self.status.setText('Desinstalando ' + app['name'] + '…')
         def removed(code, output, error):
             self.details.setPlainText((output + '\n' + error).strip())
-            logger = Path('/usr/local/libexec/callas-logs')
-            if logger.is_file():
-                try:
-                    log = f"Desinstalar: {app['name']} | {app['kind']} | {app['id']}\nCódigo: {code}\n{output}\n{error}"
-                    subprocess.run([str(logger), '--write', 'Aplicativos'], input=log.encode(),
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-                except (OSError, subprocess.SubprocessError):
-                    self.details.appendPlainText('Não foi possível salvar o log em Documentos.')
+            if not write_log(f"Desinstalar: {app['name']} | {app['kind']} | {app['id']}\nCódigo: {code}\n{output}\n{error}"):
+                self.details.appendPlainText('Não foi possível salvar o log em Documentos.')
             if code:
                 self.status.setText('Desinstalação não concluída. A autorização pode ter sido cancelada. Veja os detalhes.')
                 if not getattr(self, 'controller', None):
@@ -2183,6 +2422,29 @@ CENTRAL_STYLE = '''
     QPushButton#danger:hover { background: #743649; }
     QPushButton#primary:disabled, QPushButton#install:disabled, QPushButton#danger:disabled {
         background: #202830; color: #aab5c2; border-color: #38434d; }
+    QFrame#card[chosen="true"] { border-color: #57cff4; }
+    QCheckBox#programCheck::indicator:checked { background: #57cff4; border: 1px solid #57cff4; border-radius: 2px; }
+    QLabel#programTitle { font-size: 15px; font-weight: 600; }
+    QLabel#programInfo { font-size: 12px; color: palette(placeholder-text); }
+    QLabel#programText { font-size: 13px; color: #c1c9d2; }
+    QFrame#card QPushButton#open, QFrame#card QPushButton#install { padding: 7px 4px; }
+    QPushButton#open { background: #10263a; color: #d2f3ff; border-color: #1e4159; text-align: center; font-weight: 600; }
+    QPushButton#open:hover { background: #173a56; border-color: #57cff4; }
+    QPushButton#open:disabled { background: transparent; color: #89949f; border-color: #2a3035; }
+    QPushButton#cardAction, QPushButton#cardRemove { background: transparent; border-color: #2a3035;
+        padding: 7px 0px; text-align: center; }
+    QPushButton#cardAction:hover { background: #102a40; border-color: #57cff4; }
+    QPushButton#cardRemove:hover, QPushButton#cardRemove:focus { background: #3a1a25; border-color: #c06a7c; }
+    QPushButton#filter { background: transparent; border-color: transparent; color: #aeb8c2; padding: 8px 12px; }
+    QPushButton#filter:hover, QPushButton#filter:focus { border-color: #287b9e; }
+    QPushButton#filter:checked { background: #102a40; border-color: #287b9e; color: #d2f3ff; }
+    QPushButton#link { background: transparent; border-color: transparent; color: #c1c9d2; padding: 7px 10px; }
+    QPushButton#link:hover, QPushButton#link:focus { border-color: #343c44; color: #f1f6ff; }
+    QScrollArea#programScroll QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
+    QScrollArea#programScroll QScrollBar::handle:vertical { background: #2a3540; border-radius: 4px; min-height: 40px; }
+    QScrollArea#programScroll QScrollBar::handle:vertical:hover { background: #287b9e; }
+    QScrollArea#programScroll QScrollBar::add-line:vertical, QScrollArea#programScroll QScrollBar::sub-line:vertical { height: 0; }
+    QScrollArea#programScroll QScrollBar::add-page:vertical, QScrollArea#programScroll QScrollBar::sub-page:vertical { background: transparent; }
     QComboBox { padding: 7px 10px; border: 1px solid #343c44;
         border-radius: 8px; background: #0a0b0c; min-height: 23px; }
     QComboBox:focus, QLineEdit:focus, QTableWidget:focus { border-color: #57cff4; }
@@ -2300,7 +2562,7 @@ class UpdateNotice(QWidget):
         for index, (label, callback) in enumerate(options):
             button = QPushButton(label)
             if index == 0:
-                button.setObjectName('primary')
+                button.setObjectName('danger' if label == 'Desinstalar' else 'primary')
             button.clicked.connect(lambda checked=False, answer=callback: self.answer(answer))
             self.row.addWidget(button, 1)
             self.buttons.append(button)
@@ -2314,7 +2576,8 @@ class UpdateNotice(QWidget):
             label.setMinimumHeight(label.heightForWidth(width))
         self.show()
         self.raise_()
-        self.buttons[0].setFocus()
+        # Enter never removes anything by itself.
+        self.buttons[-1 if self.buttons[0].objectName() == 'danger' else 0].setFocus()
 
     def answer(self, callback):
         self.hide()
@@ -3196,6 +3459,8 @@ class Window(QWidget):
                 self.navigation[category].setChecked(True)
         elif category == 'apps':
             self.native_apps()
+            if not from_history and isinstance(self.active_page, NativeAppsDialog):
+                self.active_page.reset_view()
         else:
             self.return_home()
             self.show_category(category)
@@ -3215,9 +3480,12 @@ class Window(QWidget):
         if page is None or self.pending_confirmation or isinstance(page, AppearancePage):
             return False
         if isinstance(page, NativeAppsDialog):
-            if page.stack.currentWidget() is page.content:
+            if page.stack.currentWidget() is not page.content:
+                page.close_config()
+            elif page.filtered():
+                page.reset_view()
+            else:
                 return False
-            page.close_config()
         else:
             page.reject()
         return True
@@ -3391,6 +3659,8 @@ class Window(QWidget):
         if page is not None:
             page.close_config()
             self.show_category('apps')
+            # Typing right after opening the tab already searches.
+            page.search.setFocus()
 
     def launch_desktop_action(self, action):
         if action == 'uninstall':
