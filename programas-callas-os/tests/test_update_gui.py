@@ -209,7 +209,8 @@ class UpdaterGuiTests(unittest.TestCase):
         self.assertLess(top(first), 160)
         self.assertLess(top(dialog.message) - top(last) - last.height(), 30)
         self.assertGreater(top(dialog.refresh), dialog.height() - 90)
-        self.assertGreater(top(dialog.back) + dialog.back.height(), dialog.height() - 25)
+        self.assertLess(top(dialog.back) + dialog.back.height(), top(first))
+        self.assertLess(dialog.back.mapTo(dialog, dialog.back.rect().topLeft()).x(), dialog.width() // 4)
         dialog.close(); dialog.deleteLater()
 
     def test_real_progress_and_unknown_totals(self):

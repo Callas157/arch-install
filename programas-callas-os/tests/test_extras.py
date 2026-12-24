@@ -49,9 +49,10 @@ class CatalogTests(ExtrasCase):
             return [row['name'] for row in self.x.rows(platform)]
 
     def test_each_system_sees_only_what_it_can_use(self):
-        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones'])
+        with patch.object(self.x, 'aur_helper', return_value='paru'):
+            self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones'])
         self.assertEqual(self.names(FEDORA, nvidia=True, cooler=True),
-                         ['smart-video', 'relogio-japones', 'nvibrant', 'discord', 'risemode'])
+                         ['smart-video', 'relogio-japones', 'nvibrant', 'discord', 'epic', 'risemode'])
         # Callas OS already configures the cooler by itself.
         self.assertNotIn('risemode', self.names(dict(ARCH, native=True), cooler=True))
 
@@ -117,6 +118,50 @@ class VibranceTests(ExtrasCase):
         self.assertTrue(script.is_file())
         with self.assertRaises(ValueError):
             self.x.set_nvibrant(101)
+
+
+    def test_script_shipped_by_callas_os_is_recognised(self):
+        script = self.home / '.local/bin/DigitalVibrance.sh'
+        self.x.write(script, '#!/usr/bin/bash\nexec nvibrant 1023\n', 0o755)
+        self.x.write(self.x.AUTOSTART / 'digital-vibrance.desktop', f'[Desktop Entry]\nExec="/usr/bin/bash" "{script}"\n')
+        self.assertEqual([entry.name for entry in self.x.old_nvibrant()], ['digital-vibrance.desktop'])
+
+    def test_arch_uses_the_package_and_others_a_private_copy(self):
+        with patch.object(self.x, 'NVIDIA', self.home), patch.object(self.x, 'set_nvibrant'), \
+                patch.object(self.x, 'install_nvibrant_copy') as copy, \
+                patch.object(self.x, 'install_package', return_value=True) as package:
+            self.x.install_nvibrant(ARCH)
+            package.assert_called_once_with('nvibrant-bin', ARCH)
+            copy.assert_not_called()
+            self.x.install_nvibrant(FEDORA)
+            copy.assert_called_once()
+            package.return_value = False
+            self.x.install_nvibrant(ARCH)
+            self.assertEqual(copy.call_count, 2)
+
+
+class EpicTests(ExtrasCase):
+    def test_appimage_is_offered_only_where_there_is_no_package(self):
+        with patch.object(self.x.machine, 'machine', return_value='x86_64'), \
+                patch.object(self.x, 'aur_helper', return_value=None) as helper, \
+                patch.object(self.x, 'query', return_value='') as query:
+            self.assertTrue(self.x.epic_official(FEDORA))
+            self.assertTrue(self.x.epic_official(ARCH))
+            self.assertFalse(self.x.epic_official(dict(ARCH, native=True)))
+            query.return_value = 'Name'
+            self.assertFalse(self.x.epic_official(ARCH))
+            query.return_value, helper.return_value = '', 'paru'
+            self.assertFalse(self.x.epic_official(ARCH))
+
+    def test_appimage_added_by_gear_lever_is_recognised(self):
+        self.assertIsNone(self.x.epic_launcher())
+        image = self.home / 'AppImages/epic_games_launcher.appimage'
+        self.x.write(image, 'x', 0o755)
+        entry = self.x.APPLICATIONS / 'epic_games_launcher.desktop'
+        self.x.write(entry, f'[Desktop Entry]\nExec=env DESKTOPINTEGRATION=1 {image} %u\nStartupWMClass=EpicGamesLauncher\n')
+        self.x.write(self.x.APPLICATIONS / 'outro.desktop', f'[Desktop Entry]\nExec={self.home}/linuxtoys.appimage\n')
+        self.assertEqual(self.x.epic_launcher(), (entry, image))
+        self.assertEqual(self.x.epic_version(image), '')
 
 
 class VideoTests(ExtrasCase):
@@ -287,7 +332,7 @@ class ExtrasGuiTests(unittest.TestCase):
 
     def test_every_item_has_an_icon(self):
         icons = json.loads((ROOT.parent / 'assets/central-callas-os/default-app-icons.json').read_text())['icons']
-        for name in ('smart-video', 'relogio-japones', 'nvibrant', 'discord', 'risemode'):
+        for name in ('smart-video', 'relogio-japones', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher'):
             self.assertIn(name, icons)
 
 

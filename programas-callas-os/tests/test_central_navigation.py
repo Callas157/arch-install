@@ -141,6 +141,27 @@ class NavigationTests(unittest.TestCase):
         QTest.mouseClick(catalog.search, gui.Qt.ForwardButton)
         self.assertEqual(window.category, 'updates')
 
+    def test_mouse_back_leaves_the_settings_of_a_program_first(self):
+        window = gui.Window(); window.show()
+        window.navigation['appearance'].click()
+        window.navigation['apps'].click()
+        programs = window.active_page
+        clock = dict(name='relogio', source='plasmoid', installed=True)
+        with patch.object(programs, 'run_helper'):
+            programs.show_config(clock)
+            page = programs.stack.currentWidget()
+            self.assertIsNot(page, programs.content)
+            QTest.mouseClick(page, gui.Qt.BackButton)
+            self.assertIs(programs.stack.currentWidget(), programs.content)
+            self.assertIs(window.active_page, programs)
+            programs.show_config(clock)
+            window.navigation['apps'].click()
+            self.assertIs(programs.stack.currentWidget(), programs.content)
+        with patch.object(gui.QTimer, 'singleShot'):
+            window.uninstall_apps()
+            QTest.mouseClick(window.active_page, gui.Qt.BackButton)
+        self.assertIs(window.active_page, programs)
+
     def test_confirmation_is_inline_cancel_is_safe_and_accept_runs_once(self):
         window = gui.Window(); window.show(); calls = []
         with patch.object(gui.QMessageBox, 'exec') as modal:

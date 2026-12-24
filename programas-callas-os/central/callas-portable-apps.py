@@ -85,18 +85,20 @@ def repository_packages(names):
     return {name for name in names if query(['pacman', '-Si', '--', name], optional=True)}
 
 
-def choose(entry, sources, platform, native, flatpaks, *, flatpak=True, repository=()):
+def choose(entry, sources, platform, native, flatpaks, *, flatpak=True, repository=(), aur=False, foreign=()):
     """Return (kind, name, installed), or None when this system has no version of the app."""
     package = sources.get('native', {}).get(platform['family'])
     identifier = sources.get('flatpak')
     if package in native:
-        return 'native', package, True
+        return 'aur' if aur and package in foreign else 'native', package, True
     if identifier in flatpaks:
         return 'flatpak', identifier, True
     installable = bool(package) and not platform.get('immutable')
     if platform['manager'] == 'pacman':
         if installable and (entry['source'] == 'repo' or package in repository):
             return 'native', package, False
+        if installable and aur:
+            return 'aur', package, False
         installable = False
     if identifier and flatpak:
         return 'flatpak', identifier, False
@@ -140,8 +142,9 @@ def rows():
     entries, sources = catalog()
     platform = module('callas-central-portable').host_platform()
     native, flatpaks = native_inventory(platform['manager']), flatpak_inventory()
-    repository = ()
+    repository, foreign, extras = (), (), module('callas-extras')
     if platform['manager'] == 'pacman':
+        foreign = query(['pacman', '-Qmq'], optional=True).split()
         repository = repository_packages([entry['name'] for entry in entries
                                           if entry['source'] == 'aur' and entry['name'] not in native])
     result = []
@@ -154,12 +157,14 @@ def rows():
                        version='1.0.0', desktop='')
         else:
             selected = choose(entry, sources.get(entry['name'], {}), platform, native, flatpaks,
-                              flatpak=bool(shutil.which('flatpak')), repository=repository)
+                              flatpak=bool(shutil.which('flatpak')), repository=repository,
+                              aur=platform['manager'] == 'pacman' and bool(extras.aur_helper()), foreign=foreign)
             if selected is None:
                 continue
             kind, name, installed = selected
-            if entry['name'] == 'discord' and official_discord(platform):
-                # callas-extras.py offers the official build, which detects games;
+            if entry['name'] == 'discord' and official_discord(platform) or \
+                    entry['name'] == extras.EPIC_PACKAGE and extras.epic_official(platform):
+                # callas-extras.py offers the official builds: Discord detects games there;
                 # a package installed before still shows up here to open and update.
                 if not installed:
                     continue
@@ -171,9 +176,9 @@ def rows():
                 row.update(source='local', name=name, installed=True, version='', desktop=personal, id='local:' + name)
                 result.append(row)
                 continue
-            version = (native[name] if kind == 'native' else flatpaks[name]['version']) if installed else ''
+            version = (native[name] if kind != 'flatpak' else flatpaks[name]['version']) if installed else ''
             row.update(source=kind, name=name, installed=installed, version=version, desktop='')
-            if kind == 'native' and installed:
+            if kind != 'flatpak' and installed:
                 identifier = sources[entry['name']].get('flatpak', '')
                 row['desktop'] = desktop_file((name, entry['name'], entry['icon'], identifier, 'org.kde.' + entry['icon']))
         row['id'] = row['source'] + ':' + row['name']
@@ -198,6 +203,12 @@ def native_transaction(action, name):
     run(['sudo', '-A', '--', *portable.package_command(platform, action, name)])
 
 
+def aur_package(name):
+    extras = module('callas-extras')
+    if not extras.install_package(name, module('callas-central-portable').host_platform()):
+        raise RuntimeError('Instale o paru ou o yay para usar programas do AUR.')
+
+
 def install(ids):
     choices = {row['id']: row for row in rows()}
     if not ids or len(ids) != len(set(ids)) or any(key not in choices for key in ids):
@@ -214,6 +225,8 @@ def install(ids):
             elif row['source'] == 'flatpak':
                 run(['flatpak', 'install', '--' + flathub_scope(), '--noninteractive', '--assumeyes',
                      'flathub', row['name']])
+            elif row['source'] == 'aur':
+                aur_package(row['name'])
             else:
                 native_transaction('install', row['name'])
             print(row['title'] + ': instalado.', flush=True)
@@ -226,9 +239,12 @@ def install(ids):
 
 def update(key):
     row = next((row for row in rows() if row['id'] == key and row['installed']), None)
-    if row is None or row['source'] != 'flatpak':
+    if row is None or row['source'] not in ('flatpak', 'aur'):
         raise ValueError('Este aplicativo é atualizado junto com o sistema.')
-    run(['flatpak', 'update', '--noninteractive', '--assumeyes', 'app/' + row['name']])
+    if row['source'] == 'aur':
+        aur_package(row['name'])
+    else:
+        run(['flatpak', 'update', '--noninteractive', '--assumeyes', 'app/' + row['name']])
     print(row['title'] + ': atualização verificada.', flush=True)
 
 
@@ -244,7 +260,7 @@ def removable():
                    'icon': row['icon'], 'source': 'Nativo', 'blocked': immutable,
                    'reason': 'Faz parte da imagem do sistema e não pode ser removido aqui.' if immutable else
                              'Remove somente este pacote; dependências de outros programas bloqueiam a operação.'}
-                  for row in rows() if row['source'] == 'native' and row['installed'])
+                  for row in rows() if row['source'] in ('native', 'aur') and row['installed'])
     return sorted(result, key=lambda app: app['name'].casefold())
 
 

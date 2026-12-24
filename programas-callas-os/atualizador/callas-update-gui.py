@@ -386,6 +386,12 @@ def option_icon(name):
     pixmap = QPixmap(); pixmap.loadFromData(svg.encode(), 'SVG')
     return QIcon(pixmap)
 
+def back_button(slot, text='Voltar'):
+    button = QPushButton(text)
+    button.clicked.connect(slot)
+    return button
+
+
 def page_heading(layout, title, icon, description='', *, back=None):
     banner = QFrame(objectName='workstationBanner')
     row = QHBoxLayout(banner)
@@ -407,7 +413,7 @@ def page_heading(layout, title, icon, description='', *, back=None):
         text.addWidget(subtitle)
     row.addLayout(text, 1)
     if back is not None:
-        row.addWidget(back)
+        row.insertWidget(0, back)
     layout.addWidget(banner)
     return heading
 
@@ -431,7 +437,8 @@ class MonitorDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 18, 24, 20)
         layout.setSpacing(12)
-        page_heading(layout, 'Monitores', 'video-display', 'Escolha a tela principal da sessão.')
+        self.back = back_button(self.reject)
+        page_heading(layout, 'Monitores', 'video-display', 'Escolha a tela principal da sessão.', back=self.back)
         controls = panel_layout(layout)
         self.message = QLabel('Detectando monitores…')
         self.message.setWordWrap(True)
@@ -459,9 +466,6 @@ class MonitorDialog(QDialog):
         settings.clicked.connect(lambda: subprocess.Popen(['systemsettings', 'kcm_kscreen']))
         actions.addWidget(settings)
         actions.addStretch()
-        self.back = QPushButton('Voltar')
-        self.back.clicked.connect(self.reject)
-        actions.addWidget(self.back)
         layout.addLayout(actions)
         self.detect()
 
@@ -595,8 +599,9 @@ class ClockConfigPage(QWidget):
         self.owner = owner; self.corner_buttons = {}
         self.clock = tuple(clock)
         layout = QVBoxLayout(self); layout.setContentsMargins(26, 24, 26, 24)
+        self.back = back_button(owner.close_config)
         page_heading(layout, title, 'appointment-soon',
-                     'Posição e tamanho na área de trabalho' if sizes else 'Posição na área de trabalho')
+                     'Posição e tamanho na área de trabalho' if sizes else 'Posição na área de trabalho', back=self.back)
         intro = QLabel('Clique em um dos quatro cantos do monitor desejado para mover o relógio.\n'
                        'Você também pode arrastar e redimensionar livremente pelo modo de edição da área de trabalho.')
         intro.setWordWrap(True); layout.addWidget(intro)
@@ -617,7 +622,6 @@ class ClockConfigPage(QWidget):
         refresh = QPushButton('Atualizar monitores'); refresh.clicked.connect(self.refresh); controls.addWidget(refresh)
         self.edit = QPushButton('Mover livremente'); self.edit.clicked.connect(self.edit_desktop); controls.addWidget(self.edit)
         controls.addStretch()
-        self.back = QPushButton('Voltar'); self.back.clicked.connect(owner.close_config); controls.addWidget(self.back)
         layout.addLayout(controls)
 
     def clear_monitors(self):
@@ -688,13 +692,12 @@ class ExtraConfigPage(QWidget):
         super().__init__(owner)
         self.owner = owner
         layout = QVBoxLayout(self); layout.setContentsMargins(26, 24, 26, 24); layout.setSpacing(12)
-        page_heading(layout, title, icon, description)
+        page_heading(layout, title, icon, description, back=back_button(owner.close_config))
         self.panel = panel_layout(layout)
         self.status = QLabel(); self.status.setWordWrap(True); self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
         layout.addStretch()
         self.actions = QHBoxLayout(); self.actions.addStretch()
-        back = QPushButton('Voltar'); back.clicked.connect(owner.close_config); self.actions.addWidget(back)
         layout.addLayout(self.actions)
 
     def run(self, args, done, waiting='Aplicando…'):
@@ -1008,7 +1011,7 @@ class NativeAppsDialog(QDialog):
                 command = [app['desktop']]
             elif app['source'] == 'flatpak':
                 command = ['/usr/bin/flatpak', 'run', *([] if PORTABLE else ['--system']), app['name']]
-            elif app['source'] in ('native', 'local', 'extra'):
+            elif app['source'] in ('native', 'local', 'extra') or PORTABLE and app['source'] == 'aur':
                 if not app['desktop']:
                     raise ValueError(f'Atalho de {app["title"]} indisponível no menu do sistema.')
                 command = ['/usr/bin/gio', 'launch', app['desktop']]
@@ -1267,7 +1270,8 @@ class UninstallDialog(QDialog):
         self._error = bytearray()
         self.busy = False
         layout = QVBoxLayout(self); layout.setContentsMargins(28, 25, 28, 24); layout.setSpacing(14)
-        page_heading(layout, 'Desinstalar aplicativos', 'edit-delete')
+        self.back = back_button(self.reject)
+        page_heading(layout, 'Desinstalar aplicativos', 'edit-delete', back=self.back)
         intro = QLabel('Escolha um aplicativo para remover. Seus arquivos pessoais serão preservados.\n'
                        'Componentes essenciais ficam protegidos; dependências não são removidas em cascata.')
         intro.setWordWrap(True); layout.addWidget(intro)
@@ -1300,10 +1304,9 @@ class UninstallDialog(QDialog):
         layout.addWidget(self.details)
         row = QHBoxLayout()
         self.reload = QPushButton('Atualizar lista'); self.reload.clicked.connect(self.refresh)
-        self.back = QPushButton('Voltar'); self.back.clicked.connect(self.reject)
         self.remove = QPushButton('Desinstalar'); self.remove.setObjectName('danger')
         self.remove.setIcon(option_icon('edit-delete')); self.remove.clicked.connect(self.uninstall)
-        row.addWidget(self.reload); row.addStretch(); row.addWidget(self.back); row.addWidget(self.remove)
+        row.addWidget(self.reload); row.addStretch(); row.addWidget(self.remove)
         layout.addLayout(row)
         QTimer.singleShot(0, self.refresh)
 
@@ -1469,7 +1472,8 @@ class NvidiaDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 25, 28, 24)
         layout.setSpacing(14)
-        page_heading(layout, 'Driver NVIDIA', 'video-display', 'Seleção de versão Open DKMS')
+        self.back = back_button(self.reject)
+        page_heading(layout, 'Driver NVIDIA', 'video-display', 'Seleção de versão Open DKMS', back=self.back)
         form = panel_layout(layout)
         self.status = QLabel()
         self.status.setTextFormat(Qt.PlainText)
@@ -1485,15 +1489,12 @@ class NvidiaDialog(QDialog):
         row = QHBoxLayout()
         self.reload = QPushButton('Atualizar lista')
         self.reload.clicked.connect(self.refresh)
-        self.back = QPushButton('Voltar')
-        self.back.clicked.connect(self.reject)
         self.apply = QPushButton('Trocar driver')
         self.apply.setObjectName('primary')
         self.apply.setEnabled(False)
         self.apply.clicked.connect(self.choose)
         row.addWidget(self.reload)
         row.addStretch()
-        row.addWidget(self.back)
         row.addWidget(self.apply)
         layout.addLayout(row)
         QTimer.singleShot(0, self.refresh)
@@ -1585,7 +1586,8 @@ class MesaDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 18, 24, 20)
         layout.setSpacing(12)
-        page_heading(layout, f'Driver {self.vendor or "gráfico"}', 'video-display', 'Perfil Vulkan')
+        page_heading(layout, f'Driver {self.vendor or "gráfico"}', 'video-display', 'Perfil Vulkan',
+                     back=back_button(self.reject))
         form = panel_layout(layout)
         note = QLabel('O kernel seleciona o módulo da placa. Escolha o driver Vulkan para um jogo ou aplicativo.')
         note.setWordWrap(True)
@@ -1601,10 +1603,7 @@ class MesaDialog(QDialog):
         layout.addStretch()
         self.apply = QPushButton(objectName='primary')
         self.apply.clicked.connect(self.choose)
-        back = QPushButton('Voltar')
-        back.clicked.connect(self.reject)
         actions = QHBoxLayout()
-        actions.addWidget(back)
         actions.addStretch()
         actions.addWidget(self.apply)
         layout.addLayout(actions)
@@ -1650,7 +1649,8 @@ class DisksDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 18, 24, 20)
         layout.setSpacing(12)
-        page_heading(layout, 'Armazenamento', 'drive-harddisk', 'Discos internos e montagem no boot')
+        page_heading(layout, 'Armazenamento', 'drive-harddisk', 'Discos internos e montagem no boot',
+                     back=back_button(self.reject))
         form = panel_layout(layout)
         note = QLabel('Ative a montagem no boot para discos internos novos ou formatados. Use o gerenciador de partições para mudar o formato, depois volte aqui para registrar a montagem.')
         note.setWordWrap(True)
@@ -1663,9 +1663,6 @@ class DisksDialog(QDialog):
         partitions.clicked.connect(lambda: QProcess.startDetached('/usr/bin/gnome-disks', []))
         form.addWidget(partitions)
         layout.addStretch()
-        back = QPushButton('Voltar')
-        back.clicked.connect(self.reject)
-        layout.addWidget(back, alignment=Qt.AlignRight)
 
 
 class KernelDialog(QDialog):
@@ -1686,7 +1683,7 @@ class KernelDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 16, 24, 16)
         layout.setSpacing(10)
-        page_heading(layout, 'Kernel Linux', 'system-software-update')
+        page_heading(layout, 'Kernel Linux', 'system-software-update', back=back_button(self.reject))
         self.status = QLabel('Lendo kernels instalados…', objectName='subtitle')
         self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
@@ -1761,9 +1758,6 @@ class KernelDialog(QDialog):
         self.reload.clicked.connect(lambda: self.load_catalog(remote=True))
         row.addWidget(self.reload)
         row.addStretch()
-        back = QPushButton('Voltar')
-        back.clicked.connect(self.reject)
-        row.addWidget(back)
         layout.addLayout(row)
         self.update_button()
         QTimer.singleShot(0, self.load_catalog)
@@ -1961,7 +1955,8 @@ class G920Dialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 25, 28, 24)
         layout.setSpacing(12)
-        page_heading(layout, 'Logitech G920', 'input-gaming', 'Diagnóstico do volante, pedais e câmbio')
+        page_heading(layout, 'Logitech G920', 'input-gaming', 'Diagnóstico do volante, pedais e câmbio',
+                     back=back_button(self.reject))
         tests = panel_layout(layout)
         self.status = QLabel('Procurando volante USB...')
         self.status.setWordWrap(True)
@@ -1997,9 +1992,6 @@ class G920Dialog(QDialog):
         retry.clicked.connect(self.discover)
         footer.addWidget(retry)
         footer.addStretch()
-        back = QPushButton('Voltar à Central')
-        back.clicked.connect(self.reject)
-        footer.addWidget(back)
         layout.addLayout(footer)
         self.finished.connect(lambda *_: self.close_devices())
         self.discover()
@@ -2100,7 +2092,7 @@ class MaintenanceDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self); layout.setContentsMargins(28, 25, 28, 24); layout.setSpacing(16)
-        page_heading(layout, 'Limpeza e manutenção', 'tools-wizard')
+        page_heading(layout, 'Limpeza e manutenção', 'tools-wizard', back=back_button(self.reject))
         tools = panel_layout(layout)
         grid = QGridLayout(); tools.addLayout(grid)
         for i, (title, icon, action) in enumerate(MAINTENANCE_ACTIONS):
@@ -2108,8 +2100,6 @@ class MaintenanceDialog(QDialog):
             button.clicked.connect(lambda checked=False, a=action: self.choose(a))
             grid.addWidget(button, i // 2, i % 2)
         layout.addStretch()
-        back = QPushButton('Voltar à Central'); back.clicked.connect(self.reject)
-        layout.addWidget(back, alignment=Qt.AlignRight)
 
     def choose(self, action):
         host = getattr(self, 'controller', None) or self.parentWidget()
@@ -2390,11 +2380,8 @@ class HelperPage(QDialog):
         self.content = QVBoxLayout(surface)
         self.content.setContentsMargins(26, 20, 26, 20)
         self.content.setSpacing(12)
-        if show_back:
-            back = QPushButton('Voltar')
-            back.clicked.connect(self.reject)
-            self.content.addWidget(back, alignment=Qt.AlignLeft)
-        page_heading(self.content, title, icon, description)
+        page_heading(self.content, title, icon, description,
+                     back=back_button(self.reject) if show_back else None)
         self.feedback = QLabel()
         self.feedback.setTextFormat(Qt.PlainText)
         self.feedback.setWordWrap(True)
@@ -3050,7 +3037,10 @@ class Window(QWidget):
                 and isinstance(watched, QWidget) and watched.window() is self
                 and event.button() in (Qt.BackButton, Qt.ForwardButton)):
             if event.type() == QEvent.MouseButtonRelease:
-                self.browse_tabs(-1 if event.button() == Qt.BackButton else 1)
+                if event.button() == Qt.ForwardButton:
+                    self.browse_tabs(1)
+                elif not self.leave_subpage():
+                    self.browse_tabs(-1)
             return True
         if watched is getattr(self, 'frame', None) and event.type() == QEvent.Enter:
             self.unsetCursor()
@@ -3185,6 +3175,19 @@ class Window(QWidget):
             del self.tab_history[self.tab_index + 1:]
             self.tab_history.append(category)
             self.tab_index += 1
+
+    def leave_subpage(self):
+        """Do what Voltar does on a page opened from a tab; False when already on the tab."""
+        page = self.active_page
+        if page is None or self.pending_confirmation or isinstance(page, AppearancePage):
+            return False
+        if isinstance(page, NativeAppsDialog):
+            if page.stack.currentWidget() is page.content:
+                return False
+            page.close_config()
+        else:
+            page.reject()
+        return True
 
     def browse_tabs(self, step):
         position = self.tab_index + step
@@ -3351,7 +3354,9 @@ class Window(QWidget):
             self.programs_page.refresh()
 
     def native_apps(self):
-        if self.open_page(NativeAppsDialog) is not None:
+        page = self.open_page(NativeAppsDialog)
+        if page is not None:
+            page.close_config()
             self.show_category('apps')
 
     def launch_desktop_action(self, action):

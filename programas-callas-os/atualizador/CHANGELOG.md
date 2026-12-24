@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.57.0 — 2026-12-24
+
+- O botão **Voltar** fica no canto superior esquerdo em todas as páginas.
+- O botão de voltar do mouse sai primeiro da página aberta: das configurações de um programa, volta para **Programas**. Só depois muda de aba.
+- **Epic Games Launcher** com o ícone certo e na AppImage oficial, baixada do site da Epic e adicionada ao menu, no Bazzite, Fedora, openSUSE, Debian e Ubuntu. Uma AppImage já adicionada pelo Gear Lever é reconhecida. No Callas OS e no CachyOS vem o pacote do sistema.
+- No Arch e no CachyOS, **Programas** usa o pacote do repositório; se ele só existir no AUR, usa o paru ou o yay instalado. Sem eles, a Epic vem na AppImage oficial e os outros em Flatpak.
+- **Digital Vibrance (NVIDIA)** reconhece o que já vem no Callas OS e, no Arch e no CachyOS, instala o pacote do AUR quando há paru ou yay.
+
 ## 3.56.1 — 2026-12-24
 
 - O **Smart Video Wallpaper** agora é baixado da KDE Store, conferido e traduzido para português em seguida.

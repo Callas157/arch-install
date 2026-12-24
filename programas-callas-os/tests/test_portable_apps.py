@@ -34,6 +34,14 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(choose('spotify', ARCH), ('flatpak', 'com.spotify.Client', False))
         self.assertEqual(choose('spotify', ARCH, repository={'spotify'}), ('native', 'spotify', False))
 
+    def test_aur_is_used_only_with_a_helper_and_keeps_its_updates(self):
+        self.assertEqual(choose('spotify', ARCH, aur=True), ('aur', 'spotify', False))
+        self.assertEqual(choose('epic-games-launcher-bin', ARCH, repository={'epic-games-launcher-bin'}, aur=True),
+                         ('native', 'epic-games-launcher-bin', False))
+        self.assertEqual(choose('spotify', ARCH, native={'spotify': '1'}, foreign=['spotify'], aur=True),
+                         ('aur', 'spotify', True))
+        self.assertEqual(choose('spotify', ARCH, native={'spotify': '1'}, aur=True), ('native', 'spotify', True))
+
     def test_atomic_systems_offer_flatpak_and_hide_the_rest(self):
         self.assertEqual(choose('okular', BAZZITE), ('flatpak', 'org.kde.okular', False))
         self.assertIsNone(choose('gnome-disk-utility', BAZZITE))

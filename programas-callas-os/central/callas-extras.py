@@ -38,6 +38,10 @@ VIDEO_DOMAIN = 'plasma_wallpaper_' + VIDEO
 CLOCK = 'local.callas.relogionoite'
 DISCORD_URL = 'https://discord.com/api/download?platform=linux&format=tar.gz'
 NVIBRANT = DATA / 'callas-nvibrant'
+NVIBRANT_PACKAGE = 'nvibrant-bin'
+EPIC_PACKAGE = 'epic-games-launcher-bin'
+EPIC_URL = ('https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/'
+            'EpicGamesLauncher-x86_64.AppImage')
 NVIDIA = Path('/proc/driver/nvidia/version')
 RISE_REPO = 'https://github.com/evozniak/risemode-driver.git'
 RISE_TAG = 'v0.1.7'
@@ -168,16 +172,20 @@ def plasma(script):
 
 # --- Discord oficial (.tar.gz) ---------------------------------------------
 
-def desktop_command(path):
-    """First word of Exec= in a launcher, or an empty string."""
+def desktop_words(path):
+    """Words of the first Exec= in a launcher."""
     import shlex
     try:
         for line in path.read_text(encoding='utf-8').splitlines():
             if line.startswith('Exec='):
-                return shlex.split(line[5:])[0]
-    except (OSError, UnicodeError, ValueError, IndexError):
+                return shlex.split(line[5:])
+    except (OSError, UnicodeError, ValueError):
         pass
-    return ''
+    return []
+
+
+def desktop_command(path):
+    return next(iter(desktop_words(path)), '')
 
 
 def discord_binary(folder):
@@ -267,6 +275,118 @@ def remove_discord():
     print('Discord movido para a lixeira. Sua conta e suas configurações foram preservadas.')
 
 
+# --- Epic Games (AppImage oficial) -----------------------------------------
+
+def epic_official(platform):
+    """The AppImage serves every system without a package: also an Arch with neither the repository nor an AUR helper."""
+    if machine.machine() != 'x86_64' or platform.get('native'):
+        return False
+    return platform.get('family') != 'arch' or not (
+        aur_helper() or query(['pacman', '-Si', '--', EPIC_PACKAGE], optional=True))
+
+
+def epic_launcher():
+    """(launcher, AppImage) in the profile, whoever added it: the Central, Gear Lever or the person."""
+    for entry in sorted(APPLICATIONS.glob('*.desktop')):
+        try:
+            if 'epic' not in entry.name.casefold() and 'EpicGamesLauncher' not in entry.read_text(encoding='utf-8'):
+                continue
+        except (OSError, UnicodeError):
+            continue
+        for word in desktop_words(entry):
+            if word.casefold().endswith('.appimage') and Path(word).is_file():
+                return entry, Path(word)
+    return None
+
+
+def epic_version(image):
+    saved = read_json(STATE / 'epic.json', {})
+    # The launcher may replace itself; an old number would be wrong then.
+    return saved.get('version', '') if isinstance(saved, dict) and saved.get('size') == image.stat().st_size else ''
+
+
+def install_epic():
+    current = epic_launcher()
+    target = current[1] if current else HOME / 'AppImages/epic_games_launcher.appimage'
+    print('==> Consultando o site da Epic Games', flush=True)
+    request = urllib.request.Request(EPIC_URL, headers={'User-Agent': 'CallasOS-Central'}, method='HEAD')
+    with urllib.request.urlopen(request, timeout=30) as response:
+        link, size = response.url, int(response.headers.get('Content-Length') or 0)
+    if not re.match(r'https://[a-z0-9.-]+\.epicgames\.com/', link) or not size:
+        raise RuntimeError('O site da Epic Games mudou o endereço do download. Nada foi alterado.')
+    found = re.search(r'/EGLv2/(\d+(?:\.\d+)+)', link)
+    version = found[1] if found else ''
+    if current and version and epic_version(target) == version:
+        print(f'O Epic Games Launcher {version} já é o mais recente.')
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.callas-epic-', dir=target.parent) as scratch:
+        image = Path(scratch) / 'epic.appimage'
+        print(f'==> Baixando o Epic Games Launcher {version} ({size / 1e6:.0f} MB)', flush=True)
+        download(link, image)
+        with open(image, 'rb') as stream:
+            start = stream.read(11)
+        if image.stat().st_size != size or start[:4] != b'\x7fELF' or start[8:] != b'AI\x02':
+            raise RuntimeError('O download da Epic Games veio incompleto. Nada foi alterado.')
+        image.chmod(0o755)
+        if not current:
+            icon = target.parent / '.icons/epic_games_launcher.png'
+            subprocess.run([str(image), '--appimage-extract', 'epic-games-launcher.png'], cwd=scratch,
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            picture = Path(scratch) / 'squashfs-root/epic-games-launcher.png'
+            if picture.is_file():
+                write(icon, picture.read_bytes())
+        # The open copy keeps working from the old file.
+        os.replace(image, target)
+    if not current:
+        # Without FUSE an AppImage still runs, unpacking itself at each start.
+        fuse = '' if shutil.which('fusermount3') or shutil.which('fusermount') else 'APPIMAGE_EXTRACT_AND_RUN=1 '
+        write(APPLICATIONS / 'epic_games_launcher.desktop',
+              '[Desktop Entry]\nType=Application\nName=Epic Games Launcher\nComment=Loja e biblioteca da Epic Games\n'
+              f'Icon={icon if icon.is_file() else "applications-games"}\nTryExec={target}\n'
+              f'Exec=env DESKTOPINTEGRATION=1 {fuse}"{target}" %u\nTerminal=false\nCategories=Game;\n'
+              'MimeType=x-scheme-handler/com.epicgames.launcher;\nStartupWMClass=EpicGamesLauncher\n'
+              'X-AppImage-Name=Epic Games Launcher\n')
+        refresh_menu()
+    write(STATE / 'epic.json', json.dumps(dict(version=version, size=size)))
+    print('Epic Games Launcher instalado e adicionado ao menu.' if not current else 'Epic Games Launcher atualizado.')
+
+
+def remove_epic():
+    current = epic_launcher()
+    if current is None:
+        raise RuntimeError('O Epic Games Launcher não está instalado.')
+    entry, image = current
+    query(['gio', 'trash', str(image)])
+    entry.unlink()
+    (image.parent / '.icons' / (image.stem + '.png')).unlink(missing_ok=True)
+    (STATE / 'epic.json').unlink(missing_ok=True)
+    refresh_menu()
+    print('Epic Games Launcher movido para a lixeira. Seus jogos e sua conta foram preservados.')
+
+
+# --- AUR (Arch, CachyOS e derivados) ---------------------------------------
+
+def aur_helper():
+    return next((name for name in ('paru', 'yay') if shutil.which(name)), None)
+
+
+def install_package(name, platform):
+    """Install or update one package on Arch: repository first, then the AUR. False when there is no way."""
+    if platform.get('native'):
+        user = pwd.getpwuid(os.getuid()).pw_name
+        upgrade = ['--upgrade'] if query(['pacman', '-Q', name], optional=True) else []
+        run(['sudo', '-A', '--', '/usr/local/libexec/callas-aur-install', user, *upgrade, name])
+    elif query(['pacman', '-Si', '--', name], optional=True):
+        run(['sudo', '-A', '--', 'pacman', '-S', '--needed', '--noconfirm', name])
+    elif helper := aur_helper():
+        run([helper, '-S', '--needed', '--noconfirm', '--sudoflags=-A',
+             *(['--skipreview'] if helper == 'paru' else ['--answerdiff=None', '--answerclean=None']), name])
+    else:
+        return False
+    return True
+
+
 # --- NVIBRANT (NVIDIA Digital Vibrance) ------------------------------------
 
 def nvibrant_level():
@@ -275,8 +395,8 @@ def nvibrant_level():
 
 
 def nvibrant_program():
-    """The copy managed here, or the one pip or pipx already put in the profile."""
-    return next((path for path in (NVIBRANT / 'venv/bin/nvibrant', HOME / '.local/bin/nvibrant') if path.is_file()), None)
+    """The package, the copy managed here, or the one pip or pipx already put in the profile."""
+    return next((path for path in (Path('/usr/bin/nvibrant'), NVIBRANT / 'venv/bin/nvibrant', HOME / '.local/bin/nvibrant') if path.is_file()), None)
 
 
 def set_nvibrant(level):
@@ -297,19 +417,20 @@ def set_nvibrant(level):
     retire_old_nvibrant()
 
 
+def runs_nvibrant(word):
+    try:
+        with open(word, 'rb') as stream:
+            start = stream.read(4096)
+    except (OSError, ValueError):
+        start = b''
+    return Path(word).name == 'nvibrant' or start.startswith(b'#!') and b'nvibrant' in start
+
+
 def old_nvibrant():
     """Autostart entries made by hand that run nvibrant, directly or in a small script."""
     found = []
     for entry in sorted(AUTOSTART.glob('*.desktop')):
-        command = desktop_command(entry)
-        if entry.name == 'callas-nvibrant.desktop' or not command:
-            continue
-        try:
-            with open(command, 'rb') as stream:
-                start = stream.read(4096)
-        except OSError:
-            start = b''
-        if Path(command).name == 'nvibrant' or start.startswith(b'#!') and b'nvibrant' in start:
+        if entry.name != 'callas-nvibrant.desktop' and any(map(runs_nvibrant, desktop_words(entry))):
             found.append(entry)
     return found
 
@@ -322,10 +443,17 @@ def retire_old_nvibrant():
         print(f'A inicialização antiga ({entry.name}) foi substituída. Cópia em {STATE / "nvibrant-anterior"}.')
 
 
-def install_nvibrant():
+def install_nvibrant(platform):
     if not NVIDIA.exists():
         raise RuntimeError('O Digital Vibrance precisa de uma placa NVIDIA com o driver oficial.')
     print('==> Preparando o NVIBRANT', flush=True)
+    if platform.get('family') != 'arch' or not install_package(NVIBRANT_PACKAGE, platform):
+        install_nvibrant_copy()
+    set_nvibrant(nvibrant_level())
+    print('Digital Vibrance ativado. Ele volta sozinho a cada início; ajuste a intensidade em Configurar.')
+
+
+def install_nvibrant_copy():
     python = '/usr/bin/python3' if Path('/usr/bin/python3').is_file() else 'python3'
     environment = {key: value for key, value in os.environ.items() if key not in ('PYTHONHOME', 'PYTHONPATH')}
     try:
@@ -334,14 +462,19 @@ def install_nvibrant():
         raise RuntimeError('Falta o módulo venv do Python (pacote python3-venv no Debian e no Ubuntu).') from None
     run([str(NVIBRANT / 'venv/bin/python'), '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
          '--upgrade', 'nvibrant'], env=environment)
-    set_nvibrant(nvibrant_level())
-    print('Digital Vibrance ativado. Ele volta sozinho a cada início; ajuste a intensidade em Configurar.')
 
 
 def remove_nvibrant():
     if program := nvibrant_program():
         query([str(program), *['0'] * 6], optional=True)
+    if shutil.which('pacman') and query(['pacman', '-Q', NVIBRANT_PACKAGE], optional=True):
+        run(['sudo', '-A', '--', 'pacman', '-R', '--noconfirm', NVIBRANT_PACKAGE])
     retire_old_nvibrant()
+    # Callas OS would add this script to the session again.
+    script = HOME / '.local/bin/DigitalVibrance.sh'
+    if script.is_file() and runs_nvibrant(str(script)):
+        write(STATE / 'DigitalVibrance-anterior.sh', script.read_bytes(), 0o755)
+        script.unlink()
     (AUTOSTART / 'callas-nvibrant.desktop').unlink(missing_ok=True)
     shutil.rmtree(NVIBRANT, ignore_errors=True)
     print('Digital Vibrance removido. As cores voltaram ao padrão.')
@@ -722,6 +855,8 @@ NOTICES = {
     'nvibrant': 'As cores ficam mais vivas na hora e a cada início do sistema. A intensidade é ajustada em Configurar.',
     'discord': 'É a versão oficial do site do Discord, sem Flatpak, para detectar seus jogos. '
                'Ela fica na pasta Discord dos seus documentos.',
+    'epic': 'É a AppImage oficial, baixada do site da Epic Games (cerca de 180 MB). Ela fica na pasta AppImages e '
+            'entra no menu do sistema.',
     'risemode': 'O driver é compilado neste computador e pode levar vários minutos. No Bazzite, a primeira vez baixa '
                 'cerca de 2 GB. A senha é pedida para liberar o display.',
 }
@@ -750,11 +885,17 @@ def rows(platform):
         (package / 'metadata.json').is_file(), origin='Widget do Plasma', configure=True, updatable=False)
     if NVIDIA.exists() and x86 or NVIBRANT.exists():
         add('nvibrant', 'Digital Vibrance (NVIDIA)', 'nvibrant', 'Cores mais vivas na tela, aplicadas a cada início',
-            (NVIBRANT / 'nivel.json').is_file() or nvibrant_program() is not None and bool(old_nvibrant()), origin='NVIBRANT', configure=True)
-    if family != 'arch' and x86:  # Arch already has it as a normal package.
+            (NVIBRANT / 'nivel.json').is_file() or nvibrant_program() is not None and bool(old_nvibrant()),
+            origin='AUR' if family == 'arch' and (native or aur_helper()) else 'NVIBRANT', configure=True)
+    if family != 'arch' and x86:  # Arch has it as a normal package.
         discord = discord_folder()
         add('discord', 'Discord', 'discord', 'Conversas e comunidades, na versão oficial que detecta seus jogos',
             discord is not None, origin='Site oficial', desktop=str(APPLICATIONS / 'discord.desktop'))
+    if epic_official(platform):
+        epic = epic_launcher()
+        add('epic', 'Epic Games Launcher', 'EpicGamesLauncher', 'Loja oficial da Epic Games para Linux, em Preview',
+            epic is not None, epic_version(epic[1]) if epic else '', origin='AppImage oficial',
+            desktop=str(epic[0]) if epic else '')
     if not native and (rise_connected() or RISE_UNIT.is_file()):
         version = read_json(STATE / 'risemode.json', '')
         add('risemode', 'Rise Mode Aura Ice', 'risemode', 'Temperatura do processador no display do water cooler',
@@ -765,7 +906,7 @@ def rows(platform):
 
 def install(key, platform):
     actions = {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'discord': install_discord,
-               'nvibrant': install_nvibrant, 'risemode': lambda: install_rise(platform)}
+               'nvibrant': lambda: install_nvibrant(platform), 'epic': install_epic, 'risemode': lambda: install_rise(platform)}
     if key not in actions or 'extra:' + key not in {row['id'] for row in rows(platform)}:
         raise ValueError('Este item não está disponível nesta distribuição.')
     actions[key]()
@@ -773,7 +914,7 @@ def install(key, platform):
 
 def remove(key):
     actions = {'smart-video': remove_video, 'relogio-japones': lambda: clock('--uninstall'), 'discord': remove_discord,
-               'nvibrant': remove_nvibrant, 'risemode': remove_rise}
+               'nvibrant': remove_nvibrant, 'epic': remove_epic, 'risemode': remove_rise}
     if key not in actions:
         raise ValueError('Item desconhecido.')
     actions[key]()
