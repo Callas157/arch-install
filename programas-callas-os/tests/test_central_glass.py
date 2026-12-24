@@ -135,9 +135,16 @@ class CentralGlassTests(unittest.TestCase):
         window.navigate('appearance')
         page = window.active_page
         self.assertIsInstance(page, gui.AppearancePage)
-        self.assertTrue(page.advanced_options.isHidden())
+        window.resize(1600, 1000)
+        window.show()
+        APP.processEvents()
+        choices = (page.wallpapers, page.layout_choice, page.rotate, page.rotate_wallpaper)
+        for choice in choices:
+            self.assertTrue(choice.isVisible())
+            self.assertGreater(page.apply_button.mapToGlobal(QPoint(0, 0)).y(), choice.mapToGlobal(QPoint(0, 0)).y())
+            self.assertEqual(page.apply_button.mapToGlobal(QPoint(0, 0)).x(), choice.mapToGlobal(QPoint(0, 0)).x())
+        self.assertFalse(page.dolphin_choice.isVisible())
         self.assertFalse(page.layout_choice.isChecked())
-        self.assertFalse(page.advanced_options.isAncestorOf(page.wallpapers))
         self.assertTrue(page.wallpapers.isChecked())
         self.assertFalse(page.rotate.isChecked())
         self.assertFalse(page.rotate_wallpaper.isEnabled())

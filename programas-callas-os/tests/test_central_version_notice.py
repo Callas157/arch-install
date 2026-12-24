@@ -1,0 +1,215 @@
+"""New-version question of the Central, on Callas OS and on other distributions."""
+import importlib.util
+from io import BytesIO
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+gui = load('version_notice_gui', ROOT / 'atualizador/callas-update-gui.py')
+portable = load('version_notice_portable', ROOT / 'central/callas-central-portable.py')
+APP = QApplication.instance() or QApplication([])
+FOLDER = tempfile.TemporaryDirectory()
+for source in ('atualizador/callas-update-gui.py', 'central/callas-central-portable.py'):
+    shutil.copy(ROOT / source, FOLDER.name)
+(Path(FOLDER.name) / 'portable.json').write_text('{"version": "3.50.0"}')
+portable_gui = load('version_notice_portable_gui', Path(FOLDER.name) / 'callas-update-gui.py')
+
+
+def wait_for(ready, timeout):
+    for _ in range(timeout // 20):
+        if ready():
+            return True
+        QTest.qWait(20)
+    return ready()
+
+
+def tearDownModule():
+    FOLDER.cleanup()
+
+
+class VersionNoticeTests(unittest.TestCase):
+    def window(self, module=gui):
+        window = module.Window()
+        self.addCleanup(window.deleteLater)
+        version = patch.object(module, 'installed_version', return_value='3.50.0')
+        version.start()
+        self.addCleanup(version.stop)
+        window.show()
+        APP.processEvents()
+        return window
+
+    def test_only_a_complete_newer_version_is_offered(self):
+        self.assertTrue(gui.newer_version('3.51.0\r\n', '3.50.0'))
+        self.assertTrue(gui.newer_version('3.100.0', '3.99.9'))
+        for published in ('3.50.0', '3.49.9', '', None, '<html>', '3.51', '3.51.0-beta', '٣.٥١.٠'):
+            self.assertFalse(gui.newer_version(published, '3.50.0'))
+        self.assertFalse(gui.newer_version('3.51.0', None))
+
+    def test_question_stays_centred_at_any_window_size(self):
+        window = self.window()
+        window.offer_update('3.51.0')
+        for width, height in ((690, 620), (900, 770), (1900, 1000)):
+            window.resize(width, height)
+            for _ in range(3):
+                APP.processEvents()
+            card = window.notice.card
+            for label in (window.notice.title, window.notice.text):
+                self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
+            centre = card.mapTo(window.frame, QPoint(card.width() // 2, card.height() // 2))
+            self.assertLessEqual(abs(centre.x() - window.frame.width() // 2), 2)
+            self.assertLessEqual(abs(centre.y() - window.frame.height() // 2), 2)
+
+    def test_yes_updates_through_the_route_of_each_system(self):
+        for module, action in ((gui, 'callas'), (portable_gui, 'central')):
+            window = self.window(module)
+            window.start = Mock()
+            window.offer_update('3.51.0')
+            self.assertEqual([button.text() for button in window.notice.buttons],
+                             ['Sim, atualizar', 'Mais tarde', 'Não'])
+            window.notice.buttons[0].click()
+            window.start.assert_called_once_with(action)
+            self.assertFalse(window.notice.isVisible())
+
+    def test_no_and_escape_only_close_and_later_reminds_in_the_same_session(self):
+        window = self.window()
+        window.start = Mock()
+        with patch.object(gui.QTimer, 'singleShot') as timer:
+            window.offer_update('3.51.0')
+            window.notice.buttons[2].click()
+            window.offer_update('3.51.0')
+            QTest.keyClick(window.notice, Qt.Key_Escape)
+            timer.assert_not_called()
+            window.offer_update('3.51.0')
+            window.notice.buttons[1].click()
+        self.assertEqual(timer.call_args.args[0], 3600 * 1000)
+        self.assertEqual(timer.call_args.args[-1], window.check_version)
+        window.start.assert_not_called()
+
+    def test_question_waits_for_a_running_operation(self):
+        window = self.window()
+        window.process = Mock()
+        with patch.object(gui.QTimer, 'singleShot') as timer:
+            window.offer_update('3.51.0')
+        self.assertFalse(window.notice.isVisible())
+        timer.assert_called_once()
+        window.process = None
+
+    def test_check_uses_the_published_file_and_offline_stays_silent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            published = Path(temporary) / 'VERSION'
+            for text, visible in (('3.51.0\r\n', True), ('3.50.0\r\n', False), (None, False)):
+                published.unlink(missing_ok=True)
+                if text:
+                    published.write_bytes(text.encode())
+                fake = Path(temporary) / 'curl'
+                fake.write_text(f'#!/bin/sh\nexec cat "{published}"\n')
+                fake.chmod(0o755)
+                window = self.window()
+                original = gui.QProcess.start
+                with patch.object(gui.QProcess, 'start', lambda process, program, arguments: original(
+                        process, str(fake) if program == 'curl' else program, arguments)):
+                    window.check_version()
+                self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
+                self.assertEqual(window.notice.isVisible(), visible)
+
+    def test_portable_update_needs_no_password_and_offers_to_reopen(self):
+        window = self.window(portable_gui)
+        command = portable_gui.action_command('central')
+        self.assertEqual(command[1:], [str(portable_gui.PORTABLE_HELPER), '--update-central'])
+        with patch.object(portable_gui, 'action_command', return_value=[shutil.which('true')]), \
+                patch.object(portable_gui, 'package_state', return_value=None), \
+                patch.object(window, 'refresh_programs'), \
+                patch.object(portable_gui.subprocess, 'Popen', wraps=subprocess.Popen) as popen:
+            window.start('central')
+            self.assertNotIn('/usr/bin/sudo', popen.call_args.args[0])
+            self.assertTrue(wait_for(lambda: window.process is None, 5000))
+        self.assertTrue(window.notice.isVisible())
+        self.assertEqual(window.notice.buttons[0].text(), 'Reabrir agora')
+        window.notice.buttons[0].click()
+        self.assertTrue(window.relaunch)
+        self.assertFalse(window.isVisible())
+
+    def test_dolphin_glass_is_installed_only_after_confirmation(self):
+        catalog = [{'id': 'blue', 'name': 'Callas Blue', 'desktop': ''}]
+        real = portable_gui.read_json_file
+        with patch.object(portable_gui, 'read_json_file', lambda path, default: catalog
+                          if path == portable_gui.THEME_CATALOG else real(path, default)):
+            window = self.window(portable_gui)
+            window.navigate('appearance')
+        page = window.active_page
+        page.run = Mock()
+        page.loaded('{"kvantum": false}')
+        self.assertTrue(page.dolphin_choice.isVisible())
+        self.assertFalse(page.dolphin_choice.isChecked())
+        page.dolphin_choice.setChecked(True)
+        page.apply()
+        page.run.assert_not_called()
+        window.finish_confirmation(False)
+        page.run.assert_not_called()
+        page.apply()
+        window.finish_confirmation(True)
+        self.assertEqual(page.run.call_args.args[0][-2:], ['--dolphin', 'on'])
+        window.start = Mock()
+        page.run.call_args.args[1]('')
+        window.start.assert_called_once_with('dolphin-glass')
+        page.loaded('{"kvantum": true, "dolphin_glass": false}')
+        self.assertFalse(page.dolphin_choice.isChecked())
+        page.apply()
+        self.assertEqual(page.run.call_args.args[0][-2:], ['--dolphin', 'off'])
+
+
+class PortableUpdateTests(unittest.TestCase):
+    commit = 'a' * 40
+
+    def update(self, installer, commit=None):
+        urls, runner = [], Mock(return_value=Mock(returncode=0))
+
+        def opener(request, timeout):
+            urls.append(request.full_url)
+            if request.full_url.startswith('https://api.github.com/'):
+                return BytesIO(json.dumps({'object': {'sha': commit or self.commit}}).encode())
+            return BytesIO(installer)
+        with patch.object(portable.os, 'geteuid', return_value=1000):
+            try:
+                return portable.update_central(runner, opener), urls, runner
+            except RuntimeError:
+                return None, urls, runner
+
+    def test_installer_comes_from_the_resolved_commit(self):
+        code, urls, runner = self.update(b'#!/usr/bin/env bash\ntrue\n')
+        self.assertEqual(code, 0)
+        self.assertIn(f'/{self.commit}/programas-callas-os/central/instalar-central.sh', urls[1])
+        self.assertEqual(runner.call_args.kwargs['env']['CALLAS_CENTRAL_COMMIT'], self.commit)
+
+    def test_unexpected_downloads_are_never_executed(self):
+        for installer, commit in ((b'<html>', None), (b'#!/usr/bin/env bash\n', '../main')):
+            code, _, runner = self.update(installer, commit)
+            self.assertIsNone(code)
+            runner.assert_not_called()
+
+    def test_glass_packages_exist_for_every_supported_manager(self):
+        for manager in ('pacman', 'dnf', 'rpm-ostree', 'apt', 'zypper'):
+            command = portable.dolphin_glass_command({'manager': manager})
+            self.assertTrue(any('kvantum' in part for part in command), manager)
+
+
+if __name__ == '__main__':
+    unittest.main()

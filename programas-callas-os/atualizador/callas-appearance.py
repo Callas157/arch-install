@@ -801,7 +801,7 @@ class Session:
         except (OSError, subprocess.SubprocessError):
             pass  # The locker also reads the setting on the next login.
 
-    def apply_portable(self, theme, *, colors=False, layout=False, desktop=False, lock=False, boot_id=None):
+    def apply_portable(self, theme, *, colors=False, layout=False, desktop=False, lock=False, dolphin=None, boot_id=None):
         with self.lock():
             state = self.read()
             if 'original' not in state:
@@ -812,8 +812,11 @@ class Session:
                 self.write(state)
             if colors and boot_id:
                 state['skip_boot'] = boot_id
+            if dolphin is not None:
+                state['dolphin_glass'] = dolphin
+                self.write(state)
             if colors:
-                self.portable_dolphin()
+                self.portable_dolphin(glass=state.get('dolphin_glass', kvantum_available()))
             self._apply(theme, state, colors=colors, layout=layout, desktop=desktop)
             if layout:
                 self.run(plasma(MENU_SCRIPT % json.dumps(str(MENU_ICON))))
@@ -835,7 +838,7 @@ class Session:
             self.run(['plasma-apply-desktoptheme', original['style']])
             self.run(plasma(RESTORE_SCRIPT % json.dumps(original['plasma'])))
             self.write_lock(original['lock']['plugin'], original['lock']['image'])
-            self.portable_dolphin(remove=True)
+            self.portable_dolphin(glass=False)
             decoration = self.config / 'breezerc'
             if decoration.is_file() and not decoration.is_symlink():
                 text = decoration.read_text(encoding='utf-8')
@@ -846,7 +849,8 @@ class Session:
                     atomic(decoration, trimmed.encode(), stat.S_IMODE(decoration.stat().st_mode))
             self.run(['kbuildsycoca6', '--noincremental'])
             self.autostart(False)
-            for name in ('original', 'active', 'rotation', 'rotate_wallpaper', 'planned_boot', 'planned_theme', 'error'):
+            for name in ('original', 'active', 'rotation', 'rotate_wallpaper', 'planned_boot', 'planned_theme', 'error',
+                         'dolphin_glass'):
                 state.pop(name, None)
             self.write(state)
 
@@ -858,14 +862,14 @@ class Session:
         else:
             path.unlink(missing_ok=True)
 
-    def portable_dolphin(self, *, remove=False):
-        """Open Dolphin with the glass style where the distribution provides Kvantum."""
+    def portable_dolphin(self, *, glass):
+        """Open Dolphin through the glass launcher, which stays plain until Kvantum is ready."""
         entry = self.data / 'applications/org.kde.dolphin.desktop'
         if entry.is_symlink() or (entry.is_file()
                                   and not entry.read_text(encoding='utf-8').startswith(DOLPHIN_MARKER)):
             return
         source = Path('/usr/share/applications/org.kde.dolphin.desktop')
-        if remove or not source.is_file() or not kvantum_available():
+        if not glass or not source.is_file():
             entry.unlink(missing_ok=True)
             return
         text, changed = re.subn(r'(?m)^Exec=(?:/usr/bin/)?dolphin(?=\s|$)', lambda _: f'Exec="{DOLPHIN_LAUNCHER}"',
@@ -1082,7 +1086,8 @@ def portable_main(args):
     boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     if args.command == 'apply':
         session.apply_portable(args.theme, colors=args.colors, layout=args.layout, desktop=args.desktop,
-                               lock=args.lock, boot_id=boot_id)
+                               lock=args.lock, dolphin={'on': True, 'off': False}.get(args.dolphin),
+                               boot_id=boot_id)
     elif args.command == 'rotation':
         session.set_rotation(args.enabled == 'on', args.wallpaper == 'on', boot_id=boot_id)
         session.autostart(args.enabled == 'on')
@@ -1105,6 +1110,7 @@ def main():
         apply.add_argument(f'--{option}', action='store_true')
     # A Central antiga pode continuar aberta durante a instalação desta versão.
     apply.add_argument('--lock', action='store_true', help=argparse.SUPPRESS)
+    apply.add_argument('--dolphin', choices=('on', 'off'), help=argparse.SUPPRESS)
     provision_parser = commands.add_parser('provision')
     provision_parser.add_argument('stage', type=Path)
     provision_parser.add_argument('--clean', action='store_true')

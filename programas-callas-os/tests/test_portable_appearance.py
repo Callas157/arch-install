@@ -99,9 +99,22 @@ class PortableAppearanceTests(unittest.TestCase):
         entry = self.data / 'applications/org.kde.dolphin.desktop'
         entry.parent.mkdir(parents=True)
         entry.write_text('[Desktop Entry]\nExec=dolphin --personal\n')
-        self.session.portable_dolphin()
-        self.session.portable_dolphin(remove=True)
+        self.session.portable_dolphin(glass=True)
+        self.session.portable_dolphin(glass=False)
         self.assertIn('--personal', entry.read_text())
+
+    def test_dolphin_glass_choice_is_remembered_until_restored(self):
+        self.provision()
+        glass = []
+        self.session.portable_dolphin = lambda **options: glass.append(options['glass'])
+        self.session.apply_portable('blue', colors=True, dolphin=False)
+        self.session.apply_portable('crimson', colors=True)
+        self.session.apply_portable('crimson', colors=True, dolphin=True)
+        self.assertEqual(glass, [False, False, True])
+        self.assertTrue(self.session.read()['dolphin_glass'])
+        self.session.restore_portable()
+        self.assertEqual(glass[-1], False)
+        self.assertNotIn('dolphin_glass', self.session.read())
 
 
 if __name__ == '__main__':

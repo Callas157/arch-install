@@ -40,6 +40,8 @@ LOGIN_WALLPAPER = THEME_CATALOG.parent / 'wallpapers/desktop/callas-wallpaper-mo
 GLASS_SDDM = Path('/etc/sddm.conf.d/90-callas-glass.conf')
 GLASS_SDDM_AFTER_LEGACY = GLASS_SDDM.with_name('99-callas-os-glass.conf')
 OS_RELEASE = Path('/etc/callas-os/release.json')
+PUBLISHED_VERSION = ('https://raw.githubusercontent.com/Callas157/arch-install/main/'
+                     'programas-callas-os/atualizador/VERSION')
 PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
 PORTABLE_HELPER = Path(__file__).resolve().with_name('callas-central-portable.py')
 _PORTABLE_PLATFORM = None
@@ -281,6 +283,8 @@ def action_command(action):
             return [sys.executable, str(PORTABLE_HELPER), '--clean']
         if action == 'report':
             return [sys.executable, str(PORTABLE_HELPER), '--report']
+        if action == 'central':
+            return [sys.executable, str(PORTABLE_HELPER), '--update-central']
         if action == 'dolphin-glass':
             return [sys.executable, str(PORTABLE_HELPER), '--install-dolphin-glass']
         raise ValueError('Esta função depende do Callas OS. Use as Configurações do KDE ou o KDE Discover.')
@@ -1902,6 +1906,9 @@ CENTRAL_STYLE = '''
         border-radius: 8px; padding: 4px; color: #f1f6ff; font-size: 12px; }
     QToolButton#themeTile:hover, QToolButton#themeTile:focus { border-color: #57cff4; }
     QToolButton#themeTile:checked { border: 2px solid #57cff4; background: #102d41; }
+    QWidget#updateOverlay { background: rgba(0, 0, 0, 170); }
+    QFrame#updateCard { background: #0f1317; border: 1px solid #3289ab; border-radius: 14px; }
+    QFrame#updateCard QPushButton { text-align: center; }
     QFrame#navigation { background: #0b0c0e; border-bottom: 1px solid #23272b; }
     QLabel#headingIcon { background: #102a40; border: 1px solid #224866; border-radius: 12px; }
     QLabel#feedback { color: #c1c9d2; }
@@ -1941,6 +1948,8 @@ CENTRAL_STYLE = '''
         selection-color: #f1f6ff; }
     QHeaderView::section { background: #171d24; color: #dae4ed; border: none; padding: 9px; }
     QCheckBox { spacing: 8px; }
+    QCheckBox::indicator:unchecked:disabled { background: transparent;
+        border: 1px solid #343c44; border-radius: 2px; }
     QCheckBox::indicator:unchecked:enabled { background: palette(base);
         border: 1px solid #667482; border-radius: 2px; }
     QCheckBox::indicator:unchecked:hover, QCheckBox::indicator:unchecked:focus {
@@ -1963,6 +1972,95 @@ def read_json_file(path, default):
         return json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return default
+
+
+def installed_version():
+    if PORTABLE:
+        return read_json_file(Path(__file__).resolve().with_name('portable.json'), {}).get('version')
+    return read_json_file(OS_RELEASE, {}).get('version')
+
+
+def newer_version(published, installed):
+    """Compare complete x.y.z versions; anything else never offers an update."""
+    values = []
+    for text in (published, installed):
+        text = text.strip() if isinstance(text, str) else ''
+        if not re.fullmatch(r'\d{1,6}\.\d{1,6}\.\d{1,6}', text, re.ASCII):
+            return False
+        values.append(tuple(map(int, text.split('.'))))
+    return values[0] > values[1]
+
+
+class UpdateNotice(QWidget):
+    """Question centred over the whole window, whatever its size."""
+    def __init__(self, parent):
+        super().__init__(parent, objectName='updateOverlay')
+        self.setAttribute(Qt.WA_StyledBackground)
+        outer = QVBoxLayout(self)
+        outer.setAlignment(Qt.AlignCenter)
+        card = self.card = QFrame(objectName='updateCard')
+        card.setFixedWidth(440)
+        outer.addWidget(card)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(26, 22, 26, 22)
+        layout.setSpacing(14)
+        self.title = QLabel('', objectName='panelTitle')
+        self.text = QLabel('')
+        for label in (self.title, self.text):
+            label.setTextFormat(Qt.PlainText)
+            label.setAlignment(Qt.AlignCenter)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        self.row = QHBoxLayout()
+        self.row.setSpacing(8)
+        layout.addLayout(self.row)
+        self.buttons = []
+        self.hide()
+
+    def ask(self, title, text, options):
+        """Show (label, callback) options; the last one answers Escape."""
+        for button in self.buttons:
+            self.row.removeWidget(button)
+            button.hide()
+            button.deleteLater()
+        self.buttons = []
+        self.title.setText(title)
+        self.text.setText(text)
+        for index, (label, callback) in enumerate(options):
+            button = QPushButton(label)
+            if index == 0:
+                button.setObjectName('primary')
+            button.clicked.connect(lambda checked=False, answer=callback: self.answer(answer))
+            self.row.addWidget(button, 1)
+            self.buttons.append(button)
+        self.cancel = options[-1][1]
+        margins = self.card.layout().contentsMargins()
+        width = self.card.width() - margins.left() - margins.right() - 2
+        for label in (self.title, self.text):
+            # Qt does not grow a wrapped label inside a centred layout by itself.
+            label.ensurePolished()
+            label.setMinimumHeight(0)
+            label.setMinimumHeight(label.heightForWidth(width))
+        self.show()
+        self.raise_()
+        self.buttons[0].setFocus()
+
+    def answer(self, callback):
+        self.hide()
+        callback()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.answer(self.cancel)
+        elif event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.focusWidget() in self.buttons:
+            self.focusWidget().click()
+
+    def focusNextPrevChild(self, forward):
+        if self.buttons:
+            focused = self.focusWidget()
+            index = self.buttons.index(focused) if focused in self.buttons else -1
+            self.buttons[(index + (1 if forward else -1)) % len(self.buttons)].setFocus()
+        return True
 
 
 def version_label():
@@ -2194,46 +2292,31 @@ class AppearancePage(HelperPage):
         self.apply_button.clicked.connect(self.apply)
         preferences = panel_layout(self.content)
         preferences.addWidget(QLabel('Aplicação do tema', objectName='panelTitle'))
-        action = QHBoxLayout()
         self.wallpapers = QCheckBox('Trocar wallpaper da área de trabalho')
-        self.wallpapers.setChecked(True)
-        action.addWidget(self.wallpapers, 1)
-        action.addWidget(self.apply_button)
-        preferences.addLayout(action)
-        advanced = QPushButton('Opções avançadas', objectName='quiet')
-        advanced.setCheckable(True)
-        preferences.addWidget(advanced, alignment=Qt.AlignLeft)
-        self.advanced_options = QWidget()
-        options = QVBoxLayout(self.advanced_options)
-        options.setContentsMargins(0, 0, 0, 0)
         self.layout_choice = QCheckBox('Dock arredondada e flutuante, com o menu do Callas' if PORTABLE
                                        else 'Aplicar layout do painel')
         self.lock_choice = QCheckBox('Wallpaper do Callas na tela de bloqueio')
-        self.restore_button = QPushButton('Voltar à aparência anterior', objectName='quiet')
-        self.dolphin_button = QPushButton('Ativar vidro no Dolphin', objectName='quiet')
-        for control in (self.lock_choice, self.restore_button, self.dolphin_button):
-            control.setParent(self)
-            control.hide()
-        if PORTABLE:
-            for choice in (self.layout_choice, self.lock_choice):
-                choice.setChecked(True)
-                preferences.insertWidget(preferences.count() - 1, choice)
-            self.lock_choice.show()
-            extras = QHBoxLayout()
-            extras.addWidget(self.restore_button)
-            extras.addWidget(self.dolphin_button)
-            extras.addStretch()
-            preferences.insertLayout(preferences.count() - 1, extras)
-            self.restore_button.clicked.connect(self.restore)
-            self.dolphin_button.clicked.connect(self.enable_dolphin)
+        self.dolphin_choice = QCheckBox('Vidro no Dolphin')
         self.rotate = QCheckBox('Alternar tema ao iniciar o computador')
         self.rotate_wallpaper = QCheckBox('Trocar também o wallpaper do desktop na rotação')
-        for choice in ((self.rotate, self.rotate_wallpaper) if PORTABLE else
-                       (self.layout_choice, self.rotate, self.rotate_wallpaper)):
-            options.addWidget(choice)
-        preferences.addWidget(self.advanced_options)
-        self.advanced_options.hide()
-        advanced.toggled.connect(self.advanced_options.setVisible)
+        for choice in (self.wallpapers, self.layout_choice, self.lock_choice, self.dolphin_choice,
+                       self.rotate, self.rotate_wallpaper):
+            preferences.addWidget(choice)
+        self.wallpapers.setChecked(True)
+        self.layout_choice.setChecked(PORTABLE)
+        self.lock_choice.setChecked(PORTABLE)
+        # The installed Callas OS already themes these two by itself.
+        self.lock_choice.setVisible(PORTABLE)
+        self.dolphin_choice.setVisible(PORTABLE)
+        self.kvantum = False
+        self.restore_button = QPushButton('Voltar à aparência anterior', objectName='quiet')
+        self.restore_button.clicked.connect(self.restore)
+        action = QHBoxLayout()
+        action.addWidget(self.apply_button)
+        action.addWidget(self.restore_button)
+        action.addStretch()
+        preferences.addLayout(action)
+        self.restore_button.hide()
         self.rotate.toggled.connect(self.rotate_wallpaper.setEnabled)
         self.rotation_loaded = False
         self.rotate.toggled.connect(self.save_rotation)
@@ -2241,7 +2324,7 @@ class AppearancePage(HelperPage):
         self.rotate_wallpaper.setEnabled(False)
         self.controls = [*self.theme_buttons.buttons(), self.layout_choice, self.wallpapers,
                          self.apply_button, self.rotate, self.rotate_wallpaper,
-                         self.lock_choice, self.restore_button, self.dolphin_button]
+                         self.lock_choice, self.restore_button, self.dolphin_choice]
         QTimer.singleShot(0, self, lambda: self.run([APPEARANCE_HELPER, 'status'], self.loaded))
 
     def show_preview(self, index):
@@ -2256,8 +2339,8 @@ class AppearancePage(HelperPage):
         settings = json.loads(output)
         if PORTABLE:
             self.restore_button.setVisible(bool(settings.get('original')))
-            self.dolphin_button.setVisible(not settings.get('kvantum') and portable_platform().get('manager')
-                                           in ('pacman', 'dnf', 'rpm-ostree'))
+            self.kvantum = bool(settings.get('kvantum'))
+            self.dolphin_choice.setChecked(bool(settings.get('dolphin_glass', self.kvantum)))
         self.rotation_loaded = False
         self.rotate.setChecked(bool(settings.get('rotation')))
         self.rotate_wallpaper.setChecked(bool(settings.get('rotate_wallpaper')))
@@ -2298,7 +2381,17 @@ class AppearancePage(HelperPage):
             # The login screen belongs to the distribution and stays as it is.
             if self.lock_choice.isChecked():
                 desktop.append('--lock')
-            self.run(desktop, lambda _: self.reload(theme['name'] + ' aplicado.'))
+            glass = self.dolphin_choice.isChecked()
+            desktop += ['--dolphin', 'on' if glass else 'off']
+            if not glass or self.kvantum:
+                self.run(desktop, lambda _: self.reload(theme['name'] + ' aplicado.'))
+                return
+            text = 'O vidro no Dolphin precisa do Kvantum. Aplicar o tema e instalar esse pacote agora?'
+            if portable_platform().get('immutable'):
+                text += '\n\nNeste sistema, o pacote é acrescentado à imagem e o vidro aparece depois de reiniciar.'
+            self.controller.confirm_action(
+                f"Aplicar {theme['name']}?", text,
+                lambda: self.run(desktop, lambda _: self.controller.start('dolphin-glass')), 'Aplicar e instalar')
             return
 
         feedback = ('Tema aplicado e wallpaper da área de trabalho atualizado.'
@@ -2332,13 +2425,6 @@ class AppearancePage(HelperPage):
             'Restaurar as cores, os ícones, o painel e os wallpapers que você usava antes do primeiro tema do Callas?',
             lambda: self.run([APPEARANCE_HELPER, 'restore'], lambda _: self.reload('Aparência anterior restaurada.')),
             'Restaurar')
-
-    def enable_dolphin(self):
-        text = 'Instalar o Kvantum, que desenha o fundo de vidro do Dolphin? Depois, aplique o tema novamente.'
-        if portable_platform().get('immutable'):
-            text += '\n\nNeste sistema, o pacote é acrescentado à imagem e passa a valer depois de reiniciar.'
-        self.controller.confirm_action('Ativar vidro no Dolphin', text,
-                                       lambda: self.controller.start('dolphin-glass'), 'Instalar')
 
     def save_rotation(self):
         if not self.rotation_loaded:
@@ -2438,6 +2524,9 @@ class Window(QWidget):
         root.addWidget(toolbar)
         self.pages = QStackedWidget()
         root.addWidget(self.pages, 1)
+        self.notice = UpdateNotice(self.frame)
+        self.version_query = None
+        self.relaunch = False
         self.navigation = {}
         for title, icon, category in (
                 ('Estação de trabalho', 'go-home', 'home'),
@@ -2635,7 +2724,11 @@ class Window(QWidget):
             self.showMaximized()
 
     def eventFilter(self, watched, event):
+        notice = getattr(self, 'notice', None)
+        if notice is not None and watched is self.frame and event.type() == QEvent.Resize:
+            notice.setGeometry(self.frame.rect())
         if (event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease)
+                and not (notice is not None and notice.isVisible())
                 and isinstance(watched, QWidget) and watched.window() is self
                 and event.button() in (Qt.BackButton, Qt.ForwardButton)):
             if event.type() == QEvent.MouseButtonRelease:
@@ -2811,6 +2904,56 @@ class Window(QWidget):
     def reveal_details(self, target):
         if target.isVisible():
             self.home_scroll.ensureWidgetVisible(target, 0, 8)
+
+    def check_version(self):
+        """Ask GitHub, without blocking the window, whether a newer Central exists."""
+        if self.version_query is not None:
+            return
+        query = self.version_query = QProcess(self)
+
+        def finish(code):
+            if self.version_query is not query:
+                return
+            self.version_query = None
+            published = bytes(query.readAllStandardOutput()).decode(errors='replace').strip()
+            query.deleteLater()
+            # Without internet, the Central opens normally and asks another time.
+            if code == 0 and newer_version(published, installed_version()):
+                self.offer_update(published)
+        query.finished.connect(lambda code, _status: finish(code))
+        query.errorOccurred.connect(lambda error: finish(1) if error == QProcess.FailedToStart else None)
+        query.start('curl', ['-fsSL', '--proto', '=https', '--max-time', '15', '--max-filesize', '1024',
+                             PUBLISHED_VERSION])
+
+    def show_notice(self, title, text, options):
+        self.notice.setGeometry(self.frame.rect())
+        self.notice.ask(title, text, options)
+        # The window can still be moved, resized and closed.
+        self.titlebar.raise_()
+
+    def offer_update(self, published):
+        if self.notice.isVisible() or not newer_version(published, installed_version()):
+            return
+        if self.operation_busy() or self.pending_confirmation:
+            QTimer.singleShot(3000, self, lambda: self.offer_update(published))
+            return
+        text = f'Versão nova: {published}\nSua versão: {installed_version()}\n\n'
+        text += ('Atualizar agora? Só a Central é atualizada; seu sistema e seus programas não mudam.' if PORTABLE else
+                 'Atualizar agora? O Callas OS Update atualiza a Central e as configurações, '
+                 'sem trocar o kernel nem o driver NVIDIA.')
+        self.show_notice('Nova versão disponível', text, (
+            ('Sim, atualizar', lambda: self.start('central' if PORTABLE else 'callas')),
+            ('Mais tarde', lambda: QTimer.singleShot(3600 * 1000, self, self.check_version)),
+            ('Não', lambda: None)))
+
+    def offer_relaunch(self):
+        self.show_notice('Central atualizada', 'Reabra a Central para usar a nova versão.', (
+            ('Reabrir agora', self.reopen), ('Depois', lambda: None)))
+
+    def reopen(self):
+        self.relaunch = True
+        if not self.close():
+            self.relaunch = False
 
     def operation_busy(self):
         page = self.active_page
@@ -2999,7 +3142,7 @@ class Window(QWidget):
         env.pop('CALLAS_KERNEL_UPDATE_CONTEXT', None)
         master, slave = pty.openpty()
         try:
-            unprivileged = action == 'codex' or (PORTABLE and action in ('flatpaks', 'report'))
+            unprivileged = action == 'codex' or (PORTABLE and action in ('flatpaks', 'report', 'central'))
             argv = command if unprivileged else ['/usr/bin/sudo', '-A', '--', *command]
             self.process = subprocess.Popen(argv,
                 stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True, close_fds=True)
@@ -3085,6 +3228,9 @@ class Window(QWidget):
             self.status.setText('Codex instalado. Abra pelo menu KDE ou pelo botão Codex.' if self.action == 'codex' else
                                 'HD500G: testes e preparação concluídos. Leia os detalhes antes de usar o disco.' if self.action == 'hd500' else
                                 'A função terminou. Você já pode escolher outra opção.')
+            if self.action == 'central':
+                self.status.setText('Central atualizada. Reabra o aplicativo para usar a nova versão.')
+                self.offer_relaunch()
             try: after = package_state()
             except (OSError, subprocess.SubprocessError, RuntimeError): after = None
             if self.action.startswith('graphics:'):
@@ -3222,8 +3368,13 @@ def main():
     server.newConnection.connect(activate)
     window.show()
     QTimer.singleShot(0, window, window.preload_programs)
+    QTimer.singleShot(1500, window, window.check_version)
     if '--monitors' in sys.argv[1:]: QTimer.singleShot(0, window.monitors)
-    return app.exec()
+    code = app.exec()
+    if window.relaunch:
+        # The lock closes on exec, so the new version takes over this instance.
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())])
+    return code
 
 if __name__ == '__main__':
     if '--update-installed-codex' in sys.argv[1:]:

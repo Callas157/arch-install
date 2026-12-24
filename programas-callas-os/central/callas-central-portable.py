@@ -8,6 +8,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.request
+
+REPOSITORY = 'Callas157/arch-install'
 
 PACKAGE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9@.+_:-]{0,127}\Z')
 ATOMIC_IDS = frozenset(('bazzite', 'silverblue', 'kinoite', 'sericea', 'onyx',
@@ -102,10 +106,39 @@ def package_command(platform, action, name):
 
 
 def dolphin_glass_command(platform):
-    """Kvantum has this package name only in the families listed here."""
-    if platform.get('manager') not in ('pacman', 'dnf', 'rpm-ostree'):
+    """Install the Qt 6 style and the theme used as its base."""
+    packages = {'pacman': ('kvantum',), 'dnf': ('kvantum',), 'rpm-ostree': ('kvantum', '--idempotent'),
+                'apt': ('qt6-style-kvantum', 'qt-style-kvantum-themes'),
+                'zypper': ('kvantum-qt6', 'kvantum-themes')}.get(platform.get('manager'))
+    if not packages:
         raise ValueError('O vidro do Dolphin ainda não tem pacote conhecido nesta distribuição.')
-    return package_command(platform, 'install', 'kvantum')
+    return [*package_command(platform, 'install', packages[0]), *packages[1:]]
+
+
+def update_central(runner=subprocess.run, opener=urllib.request.urlopen):
+    """Run the installer from the exact commit published now, in this user's profile."""
+    def read(url):
+        request = urllib.request.Request(url, headers={'User-Agent': 'CallasOS-Central'})
+        with opener(request, timeout=30) as response:
+            return response.read(1024 * 1024)
+    if os.geteuid() == 0:
+        raise ValueError('A Central é atualizada pela sua conta, sem senha de administrador.')
+    print('Verificando a versão publicada no GitHub...', flush=True)
+    try:
+        commit = json.loads(read(f'https://api.github.com/repos/{REPOSITORY}/git/ref/heads/main'))['object']['sha']
+        if not re.fullmatch('[0-9a-f]{40}', commit):
+            raise ValueError('revisão inválida')
+        installer = read(f'https://raw.githubusercontent.com/{REPOSITORY}/{commit}/'
+                         'programas-callas-os/central/instalar-central.sh')
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise RuntimeError(f'Não consegui baixar a atualização. Nada foi alterado. ({error})') from error
+    if not installer.startswith(b'#!/usr/bin/env bash\n'):
+        raise RuntimeError('O instalador publicado não foi reconhecido. Nada foi alterado.')
+    with tempfile.TemporaryDirectory(prefix='callas-central-') as folder:
+        script = Path(folder) / 'instalar-central.sh'
+        script.write_bytes(installer)
+        return runner(['bash', str(script)], env={**os.environ, 'CALLAS_CENTRAL_COMMIT': commit},
+                      check=False).returncode
 
 
 def graphics_drivers(runner=subprocess.run):
@@ -235,6 +268,7 @@ def main(argv=None):
     action.add_argument('--remove')
     action.add_argument('--clean', action='store_true')
     action.add_argument('--install-dolphin-glass', action='store_true')
+    action.add_argument('--update-central', action='store_true')
     action.add_argument('--report', action='store_true')
     args = parser.parse_args(argv)
     try:
@@ -243,6 +277,8 @@ def main(argv=None):
         if args.check_plasma:
             print('Sessão KDE Plasma detectada.')
             return 0
+        if args.update_central:
+            return update_central()
         if args.flatpak_update:
             if shutil.which('flatpak') is None:
                 raise RuntimeError('Flatpak não está instalado nesta distribuição.')

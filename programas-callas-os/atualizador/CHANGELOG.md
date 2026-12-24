@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 3.51.0 — 2026-12-24
+
+- A Central verifica ao abrir se existe uma versão nova e pergunta, no centro da janela, se você quer atualizar. **Mais tarde** lembra de novo em uma hora; **Não** volta a perguntar na próxima abertura. Sem internet, ela abre normalmente.
+- Fora do Callas OS, a atualização troca somente a Central, no perfil do usuário, e oferece reabrir o aplicativo. No Callas OS, ela usa o Callas OS Update.
+- Na aba **Aparência**, todas as opções são marcáveis e ficam juntas, inclusive **Vidro no Dolphin** e a troca de tema ao iniciar. O botão **Aplicar tema** fica abaixo delas, à esquerda.
+- O vidro do Dolphin também pode ser instalado no Debian, no Ubuntu e no openSUSE. Depois da instalação, não é preciso aplicar o tema outra vez.
+
 ## 3.50.0 — 2026-12-24
 
 - A Central portátil traz a aba **Aparência** do Callas OS em qualquer distribuição com KDE Plasma: os seis temas Glass, a dock arredondada e flutuante, as pastas coloridas do Dolphin, os wallpapers, a tela de bloqueio e a rotação. Antes, a aba abria os temas do KDE. Tudo fica no perfil do usuário, sem alterar o sistema.

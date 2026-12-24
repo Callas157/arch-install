@@ -58,7 +58,9 @@ if [[ -n $source_dir ]]; then
     commit=local
     fetch() { cp -- "$source_dir/$1" "$tmp/$2"; }
 else
-    commit=$(curl -fsSL "$api" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')
+    # A Central aberta informa o commit que já conferiu; o comando do README consulta o atual.
+    commit="${CALLAS_CENTRAL_COMMIT:-}"
+    [[ -n $commit ]] || commit=$(curl -fsSL "$api" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')
     [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail 'O GitHub retornou uma revisão inválida.'
     base="https://raw.githubusercontent.com/$repo/$commit"
     fetch() { curl -fsSL --retry 3 "$base/$1" -o "$tmp/$2" || fail "Não consegui baixar $1. Nada foi instalado."; }
@@ -115,7 +117,21 @@ icons="$data_home/icons/hicolor/scalable/apps"
 install -d -m 0755 "$app" "$applications" "$icons"
 for file in "${programs[@]}"; do install -m 0755 "$tmp/${file##*/}" "$app/${file##*/}"; done
 for file in "${resources[@]}"; do install -m 0644 "$tmp/${file##*/}" "$app/${file##*/}"; done
-printf '{"mode":"portable","version":"%s","distribution":%s}\n' "$version" "$(printf '%s' "$distribution" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" > "$app/portable.json"
+# A versão nova só é registrada no fim: se algo falhar, a Central oferece a atualização de novo.
+register_version() {
+    python3 - "$app/portable.json" "$1" "$distribution" <<'PYTHON'
+import json, os, sys
+path, version, distribution = sys.argv[1:]
+if not version:
+    try:
+        with open(path, encoding='utf-8') as current: version = json.load(current)['version']
+    except (OSError, ValueError, KeyError, TypeError): version = '0.0.0'
+with open(path + '.new', 'w', encoding='utf-8') as out:
+    json.dump({'mode': 'portable', 'version': version, 'distribution': distribution}, out, ensure_ascii=False)
+os.replace(path + '.new', path)
+PYTHON
+}
+register_version ''
 python3 -m venv "$app/venv"
 "$app/venv/bin/python" -m pip install --disable-pip-version-check --no-input 'PySide6>=6.7,<7'
 
@@ -149,6 +165,7 @@ install -m 0644 "$tmp/io.github.Callas157.AtualizadorDoSistema.desktop" "$applic
 install -m 0644 "$tmp/callas-update.svg" "$icons/callas-update.svg"
 if command -v update-desktop-database >/dev/null; then update-desktop-database "$applications" || true; fi
 if command -v kbuildsycoca6 >/dev/null; then kbuildsycoca6 >/dev/null 2>&1 || true; fi
+register_version "$version"
 printf 'Central Callas OS %s instalada para %s. Abra-a pelo menu do KDE Plasma.\n' "$version" "$distribution"
 printf 'Instalação por usuário: %s\n' "$app"
 printf 'Revisão instalada: %s\n' "$commit"
