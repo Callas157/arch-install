@@ -49,9 +49,9 @@ class CatalogTests(ExtrasCase):
             return [row['name'] for row in self.x.rows(platform)]
 
     def test_each_system_sees_only_what_it_can_use(self):
-        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones'])
+        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'perifericos'])
         self.assertEqual(self.names(FEDORA, nvidia=True, cooler=True),
-                         ['smart-video', 'relogio-japones', 'nvibrant', 'discord', 'epic', 'risemode'])
+                         ['smart-video', 'relogio-japones', 'perifericos', 'nvibrant', 'discord', 'epic', 'risemode'])
         # Callas OS already configures the cooler by itself.
         self.assertNotIn('risemode', self.names(dict(ARCH, native=True), cooler=True))
 
@@ -134,6 +134,56 @@ class VibranceTests(ExtrasCase):
             copy.assert_not_called()
             self.x.install_nvibrant(FEDORA)
             copy.assert_called_once()
+
+
+class PeripheralsTests(ExtrasCase):
+    def setUp(self):
+        super().setUp()
+        self.put('PERIPHERALS_PACKAGE', ROOT / 'perifericos/callas-perifericos.tar.gz')
+        self.put('PERIPHERALS_RULE', self.home / '71-callas-perifericos.rules')
+        self.commands, self.elevated = [], []
+        self.put('query', lambda argv, **options: self.commands.append([str(item) for item in argv]) or '')
+        self.put('root', lambda *arguments: self.elevated.append(arguments))
+        patcher = patch.object(self.x.subprocess, 'Popen')
+        self.started = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_install_update_and_remove(self):
+        launcher = self.x.PERIPHERALS / 'callas-perifericos'
+        with patch.object(self.x, 'has_qt', return_value=True):
+            self.x.install_peripherals(FEDORA)
+        self.assertTrue(os.access(launcher, os.X_OK))
+        self.assertEqual(self.started.call_args.args[0], [str(launcher), '--bandeja'])
+        self.assertIn([str(launcher), '--iniciar-sozinho'], self.commands)
+        self.assertEqual(self.elevated, [('--root-perifericos', 'on')])
+        self.assertTrue(self.x.peripherals_version())
+        # An update keeps the autostart choice, closes the old copy and asks no password again.
+        self.x.PERIPHERALS_RULE.write_text(self.x.PERIPHERALS_RULES)
+        self.commands.clear(), self.elevated.clear()
+        with patch.object(self.x, 'has_qt', return_value=True):
+            self.x.install_peripherals(FEDORA)
+        self.assertIn([str(launcher), '--sair'], self.commands)
+        self.assertNotIn([str(launcher), '--iniciar-sozinho'], self.commands)
+        self.assertEqual(self.elevated, [])
+        self.x.remove_peripherals()
+        self.assertIn([str(launcher), '--desfazer'], self.commands)
+        self.assertEqual(self.elevated, [('--root-perifericos', 'off')])
+        self.assertFalse(self.x.PERIPHERALS.exists() or self.x.PERIPHERALS_ENTRY.exists())
+
+    def test_qt_comes_from_the_system_or_a_private_environment(self):
+        with patch.object(self.x, 'has_qt', side_effect=[False, True]), \
+                patch.object(self.x, 'install_package') as package, patch.object(self.x, 'run') as run:
+            self.x.peripherals_python(ARCH)
+            package.assert_called_once_with('pyside6', ARCH)
+            run.assert_not_called()
+        with patch.object(self.x, 'has_qt', side_effect=[False, False, True]), patch.object(self.x, 'run') as run:
+            self.assertEqual(self.x.peripherals_python(FEDORA), str(self.x.PERIPHERALS / 'venv/bin/python'))
+            self.assertEqual(run.call_args.args[0][-1], 'PySide6-Essentials')
+
+    def test_rules_cover_only_the_known_interfaces(self):
+        lines = self.x.PERIPHERALS_RULES.splitlines()
+        self.assertEqual(len(lines), 5)
+        self.assertTrue(all('ATTRS{modalias}=="usb:v' in line and line.endswith('TAG+="uaccess"') for line in lines))
 
 
 class DependencyTests(ExtrasCase):
@@ -339,7 +389,7 @@ class ExtrasGuiTests(unittest.TestCase):
 
     def test_every_item_has_an_icon(self):
         icons = json.loads((ROOT.parent / 'assets/central-callas-os/default-app-icons.json').read_text())['icons']
-        for name in ('smart-video', 'relogio-japones', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher'):
+        for name in ('smart-video', 'relogio-japones', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos'):
             self.assertIn(name, icons)
 
 

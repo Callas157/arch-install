@@ -1,0 +1,437 @@
+"""Callas Periféricos: protocolos conferidos com blocos reais, memória da carga e menu."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'perifericos/app'))
+from callas_perifericos import controle, estado, fone, mouse, teclado, teclas  # noqa: E402
+
+# Lidos de um Attack Shark X6 pelo receptor 1d57:fa60.
+REAIS = {
+    4: '043a0100003f00010f171f3f6f070000000000000002000002ff000000ff000000ffffff0000ffffff00ffff4000ffffff010e72',
+    5: '0511015003a800ff00010401ff', 6: '060b0101fe00000000',
+    8: '083d010200000300000400000d00000e00000f00001200070500003c0000010000010000010000010000010000010000010000'
+       '0a000009000000a7'}
+MACRO = '09850701000000010000000000000000000000000000000000000000' + '2e' + '01f181f1' * 23
+MACRO = bytes.fromhex(MACRO).ljust(129, b'\0') + bytes.fromhex('2c37')
+
+
+def ajustes():
+    return mouse.Ajustes({r: mouse.conferir(r, bytes.fromhex(texto)) for r, texto in REAIS.items()})
+
+
+class Pasta(unittest.TestCase):
+    def setUp(self):
+        temporaria = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaria.cleanup)
+        self.pasta = Path(temporaria.name)
+        self.memoria = estado.Arquivo(self.pasta / 'estado.json')
+        self.avisos = []
+
+    def criar(self, classe):
+        return classe(self.memoria, lambda chave, leitura: self.avisos.append(leitura))
+
+
+class MouseTests(Pasta):
+    def test_real_blocks_are_understood(self):
+        a = ajustes()
+        self.assertEqual(a.dpis(), [800, 1200, 1600, 3200, 5600, 26000])
+        self.assertEqual((a.dpi_atual, a.taxa, a.luz()['modo'], a.luz()['dormir_fundo']), (1, 1, 5, 10))
+        self.assertEqual(a.botao(6), (0x12, 0, 7))
+        self.assertEqual(a.alterados(), [])
+
+    def test_rewriting_the_same_values_changes_nothing(self):
+        a = ajustes()
+        a.definir_dpis(a.dpis(), a.cores(), a.dpi_atual)
+        a.definir_sensor(**a.sensor())
+        a.definir_luz(**a.luz())
+        a.taxa = a.taxa
+        self.assertEqual(a.alterados(), [])
+
+    def test_only_the_changed_block_is_sent_with_a_valid_sum(self):
+        a = ajustes()
+        a.definir_botao(6, (6, 0, 0))
+        bloco, = a.alterados()
+        self.assertEqual((bloco[0], bloco[1], len(bloco)), (8, 59, 59))
+        self.assertEqual(bloco[57:], (sum(bloco[3:57])).to_bytes(2, 'big'))
+
+    def test_damaged_block_is_refused(self):
+        for relatorio in REAIS:
+            dados = bytearray.fromhex(REAIS[relatorio])
+            dados[3] ^= 1
+            with self.assertRaises(RuntimeError):
+                mouse.conferir(relatorio, dados)
+
+    def test_macro_of_the_original_software_round_trips(self):
+        macro = mouse.Macro.lida(MACRO, 7)
+        self.assertEqual((len(macro.passos), macro.modo, macro.vezes), (46, mouse.ATE_TECLA, 1))
+        self.assertEqual(macro.passos[:2], [[0xF1, True, 10], [0xF1, False, 10]])
+        paginas = macro.pacotes(7)
+        logico = b''.join(pagina[4:] for pagina in paginas)
+        self.assertEqual(logico[:126], MACRO[3:129])
+        self.assertEqual(logico[126:128], MACRO[129:131][::-1])
+        self.assertEqual([len(pagina) for pagina in paginas], [64] * 3)
+
+    def test_long_waits_and_limits(self):
+        macro = mouse.Macro('Longa', [[4, True, 1900], [4, False, 10]])
+        self.assertEqual(macro.pares(), [(10, 4), (9, 3), (0x81, 4)])
+        for passos in ([], [[4, True, 10]], [[4, True, 10], [4, False, 10]] * 26):
+            with self.assertRaises(ValueError):
+                mouse.Macro('Ruim', passos).verificar()
+
+    def test_firmware_report_is_never_sent(self):
+        aparelho = self.criar(mouse.Mouse)
+        aparelho.porta = object()
+        aparelho.no_cabo = True
+        for operacao in (lambda: aparelho.enviar(bytes([0x10, 1])), lambda: aparelho.ler_bloco(0x10, 8)):
+            with self.assertRaises(ValueError):
+                operacao()
+
+    def test_left_click_cannot_disappear(self):
+        a = ajustes()
+        a.definir_botao(0, (3, 0, 0))
+        with self.assertRaises(ValueError):
+            a.verificar_botoes()
+
+    def test_false_full_charge_does_not_replace_the_cable_reading(self):
+        aparelho = self.criar(mouse.Mouse)
+        aparelho.no_cabo = True
+        aparelho.receber(bytes.fromhex('0310400306'))
+        self.assertEqual((aparelho.leitura.nivel, aparelho.leitura.cabo), (60, True))
+        aparelho.no_cabo = False
+        aparelho.receber(bytes.fromhex('031040010a'))
+        self.assertEqual((aparelho.leitura.nivel, aparelho.leitura.cabo), (60, False))
+        self.assertTrue(aparelho.leitura.nota)
+        # Um X6 que informa a carga de verdade na bateria passa a valer sempre.
+        aparelho.receber(bytes.fromhex('0310400109'))
+        aparelho.receber(bytes.fromhex('031040010a'))
+        self.assertEqual((aparelho.leitura.nivel, aparelho.leitura.nota), (100, ''))
+
+    def test_sem_fio_a_carga_desce_no_ritmo_aprendido(self):
+        carga, h = mouse.carga_confiavel, {}
+        self.assertEqual(carga(0x10, 100, False, h, 2)[:2], (100, True))
+        nivel, estimada, h = carga(0x10, 100, True, h)
+        self.assertEqual((nivel, estimada), (100, False))
+        for _ in range(5):
+            nivel, estimada, h = carga(0x10, 100, False, h, 3600)
+        self.assertEqual((nivel, estimada), (100, True))      # ainda não há ritmo: vale a última do cabo
+        _, _, parcial = carga(0x10, 100, True, h, estavel=False)
+        self.assertEqual(parcial, h)                          # a primeira medida do cabo não ensina nada
+        nivel, _, h = carga(0x10, 80, True, h)
+        self.assertEqual((nivel, h['ritmo'], h['uso']), (80, 4.0, 0.0))
+        nivel, estimada, h = carga(0x10, 100, False, h, 5 * 3600)
+        self.assertEqual((nivel, estimada), (60, True))
+        self.assertEqual(carga(0x10, 100, False, h, 900 * 3600)[0], 1)
+        self.assertEqual(carga(0xE5, 63, False, h, 2)[:2], (63, False))  # outros lotes informam a carga real
+
+    def test_cabo_e_receptor_juntos_trocam_sozinhos(self):
+        aparelho = self.criar(mouse.Mouse)
+        portas = {mouse.CABO: '/dev/cabo', mouse.RECEPTOR: '/dev/receptor'}
+        quadros = {'/dev/cabo': '0310400308', '/dev/receptor': '031040010a'}
+
+        class Porta:
+            def __init__(self, caminho):
+                self.caminho = caminho
+
+            def ler(self, espera):
+                return bytes.fromhex(quadros[self.caminho])
+
+            def fechar(self):
+                pass
+        with patch.object(mouse, 'localizar', lambda vid, pid, interface: portas.get(pid)), patch.object(mouse, 'Hidraw', Porta):
+            aparelho.passo()
+            self.assertEqual(aparelho.leitura.curta, '80% carregando')
+            del portas[mouse.CABO]
+            aparelho.busca = 0
+            aparelho.passo()
+            self.assertEqual(aparelho.leitura.curta, '~80%')
+            portas[mouse.CABO] = '/dev/cabo'
+            aparelho.busca = 0
+            aparelho.passo()
+            self.assertEqual(aparelho.leitura.curta, '80% carregando')
+
+    def test_link_noise_is_not_a_reading(self):
+        aparelho = self.criar(mouse.Mouse)
+        for ruido in ('03e5010000', '0310500006', '03'):
+            aparelho.receber(bytes.fromhex(ruido))
+        self.assertEqual(self.avisos, [])
+
+
+class TecladoTests(Pasta):
+    def test_reply_and_cable(self):
+        self.assertEqual(teclado.interpretar(bytes.fromhex('aa55cc330e5a01')), 90)
+        self.assertIsNone(teclado.interpretar(bytes.fromhex('aa55cc330eff')))
+        aparelho = self.criar(teclado.Teclado)
+        portas = {teclado.RECEPTOR: '/dev/r'}
+        with patch.object(teclado, 'localizar', lambda vid, pid, interface: portas.get(pid)), \
+                patch.object(aparelho, 'consultar', side_effect=lambda caminho: 90 if caminho == '/dev/r' else None):
+            aparelho.passo()
+            self.assertEqual((aparelho.leitura.nivel, aparelho.leitura.cabo), (90, False))
+            portas[teclado.CABO] = '/dev/c'
+            aparelho.passo()
+        self.assertEqual((aparelho.leitura.curta, aparelho.leitura.ligado), ('90% carregando', True))
+
+
+class FoneTests(Pasta):
+    def test_voltage(self):
+        self.assertEqual(fone.carga(bytes.fromhex('0ef201')), (53, False))
+        self.assertEqual(fone.carga(bytes.fromhex('105a03')), (100, True))
+        self.assertIsNone(fone.carga(bytes(3)))
+        self.assertEqual((fone.porcentagem(3000), fone.porcentagem(5000)), (0, 100))
+
+    def test_effects_round_trip(self):
+        for luz in ({'efeito': 1, 'cor': '102030'}, {'efeito': 10, 'cor': '102030', 'periodo': 3000, 'brilho': 80},
+                    {'efeito': 3, 'periodo': 5000, 'brilho': 100}, {'efeito': 0}):
+            self.assertEqual(fone.efeito_lido(luz['efeito'], fone.efeito_bytes(luz)), luz)
+
+    def test_switching_off_keeps_the_last_charge_after_a_restart(self):
+        aparelho = self.criar(fone.Fone)
+        aparelho.registrar((53, False))
+        aparelho.registrar(None)
+        self.assertEqual((aparelho.leitura.nivel, aparelho.leitura.ligado), (53, False))
+        outro = fone.Fone(estado.Arquivo(self.pasta / 'estado.json'), lambda *_: None)
+        self.assertEqual((outro.leitura.nivel, outro.leitura.ligado), (53, False))
+        self.assertIn('última carga', outro.leitura.situacao())
+
+
+class ControleTests(Pasta):
+    def test_driver_levels(self):
+        fonte = self.pasta / 'gip0.0'
+        fonte.mkdir()
+        texto = ('POWER_SUPPLY_STATUS=Discharging\nPOWER_SUPPLY_CAPACITY_LEVEL=Full\nPOWER_SUPPLY_SCOPE=Device\n'
+                 'POWER_SUPPLY_MODEL_NAME=Microsoft Xbox Controller\n')
+        (fonte / 'uevent').write_text(texto)
+        with patch.object(controle, 'FONTES', self.pasta):
+            self.assertEqual(controle.bateria(), {'nivel': None, 'faixa': 'cheia', 'cabo': False})
+            (fonte / 'uevent').write_text(texto + 'POWER_SUPPLY_CAPACITY=70\n')
+            self.assertEqual(controle.bateria()['nivel'], 70)
+            (fonte / 'uevent').write_text(texto.replace('SCOPE=Device', 'SCOPE=System'))
+            self.assertIsNone(controle.bateria())
+
+
+class TeclasTests(unittest.TestCase):
+    def test_physical_keys(self):
+        self.assertEqual([teclas.nome_da_tecla(teclas.EVDEV[codigo]) for codigo in (16, 30, 44, 2, 11, 59, 88)],
+                         ['Q', 'A', 'Z', '1', '0', 'F1', 'F12'])
+        self.assertTrue(set(teclas.EVDEV.values()) <= set(teclas.NOMES))
+        self.assertEqual(teclas.nome_da_funcao((0x11, 3, 0x04)), 'Ctrl + Shift + A')
+
+
+
+class CaboTests(unittest.TestCase):
+    def test_cabo_e_receptor_dao_os_mesmos_ajustes(self):
+        for relatorio, texto in REAIS.items():
+            receptor = bytes.fromhex(texto)
+            cabo = bytes([relatorio, receptor[1] - 2]) + receptor[2:]
+            self.assertEqual(mouse.conferir(relatorio, cabo), mouse.conferir(relatorio, receptor))
+            with self.assertRaises(RuntimeError):
+                mouse.conferir(relatorio, bytes([relatorio, receptor[1] + 1]) + receptor[2:])
+
+
+class GravacaoTests(Pasta):
+    def setUp(self):
+        super().setUp()
+        self.mouse = self.criar(mouse.Mouse)
+        self.mouse.no_cabo = True
+        self.mouse.porta = type('Porta', (), dict(gravar_ajuste=lambda *_: None, ate=lambda *_: None))()  # rádio sem confirmação
+
+    def test_releitura_vale_mais_que_a_confirmacao(self):
+        novo = ajustes()
+        novo.taxa = 2
+        with patch.object(self.mouse, 'ler_bloco'), \
+                patch.object(self.mouse, 'ler_ajustes', return_value=(mouse.Ajustes(novo.blocos), {})):
+            self.mouse.gravar_ajustes(novo.alterados())
+        with patch.object(self.mouse, 'ler_bloco'), patch.object(self.mouse, 'ler_ajustes', return_value=(ajustes(), {})), \
+                self.assertRaisesRegex(RuntimeError, 'não guardou'):
+            self.mouse.gravar_ajustes(novo.alterados())
+
+    def test_mouse_dormindo_nao_recebe_nada(self):
+        with patch.object(self.mouse, 'ler_bloco', side_effect=OSError('dormindo')), \
+                patch.object(self.mouse, 'enviar') as enviar, self.assertRaises(OSError):
+            self.mouse.gravar_ajustes([b'x'], [(6, mouse.Macro('m', [[4, True, 10], [4, False, 10]]))])
+        enviar.assert_not_called()
+
+
+class SemFioTests(Pasta):
+    """Porta de rádio simulada: confirma, silencia ou adormece."""
+
+    def setUp(self):
+        super().setUp()
+        self.mouse, self.enviados, self.confirma = self.criar(mouse.Mouse), [], True
+        teste = self
+
+        class Porta:
+            def gravar_ajuste(self, dados):
+                teste.enviados.append(bytes(dados))
+
+            def ate(self, espera, aceita):
+                ultimo = teste.enviados[-1] if teste.enviados else b'\0\0\0\0'
+                if teste.confirma and (ultimo[0] != mouse.MACRO or ultimo[3] == 2):
+                    return aceita(bytes([3, 0x10, 0x50, 0, ultimo[0]]))
+                return None
+        self.mouse.porta = Porta()
+        self.mouse.ultimo = time.monotonic()
+        self.mouse.guardar(ajustes(), {})
+
+    def nova_taxa(self):
+        novo = ajustes()
+        novo.taxa = 2
+        return novo.alterados()
+
+    def test_abrir_a_pagina_nao_usa_o_radio(self):
+        lidos, _ = self.mouse.ler_ajustes()
+        self.assertEqual(lidos.originais, ajustes().originais)
+        self.assertEqual(self.enviados, [])
+
+    def test_mouse_dormindo_nao_recebe_nada(self):
+        self.mouse.ultimo = time.monotonic() - 7
+        for operacao in (lambda: self.mouse.ler_ajustes(True), lambda: self.mouse.gravar_ajustes(self.nova_taxa())):
+            with self.assertRaisesRegex(OSError, 'dormindo'):
+                self.mouse.esperar = lambda segundos: None
+                operacao()
+        self.assertEqual(self.enviados, [])
+
+    def test_grava_com_confirmacao_e_atualiza_a_copia(self):
+        macro = mouse.Macro('m', [[4, True, 10], [4, False, 10]])
+        novos, macros = self.mouse.gravar_ajustes(self.nova_taxa(), [(6, macro)])
+        self.assertEqual([dados[0] for dados in self.enviados], [mouse.MACRO] * 3 + [mouse.TAXA])
+        self.assertEqual(novos.taxa, 2)
+        self.assertTrue(macros[6].igual(macro))
+        self.assertEqual(self.mouse.ler_ajustes()[0].taxa, 2)
+
+    def test_para_na_primeira_falha(self):
+        self.confirma = False
+        novo = ajustes()
+        novo.taxa = 2
+        novo.definir_botao(6, (1, 0, 0))
+        with self.assertRaisesRegex(OSError, 'interrompida'):
+            self.mouse.gravar_ajustes(novo.alterados())
+        self.assertEqual(len({dados[0] for dados in self.enviados}), 1)
+        self.assertLessEqual(len(self.enviados), 5)
+        self.assertEqual(self.mouse.ler_ajustes()[0].taxa, 1)
+        self.enviados.clear()
+        with self.assertRaisesRegex(RuntimeError, 'não guardou a macro'):
+            self.mouse.gravar_ajustes(novo.alterados(), [(6, mouse.Macro('m', [[4, True, 10], [4, False, 10]]))])
+        self.assertEqual({dados[0] for dados in self.enviados}, {mouse.MACRO})  # nenhum botão foi alterado
+
+
+class PacoteTests(unittest.TestCase):
+    def test_pacote_corresponde_aos_fontes(self):
+        spec = importlib.util.spec_from_file_location('empacotar', ROOT / 'perifericos/empacotar.py')
+        modulo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modulo)
+        self.assertEqual((ROOT / 'perifericos/callas-perifericos.tar.gz').read_bytes(), modulo.pacote())
+
+
+class AntigosTests(unittest.TestCase):
+    def test_desligar_e_voltar_deixa_tudo_como_estava(self):
+        from callas_perifericos import sistema
+        with tempfile.TemporaryDirectory() as pasta, patch.object(sistema, 'CONFIG', Path(pasta) / 'c'), \
+                patch.object(sistema, 'COPIAS', Path(pasta) / 's'), patch.object(sistema, 'SISTEMA', Path(pasta) / 'etc'), \
+                patch.object(sistema, 'comando'):
+            inicio = Path(pasta) / 'c/autostart'
+            inicio.mkdir(parents=True)
+            (Path(pasta) / 'etc').mkdir()
+            (inicio / 'callas-baterias.desktop').write_text('original')
+            (Path(pasta) / 'etc/solaar.desktop').write_text('do sistema')
+            sistema.desligar_antigos()
+            sistema.desligar_antigos()  # repetir não perde a cópia
+            self.assertIn('Hidden=true', (inicio / 'callas-baterias.desktop').read_text())
+            self.assertIn('Hidden=true', (inicio / 'solaar.desktop').read_text())
+            sistema.religar_antigos()
+            self.assertEqual((inicio / 'callas-baterias.desktop').read_text(), 'original')
+            self.assertFalse((inicio / 'solaar.desktop').exists())
+            self.assertFalse(sistema.antigos_desligados())
+
+
+class InterfaceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        from PySide6.QtWidgets import QApplication
+        cls.qt = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        from callas_perifericos import app, estado, mouse
+        self.app, self.estado, self.m = app, estado, mouse
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        for nome in ('CONFIG', 'ESTADO'):
+            troca = patch.object(estado, nome, Path(pasta.name) / nome)
+            troca.start()
+            self.addCleanup(troca.stop)
+        self.central = app.Central(iniciar=False)
+
+    def leitura(self, chave, **dados):
+        base = dict(nivel=None, faixa='', ligado=True, cabo=False, receptor=True, quando=0, nota='')
+        leitura = self.estado.Leitura(**{**base, **dados})
+        self.central.aparelhos[chave].leitura = leitura
+        self.central.recebeu(chave, leitura)
+
+    def visiveis(self):
+        return [acao.text() for acao in self.central.linhas.values() if acao.isVisible()]
+
+    def test_menu_enxuto_guarda_a_ultima_carga(self):
+        self.assertEqual(self.visiveis(), [])
+        self.leitura('fone', nivel=50)
+        self.leitura('teclado', nivel=90, cabo=True)
+        self.leitura('mouse', nivel=70, ligado=False, receptor=False)
+        self.assertEqual(self.visiveis(), ['Logitech G733: 50%', 'Attack Shark X6: 70%', 'FreeWolf F75: 90% carregando'])
+
+    def test_clicar_no_aparelho_abre_a_secao_dele(self):
+        self.leitura('teclado', nivel=90)
+        self.assertIsNone(self.central.janela)  # nada abre sozinho
+        self.central.linhas['teclado'].trigger()
+        self.assertIs(self.central.janela.pilha.currentWidget(), self.central.janela.paginas['teclado'])
+        self.central.janela.close()
+        self.assertFalse(self.central.janela.isVisible())
+
+    def test_aviso_so_quando_ligado_nas_opcoes_e_uma_vez(self):
+        with patch.object(self.central.bandeja, 'showMessage') as mostrar:
+            self.leitura('fone', nivel=10)
+            mostrar.assert_not_called()
+            self.central.config.por('avisar', True)
+            self.leitura('fone', nivel=9)
+            self.leitura('fone', nivel=8)
+            mostrar.assert_called_once()
+
+    def test_mouse_envia_so_o_que_mudou(self):
+        self.central.abrir('mouse')
+        pagina = self.central.janela.paginas['mouse']
+        pagina.recebeu((ajustes(), {}), '')
+        self.assertFalse(pagina.tem_mudanca())
+        pagina.niveis[0][0].setValue(1000)
+        novos, macros = pagina.recolher()
+        self.assertEqual([bloco[0] for bloco in novos.alterados()], [self.m.DPI])
+        self.assertEqual(macros, [])
+        pagina.macros.nova()
+        pagina.macros.atual.passos += [[4, True, 10], [4, False, 10]]
+        pagina.escolhas[6].valor = ('macro', 0)
+        novos, macros = pagina.recolher()
+        self.assertEqual([posicao for posicao, _ in macros], [6])
+        self.assertEqual(novos.botao(6), (0x12, 0, 7))
+
+    def test_gravador_mede_as_esperas_e_solta_as_teclas(self):
+        self.central.abrir('mouse')
+        editor = self.central.janela.paginas['mouse'].macros
+        editor.nova()
+        editor.alternar()
+        editor.registrar(4, True, 10.0)
+        editor.registrar(4, False, 10.05)
+        editor.registrar(5, True, 10.25)
+        editor.registrar(6, False, 10.3)  # já estava apertada antes de gravar
+        editor.parar()
+        self.assertEqual(editor.atual.passos, [[4, True, 50], [4, False, 200], [5, True, 10], [5, False, 10]])
+        editor.atual.verificar()
+
+
+if __name__ == '__main__':
+    unittest.main()

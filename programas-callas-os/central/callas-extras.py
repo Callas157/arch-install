@@ -49,6 +49,16 @@ RISE_UNIT = UNITS / 'risemode-driver.service'
 RISE_RULE = Path('/etc/udev/rules.d/70-callas-risemode.rules')
 RISE_OLD_RULE = Path('/etc/udev/rules.d/99-risemode.rules')
 RISE_CONTAINER = 'risemode-build'
+PERIPHERALS = DATA / 'callas-perifericos'
+PERIPHERALS_PACKAGE = HERE / 'callas-perifericos.tar.gz'
+PERIPHERALS_ENTRY = APPLICATIONS / 'callas-perifericos.desktop'
+PERIPHERALS_ICON = DATA / 'icons/hicolor/scalable/apps/callas-perifericos.svg'
+PERIPHERALS_RULE = Path('/etc/udev/rules.d/71-callas-perifericos.rules')
+# Only the interfaces the app talks to; the keyboard interface of the F75 cable is never opened.
+PERIPHERALS_RULES = ''.join(
+    f'SUBSYSTEM=="hidraw", SUBSYSTEMS=="usb", ATTRS{{modalias}}=="usb:v{vendor}p{product}d*in{interface}", TAG+="uaccess"\n'
+    for vendor, product, interface in (('1A2C', '8FFF', '00'), ('1A2C', 'A073', '00'), ('1D57', 'FA60', '02'),
+                                       ('1D57', 'FA61', '02'), ('046D', '0AB5', '03')))
 FSTAB = Path('/etc/fstab')
 MOUNT_MARK = 'x-callas.mount'
 MOUNT_TYPES = ('ext4', 'btrfs', 'xfs')
@@ -365,7 +375,8 @@ DEPENDENCIES = {
                 dict.fromkeys(('pacman', 'dnf', 'apt', 'zypper'), 'flatpak')),
     'git': ('git', 'O sistema não tem o git, usado para baixar o driver.',
             dict.fromkeys(('pacman', 'dnf', 'apt', 'zypper'), 'git')),
-    'venv': ('python3-venv', 'Falta uma parte do Python, usada para instalar o NVIBRANT.', {'apt': 'python3-venv'}),
+    'venv': ('python3-venv', 'Falta uma parte do Python, usada para instalar este programa.', {'apt': 'python3-venv'}),
+    'pyside6': ('PySide6', 'Falta o componente que desenha a janela deste programa.', {'pacman': 'pyside6'}),
     'video': ('Qt Multimedia', 'Falta o componente do sistema que toca vídeos no Plasma.',
               {'pacman': 'qt6-multimedia', 'dnf': 'qt6-qtmultimedia', 'apt': 'qml6-module-qtmultimedia',
                'zypper': 'qt6-multimedia-imports'}),
@@ -381,6 +392,8 @@ def dependency_present(key):
         return aur_helper() is not None
     if key == 'venv':
         return bool(query([system_python(), '-c', 'import ensurepip, venv; print(1)'], optional=True))
+    if key == 'pyside6':
+        return has_qt(system_python())
     if key == 'video':
         folders = [Path('/usr') / folder for folder in ('lib/qt6/qml', 'lib64/qt6/qml')]
         folders += Path('/usr/lib').glob('*-linux-gnu/qt6/qml')
@@ -914,6 +927,99 @@ def remove_rise():
     print('Rise Mode removido.')
 
 
+# --- Callas Periféricos ----------------------------------------------------
+
+def has_qt(python):
+    return bool(query([str(python), '-c', 'from PySide6 import QtNetwork, QtSvg, QtWidgets; print(1)'], optional=True))
+
+
+def peripherals_version():
+    try:
+        text = (PERIPHERALS / 'app/callas_perifericos/__init__.py').read_text(encoding='utf-8')
+    except OSError:
+        return ''
+    found = re.search(r"__version__ = '([^']+)'", text)
+    return found[1] if found else ''
+
+
+def peripherals_python(platform):
+    """Python with Qt: the one of the system, or a private environment that no system update replaces."""
+    if has_qt(system_python()):
+        return system_python()
+    if platform.get('family') == 'arch':
+        install_package('pyside6', platform)
+        if has_qt(system_python()):
+            return system_python()
+        raise RuntimeError('O PySide6 não funcionou neste sistema. Atualize o sistema e tente de novo.')
+    venv = PERIPHERALS / 'venv'
+    python = venv / 'bin/python'
+    if not has_qt(python):
+        print('==> Baixando o PySide6 (cerca de 100 MB)', flush=True)
+        environment = {key: value for key, value in os.environ.items() if key not in ('PYTHONHOME', 'PYTHONPATH')}
+        try:
+            run([system_python(), '-m', 'venv', '--clear', str(venv)], env=environment)
+        except RuntimeError:
+            raise RuntimeError('Falta o módulo venv do Python (pacote python3-venv no Debian e no Ubuntu).') from None
+        run([str(python), '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', 'PySide6-Essentials'],
+            env=environment)
+        if not has_qt(python):
+            raise RuntimeError('O PySide6 não funcionou neste sistema. Nada foi iniciado.')
+    return str(python)
+
+
+def install_peripherals(platform):
+    if not PERIPHERALS_PACKAGE.is_file():
+        raise RuntimeError('Atualize a Central para instalar o Callas Periféricos.')
+    launcher, first = PERIPHERALS / 'callas-perifericos', not peripherals_version()
+    python = peripherals_python(platform)
+    with tempfile.TemporaryDirectory(prefix='callas-perifericos-') as scratch:
+        extract(PERIPHERALS_PACKAGE, Path(scratch))
+        if launcher.is_file():
+            query([str(launcher), '--sair'], optional=True)
+        replace_folder(Path(scratch) / 'app', PERIPHERALS / 'app')
+    write(launcher, f'#!/bin/sh\nexport PYTHONPATH="{PERIPHERALS}/app"\nexec "{python}" -m callas_perifericos "$@"\n', 0o755)
+    write(PERIPHERALS_ICON, (PERIPHERALS / 'app/callas_perifericos/icones/callas-perifericos.svg').read_bytes())
+    write(PERIPHERALS_ENTRY, '[Desktop Entry]\nType=Application\nName=Callas Periféricos\n'
+                             'Comment=Baterias, luzes, macros e ajustes do fone, mouse, teclado e controle\n'
+                             f'Exec="{launcher}"\nIcon=callas-perifericos\nTerminal=false\nCategories=Settings;HardwareSettings;\n'
+                             'Keywords=bateria;fone;mouse;teclado;controle;macro;rgb;\n')
+    refresh_menu()
+    if not PERIPHERALS_RULE.is_file() or PERIPHERALS_RULE.read_text(encoding='utf-8') != PERIPHERALS_RULES:
+        print('==> Liberando o acesso aos aparelhos (pede a senha)', flush=True)
+        root('--root-perifericos', 'on')
+    if first:
+        query([str(launcher), '--iniciar-sozinho'])
+    subprocess.Popen([str(launcher), '--bandeja'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True, cwd=HOME)
+    print('Callas Periféricos instalado. O ícone fica ao lado do relógio; clique com o botão direito para ver as baterias.')
+
+
+def remove_peripherals():
+    launcher = PERIPHERALS / 'callas-perifericos'
+    if launcher.is_file():
+        query([str(launcher), '--sair'], optional=True)
+        # Autostart off, and Callas Baterias and Solaar start again if the app had turned them off.
+        query([str(launcher), '--desfazer'])
+    if PERIPHERALS_RULE.is_file():
+        root('--root-perifericos', 'off')
+    for path in (PERIPHERALS_ENTRY, PERIPHERALS_ICON):
+        path.unlink(missing_ok=True)
+    shutil.rmtree(PERIPHERALS, ignore_errors=True)
+    refresh_menu()
+    print('Callas Periféricos removido. Suas macros continuam guardadas para uma nova instalação.')
+
+
+def root_peripherals(action):
+    if action == 'on':
+        write(PERIPHERALS_RULE, PERIPHERALS_RULES)
+        if shutil.which('restorecon'):
+            query(['restorecon', str(PERIPHERALS_RULE)], optional=True)
+    else:
+        PERIPHERALS_RULE.unlink(missing_ok=True)
+    query(['udevadm', 'control', '--reload-rules'])
+    query(['udevadm', 'trigger', '--subsystem-match=hidraw'])
+
+
 # --- catalogue -------------------------------------------------------------
 
 def clock(*arguments):
@@ -931,6 +1037,8 @@ NOTICES = {
                    'passa a aparecer na lista de todos. '
                    'Ao atualizar, o painel do Plasma reinicia por alguns segundos.',
     'relogio-japones': 'O relógio entra na área de trabalho. O tamanho e o canto são ajustados em Configurar.',
+    'perifericos': 'O ícone fica ao lado do relógio e inicia com o sistema. Funciona com Logitech G733, Attack Shark X6, '
+                   'FreeWolf F75 e controle Xbox no receptor USB. A senha é pedida para liberar o acesso aos aparelhos.',
     'nvibrant': 'As cores ficam mais vivas na hora e a cada início do sistema. A intensidade é ajustada em Configurar.',
     'discord': 'É a versão oficial do site do Discord, sem Flatpak, para detectar seus jogos. '
                'Ela fica na pasta Discord dos seus documentos.',
@@ -963,6 +1071,11 @@ def rows(platform):
     package = DATA / 'plasma/plasmoids' / CLOCK
     add('relogio-japones', 'Relógio Japonês', 'relogio-japones', 'Relógio vertical com letras em estilo japonês e tamanho ajustável',
         (package / 'metadata.json').is_file(), origin='Widget do Plasma', configure=True, updatable=False)
+    version = peripherals_version()
+    add('perifericos', 'Callas Periféricos', 'callas-perifericos',
+        'Baterias, luzes, macros e ajustes do fone, mouse, teclado e controle', bool(version), version, origin='Callas OS',
+        desktop=str(PERIPHERALS_ENTRY),
+        needs=[] if version or has_qt(system_python()) else ['pyside6' if family == 'arch' else 'venv'])
     if NVIDIA.exists() and x86 or NVIBRANT.exists():
         packaged = family == 'arch' and not native and query(['pacman', '-Si', '--', NVIBRANT_PACKAGE], optional=True)
         add('nvibrant', 'Digital Vibrance (NVIDIA)', 'nvibrant', 'Cores mais vivas na tela, aplicadas a cada início',
@@ -987,7 +1100,8 @@ def rows(platform):
 
 def install(key, platform):
     actions = {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'discord': install_discord,
-               'nvibrant': lambda: install_nvibrant(platform), 'epic': install_epic, 'risemode': lambda: install_rise(platform)}
+               'nvibrant': lambda: install_nvibrant(platform), 'perifericos': lambda: install_peripherals(platform),
+               'epic': install_epic, 'risemode': lambda: install_rise(platform)}
     if key not in actions or 'extra:' + key not in {row['id'] for row in rows(platform)}:
         raise ValueError('Este item não está disponível nesta distribuição.')
     actions[key]()
@@ -995,7 +1109,7 @@ def install(key, platform):
 
 def remove(key):
     actions = {'smart-video': remove_video, 'relogio-japones': lambda: clock('--uninstall'), 'discord': remove_discord,
-               'nvibrant': remove_nvibrant, 'epic': remove_epic, 'risemode': remove_rise}
+               'nvibrant': remove_nvibrant, 'perifericos': remove_peripherals, 'epic': remove_epic, 'risemode': remove_rise}
     if key not in actions:
         raise ValueError('Item desconhecido.')
     actions[key]()
@@ -1313,6 +1427,8 @@ def main(arguments):
                 root_login(source)
             case ['--root-risemode', ('on' | 'off') as action]:
                 root_risemode(action)
+            case ['--root-perifericos', ('on' | 'off') as action]:
+                root_peripherals(action)
             case _:
                 raise ValueError('Operação inválida.')
         return

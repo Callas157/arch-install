@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 3.59.0 — 2026-12-24
+
+- **Callas Periféricos** em **Programas**, para qualquer distribuição: um só ícone ao lado do relógio com a bateria do fone Logitech G733, do mouse Attack Shark X6, do teclado FreeWolf F75 e do controle Xbox no receptor USB. Ele inicia com o sistema sem abrir janela nem pop-up.
+- O botão direito mostra a lista curta de baterias. Clicar em um aparelho abre a seção dele. No cabo, a linha mostra a porcentagem e **carregando**. O mouse X6 que só informa a carga real no cabo aparece sem fio com um valor estimado, como `~80%`. A última carga continua na lista com o aparelho desligado, e o cabo é reconhecido sozinho.
+- **Fone**: efeito, cor e brilho das luzes, equalizador, retorno do microfone e desligamento automático.
+- **Mouse**: função de cada botão, gravador e editor de macros, níveis de DPI, sensor, taxa de resposta, luz e energia. No cabo ou no receptor: sem fio, o app só envia com o mouse acordado, como o programa oficial, e só avisa que gravou depois que o mouse confirma.
+- **Controle Xbox**: nível de bateria e brilho do botão Xbox.
+- O Callas Baterias e o Solaar continuam instalados. Em **Geral**, um botão desliga os dois, e o mesmo botão os traz de volta.
+
 ## 3.58.0 — 2026-12-24
 
 - Quando falta algo para instalar um programa, a Central avisa em um pop-up e pergunta se deseja baixar: **Sim** ou **Não**. No Sim, ela instala o que falta e continua com o programa. No Não, nada é alterado.

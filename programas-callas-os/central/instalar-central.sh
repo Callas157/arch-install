@@ -82,6 +82,7 @@ resources=(
     programas-callas-os/relogio/relogio-moderno.plasmoid
     programas-callas-os/relogio/relogio-japones.plasmoid
     programas-callas-os/central/smart-video-pt_BR.po
+    programas-callas-os/perifericos/callas-perifericos.tar.gz
     assets/central-callas-os/default-app-icons.json
 )
 # Usados só para gerar os temas; a Central guarda as cópias finais no perfil.

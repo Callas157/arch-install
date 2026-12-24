@@ -22,7 +22,7 @@ if [[ ${2:-} == --appearance-only ]]; then
   exit 0
 fi
 
-for name in callas-widget.py relogio-moderno.plasmoid relogio-japones.plasmoid callas-extras.py smart-video-pt_BR.po callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh callas-secure-boot.service callas-secure-boot.initcpio; do
+for name in callas-widget.py relogio-moderno.plasmoid relogio-japones.plasmoid callas-extras.py smart-video-pt_BR.po callas-perifericos.tar.gz callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh callas-secure-boot.service callas-secure-boot.initcpio; do
   [[ -f $stage/$name && ! -L $stage/$name && $(stat -c %u "$stage/$name") == 0 ]] || {
     echo "Arquivo verificado ausente/inseguro: $name" >&2; exit 1;
   }

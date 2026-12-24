@@ -45,6 +45,7 @@ FILES = (
     "programas-callas-os/relogio/relogio-japones.plasmoid",
     "programas-callas-os/central/callas-extras.py",
     "programas-callas-os/central/smart-video-pt_BR.po",
+    "programas-callas-os/perifericos/callas-perifericos.tar.gz",
     "programas-callas-os/atualizador/callas-browser.py",
     "assets/central-callas-os/default-app-icons.json",
     "programas-callas-os/atualizador/callas-defaults.py",
