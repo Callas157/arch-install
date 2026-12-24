@@ -85,6 +85,27 @@ class CachyosPackagesTests(unittest.TestCase):
                 packages.install('eac')
             self.assertEqual(len(transaction), 1)
 
+    def test_signature_tools_are_installed_before_the_kernel_that_they_verify(self):
+        installed, transactions = {'linux': '7.3-1'}, []
+
+        def apply(targets, present):
+            self.assertEqual(present, installed)
+            transactions.append(set(targets))
+            installed.update({name: version for name, (_, version) in targets.items()})
+
+        with (patch.object(packages.os, 'geteuid', return_value=0),
+              patch.object(packages, 'installed_packages', side_effect=lambda: dict(installed)),
+              patch.object(packages, 'compatible_repositories', return_value=['cachyos']),
+              patch.object(packages, 'has_nvidia', return_value=False),
+              patch.object(packages, 'package_target', side_effect=lambda name, _: (f'repo/{name}=1-1', '1-1')),
+              patch.object(packages, 'apply_targets', side_effect=apply)):
+            packages.install('eac-setup')
+            packages.install('eac-setup')
+        tools, profile, repeated = transactions
+        self.assertLessEqual({'sbsigntools', 'file', 'sbctl', 'systemd-ukify', 'tpm2-tools'}, tools)
+        self.assertEqual(profile, {packages.EAC_KERNEL, *packages.EAC_TOOLS})
+        self.assertEqual(repeated, profile)
+
     def test_real_hook_rejects_a_new_target_after_resolution(self):
         with tempfile.TemporaryDirectory() as tmp:
             hookdir = packages.guard_hooks(Path(tmp), {'linux-cachyos-eac'})

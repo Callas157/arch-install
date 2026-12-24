@@ -8,6 +8,15 @@
 - O registro da ferramenta do HD500G é criado e gravado com a conta do usuário, sem que o administrador abra arquivos na pasta pessoal.
 - A política de assinaturas do Pacman é substituída por inteiro, sem risco de ficar pela metade em uma queda de energia.
 
+## 3.48.1 — 2026-12-24
+
+- **Preparar para Fortnite** funciona em instalações feitas com Secure Boot desligado. Antes, a verificação das assinaturas usava uma ferramenta que ainda não estava instalada, e o botão sempre parava.
+- A entrada do kernel EAC entra no fim da ordem de boot e é refeita se a UEFI a apagar. Algumas UEFI removem entradas fora da ordem.
+- O reinício direto na BIOS também funciona quando o sistema foi iniciado pelo GRUB.
+- **Preparar para Fortnite** mostra os nomes da BIOS da ASUS quando detecta uma placa dessa marca, incluindo **OS Type → Windows UEFI Mode**.
+- Quando o certificado local foi cadastrado à mão e o firmware recusa acrescentar a CA do CachyOS, a preparação pede a limpeza das chaves na BIOS. Antes, parava com erro.
+- Com a IOMMU desativada, a preparação espera e avisa antes de trocar de kernel. Antes, só falhava depois do boot EAC e precisava ser refeita.
+
 ## 3.48.0 — 2026-12-24
 
 - A aba Kernel Linux oferece **Preparar para Fortnite**. O botão instala o kernel CachyOS EAC, assina as entradas do Arch e reinicia na BIOS. Depois que o usuário limpa as chaves e ativa o Secure Boot, o sistema cadastra os certificados, testa o boot EAC e o torna principal sem outra intervenção.

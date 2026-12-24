@@ -303,6 +303,17 @@ def install(profile):
     if not repositories:
         raise ValueError('Os repositórios CachyOS disponíveis não correspondem à arquitetura desta CPU.')
     targets = profile_targets(profile, installed, repositories)
+    # The profile transaction checks the kernel signatures before it installs
+    # anything, so the Arch tools that read them must already be in place.
+    tools = {name: target for name, target in targets.items() if name in ARCH_TOOLS}
+    if tools and len(tools) < len(targets):
+        apply_targets(tools, installed)
+        installed = installed_packages()
+        targets = {name: target for name, target in targets.items() if name not in tools}
+    apply_targets(targets, installed)
+
+
+def apply_targets(targets, installed):
     drivers = set(targets) & (NVIDIA_OPEN.keys() | NVIDIA_OPTIONAL.keys())
     if drivers and (not NVIDIA_OPEN.keys() <= drivers
                     or len({targets[name][1].split(':', 1)[-1].rsplit('-', 1)[0] for name in drivers}) != 1):

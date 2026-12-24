@@ -130,6 +130,11 @@ class UpdaterGuiTests(unittest.TestCase):
         dialog.controller.start.assert_not_called()
         confirmation[2]()
         dialog.controller.start.assert_called_once_with('eac-setup', True)
+        dialog.render_catalog({'secure_boot': 'desativado',
+                               'firmware_steps': ['Mude OS Type para Windows UEFI Mode.', 'Salve e saia.']}, False)
+        dialog.setup_eac()
+        self.assertIn('1. Mude OS Type para Windows UEFI Mode.\n2. Salve e saia.',
+                      dialog.controller.confirm_action.call_args.args[1])
         self.assertEqual(gui.action_command('eac-setup'),
                          ['/usr/local/libexec/callas-secure-boot', '--setup-eac'])
         dialog.render_catalog({'eac_default': True}, False)
