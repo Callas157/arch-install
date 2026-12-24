@@ -36,6 +36,12 @@ class Machine:
         self.tpm = root / 'tpm/tpm0'
         self.tpm.mkdir(parents=True)
         (self.tpm / 'tpm_version_major').write_text('2\n')
+        self.accepts_append = True
+        self.vendor = root / 'board_vendor'
+        self.vendor.write_text('Generic\n')
+        self.iommu = root / 'acpi/IVRS'
+        self.iommu.parent.mkdir()
+        self.iommu.touch()
 
     def write(self, name, data, guid=boot.EFI_GLOBAL):
         (self.vars / f'{name}-{guid}').write_bytes(b'\x07\0\0\0' + data)
@@ -58,6 +64,8 @@ class Machine:
         args = [str(arg) for arg in args]
         self.events.append(args)
         if args[1:2] == ['enroll-keys']:
+            if '--append' in args and not self.accepts_append:
+                raise subprocess.CalledProcessError(1, args)
             self.enroll(['local', 'eac'])
         if args[1:2] == ['reboot']:
             self.reboots += 1
@@ -104,7 +112,8 @@ class EacSetupTests(unittest.TestCase):
         self.prepared = []
         for patcher in (
             patch.multiple(
-                boot, EFIVARS=machine.vars, TPM_CLASS=root / 'tpm', CERT=machine.certificates['local'],
+                boot, EFIVARS=machine.vars, TPM_CLASS=root / 'tpm', ACPI_TABLES=root / 'acpi',
+                IOMMU_GROUPS=root / 'groups', BOARD_VENDOR=machine.vendor, CERT=machine.certificates['local'],
                 EAC_CERT=machine.certificates['eac'], EAC_FINGERPRINT=fingerprint,
                 EAC_SETUP=state / 'eac-setup', EAC_SETUP_MESSAGE=state / 'eac-setup-message',
                 EAC_SETUP_UNIT=root / 'callas-eac-setup.service', run=machine.run,
@@ -200,6 +209,53 @@ class EacSetupTests(unittest.TestCase):
         enroll = next(event for event in machine.events if event[1:2] == ['enroll-keys'])
         self.assertIn('--append', enroll)
         self.assertNotIn(['/usr/bin/bootctl', 'reboot-to-firmware', 'true'], machine.events)
+
+    def test_certificate_added_by_hand_falls_back_to_clearing_the_keys(self):
+        machine = self.machine()
+        machine.enroll(['local'])
+        machine.secure_setting = True
+        machine.restart()
+        machine.accepts_append = False
+        boot.setup_eac()
+        self.assertEqual(boot.EAC_SETUP.read_text().strip(), 'firmware')
+        self.assertIn('limpe as chaves', boot.EAC_SETUP_MESSAGE.read_text())
+        machine.settle()
+        self.assertEqual(machine.reboots, 0)
+        machine.platform_key(False)
+        machine.settle()
+        self.assert_finished(machine)
+
+    def test_disabled_iommu_waits_with_the_keys_enrolled_and_then_continues(self):
+        machine = self.machine()
+        machine.iommu.unlink()
+        boot.setup_eac()
+        machine.platform_key(False)
+        machine.secure_setting = True
+        machine.settle()
+        self.assertEqual(machine.reboots, 1)
+        self.assertIsNone(machine.default)
+        self.assertIn('IOMMU desativada', boot.EAC_SETUP_MESSAGE.read_text())
+        machine.iommu.touch()
+        machine.settle()
+        self.assert_finished(machine)
+
+    def test_iommu_is_required_before_scheduling_with_keys_already_enrolled(self):
+        machine = self.machine()
+        machine.enroll(['local', 'eac'])
+        machine.secure_setting = True
+        machine.restart()
+        machine.iommu.unlink()
+        boot.setup_eac()
+        self.assertIsNone(machine.next)
+        self.assertIn(['/usr/bin/bootctl', 'reboot-to-firmware', 'true'], machine.events)
+
+    def test_asus_boards_get_the_names_shown_by_their_firmware(self):
+        machine = self.machine()
+        generic = boot.firmware_message()
+        self.assertNotIn('OS Type', generic)
+        machine.vendor.write_text('ASUSTeK COMPUTER INC.\n')
+        self.assertIn('OS Type para Windows UEFI Mode', boot.firmware_message())
+        self.assertIn('Clear Secure Boot Keys', boot.firmware_message())
 
     def test_second_signature_on_the_vendor_kernel_is_removed(self):
         with tempfile.TemporaryDirectory() as temp:

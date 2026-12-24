@@ -31,9 +31,14 @@ Confirme o estado atual com `sudo /usr/local/libexec/callas-secure-boot`. Para v
 
 No boot seguinte, com o firmware em modo de configuração, o serviço cadastra as chaves locais, as da Microsoft e a CA CachyOS EAC com o `sbctl`, sem `--firmware-builtin`, que pode impedir o boot em placas ASUS e Gigabyte. Depois reinicia, seleciona a entrada EAC, valida o boot e a torna principal. O serviço se remove ao concluir ou falhar. Se faltar um passo na BIOS, ele aguarda e a Central mostra qual é.
 
+Em placas ASUS, a Central mostra os nomes do firmware: **Boot → Secure Boot → OS Type → Windows UEFI Mode** ativa o Secure Boot, e **Secure Boot Mode → Custom → Key Management → Clear Secure Boot Keys** limpa as chaves. As chaves padrão não devem ser reinstaladas, porque isso remove a CA do CachyOS.
+
+Se o certificado local estiver na base `db`, mas a KEK do firmware for de outro dono, o acréscimo da CA é recusado e a Central pede a limpeza das chaves. A IOMMU é conferida pelas tabelas ACPI antes do primeiro boot EAC.
+
 A tela azul do MokManager, usada pelo Bazzite, não se aplica: o carregador e o kernel EAC do CachyOS são verificados pela base `db`, e o EAC exige que toda MOK cadastrada seja de um fornecedor reconhecido.
 
 - [CachyOS — Easy Anti-Cheat](https://wiki.cachyos.org/configuration/easy_anti_cheat/)
+- [ASUS — ativar ou desativar o Secure Boot](https://www.asus.com/support/faq/1050047/)
 
 ## VirtualBox com o Callas OS já instalado
 

@@ -24,6 +24,8 @@ ESP_TYPE = 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 EFIVARS = Path('/sys/firmware/efi/efivars')
 TPM_CLASS = Path('/sys/class/tpm')
 IOMMU_GROUPS = Path('/sys/kernel/iommu_groups')
+ACPI_TABLES = Path('/sys/firmware/acpi/tables')
+BOARD_VENDOR = Path('/sys/class/dmi/id/board_vendor')
 BOOT = Path('/boot')
 OUTPUT = BOOT / 'EFI/CallasOS-UKI'
 GRUB_ENTRIES = Path('/etc/grub.d/09_callas')
@@ -550,8 +552,37 @@ TimeoutStartSec=180
 [Install]
 WantedBy=multi-user.target
 """
-EAC_FIRMWARE_STEPS = ('Na BIOS: ative TPM 2.0 e IOMMU, limpe as chaves do Secure Boot, deixe o Secure Boot '
-                      'ativado, salve e saia.')
+
+
+def asus_board():
+    try:
+        return 'asus' in BOARD_VENDOR.read_text().lower()
+    except OSError:
+        return False
+
+
+def secure_boot_step():
+    if asus_board():
+        # https://www.asus.com/support/faq/1050047/
+        return 'Em Boot → Secure Boot, mude OS Type para Windows UEFI Mode, que ativa o Secure Boot.'
+    return 'Deixe o Secure Boot ativado.'
+
+
+def firmware_steps():
+    clear = ('Em Boot → Secure Boot, mude Secure Boot Mode para Custom, abra Key Management e escolha '
+             'Clear Secure Boot Keys. Não reinstale as chaves padrão.' if asus_board() else
+             'Em Secure Boot, limpe as chaves (Clear Secure Boot Keys). Não restaure as chaves de fábrica.')
+    return ['Ative TPM 2.0 (fTPM ou PTT) e IOMMU (AMD-Vi ou VT-d).', clear, secure_boot_step(), 'Salve e saia.']
+
+
+def firmware_message():
+    return 'Na BIOS: ' + ' '.join(firmware_steps())
+
+
+def iommu_available():
+    """The firmware publishes these tables only while its IOMMU option is enabled."""
+    return (any((ACPI_TABLES / table).exists() for table in ('IVRS', 'DMAR', 'VIOT'))
+            or any(IOMMU_GROUPS.glob('*')))
 
 
 def eac_keys_trusted():
@@ -568,7 +599,11 @@ def enroll_eac_keys():
         # Without --firmware-builtin: ASUS and Gigabyte boards may refuse to boot with it.
         run(TOOLS['sbctl'], 'enroll-keys', '--microsoft', '--custom', '--ignore-immutable')
     elif trusted_key():
-        run(TOOLS['sbctl'], 'enroll-keys', '--append', '--partial', 'db', '--custom', '--ignore-immutable')
+        try:
+            run(TOOLS['sbctl'], 'enroll-keys', '--append', '--partial', 'db', '--custom', '--ignore-immutable')
+        except subprocess.CalledProcessError:
+            # A certificate added by hand to db leaves another owner's KEK, which refuses the change.
+            return False
     else:
         return False
     if not eac_keys_trusted():
@@ -608,12 +643,13 @@ def setup_eac():
         # Signed entries come first: active Secure Boot refuses the unsigned GRUB.
         prepare(prefer=True)
         ready = enroll_eac_keys()
-    if ready and hardware() == ('ativo', 'ativo'):
+    if ready and hardware() == ('ativo', 'ativo') and iommu_available():
         select_boot_profile('eac-once')
         step, message = 'scheduled', 'Reinicie para entrar no kernel do Fortnite.'
     else:
         step = 'enrolled' if ready else 'firmware'
-        message = 'Na BIOS: ative Secure Boot, TPM 2.0 e IOMMU, salve e saia.' if ready else EAC_FIRMWARE_STEPS
+        message = ('Na BIOS: ative TPM 2.0 e IOMMU. ' + secure_boot_step() + ' Salve e saia.' if ready
+                   else firmware_message())
         try:
             run('/usr/bin/bootctl', 'reboot-to-firmware', 'true')
         except (OSError, subprocess.CalledProcessError):
@@ -650,17 +686,21 @@ def continue_eac_setup():
         if step == 'scheduled':
             raise ValueError('O computador não iniciou pelo kernel do Fortnite.')
         if tpm != 'ativo':
-            eac_setup_state(step, 'TPM 2.0 desativado. ' + EAC_FIRMWARE_STEPS)
+            eac_setup_state(step, 'TPM 2.0 desativado. Ative fTPM ou PTT na BIOS, salve e saia.')
             return
         if not eac_keys_trusted():
             if step == 'enrolled':
                 raise ValueError('O firmware descartou as chaves cadastradas.')
             if not enroll_eac_keys():
-                eac_setup_state(step, 'As chaves do Secure Boot não foram limpas. ' + EAC_FIRMWARE_STEPS)
+                eac_setup_state(step, 'As chaves do Secure Boot não foram limpas. ' + firmware_message())
                 return
             eac_setup_state('enrolled', 'Chaves cadastradas. Ative o Secure Boot na BIOS se ele estiver desativado.')
         elif secure != 'ativo':
-            eac_setup_state('enrolled', 'Falta ativar o Secure Boot na BIOS.')
+            eac_setup_state('enrolled', 'Falta ativar o Secure Boot na BIOS. ' + secure_boot_step())
+            return
+        elif not iommu_available():
+            # Checked after the keys, so a missing option never leaves the firmware in Setup Mode.
+            eac_setup_state('enrolled', 'IOMMU desativada. Ative IOMMU (AMD-Vi ou VT-d) na BIOS, salve e saia.')
             return
         else:
             select_boot_profile('eac-once')
@@ -702,6 +742,7 @@ def profile_status():
     status = {'secure_boot': secure, 'tpm2': tpm, 'eac_default': False, 'eac_next': False,
               'eac_diagnostic': EAC_STATUS.is_file() or EAC_STATE.is_file(),
               'eac_setup': EAC_SETUP_MESSAGE.read_text().strip() if EAC_SETUP_MESSAGE.is_file() else '',
+              'firmware_steps': firmware_steps(),
               'cachyos_ready': CACHYOS_STATE.is_file(), 'cachyos_default': False, 'cachyos_next': False}
     # No mount or package-manager query is needed while rendering the selector.
     try:

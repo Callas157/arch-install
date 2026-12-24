@@ -1673,12 +1673,14 @@ class KernelDialog(QDialog):
             lambda: self.controller.start('cachyos-install:standard', True), 'Reparar ou atualizar')
 
     def setup_eac(self):
+        steps = self.state.get('firmware_steps') or (
+            'Ative TPM 2.0 (fTPM ou PTT) e IOMMU (AMD-Vi ou VT-d).',
+            'Em Secure Boot, limpe as chaves (Clear Secure Boot Keys) e deixe o Secure Boot ativado.',
+            'Salve e saia.')
         self.controller.confirm_action(
             'Preparar para Fortnite',
             'A Central instala o kernel assinado e o computador reinicia na BIOS. Lá:\n\n'
-            '1. Ative TPM 2.0 (fTPM ou PTT) e IOMMU.\n'
-            '2. Em Secure Boot, limpe as chaves (Clear Secure Boot Keys) e deixe o Secure Boot ativado.\n'
-            '3. Salve e saia.\n\n'
+            + '\n'.join(f'{number}. {step}' for number, step in enumerate(steps, 1)) + '\n\n'
             'O resto é automático e o computador reinicia sozinho até duas vezes. '
             'Se houver Windows com BitLocker, tenha a chave de recuperação em mãos.',
             lambda: self.controller.start('eac-setup', True), 'Preparar')

@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.48.1 — 2026-12-24
+
+- **Preparar para Fortnite** mostra os nomes da BIOS da ASUS quando detecta uma placa dessa marca, incluindo **OS Type → Windows UEFI Mode**.
+- Quando o certificado local foi cadastrado à mão e o firmware recusa acrescentar a CA do CachyOS, a preparação pede a limpeza das chaves na BIOS. Antes, parava com erro.
+- Com a IOMMU desativada, a preparação espera e avisa antes de trocar de kernel. Antes, só falhava depois do boot EAC e precisava ser refeita.
+
 ## 3.48.0 — 2026-12-24
 
 - A aba Kernel Linux oferece **Preparar para Fortnite**. O botão instala o kernel CachyOS EAC, assina as entradas do Arch e reinicia na BIOS. Depois que o usuário limpa as chaves e ativa o Secure Boot, o sistema cadastra os certificados, testa o boot EAC e o torna principal sem outra intervenção.
