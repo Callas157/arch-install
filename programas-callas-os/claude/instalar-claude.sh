@@ -91,17 +91,41 @@ preparar_dependencias() {
         falhar 'Este kernel bloqueia namespaces de usuário, necessários para a sandbox do Claude. Use o kernel padrão da distribuição.'
 }
 
-# Cadeia de confiança: chave fixada -> InRelease -> Packages -> pacote .deb.
+# Exige uma assinatura válida feita pela chave fixada, não por outra do arquivo.
+assinatura_oficial() {
+    awk -v chave="$CHAVE" '
+        $2 == "GOODSIG" { boa = 1 }
+        $2 == "VALIDSIG" && $NF == chave { oficial = 1 }
+        END { exit !(boa && oficial) }' "$tmp/status"
+}
+
+# A Anthropic publica o índice com assinatura separada (Release.gpg) e embutida
+# (InRelease). Em dezembro de 2026 a embutida foi publicada quebrada; basta uma
+# das duas ser válida e feita pela chave oficial.
+baixar_indice() {
+    local origem="$BASE/apt/stable/dists/stable"
+    if baixar "$origem/Release" "$tmp/Release" 2>"$tmp/erro" && baixar "$origem/Release.gpg" "$tmp/Release.gpg" 2>>"$tmp/erro" &&
+        gpg --homedir "$gnupg" --batch --status-file "$tmp/status" \
+            --verify "$tmp/Release.gpg" "$tmp/Release" 2>>"$tmp/erro" && assinatura_oficial; then
+        return 0
+    fi
+    rm -f -- "$tmp/Release" "$tmp/status"
+    if baixar "$origem/InRelease" "$tmp/InRelease" 2>>"$tmp/erro" &&
+        gpg --homedir "$gnupg" --batch --status-file "$tmp/status" \
+            --output "$tmp/Release" --decrypt "$tmp/InRelease" 2>>"$tmp/erro" && assinatura_oficial; then
+        return 0
+    fi
+    cat "$tmp/erro" >&2
+    falhar 'Não foi possível confirmar a assinatura oficial da Anthropic no índice.'
+}
+
+# Cadeia de confiança: chave fixada -> índice -> Packages -> pacote .deb.
 baixar_pacote() {
     local gnupg="$tmp/gnupg" validade esperado indice="main/binary-$arch/Packages" arquivo
     install -d -m 0700 "$gnupg"
     baixar "$BASE/key.asc" "$tmp/key.asc" || falhar 'Não foi possível acessar downloads.claude.ai.'
-    baixar "$BASE/apt/stable/dists/stable/InRelease" "$tmp/InRelease" || falhar 'Não foi possível baixar o índice da Anthropic.'
     gpg --homedir "$gnupg" --batch --quiet --import "$tmp/key.asc" 2>/dev/null || falhar 'A chave de assinatura baixada é inválida.'
-    gpg --homedir "$gnupg" --batch --quiet --status-file "$tmp/status" \
-        --output "$tmp/Release" --decrypt "$tmp/InRelease" 2>/dev/null || falhar 'A assinatura do índice é inválida.'
-    awk -v chave="$CHAVE" '$2 == "VALIDSIG" && $NF == chave { ok = 1 } END { exit !ok }' "$tmp/status" ||
-        falhar 'O índice não foi assinado pela chave oficial da Anthropic.'
+    baixar_indice
     validade=$(sed -n 's/^Valid-Until: //p' "$tmp/Release")
     if [[ -n $validade ]] && (( $(date -d "$validade" +%s) < $(date +%s) )); then
         falhar 'O índice da Anthropic está vencido. Confira a data do computador e tente novamente.'
@@ -176,13 +200,30 @@ criar_atalhos() {
     done
     install -d "$applications"
     apagar_atalhos
+    # O navegador aberto pelo Claude herdaria CHROME_DESKTOP, pensaria ser o
+    # próprio Claude e não devolveria o login. Este xdg-open remove a variável.
+    install -d "$raiz/bin"
+    cat > "$raiz/bin/xdg-open" <<'XDG'
+#!/bin/sh
+unset CHROME_DESKTOP
+PATH=${PATH#"${0%/*}:"}
+exec xdg-open "$@"
+XDG
+    cat > "$raiz/abrir" <<'ABRIR'
+#!/bin/sh
+raiz=${0%/*}
+PATH="$raiz/bin:$PATH"
+export PATH
+exec "$raiz/app/claude-desktop" "$@"
+ABRIR
+    chmod 0755 "$raiz/bin/xdg-open" "$raiz/abrir"
     cat > "$applications/$id.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Claude
 Comment=Chat e Claude Code
-Exec="$app/claude-desktop" %u
-TryExec=$app/claude-desktop
+Exec="$raiz/abrir" %u
+TryExec=$raiz/abrir
 Icon=claude-desktop
 Terminal=false
 Categories=Development;Utility;Network;

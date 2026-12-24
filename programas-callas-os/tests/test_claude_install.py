@@ -96,6 +96,8 @@ class ClaudeInstallTests(unittest.TestCase):
             f'Suite: stable\nValid-Until: {valid_until}\nSHA256:\n'
             f' {hashlib.sha256(packages).hexdigest()} {len(packages)} main/binary-amd64/Packages\n')
         self.gpg('--clearsign', '--output', str(stable / 'dists/stable/InRelease'), str(release))
+        shutil.copy(release, stable / 'dists/stable/Release')
+        self.gpg('--detach-sign', '--output', str(stable / 'dists/stable/Release.gpg'), str(release))
         (self.repo / 'key.asc').write_bytes(self.gpg('--armor', '--export').stdout)
 
     def run_script(self, *args, key=None):
@@ -120,7 +122,7 @@ class ClaudeInstallTests(unittest.TestCase):
         self.assertIn('Claude 1.10.0 instalado', result.stdout)
         self.assertTrue(os.access(self.app, os.X_OK))
         entry = self.desktop.read_text()
-        self.assertIn(f'Exec="{self.app}" %u', entry)
+        self.assertIn(f'Exec="{self.data / "callas-claude/abrir"}" %u', entry)
         self.assertIn('StartupWMClass=com.exemplo.Claude\n', entry)
         self.assertIn('MimeType=x-scheme-handler/claude;', entry)
         self.assertIn('default com.exemplo.Claude.desktop x-scheme-handler/claude',
@@ -171,12 +173,34 @@ class ClaudeInstallTests(unittest.TestCase):
         self.assertEqual((self.home / 'sudo.log').read_text(), 'pacman -S --needed --noconfirm gtk3\n')
 
     def test_rejects_wrong_key(self):
-        self.assert_refused(self.run_script(key='0' * 40), 'chave oficial')
+        self.assert_refused(self.run_script(key='0' * 40), 'assinatura oficial')
+
+    def tamper(self, name):
+        path = self.repo / 'apt/stable/dists/stable' / name
+        path.write_text(path.read_text().replace('Suite: stable', 'Suite: outra'))
+
+    def test_accepts_one_valid_signature_when_the_other_is_broken(self):
+        for broken in ('InRelease', 'Release'):
+            with self.subTest(broken=broken):
+                self.publish('1.9.0')
+                self.tamper(broken)
+                result = self.run_script()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.run_script('--remover').returncode, 0)
 
     def test_rejects_tampered_index(self):
-        path = self.repo / 'apt/stable/dists/stable/InRelease'
-        path.write_text(path.read_text().replace('Suite: stable', 'Suite: outra'))
-        self.assert_refused(self.run_script(), 'assinatura do índice')
+        self.tamper('InRelease')
+        self.tamper('Release')
+        self.assert_refused(self.run_script(), 'assinatura oficial')
+
+    def test_browser_opened_by_claude_does_not_inherit_its_identity(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.stub('xdg-open', 'echo "$CHROME_DESKTOP|$1" > "$HOME/aberto"')
+        root = self.data / 'callas-claude'
+        self.app.write_text('#!/bin/sh\nCHROME_DESKTOP=x.desktop xdg-open "$1"\n')
+        subprocess.run([str(root / 'abrir'), 'https://exemplo'], check=True, timeout=10,
+                       env={'HOME': str(self.home), 'PATH': f'{self.bin}:/usr/bin:/bin'})
+        self.assertEqual((self.home / 'aberto').read_text(), '|https://exemplo\n')
 
     def test_rejects_expired_index(self):
         self.publish('1.9.0', valid_until='Sat, 01 Jan 2000 00:00:00 UTC')
