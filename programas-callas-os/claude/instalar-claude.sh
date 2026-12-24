@@ -202,6 +202,13 @@ criar_atalhos() {
         largura=${tamanho%%x*}
         if [[ $largura =~ ^[0-9]+$ ]] && ((largura > maior)); then maior=$largura; icone=$origem; fi
     done
+    # Se o pacote mudar o nome do ícone, usa o maior PNG que ele trouxer.
+    if ((maior == 0)); then
+        origem=$(find "$raiz/icones" "$app/resources" -type f -name '*.png' \( -path "$raiz/icones/*" -o -iname '*icon*' \) \
+            -printf '%s\t%p\n' 2>/dev/null | sort -rn | sed -n '1s/^[0-9]*\t//p' || true)
+        [[ -n $origem ]] || falhar 'O pacote oficial não trouxe o ícone do Claude.'
+        icone=$origem
+    fi
     install -d "$applications"
     apagar_atalhos
     # O navegador aberto pelo Claude herdaria CHROME_DESKTOP, pensaria ser o
@@ -290,6 +297,7 @@ main() {
         printf '%s\n' "$versao" > "$raiz/versao"
     fi
     criar_atalhos
+    printf 'Ícone: %s\n' "$(sed -n 's/^Icon=//p' "$applications"/*.desktop | grep -F "$raiz/" | sed -n 1p)"
     printf 'Claude %s instalado. Abra-o pelo menu de aplicativos e entre na sua conta.\n' "$versao"
 }
 

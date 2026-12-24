@@ -156,6 +156,17 @@ class ClaudeInstallTests(unittest.TestCase):
             process.kill()
             process.wait()
 
+    def test_renamed_official_icon_is_still_used(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        icons = self.data / 'callas-claude/icones'
+        for icon in icons.glob('*/apps/claude-desktop.png'):
+            icon.rename(icon.with_name('outro nome.png'))
+        (icons / '256x256/apps/outro nome.png').write_bytes(b'png maior')
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'Icon={icons}/256x256/apps/outro nome.png\n', self.desktop.read_text())
+        self.assertIn('Ícone: ', result.stdout)
+
     def test_running_application_is_preserved(self):
         self.assertEqual(self.run_script().returncode, 0)
         process = subprocess.Popen([str(self.app), '60'])
