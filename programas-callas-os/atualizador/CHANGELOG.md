@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.53.0 — 2026-12-24
+
+- A Central lembra as opções que você marca ou desmarca na aba **Aparência** e em **Desinstalar aplicativos**, mesmo depois de fechar. A escolha é salva na hora do clique.
+- As opções da aba **Aparência** começam desmarcadas. Se o vidro do Dolphin já estava ativo, ele aparece marcado até você decidir.
+
 ## 3.52.0 — 2026-12-24
 
 - O tema **Black Glass** agora é preto de verdade: janelas pretas, dock e menus quase pretos, sem o tom cinza-azulado, e menos transparência para o wallpaper não clarear o fundo. Pastas e seleção usam prata neutro.

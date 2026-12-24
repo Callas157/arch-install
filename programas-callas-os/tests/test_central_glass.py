@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,6 +10,9 @@ from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication
 
 ROOT = Path(__file__).resolve().parents[1] / 'atualizador'
+# Never read or change the choices saved by the person running the tests.
+STATE = tempfile.TemporaryDirectory()
+os.environ['XDG_STATE_HOME'] = STATE.name
 
 
 def load(name, filename):
@@ -51,7 +55,7 @@ class CentralGlassTests(unittest.TestCase):
             window.navigate('appearance')
         page = window.active_page
         page.run = Mock()
-        page.wallpapers.setChecked(False)
+        self.assertFalse(page.wallpapers.isChecked())
         with patch.object(gui, 'GLASS_SDDM', Mock(is_file=Mock(return_value=False))):
             page.apply_button.click()
             self.assertIs(window.pages.currentWidget(), window.confirm_page)
@@ -129,7 +133,7 @@ class CentralGlassTests(unittest.TestCase):
                     self.assertEqual(page.palette().color(QPalette.Window).name(), '#050506')
                     self.assertIs(window.pages.currentWidget(), page)
 
-    def test_appearance_includes_wallpaper_by_default_with_visible_opt_out(self):
+    def test_appearance_choices_start_unchecked_above_the_apply_button(self):
         window = gui.Window()
         self.addCleanup(window.deleteLater)
         window.navigate('appearance')
@@ -146,7 +150,7 @@ class CentralGlassTests(unittest.TestCase):
             self.assertEqual(page.apply_button.mapToGlobal(QPoint(0, 0)).x(), choice.mapToGlobal(QPoint(0, 0)).x())
         self.assertFalse(page.dolphin_choice.isVisible())
         self.assertFalse(page.layout_choice.isChecked())
-        self.assertTrue(page.wallpapers.isChecked())
+        self.assertFalse(page.wallpapers.isChecked())
         self.assertFalse(page.rotate.isChecked())
         self.assertFalse(page.rotate_wallpaper.isEnabled())
         page.rotate.setCheckState(Qt.Checked)

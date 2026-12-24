@@ -1074,6 +1074,7 @@ class UninstallDialog(QDialog):
         self.search = QLineEdit(); self.search.setPlaceholderText('Buscar por nome, pacote ou origem…')
         self.search.textChanged.connect(self.filter_apps); layout.addWidget(self.search)
         self.protected = QCheckBox('Mostrar componentes protegidos (somente consulta)')
+        remember(self.protected, 'show_protected')
         self.protected.toggled.connect(self.filter_apps); layout.addWidget(self.protected)
         self.table = QTableWidget(0, 4)
         self.table.setAlternatingRowColors(True)
@@ -1974,6 +1975,34 @@ def read_json_file(path, default):
         return default
 
 
+def choices_file():
+    state = os.environ.get('XDG_STATE_HOME', '')
+    return (Path(state) if state.startswith('/') else Path.home() / '.local/state') / 'callas-central/choices.json'
+
+
+def saved_choices():
+    choices = read_json_file(choices_file(), {})
+    return choices if isinstance(choices, dict) else {}
+
+
+def save_choice(name, checked):
+    path = choices_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, delete=False) as out:
+            json.dump({**saved_choices(), name: checked}, out)
+        os.replace(out.name, path)
+    except OSError as error:
+        # The option still works in this window, only without being remembered.
+        print(f'Não foi possível lembrar a opção: {error}', file=sys.stderr)
+
+
+def remember(choice, name):
+    """Restore a checkbox and save it whenever the person changes it."""
+    choice.setChecked(saved_choices().get(name) is True)
+    choice.clicked.connect(lambda checked: save_choice(name, checked))
+
+
 def installed_version():
     if PORTABLE:
         return read_json_file(Path(__file__).resolve().with_name('portable.json'), {}).get('version')
@@ -2303,9 +2332,11 @@ class AppearancePage(HelperPage):
         for choice in (self.wallpapers, self.layout_choice, self.icon_choice, self.lock_choice, self.dolphin_choice,
                        self.rotate, self.rotate_wallpaper):
             preferences.addWidget(choice)
-        self.wallpapers.setChecked(True)
-        self.layout_choice.setChecked(PORTABLE)
-        self.lock_choice.setChecked(PORTABLE)
+        # Rotation is stored by the appearance helper, which also runs at login.
+        for choice, name in ((self.wallpapers, 'wallpaper'), (self.layout_choice, 'layout'),
+                             (self.icon_choice, 'menu_icon'), (self.lock_choice, 'lock'),
+                             (self.dolphin_choice, 'dolphin')):
+            remember(choice, name)
         # The installed Callas OS already themes these two by itself.
         self.lock_choice.setVisible(PORTABLE)
         self.dolphin_choice.setVisible(PORTABLE)
@@ -2341,7 +2372,9 @@ class AppearancePage(HelperPage):
         if PORTABLE:
             self.restore_button.setVisible(bool(settings.get('original')))
             self.kvantum = bool(settings.get('kvantum'))
-            self.dolphin_choice.setChecked(bool(settings.get('dolphin_glass', self.kvantum)))
+            if 'dolphin' not in saved_choices():
+                # Glass that is already on stays on until the person decides.
+                self.dolphin_choice.setChecked(settings.get('dolphin_glass') is True)
         self.rotation_loaded = False
         self.rotate.setChecked(bool(settings.get('rotation')))
         self.rotate_wallpaper.setChecked(bool(settings.get('rotate_wallpaper')))

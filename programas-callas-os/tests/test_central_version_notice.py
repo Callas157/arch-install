@@ -2,6 +2,7 @@
 import importlib.util
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,6 +15,9 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 ROOT = Path(__file__).resolve().parents[1]
+# Never read or change the choices saved by the person running the tests.
+STATE = tempfile.TemporaryDirectory()
+os.environ['XDG_STATE_HOME'] = STATE.name
 
 
 def load(name, path):
@@ -146,6 +150,47 @@ class VersionNoticeTests(unittest.TestCase):
         window.notice.buttons[0].click()
         self.assertTrue(window.relaunch)
         self.assertFalse(window.isVisible())
+
+    def test_choices_survive_closing_and_reopening_the_central(self):
+        names = ('wallpapers', 'layout_choice', 'icon_choice', 'lock_choice', 'dolphin_choice')
+
+        def reopened():
+            window = self.window(portable_gui)
+            window.navigate('appearance')
+            window.active_page.run = Mock()
+            return window.active_page
+        saved = portable_gui.choices_file()
+        self.assertTrue(saved.is_relative_to(STATE.name))
+        saved.unlink(missing_ok=True)
+        self.addCleanup(saved.unlink, missing_ok=True)
+        page = reopened()
+        page.loaded('{"kvantum": true}')
+        self.assertFalse(any(getattr(page, name).isChecked() for name in names))
+        self.assertFalse(saved.exists())
+        for name in ('layout_choice', 'dolphin_choice', 'icon_choice'):
+            getattr(page, name).click()
+        page = reopened()
+        page.loaded('{"kvantum": true, "dolphin_glass": false}')
+        self.assertEqual([getattr(page, name).isChecked() for name in names], [False, True, True, False, True])
+        page.dolphin_choice.click()
+        page.icon_choice.click()
+        page = reopened()
+        page.loaded('{"kvantum": true, "dolphin_glass": true}')
+        self.assertEqual([getattr(page, name).isChecked() for name in names], [False, True, False, False, False])
+
+    def test_damaged_or_unwritable_choices_never_stop_the_central(self):
+        saved = portable_gui.choices_file()
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(saved.unlink, missing_ok=True)
+        for text in ('{broken', '[]', '{"wallpaper": "yes"}'):
+            saved.write_text(text)
+            window = self.window(portable_gui)
+            window.navigate('appearance')
+            self.assertFalse(window.active_page.wallpapers.isChecked())
+        with patch.object(portable_gui.tempfile, 'NamedTemporaryFile', side_effect=OSError('cheio')), \
+                patch.object(portable_gui.sys, 'stderr'):
+            window.active_page.wallpapers.click()
+        self.assertTrue(window.active_page.wallpapers.isChecked())
 
     def test_dolphin_glass_is_installed_only_after_confirmation(self):
         catalog = [{'id': 'blue', 'name': 'Callas Blue', 'desktop': ''}]
