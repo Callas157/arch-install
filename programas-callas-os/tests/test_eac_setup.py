@@ -14,6 +14,9 @@ SPEC = importlib.util.spec_from_file_location('secure_boot_setup', UPDATER / 'ca
 boot = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(boot)
 
+FIRMWARE_REBOOT = ['/usr/bin/busctl', 'call', 'org.freedesktop.login1', '/org/freedesktop/login1',
+                   'org.freedesktop.login1.Manager', 'SetRebootToFirmwareSetup', 'b', 'true']
+
 
 class Machine:
     """Firmware, disk state and reboots. Only the external commands are replaced."""
@@ -117,7 +120,8 @@ class EacSetupTests(unittest.TestCase):
                 EAC_CERT=machine.certificates['eac'], EAC_FINGERPRINT=fingerprint,
                 EAC_SETUP=state / 'eac-setup', EAC_SETUP_MESSAGE=state / 'eac-setup-message',
                 EAC_SETUP_UNIT=root / 'callas-eac-setup.service', run=machine.run,
-                select_boot_profile=machine.select, install_cachyos=lambda profile: machine.events.append([profile]),
+                select_boot_profile=machine.select, esp=lambda: ('disk', 'part'),
+                register_profile=lambda *args: machine.events.append(['register', *args]), install_cachyos=lambda profile: machine.events.append([profile]),
                 prepare=lambda **options: self.prepared.append(options)),
             patch.object(boot, 'open', side_effect=lambda *_: (root / 'lock').open('a'), create=True),
             patch.object(boot.os, 'uname', side_effect=lambda: SimpleNamespace(release=machine.kernel)),
@@ -137,13 +141,14 @@ class EacSetupTests(unittest.TestCase):
         machine = self.machine()
         boot.setup_eac()
         self.assertEqual(self.prepared, [{'prefer': True}])
-        self.assertIn(['/usr/bin/bootctl', 'reboot-to-firmware', 'true'], machine.events)
+        self.assertIn(FIRMWARE_REBOOT, machine.events)
         self.assertEqual(machine.reboots, 0)
         machine.platform_key(False)
         machine.secure_setting = True
         machine.settle()
         self.assertEqual(machine.reboots, 2)
         self.assert_finished(machine)
+        self.assertIn(['register', ('disk', 'part'), boot.EAC_LOADER, 'CachyOS EAC'], machine.events)
         enroll = next(event for event in machine.events if event[1:2] == ['enroll-keys'])
         self.assertIn('--microsoft', enroll)
         self.assertNotIn('--firmware-builtin', enroll)
@@ -208,7 +213,7 @@ class EacSetupTests(unittest.TestCase):
         boot.setup_eac()
         enroll = next(event for event in machine.events if event[1:2] == ['enroll-keys'])
         self.assertIn('--append', enroll)
-        self.assertNotIn(['/usr/bin/bootctl', 'reboot-to-firmware', 'true'], machine.events)
+        self.assertNotIn(FIRMWARE_REBOOT, machine.events)
 
     def test_certificate_added_by_hand_falls_back_to_clearing_the_keys(self):
         machine = self.machine()
@@ -247,7 +252,7 @@ class EacSetupTests(unittest.TestCase):
         machine.iommu.unlink()
         boot.setup_eac()
         self.assertIsNone(machine.next)
-        self.assertIn(['/usr/bin/bootctl', 'reboot-to-firmware', 'true'], machine.events)
+        self.assertIn(FIRMWARE_REBOOT, machine.events)
 
     def test_asus_boards_get_the_names_shown_by_their_firmware(self):
         machine = self.machine()
@@ -256,6 +261,24 @@ class EacSetupTests(unittest.TestCase):
         machine.vendor.write_text('ASUSTeK COMPUTER INC.\n')
         self.assertIn('OS Type para Windows UEFI Mode', boot.firmware_message())
         self.assertIn('Clear Secure Boot Keys', boot.firmware_message())
+
+    def test_vendor_entry_joins_the_end_of_the_boot_order(self):
+        """UEFI in the VM deleted an entry that existed outside BootOrder."""
+        partition = '84efe4f1-9e53-4195-a6da-e9ce2b28c26d'
+        entries, order, writes = [], ['0004', '0005'], []
+
+        def firmware(*args):
+            if args[0] == '--create-only':
+                entries.append(f'Boot0003* CachyOS EAC\tHD(1,GPT,{partition},0x800,0x400000)/{boot.EAC_LOADER}')
+            elif args[0] == '--bootorder':
+                writes.append(args[1])
+                order[:] = args[1].split(',')
+            return '\n'.join(['BootOrder: ' + ','.join(order), *entries]) + '\n'
+
+        with patch.object(boot, 'efibootmgr', side_effect=firmware):
+            for _ in range(2):
+                boot.register_profile(('uuid', '/dev/sda', '1', partition), boot.EAC_LOADER, 'CachyOS EAC')
+        self.assertEqual(writes, ['0004,0005,0003'])
 
     def test_second_signature_on_the_vendor_kernel_is_removed(self):
         with tempfile.TemporaryDirectory() as temp:

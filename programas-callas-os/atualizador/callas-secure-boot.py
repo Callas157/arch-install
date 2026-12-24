@@ -651,7 +651,9 @@ def setup_eac():
         message = ('Na BIOS: ative TPM 2.0 e IOMMU. ' + secure_boot_step() + ' Salve e saia.' if ready
                    else firmware_message())
         try:
-            run('/usr/bin/bootctl', 'reboot-to-firmware', 'true')
+            # bootctl refuses this when GRUB started the system; logind does not depend on the boot loader.
+            run('/usr/bin/busctl', 'call', 'org.freedesktop.login1', '/org/freedesktop/login1',
+                'org.freedesktop.login1.Manager', 'SetRebootToFirmwareSetup', 'b', 'true')
         except (OSError, subprocess.CalledProcessError):
             message = 'Reinicie e entre na BIOS (tecla Del ou F2). ' + message
     managed_file_text(EAC_SETUP_UNIT, EAC_SETUP_SERVICE)
@@ -703,6 +705,8 @@ def continue_eac_setup():
             eac_setup_state('enrolled', 'IOMMU desativada. Ative IOMMU (AMD-Vi ou VT-d) na BIOS, salve e saia.')
             return
         else:
+            # Clearing the keys or the CMOS can also erase the boot entry.
+            register_profile(esp(), EAC_LOADER, 'CachyOS EAC')
             select_boot_profile('eac-once')
             eac_setup_state('scheduled', 'Entrando no kernel do Fortnite.')
         os.sync()
@@ -862,10 +866,18 @@ def boot_order(output, *, allow_missing=False):
 
 def register_profile(firmware, path, label):
     _, disk, number, partuuid = firmware
-    if not firmware_entry(efibootmgr('-v'), partuuid, path):
+    output = efibootmgr('-v')
+    entry = firmware_entry(output, partuuid, path)
+    if entry is None:
         efibootmgr('--create-only', '--disk', disk, '--part', number, '--label', label, '--loader', path)
-        if not firmware_entry(efibootmgr('-v'), partuuid, path):
+        output = efibootmgr('-v')
+        entry = firmware_entry(output, partuuid, path)
+        if entry is None:
             raise ValueError(f'O firmware não registrou a entrada {label}.')
+    # Some firmware deletes the entries that are missing from the boot order.
+    order = boot_order(output, allow_missing=True)
+    if entry not in order:
+        efibootmgr('--bootorder', ','.join([*order, entry]))
 
 
 def register_entries(disk, number, partuuid, *, prefer=False):
