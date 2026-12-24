@@ -1026,9 +1026,40 @@ class NativeAppsDialog(QDialog):
         if not self.busy and app['installed']:
             self.change_program(app, 'Atualizar', confirmed=False)
 
+    def ask_missing(self, apps, proceed):
+        """Ask before downloading what these programs need; False when nothing is missing."""
+        missing = {item['id']: item for app in apps for item in app.get('missing') or ()}
+        if not missing:
+            return False
+        names = ' e '.join(item['name'] for item in missing.values())
+        title = 'Falta uma dependência' if len(missing) == 1 else 'Faltam dependências'
+        text = '\n'.join(item['text'] for item in missing.values())
+        text += f'\n\nDeseja baixar {names} agora? Em seguida, a Central continua com: '
+        text += ', '.join(app['title'] for app in apps) + '. A senha de administrador pode ser pedida.'
+
+        def ready(code, output, error):
+            if code:
+                self.refresh(message=((error or output).strip().splitlines() or ['A dependência não foi instalada.'])[-1])
+            else:
+                proceed()
+
+        def download():
+            self.details.clear(); self.details.show()
+            self.status.setText(f'Baixando {names}…'); self.status.show()
+            self.run_helper(['--dependencies', *missing], False, ready, helper=EXTRAS_HELPER, stream=True)
+
+        controller = getattr(self, 'controller', None)
+        if controller is not None:
+            controller.show_notice(title, text, (('Sim', download), ('Não', lambda: None)))
+        elif QMessageBox.question(self, title, text) == QMessageBox.Yes:
+            download()
+        return True
+
     def change_program(self, app, action, *, confirmed):
         if self.busy: return
         title = f'{action} {app["title"]}'
+        if not confirmed and self.ask_missing([app], lambda: self.change_program(app, action, confirmed=True)):
+            return
         if not confirmed:
             text = (f"{title}? {app['notice']}"
                     if app['source'] == 'extra' else
@@ -1211,6 +1242,8 @@ class NativeAppsDialog(QDialog):
         if self.busy or not ids: return
         selected = [app for app in self.apps if app['id'] in ids and not app['installed']]
         if len(selected) != len(ids): return
+        if not confirmed and self.ask_missing(selected, lambda: self.install_ids(ids, True)):
+            return
         if not confirmed:
             question = QMessageBox(self); question.setWindowTitle('Instalar aplicativos padrão')
             question.setTextFormat(Qt.PlainText)

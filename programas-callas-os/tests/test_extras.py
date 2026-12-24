@@ -49,8 +49,7 @@ class CatalogTests(ExtrasCase):
             return [row['name'] for row in self.x.rows(platform)]
 
     def test_each_system_sees_only_what_it_can_use(self):
-        with patch.object(self.x, 'aur_helper', return_value='paru'):
-            self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones'])
+        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones'])
         self.assertEqual(self.names(FEDORA, nvidia=True, cooler=True),
                          ['smart-video', 'relogio-japones', 'nvibrant', 'discord', 'epic', 'risemode'])
         # Callas OS already configures the cooler by itself.
@@ -135,24 +134,32 @@ class VibranceTests(ExtrasCase):
             copy.assert_not_called()
             self.x.install_nvibrant(FEDORA)
             copy.assert_called_once()
-            package.return_value = False
-            self.x.install_nvibrant(ARCH)
-            self.assertEqual(copy.call_count, 2)
+
+
+class DependencyTests(ExtrasCase):
+    def test_question_only_for_what_can_be_installed(self):
+        with patch.object(self.x, 'dependency_present', return_value=False):
+            self.assertEqual([item['id'] for item in self.x.missing(ARCH, 'paru', 'venv')], ['paru'])
+            self.assertEqual(self.x.missing(dict(ARCH, native=True), 'paru'), [])
+            self.assertEqual(self.x.missing({'family': 'fedora', 'manager': 'rpm-ostree', 'immutable': True}, 'git'), [])
+        with patch.object(self.x, 'dependency_present', return_value=True):
+            self.assertEqual(self.x.missing(ARCH, 'paru', 'flatpak'), [])
+
+    def test_dependency_that_did_not_arrive_stops_the_installation(self):
+        with patch.object(self.x, 'dependency_present', return_value=False), patch.object(self.x, 'install_aur_helper'):
+            with self.assertRaisesRegex(RuntimeError, 'paru'):
+                self.x.install_dependencies(['paru'], ARCH)
+        with self.assertRaises(ValueError):
+            self.x.install_dependencies(['linux'], ARCH)
+
+    def test_aur_program_without_a_helper_never_changes_its_origin(self):
+        with patch.object(self.x, 'aur_helper', return_value=None), patch.object(self.x, 'query', return_value=''), \
+                patch.object(self.x, 'run') as run, self.assertRaises(RuntimeError):
+            self.x.install_package('nvibrant-bin', ARCH)
+        run.assert_not_called()
 
 
 class EpicTests(ExtrasCase):
-    def test_appimage_is_offered_only_where_there_is_no_package(self):
-        with patch.object(self.x.machine, 'machine', return_value='x86_64'), \
-                patch.object(self.x, 'aur_helper', return_value=None) as helper, \
-                patch.object(self.x, 'query', return_value='') as query:
-            self.assertTrue(self.x.epic_official(FEDORA))
-            self.assertTrue(self.x.epic_official(ARCH))
-            self.assertFalse(self.x.epic_official(dict(ARCH, native=True)))
-            query.return_value = 'Name'
-            self.assertFalse(self.x.epic_official(ARCH))
-            query.return_value, helper.return_value = '', 'paru'
-            self.assertFalse(self.x.epic_official(ARCH))
-
     def test_appimage_added_by_gear_lever_is_recognised(self):
         self.assertIsNone(self.x.epic_launcher())
         image = self.home / 'AppImages/epic_games_launcher.appimage'

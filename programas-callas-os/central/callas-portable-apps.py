@@ -108,7 +108,7 @@ def choose(entry, sources, platform, native, flatpaks, *, flatpak=True, reposito
     return None
 
 
-def official_discord(platform):
+def official_builds(platform):
     return platform['family'] != 'arch' and machine.machine() == 'x86_64'
 
 
@@ -156,14 +156,16 @@ def rows():
             row.update(source='plasmoid', name=CLOCK, installed=module('callas-widget').package_installed(),
                        version='1.0.0', desktop='')
         else:
-            selected = choose(entry, sources.get(entry['name'], {}), platform, native, flatpaks,
-                              flatpak=bool(shutil.which('flatpak')), repository=repository,
-                              aur=platform['manager'] == 'pacman' and bool(extras.aur_helper()), foreign=foreign)
+            options = dict(repository=repository, foreign=foreign,
+                           aur=platform['manager'] == 'pacman' and machine.machine() == 'x86_64')
+            arguments = entry, sources.get(entry['name'], {}), platform, native, flatpaks
+            selected = choose(*arguments, flatpak=bool(shutil.which('flatpak')), **options)
+            if selected is None and extras.missing(platform, 'flatpak'):
+                selected = choose(*arguments, **options)
             if selected is None:
                 continue
             kind, name, installed = selected
-            if entry['name'] == 'discord' and official_discord(platform) or \
-                    entry['name'] == extras.EPIC_PACKAGE and extras.epic_official(platform):
+            if entry['name'] in ('discord', 'epic-games-launcher-bin') and official_builds(platform):
                 # callas-extras.py offers the official builds: Discord detects games there;
                 # a package installed before still shows up here to open and update.
                 if not installed:
@@ -181,6 +183,8 @@ def rows():
             if kind != 'flatpak' and installed:
                 identifier = sources[entry['name']].get('flatpak', '')
                 row['desktop'] = desktop_file((name, entry['name'], entry['icon'], identifier, 'org.kde.' + entry['icon']))
+        needs = {'aur': ['paru'], 'flatpak': ['flatpak']}.get(row['source'], [])
+        row['missing'] = extras.missing(platform, *needs)
         row['id'] = row['source'] + ':' + row['name']
         result.append(row)
     return result
@@ -204,9 +208,7 @@ def native_transaction(action, name):
 
 
 def aur_package(name):
-    extras = module('callas-extras')
-    if not extras.install_package(name, module('callas-central-portable').host_platform()):
-        raise RuntimeError('Instale o paru ou o yay para usar programas do AUR.')
+    module('callas-extras').install_package(name, module('callas-central-portable').host_platform())
 
 
 def install(ids):

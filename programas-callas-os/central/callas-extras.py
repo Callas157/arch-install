@@ -39,7 +39,6 @@ CLOCK = 'local.callas.relogionoite'
 DISCORD_URL = 'https://discord.com/api/download?platform=linux&format=tar.gz'
 NVIBRANT = DATA / 'callas-nvibrant'
 NVIBRANT_PACKAGE = 'nvibrant-bin'
-EPIC_PACKAGE = 'epic-games-launcher-bin'
 EPIC_URL = ('https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/'
             'EpicGamesLauncher-x86_64.AppImage')
 NVIDIA = Path('/proc/driver/nvidia/version')
@@ -277,14 +276,6 @@ def remove_discord():
 
 # --- Epic Games (AppImage oficial) -----------------------------------------
 
-def epic_official(platform):
-    """The AppImage serves every system without a package: also an Arch with neither the repository nor an AUR helper."""
-    if machine.machine() != 'x86_64' or platform.get('native'):
-        return False
-    return platform.get('family') != 'arch' or not (
-        aur_helper() or query(['pacman', '-Si', '--', EPIC_PACKAGE], optional=True))
-
-
 def epic_launcher():
     """(launcher, AppImage) in the profile, whoever added it: the Central, Gear Lever or the person."""
     for entry in sorted(APPLICATIONS.glob('*.desktop')):
@@ -365,14 +356,98 @@ def remove_epic():
     print('Epic Games Launcher movido para a lixeira. Seus jogos e sua conta foram preservados.')
 
 
-# --- AUR (Arch, CachyOS e derivados) ---------------------------------------
+# --- Dependências ----------------------------------------------------------
+
+# What the interface asks about before installing: name, reason and the package of each manager.
+DEPENDENCIES = {
+    'paru': ('paru', 'O sistema não tem o paru nem o yay, que baixam programas do AUR.', {'pacman': 'paru'}),
+    'flatpak': ('Flatpak', 'O sistema não tem o Flatpak, usado para baixar este tipo de programa.',
+                dict.fromkeys(('pacman', 'dnf', 'apt', 'zypper'), 'flatpak')),
+    'git': ('git', 'O sistema não tem o git, usado para baixar o driver.',
+            dict.fromkeys(('pacman', 'dnf', 'apt', 'zypper'), 'git')),
+    'venv': ('python3-venv', 'Falta uma parte do Python, usada para instalar o NVIBRANT.', {'apt': 'python3-venv'}),
+    'video': ('Qt Multimedia', 'Falta o componente do sistema que toca vídeos no Plasma.',
+              {'pacman': 'qt6-multimedia', 'dnf': 'qt6-qtmultimedia', 'apt': 'qml6-module-qtmultimedia',
+               'zypper': 'qt6-multimedia-imports'}),
+}
+
 
 def aur_helper():
     return next((name for name in ('paru', 'yay') if shutil.which(name)), None)
 
 
+def dependency_present(key):
+    if key == 'paru':
+        return aur_helper() is not None
+    if key == 'venv':
+        return bool(query([system_python(), '-c', 'import ensurepip, venv; print(1)'], optional=True))
+    if key == 'video':
+        folders = [Path('/usr') / folder for folder in ('lib/qt6/qml', 'lib64/qt6/qml')]
+        folders += Path('/usr/lib').glob('*-linux-gnu/qt6/qml')
+        # Without a known folder there is nothing to conclude, so nothing to ask.
+        return not any(map(Path.is_dir, folders)) or any((folder / 'QtMultimedia/qmldir').is_file() for folder in folders)
+    return shutil.which(key) is not None
+
+
+def missing(platform, *keys):
+    """The dependencies absent here that the Central can install, for the question shown before installing."""
+    if platform.get('native') or platform.get('immutable'):
+        return []
+    return [dict(id=key, name=DEPENDENCIES[key][0], text=DEPENDENCIES[key][1]) for key in keys
+            if platform.get('manager') in DEPENDENCIES[key][2] and not dependency_present(key)]
+
+
+def install_dependencies(keys, platform):
+    if not keys or any(key not in DEPENDENCIES for key in keys):
+        raise ValueError('Dependência desconhecida. Nada foi alterado.')
+    for item in missing(platform, *keys):
+        print('==> Instalando ' + item['name'], flush=True)
+        try:
+            if item['id'] == 'paru':
+                install_aur_helper()
+            else:
+                import runpy
+                command = runpy.run_path(str(HERE / 'callas-central-portable.py'))['package_command']
+                run(['sudo', '-A', '--', *command(platform, 'install', DEPENDENCIES[item['id']][2][platform['manager']])])
+        except (OSError, RuntimeError) as error:
+            print(error, file=sys.stderr, flush=True)
+        if not dependency_present(item['id']):
+            raise RuntimeError(f"Não consegui instalar {item['name']}. Atualize o sistema na aba Atualizações e tente de novo.")
+        print(item['name'] + ': instalado.', flush=True)
+
+
+def install_aur_helper():
+    """From the repository where it exists (CachyOS, Manjaro); on plain Arch, built from the AUR."""
+    pacman = ['sudo', '-A', '--', 'pacman']
+    for name in ('paru', 'yay'):
+        if query(['pacman', '-Si', '--', name], optional=True):
+            run([*pacman, '-S', '--needed', '--noconfirm', name])
+            return
+    run([*pacman, '-S', '--needed', '--noconfirm', 'base-devel', 'git'])
+    cache = Path(os.environ.get('XDG_CACHE_HOME') or HOME / '.cache')
+    cache.mkdir(parents=True, exist_ok=True)
+    # The ready package stops working for some days when pacman changes; then the source one is compiled.
+    for name in ('paru-bin', 'paru'):
+        try:
+            with tempfile.TemporaryDirectory(prefix='callas-paru-', dir=cache) as scratch:
+                source = Path(scratch) / name
+                run(['git', 'clone', '--quiet', '--depth', '1', f'https://aur.archlinux.org/{name}.git', str(source)])
+                if name == 'paru':
+                    run([*pacman, '-S', '--needed', '--noconfirm', 'rust'])
+                run(['makepkg', '--force', '--noconfirm', '--dir', str(source)],
+                    env=dict(os.environ, PKGDEST=scratch, BUILDDIR=scratch + '/build'))
+                run([*pacman, '-U', '--noconfirm',
+                     *(str(path) for path in Path(scratch).glob('*.pkg.tar*') if '-debug-' not in path.name)])
+            if query(['paru', '--version'], optional=True):
+                return
+            run([*pacman, '-R', '--noconfirm', name])
+        except RuntimeError as error:
+            print(f'{name}: {error}', file=sys.stderr, flush=True)
+    raise RuntimeError('O AUR não entregou um paru que funcione neste sistema.')
+
+
 def install_package(name, platform):
-    """Install or update one package on Arch: repository first, then the AUR. False when there is no way."""
+    """Install or update one package on Arch: repository first, then the AUR."""
     if platform.get('native'):
         user = pwd.getpwuid(os.getuid()).pw_name
         upgrade = ['--upgrade'] if query(['pacman', '-Q', name], optional=True) else []
@@ -383,8 +458,7 @@ def install_package(name, platform):
         run([helper, '-S', '--needed', '--noconfirm', '--sudoflags=-A',
              *(['--skipreview'] if helper == 'paru' else ['--answerdiff=None', '--answerclean=None']), name])
     else:
-        return False
-    return True
+        raise RuntimeError('Falta o paru ou o yay para baixar programas do AUR.')
 
 
 # --- NVIBRANT (NVIDIA Digital Vibrance) ------------------------------------
@@ -447,17 +521,22 @@ def install_nvibrant(platform):
     if not NVIDIA.exists():
         raise RuntimeError('O Digital Vibrance precisa de uma placa NVIDIA com o driver oficial.')
     print('==> Preparando o NVIBRANT', flush=True)
-    if platform.get('family') != 'arch' or not install_package(NVIBRANT_PACKAGE, platform):
+    if platform.get('family') == 'arch':
+        install_package(NVIBRANT_PACKAGE, platform)
+    else:
         install_nvibrant_copy()
     set_nvibrant(nvibrant_level())
     print('Digital Vibrance ativado. Ele volta sozinho a cada início; ajuste a intensidade em Configurar.')
 
 
+def system_python():
+    return '/usr/bin/python3' if Path('/usr/bin/python3').is_file() else 'python3'
+
+
 def install_nvibrant_copy():
-    python = '/usr/bin/python3' if Path('/usr/bin/python3').is_file() else 'python3'
     environment = {key: value for key, value in os.environ.items() if key not in ('PYTHONHOME', 'PYTHONPATH')}
     try:
-        run([python, '-m', 'venv', str(NVIBRANT / 'venv')], env=environment)
+        run([system_python(), '-m', 'venv', str(NVIBRANT / 'venv')], env=environment)
     except RuntimeError:
         raise RuntimeError('Falta o módulo venv do Python (pacote python3-venv no Debian e no Ubuntu).') from None
     run([str(NVIBRANT / 'venv/bin/python'), '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
@@ -869,29 +948,31 @@ def rows(platform):
     result = []
 
     def add(key, title, icon, description, installed, version='', *, origin='', configure=False, desktop='',
-            updatable=True, removable=True):
+            updatable=True, removable=True, needs=()):
         result.append(dict(id='extra:' + key, name=key, title=title, icon=icon, description=description, source='extra',
                            installed=installed, version=version, origin=origin, configure=configure, desktop=desktop,
-                           managed=updatable, removable=installed and removable, notice=NOTICES[key]))
+                           managed=updatable, removable=installed and removable, notice=NOTICES[key],
+                           missing=missing(platform, *needs)))
 
     folder = video_folder()
     metadata = read_json(folder / 'metadata.json', {}) if folder else {}
     add('smart-video', 'Smart Video Wallpaper', 'smart-video', 'Vídeos como papel de parede, em português e em todos os monitores',
         folder is not None, str(metadata.get('KPlugin', {}).get('Version', '')), origin='KDE Store',
         configure=True, updatable=folder is None or folder.is_relative_to(DATA),
-        removable=folder is not None and folder.is_relative_to(DATA))
+        removable=folder is not None and folder.is_relative_to(DATA), needs=['video'])
     package = DATA / 'plasma/plasmoids' / CLOCK
     add('relogio-japones', 'Relógio Japonês', 'relogio-japones', 'Relógio vertical com letras em estilo japonês e tamanho ajustável',
         (package / 'metadata.json').is_file(), origin='Widget do Plasma', configure=True, updatable=False)
     if NVIDIA.exists() and x86 or NVIBRANT.exists():
+        packaged = family == 'arch' and not native and query(['pacman', '-Si', '--', NVIBRANT_PACKAGE], optional=True)
         add('nvibrant', 'Digital Vibrance (NVIDIA)', 'nvibrant', 'Cores mais vivas na tela, aplicadas a cada início',
             (NVIBRANT / 'nivel.json').is_file() or nvibrant_program() is not None and bool(old_nvibrant()),
-            origin='AUR' if family == 'arch' and (native or aur_helper()) else 'NVIBRANT', configure=True)
-    if family != 'arch' and x86:  # Arch has it as a normal package.
+            origin='AUR' if family == 'arch' else 'NVIBRANT', configure=True,
+            needs=[] if packaged else ['paru' if family == 'arch' else 'venv'])
+    if family != 'arch' and x86:  # Arch has both as normal packages.
         discord = discord_folder()
         add('discord', 'Discord', 'discord', 'Conversas e comunidades, na versão oficial que detecta seus jogos',
             discord is not None, origin='Site oficial', desktop=str(APPLICATIONS / 'discord.desktop'))
-    if epic_official(platform):
         epic = epic_launcher()
         add('epic', 'Epic Games Launcher', 'EpicGamesLauncher', 'Loja oficial da Epic Games para Linux, em Preview',
             epic is not None, epic_version(epic[1]) if epic else '', origin='AppImage oficial',
@@ -900,7 +981,7 @@ def rows(platform):
         version = read_json(STATE / 'risemode.json', '')
         add('risemode', 'Rise Mode Aura Ice', 'risemode', 'Temperatura do processador no display do water cooler',
             RISE_UNIT.is_file() and RISE_BINARY.is_file(), version if isinstance(version, str) else '',
-            origin='evozniak/risemode-driver')
+            origin='evozniak/risemode-driver', needs=['git'])
     return result
 
 
@@ -1244,6 +1325,8 @@ def main(arguments):
             install(key, host())
         case ['--remove', key]:
             remove(key)
+        case ['--dependencies', *keys]:
+            install_dependencies(keys, host())
         case ['--nvibrant', level]:
             set_nvibrant(int(level))
             print(f'Intensidade: {level}%.')

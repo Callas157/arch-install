@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.58.0 — 2026-12-24
+
+- Quando falta algo para instalar um programa, a Central avisa em um pop-up e pergunta se deseja baixar: **Sim** ou **Não**. No Sim, ela instala o que falta e continua com o programa. No Não, nada é alterado.
+- A pergunta vale para o paru (quando não há paru nem yay), o Flatpak, o git, o módulo venv do Python e o componente de vídeo do Plasma, conforme a distribuição.
+- No Arch sem paru nem yay, os programas do AUR continuam vindo do AUR. A Central não troca mais para outra versão sem perguntar.
+
 ## 3.57.0 — 2026-12-24
 
 - O botão **Voltar** fica no canto superior esquerdo em todas as páginas.

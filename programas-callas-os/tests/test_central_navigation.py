@@ -162,6 +162,34 @@ class NavigationTests(unittest.TestCase):
             QTest.mouseClick(window.active_page, gui.Qt.BackButton)
         self.assertIs(window.active_page, programs)
 
+    def test_missing_dependency_asks_yes_or_no_and_then_continues(self):
+        window = gui.Window(); window.show()
+        window.navigation['apps'].click()
+        page = window.active_page
+        app = dict(id='aur:spotify', name='spotify', title='Spotify', source='aur', installed=False,
+                   missing=[dict(id='paru', name='paru', text='O sistema não tem o paru nem o yay.')])
+        page.apps = [app]
+        with patch.object(page, 'run_helper') as run:
+            page.install_ids([app['id']])
+            self.assertTrue(window.notice.isVisible())
+            self.assertIn('Deseja baixar paru agora?', window.notice.text.text())
+            self.assertEqual([button.text() for button in window.notice.buttons], ['Sim', 'Não'])
+            window.notice.buttons[1].click()
+            run.assert_not_called()
+            page.install_ids([app['id']])
+            window.notice.buttons[0].click()
+            self.assertEqual(run.call_args.args[0], ['--dependencies', 'paru'])
+            run.call_args.args[2](0, '', '')
+            self.assertEqual(run.call_args.args[0][0], '--restore')
+            self.assertEqual(run.call_args.args[0][-1], 'aur:spotify')
+            run.reset_mock()
+            page.change_program(app, 'Atualizar', confirmed=False)
+            window.notice.buttons[0].click()
+            with patch.object(page, 'refresh') as refresh:
+                run.call_args.args[2](1, '', 'Não consegui instalar paru.')
+            refresh.assert_called_once_with(message='Não consegui instalar paru.')
+            run.assert_called_once()
+
     def test_confirmation_is_inline_cancel_is_safe_and_accept_runs_once(self):
         window = gui.Window(); window.show(); calls = []
         with patch.object(gui.QMessageBox, 'exec') as modal:
