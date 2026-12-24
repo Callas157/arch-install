@@ -1,0 +1,398 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: pt_BR\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Unknown"
+msgstr "Desconhecido"
+
+msgid "Not configured"
+msgstr "Não configurado"
+
+msgid "Thank you for using Smart Video Wallpaper Reborn!"
+msgstr "Obrigado por usar o Smart Video Wallpaper Reborn!"
+
+msgid "If you enjoy using the plugin please consider sponsoring or donating so I can dedicate more time to maintain and improve this and <a href=\"%1\">my other projects</a>."
+msgstr "Se você gosta de usar o plugin, considere patrocinar ou doar para que eu possa dedicar mais tempo à manutenção e melhoria deste e de <a href=\"%1\">meus outros projetos</a>."
+
+msgid "You can also"
+msgstr "Você também pode"
+
+msgid "Star the project on GitHub"
+msgstr "Dar uma estrela ao projeto no GitHub"
+
+msgid "Rate in the KDE Store"
+msgstr "Avaliar na KDE Store"
+
+msgid "About"
+msgstr "Sobre"
+
+msgid "Changelog"
+msgstr "Registro de alterações"
+
+msgid "Releases"
+msgstr "Versões"
+
+msgid "Project page"
+msgstr "Página do projeto"
+
+msgid "Issues"
+msgstr "Problemas"
+
+msgid "Current issues"
+msgstr "Problemas atuais"
+
+msgid "Report a bug"
+msgstr "Relatar um erro"
+
+msgid "Request a feature"
+msgstr "Solicitar um recurso"
+
+msgid "Help"
+msgstr "Ajuda"
+
+msgid "Discussions"
+msgstr "Discussões"
+
+msgid "Send an email"
+msgstr "Enviar um e-mail"
+
+msgid "More projects"
+msgstr "Mais projetos"
+
+msgid "Active window"
+msgstr "Janela ativa"
+
+msgid "At least one window is visible"
+msgstr "Pelo menos uma janela está visível"
+
+msgid "Warning"
+msgstr "Aviso"
+
+msgid "Click to show"
+msgstr "Clique para mostrar"
+
+msgid "Advanced"
+msgstr "Avançado"
+
+msgid "Donate"
+msgstr "Doar"
+
+msgid "Crashes/Black screen? Try changing the Qt Media Backend to gstreamer.<br>To recover from crash remove the videos from the configuration using the command below in a terminal/tty then reboot:<br><strong><code>sed -i 's/^VideoUrls=.*$/VideoUrls=/g' $HOME/.config/plasma-org.kde.plasma.desktop-appletsrc $HOME/.config/kscreenlockerrc</code></strong>"
+msgstr "Travamentos/tela preta? Tente mudar o back-end de mídia do Qt para gstreamer.<br>Para se recuperar de um travamento, remova os vídeos da configuração usando o comando abaixo em um terminal/tty e depois reinicie:<br><strong><code>sed -i 's/^VideoUrls=.*$/VideoUrls=/g' $HOME/.config/plasma-org.kde.plasma.desktop-appletsrc $HOME/.config/kscreenlockerrc</code></strong>"
+
+msgid "Hardware Video Decoding "
+msgstr "Decodificação de vídeo por hardware "
+
+msgid "Positioning:"
+msgstr "Posicionamento:"
+
+msgid "Day-night switch:"
+msgstr "Alternância dia/noite:"
+
+msgid "All videos will be played"
+msgstr "Todos os vídeos serão reproduzidos"
+
+msgid "Plasma style"
+msgstr "Estilo do Plasma"
+
+msgid "Current Plasma style's color scheme (light/dark)"
+msgstr "Esquema de cores do estilo atual do Plasma (claro/escuro)"
+
+msgid "Custom times"
+msgstr "Horários personalizados"
+
+msgid "Set custom sunrise/sunset times"
+msgstr "Definir horários personalizados de nascer e pôr do sol"
+
+msgid "Day-night cycle"
+msgstr "Ciclo dia-noite"
+
+msgid "Use KDE's Day-Night Cycle service"
+msgstr "Usar o serviço de Ciclo Dia-Noite do KDE"
+
+msgid "Only play videos set to the day phase"
+msgstr "Reproduzir apenas vídeos definidos para a fase do dia"
+
+msgid "Only play videos set to the night phase"
+msgstr "Reproduzir apenas vídeos definidos para a fase da noite"
+
+msgctxt "@action:button Configure day-night cycle times"
+msgid "Configure…"
+msgstr "Configurar…"
+
+msgctxt "@action:button Configure custom day-night times"
+msgid "Configure"
+msgstr "Configurar"
+
+msgid "⚠ The C++ plugin is not available, this feature will not work. Switch to the Smart Video Wallpaper Reborn package for your distribution if available, or build the plugin from source. See <a href='%1'>install instructions</a>."
+msgstr "⚠ O plugin em C++ não está disponível, este recurso não vai funcionar. Troque para o pacote do Smart Video Wallpaper Reborn da sua distribuição, se houver, ou compile o plugin a partir do código-fonte. Veja as <a href='%1'>instruções de instalação</a>."
+
+msgid "Sunrise:"
+msgstr "Nascer do sol:"
+
+msgid "Sunset:"
+msgstr "Pôr do sol:"
+
+msgid "%1 minute"
+msgid_plural "%1 minutes"
+msgstr[0] "%1 minuto"
+msgstr[1] "%1 minutos"
+
+msgid "Blur"
+msgstr "Desfoque"
+
+msgid "radius: %1px"
+msgstr "raio: %1px"
+
+msgid "Quality of the blur is reduced if value exceeds 64. Higher values may cause the blur to stop working!"
+msgstr "A qualidade do desfoque é reduzida se o valor ultrapassar 64. Valores maiores podem fazer o desfoque parar de funcionar!"
+
+msgid "Solid color"
+msgstr "Cor sólida"
+
+msgid "Change Wallpaper:"
+msgstr "Trocar papel de parede:"
+
+msgid "Slideshow"
+msgstr "Apresentação de slides"
+
+msgid "On a Timer"
+msgstr "Com temporizador"
+
+msgid "Automatically play the next video using the selected strategy. You can also change the wallpaper manually using <strong>Next Video</strong> from the Desktop right click menu."
+msgstr "Reproduz automaticamente o próximo vídeo usando a estratégia selecionada. Você também pode trocar o papel de parede manualmente usando <strong>Próximo vídeo</strong> no menu de clique direito da Área de trabalho."
+
+msgid "%1 hour"
+msgid_plural "%1 hours"
+msgstr[0] "%1 hora"
+msgstr[1] "%1 horas"
+
+msgid "%1 second"
+msgid_plural "%1 seconds"
+msgstr[0] "%1 segundo"
+msgstr[1] "%1 segundos"
+
+msgid "Random order:"
+msgstr "Ordem aleatória:"
+
+msgid "Resume last video on startup:"
+msgstr "Retomar o último vídeo ao iniciar:"
+
+msgid "Speed:"
+msgstr "Velocidade:"
+
+msgid "Crossfade (Beta):"
+msgstr "Transição suave (Beta):"
+
+msgid "Adds a smooth transition between videos. <strong>Uses additional Memory and may cause playback isues when enabled.</strong>"
+msgstr "Adiciona uma transição suave entre os vídeos. <strong>Usa memória adicional e pode causar problemas de reprodução quando ativada.</strong>"
+
+msgid "Load ahead time:"
+msgstr "Tempo de pré-carregamento:"
+
+msgid "Loads the next video before the current one finishes to prevent blank frames between videos. Increase this value if you still see them."
+msgstr "Carrega o próximo vídeo antes de o atual terminar, para evitar quadros em branco entre os vídeos. Aumente este valor se ainda os vir."
+
+msgid "Pause:"
+msgstr "Pausar:"
+
+msgid "Mute:"
+msgstr "Silenciar:"
+
+msgid "Audio device:"
+msgstr "Dispositivo de áudio:"
+
+msgid "Audio fade in/out (seconds):"
+msgstr "Fade-in/fade-out do áudio (segundos):"
+
+msgid "Gradually increase and decrease the volume at the beginning and end of videos. If crossfade is enabled, the final volume is a multiplication of the volume produced by the crossfade and the volume produced by the audio fade in/out."
+msgstr "Aumenta e diminui gradualmente o volume no início e no fim dos vídeos. Se a transição suave estiver ativada, o volume final é a multiplicação do volume produzido pela transição suave pelo volume produzido pelo fade-in/fade-out do áudio."
+
+msgid "Blur:"
+msgstr "Desfoque:"
+
+msgid "Alternative speed:"
+msgstr "Velocidade alternativa:"
+
+msgid "Pause on screen off:"
+msgstr "Pausar com a tela desligada:"
+
+msgid "Control how the Desktop Effects (e.g Overview or Peek at Desktop) affect the wallpaper when they become active. Comma separated names."
+msgstr "Controla como os Efeitos da Área de Trabalho (ex.: Visão geral ou Espiar a área de trabalho) afetam o papel de parede quando ficam ativos. Nomes separados por vírgula."
+
+msgid "Alternative speed in:"
+msgstr "Velocidade alternativa em:"
+
+msgid "Currently enabled and <u><strong><font color='%1'>active</font></strong></u> Desktop Effects:"
+msgstr "Efeitos da Área de Trabalho atualmente habilitados e <u><strong><font color='%1'>ativos</font></strong></u>:"
+
+msgid "Select to copy"
+msgstr "Selecione para copiar"
+
+msgid "See <a href=\"%1\">Improve performance by enabling Hardware Video Acceleration</a> for how to enable and verify if it's working."
+msgstr "Veja <a href=\"%1\">Melhore o desempenho ativando a aceleração de vídeo por hardware</a> para saber como ativar e verificar se está funcionando."
+
+msgid "Everything in this page will also affect other programs running inside Plasma, make sure video playback still works after changing any of this."
+msgstr "Tudo nesta página também afeta outros programas executados dentro do Plasma; verifique se a reprodução de vídeo continua funcionando depois de alterar qualquer item."
+
+msgid "A logout is needed to apply these changes!"
+msgstr "É necessário sair da sessão para aplicar estas alterações!"
+
+msgid "In case of issues, you can delete <strong>%1</strong> and logout or reboot to undo all the changes."
+msgstr "Em caso de problemas, você pode excluir <strong>%1</strong> e sair da sessão ou reiniciar para desfazer todas as alterações."
+
+msgid "These settings only apply to the Desktop and Lock screen, for them to also work on the Login Screen copy <strong>$HOME/.config/plasma-workspace/env/luisbocanegra.smart.video.wallpaper.reborn.sh</strong> to <strong>/etc/profile.d/</strong> or copy its contents to <strong>/etc/environment</strong>."
+msgstr "Estas configurações se aplicam apenas à Área de trabalho e à Tela de bloqueio. Para que funcionem também na Tela de login, copie <strong>$HOME/.config/plasma-workspace/env/luisbocanegra.smart.video.wallpaper.reborn.sh</strong> para <strong>/etc/profile.d/</strong> ou copie o conteúdo dele para <strong>/etc/environment</strong>."
+
+msgid "Open containing folder"
+msgstr "Abrir pasta que contém o arquivo"
+
+msgid "Pick one based on the GPU(s) in your system"
+msgstr "Escolha uma com base na(s) GPU(s) do seu sistema"
+
+msgid "Intel:<br>- FFmpeg + VA-API acceleration backend + iHD VA-API driver<br>- FFmpeg + Quick Sync acceleration backend<br>- FFmpeg + Vulkan acceleration backend if Intel is the primary renderer or the other GPU does not support it"
+msgstr "Intel:<br>- FFmpeg + back-end de aceleração VA-API + driver VA-API iHD<br>- FFmpeg + back-end de aceleração Quick Sync<br>- FFmpeg + back-end de aceleração Vulkan se a Intel for o renderizador principal ou a outra GPU não o suportar"
+
+msgid "AMD:<br>- FFmpeg + VA-API acceleration backend + radeonsi VA-API driver<br>- FFmpeg + Vulkan acceleration backend if AMD is the primary renderer or the other GPU does not support it"
+msgstr "AMD:<br>- FFmpeg + back-end de aceleração VA-API + driver VA-API radeonsi<br>- FFmpeg + back-end de aceleração Vulkan se a AMD for o renderizador principal ou a outra GPU não o suportar"
+
+msgid "NVIDIA:<br>- FFmpeg + cuda acceleration backend<br>- FFmpeg + Vulkan acceleration backend if NVIDIA is the primary renderer or the other GPU does not support it"
+msgstr "NVIDIA:<br>- FFmpeg + back-end de aceleração cuda<br>- FFmpeg + back-end de aceleração Vulkan se a NVIDIA for o renderizador principal ou a outra GPU não o suportar"
+
+msgid "CPU (disables hardware acceleration):<br>- FFmpeg + software acceleration backend"
+msgstr "CPU (desativa a aceleração por hardware):<br>- FFmpeg + back-end de aceleração por software"
+
+msgid "By default Qt will use the FFmpeg backend, if it causes playback issues in your system try switching to the GStreamer backend instead.<br><br>Make sure you have both backends installed in your system, on Arch the packages are <strong>qt6-multimedia-ffmpeg</strong> and <strong>qt6-multimedia-gstreamer</strong>"
+msgstr "Por padrão, o Qt usa o back-end FFmpeg. Se ele causar problemas de reprodução no seu sistema, tente mudar para o back-end GStreamer.<br><br>Verifique se os dois back-ends estão instalados no sistema; no Arch os pacotes são <strong>qt6-multimedia-ffmpeg</strong> e <strong>qt6-multimedia-gstreamer</strong>"
+
+msgid "Current value:"
+msgstr "Valor atual:"
+
+msgid "Hardware acceleration backend:"
+msgstr "Back-end de aceleração por hardware:"
+
+msgid "Let the system decide"
+msgstr "Deixar o sistema decidir"
+
+msgid "NVIDIA only"
+msgstr "Somente NVIDIA"
+
+msgid "Quick Sink Video"
+msgstr "Quick Sync Video"
+
+msgid "Intel only"
+msgstr "Somente Intel"
+
+msgid "Video Acceleration API (VA-API)"
+msgstr "API de Aceleração de Vídeo (VA-API)"
+
+msgid "Intel, AMD and NVIDIA with nvidia-vaapi-driver"
+msgstr "Intel, AMD e NVIDIA com nvidia-vaapi-driver"
+
+msgid "Legacy, NVIDIA only"
+msgstr "Legado, somente NVIDIA"
+
+msgid "NVIDIA, Intel and AMD, needs GPU and driver support"
+msgstr "NVIDIA, Intel e AMD; requer suporte da GPU e do driver"
+
+msgid "Uses the CPU for decoding. Improves format compatibility and uses less VRAM, but increases CPU usage"
+msgstr "Usa a CPU para decodificar. Melhora a compatibilidade de formatos e usa menos VRAM, mas aumenta o uso da CPU"
+
+msgid "You can use this to force a specific gpu, for example by setting <strong>vaapi</strong> to use an integrated Intel/AMD gpu instead of a dedicated NVIDIA gpu, which normally uses <strong>cuda</strong>.<br><br>It's important to note that this may not work with some setups, create an issue on GitHub or ping me on the Discord server if you need help."
+msgstr "Você pode usar isto para forçar uma GPU específica, por exemplo definindo <strong>vaapi</strong> para usar uma GPU integrada Intel/AMD em vez de uma GPU NVIDIA dedicada, que normalmente usa <strong>cuda</strong>.<br><br>É importante notar que isso pode não funcionar em algumas configurações; abra uma issue no GitHub ou fale comigo no servidor do Discord se precisar de ajuda."
+
+msgid "VA-API driver:"
+msgstr "Driver VA-API:"
+
+msgid "Select the VA-API driver to use. See the link at the top of this section for the required system packages."
+msgstr "Selecione o driver VA-API a usar. Veja o link no topo desta seção para os pacotes de sistema necessários."
+
+msgid "Current value: "
+msgstr "Valor atual: "
+
+msgid "VDPAU driver:"
+msgstr "Driver VDPAU:"
+
+msgid "NVIDIA (and older AMD) not recommended or supported on modern hardware"
+msgstr "NVIDIA (e AMD mais antigas): não recomendado nem suportado em hardware moderno"
+
+msgid "Disable hardware textures conversion:"
+msgstr "Desativar conversão de texturas por hardware:"
+
+msgid "GPU-based conversion for decoded and rendered video frames can significantly reduce CPU usage.<br>It is recommended to keep this disabled (unchecked) unless you encounter rendering issues like <a href='%1'>#104</a>, or log spam like the following:<br><code>eglCreateImage failed for plane 0 with error code 12300</code><br><code>vaExportSurfaceHandle failed</code>"
+msgstr "A conversão baseada em GPU dos quadros de vídeo decodificados e renderizados pode reduzir bastante o uso da CPU.<br>Recomenda-se manter esta opção desativada (desmarcada), a menos que você encontre problemas de renderização como <a href='%1'>#104</a>, ou excesso de mensagens no log como estas:<br><code>eglCreateImage failed for plane 0 with error code 12300</code><br><code>vaExportSurfaceHandle failed</code>"
+
+msgid "Actions…"
+msgstr "Ações…"
+
+msgid "Disable all"
+msgstr "Desativar todos"
+
+msgid "Enable all"
+msgstr "Ativar todos"
+
+msgid "Swap enabled state"
+msgstr "Inverter estado ativado"
+
+msgid "Remove all"
+msgstr "Remover todos"
+
+msgid "Remove all media?"
+msgstr "Remover todas as mídias?"
+
+msgid "Pick a file…"
+msgstr "Escolher um arquivo…"
+
+msgid "Enter path or url"
+msgstr "Digite o caminho ou a URL"
+
+msgid "Night"
+msgstr "Noite"
+
+msgid "Sunrise"
+msgstr "Nascer do sol"
+
+msgid "Day"
+msgstr "Dia"
+
+msgid "Sunset"
+msgstr "Pôr do sol"
+
+msgid "Preview"
+msgstr "Pré-visualização"
+
+msgid "Whether or not this video will be played"
+msgstr "Se este vídeo será reproduzido ou não"
+
+msgid "Local file or static url"
+msgstr "Arquivo local ou URL estática"
+
+msgid "Playback speed for this video. Minimum accepted is 0.01, set to 0.0 to ignore this setting."
+msgstr "Velocidade de reprodução deste vídeo. O mínimo aceito é 0,01; defina como 0,0 para ignorar esta configuração."
+
+msgid "Alternative playback speed for this video. Minimum accepted is 0.01, set to 0.0 to ignore this setting."
+msgstr "Velocidade de reprodução alternativa deste vídeo. O mínimo aceito é 0,01; defina como 0,0 para ignorar esta configuração."
+
+msgid "Phase of the day at which this video will play. If set to <strong>Disabled</strong> the video will play regardless of the current phase. <br>Current: <strong>%1</strong>"
+msgstr "Fase do dia em que este vídeo será reproduzido. Se definido como <strong>Desativado</strong>, o vídeo será reproduzido independentemente da fase atual. <br>Atual: <strong>%1</strong>"
+
+msgid "If enabled the video will repeat instead of playing the next one.<br>Use <strong>Next Video</strong> from the Desktop right click menu to play the next video in the list."
+msgstr "Se ativado, o vídeo será repetido em vez de reproduzir o próximo.<br>Use <strong>Próximo vídeo</strong> no menu de clique direito da Área de trabalho para reproduzir o próximo vídeo da lista."
+
+msgid "More actions"
+msgstr "Mais ações"
+
+msgid "Open in default application…"
+msgstr "Abrir no aplicativo padrão…"
+
+msgid "Play this file only (disable all others)"
+msgstr "Reproduzir somente este arquivo (desativar todos os outros)"
+
+msgid "Remove media?"
+msgstr "Remover mídia?"
+
+msgid "Remove from list"
+msgstr "Remover da lista"

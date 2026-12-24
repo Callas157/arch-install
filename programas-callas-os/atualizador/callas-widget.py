@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Install the optional clock as the desktop user; never rewrite Plasma's rc file."""
+"""Install the optional clocks as the desktop user; never rewrite Plasma's rc file."""
 import argparse
 import ast
 from contextlib import contextmanager
@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import pwd
+import shutil
 import stat
 import subprocess
 import sys
@@ -21,6 +22,13 @@ HELPER = Path('/usr/local/libexec/callas-widget')
 if Path(__file__).resolve().with_name('portable.json').is_file():
     PAYLOAD = Path(__file__).resolve().with_name(PAYLOAD.name)
     HELPER = Path(__file__).resolve()
+NAME = 'Relógio Moderno'
+FIRST_CORNER = 'top-left'
+# Geometry of a new clock and the sizes offered in the settings, in pixels.
+SIZES = {'padrao': (656, 176)}
+JAPANESE = dict(PLUGIN='local.callas.relogionoite', NAME='Relógio Japonês', FIRST_CORNER='top-right',
+                PAYLOAD=PAYLOAD.with_name('relogio-japones.plasmoid'),
+                SIZES={'padrao': (320, 540), 'pequeno': (200, 338), 'medio': (320, 540), 'grande': (440, 742)})
 CORNERS = ('top-left', 'top-right', 'bottom-left', 'bottom-right')
 _qt_application = None
 
@@ -77,7 +85,8 @@ def installed_package():
 def package_installed(): return installed_package() is not None
 
 
-def install_package(payload=PAYLOAD):
+def install_package(payload=None):
+    payload = payload or PAYLOAD
     existing = installed_package()
     if existing is not None: return existing
     # Validate the entire archive before creating any destination directory.
@@ -137,6 +146,9 @@ def plasma_object():
 
 def gdbus(method, *arguments):
     """The isolated Python of the standalone Central does not include dbus-python."""
+    # A quoted literal: gdbus misreads bare text that has escaped quotes.
+    if method.endswith('.evaluateScript'):
+        arguments = [json.dumps(argument, ensure_ascii=False) for argument in arguments]
     result = subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.kde.plasmashell',
                              '--object-path', '/PlasmaShell', '--method', method, *arguments],
                             capture_output=True, text=True, timeout=30)
@@ -191,8 +203,9 @@ def result(script_text):
     except (ValueError,IndexError): raise RuntimeError('Resposta inválida do Plasma ao configurar o relógio.')
 
 
-def position_script(connector, corner, area, *, initial=False):
-    if corner not in CORNERS: raise ValueError('Canto inválido.')
+def position_script(connector, corner, area, *, initial=False, size=None):
+    # Without a corner the clock keeps its place and only changes size.
+    if corner not in CORNERS and (corner is not None or size is None): raise ValueError('Canto inválido.')
     if (set(area) != {'x','y','width','height'} or any(type(n) is not int for n in area.values())
             or area['width'] < 96 or area['height'] < 96):
         raise ValueError('Área do monitor inválida.')
@@ -203,11 +216,20 @@ def position_script(connector, corner, area, *, initial=False):
     var screen=screenForConnector(p.connector),target=screen>=0?desktopForScreen(screen):null;
     if(!target || target.screen!==screen) throw new Error('Monitor desconectado. Atualize a lista.');
     var old=matches.length?matches[0].widget:null, g=old?old.geometry:null;
-    var width=g&&g.width>0?g.width:656,height=g&&g.height>0?g.height:176;
+    if(!p.corner && !old) throw new Error('Coloque o relógio em um canto antes de mudar o tamanho.');
+    var width=p.size?p.size[0]:g&&g.width>0?g.width:p.standard[0],height=p.size?p.size[1]:g&&g.height>0?g.height:p.standard[1];
     width=Math.min(width,p.area.width-48);height=Math.min(height,p.area.height-48);
     var x=p.area.x+24,y=p.area.y+24;
-    if(p.corner.indexOf('right')>=0)x=p.area.x+p.area.width-width-24;
-    if(p.corner.indexOf('bottom')===0)y=p.area.y+p.area.height-height-24;
+    if(p.corner) {
+        if(p.corner.indexOf('right')>=0)x=p.area.x+p.area.width-width-24;
+        if(p.corner.indexOf('bottom')===0)y=p.area.y+p.area.height-height-24;
+    } else {
+        // Grow or shrink away from the nearest edges, always inside the usable area.
+        x=g.x+g.width/2>p.area.x+p.area.width/2?g.x+g.width-width:g.x;
+        y=g.y+g.height/2>p.area.y+p.area.height/2?g.y+g.height-height:g.y;
+        x=Math.max(p.area.x,Math.min(x,p.area.x+p.area.width-width));
+        y=Math.max(p.area.y,Math.min(y,p.area.y+p.area.height-height));
+    }
     var config=old?snapshot(old,[]):null;
     // userBackgroundHints defaults to StandardBackground even when no user
     // preference exists. Only a saved key is an explicit background choice.
@@ -215,7 +237,7 @@ def position_script(connector, corner, area, *, initial=False):
         config:config,shortcut:old.globalShortcut,locked:old.locked,hints:config.values.UserBackgroundHints||null}:null;
     reply({schema:1,activity:currentActivity(),connector:p.connector,target:target.id,
         geometry:{x:x,y:y,width:width,height:height},previous:previous});
-''', dict(connector=connector,corner=corner,area=area,initial=initial))
+''', dict(connector=connector,corner=corner,area=area,initial=initial,size=size,standard=SIZES['padrao']))
 
 
 def transaction_script(plan, operation, *, widget_id=None, rollback=False):
@@ -248,14 +270,14 @@ def transaction_script(plan, operation, *, widget_id=None, rollback=False):
                 if(typeof previous.shortcut==='string') fresh.globalShortcut=previous.shortcut;
                 if(typeof previous.locked==='boolean') fresh.locked=previous.locked;
             } else {
-                fresh.currentConfigGroup=['Appearance'];fresh.writeConfig('day_font_size',50);
+                if(p.modern) {fresh.currentConfigGroup=['Appearance'];fresh.writeConfig('day_font_size',50);}
                 fresh.userBackgroundHints='NoBackground';
             }
         } catch(error) {fresh.remove();throw error;}
         reply({id:fresh.id});return;
     }
     throw new Error('Operação inválida.');
-''',dict(plan=plan,operation=operation,id=widget_id,rollback=rollback))
+''',dict(plan=plan,operation=operation,id=widget_id,rollback=rollback,modern='pequeno' not in SIZES))
 
 
 def live_widgets(plan): return result(transaction_script(plan,'live'))
@@ -311,15 +333,69 @@ def leave_edit_mode():
         time.sleep(.35)
 
 
-def move(connector, corner, *, initial=False):
+def recovery_file():
+    return state_directory() / ('widget-recovery.json' if 'pequeno' not in SIZES else 'widget-recovery-japones.json')
+
+
+def allow_small_size():
+    """The first version of the Japanese clock could not shrink; replace it, keeping a copy."""
+    package = installed_package()
+    if package is None or package.parent != user_path('XDG_DATA_HOME', '.local/share') / 'plasma/plasmoids': return
+    if json.loads((package / 'metadata.json').read_text())['KPlugin'].get('Version') != '1.0': return
+    saved = safe_directory(state_directory()) / 'relogio-japones-anterior'
+    if saved.exists(): shutil.rmtree(saved)
+    shutil.copytree(package, saved)
+    shutil.rmtree(package)
+    try: install_package()
+    except Exception:
+        shutil.copytree(saved, package); raise
+    # Plasma keeps the old code in memory until it restarts.
+    subprocess.run(['systemctl', '--user', 'restart', 'plasma-plasmashell.service'], check=True, capture_output=True)
+    for attempt in range(40):
+        time.sleep(.5)
+        try:
+            if result(script('reply(clocks().length);', {})): return
+        except (RuntimeError, OSError, subprocess.SubprocessError): continue
+    raise RuntimeError('O Plasma ainda está abrindo. Tente de novo em alguns segundos.')
+
+
+def resize(size):
+    if size not in SIZES: raise ValueError('Tamanho inválido.')
+    allow_small_size()
+    current=result(script(r'''
+    var found=clocks();
+    if(!found.length) throw new Error('O relógio não está na área de trabalho. Escolha um canto primeiro.');
+    if(found.length>1) throw new Error('Há vários relógios nesta atividade. Remova os repetidos pelo modo de edição.');
+    var name=p.names.find(function(n){return screenForConnector(n)===found[0].desktop.screen;});
+    if(!name) throw new Error('Monitor desconectado. Atualize a lista.');
+    reply({name:name});
+''',dict(names=[screen['name'] for screen in screens()])))
+    move(current['name'],None,size=SIZES[size])
+
+
+def uninstall():
+    package = installed_package()
+    base = user_path('XDG_DATA_HOME', '.local/share') / 'plasma/plasmoids'
+    if package is None: raise ValueError(NAME + ' não está instalado.')
+    if package.parent != base or package.is_symlink(): raise ValueError(NAME + ' veio com o sistema e não é removido aqui.')
+    result(script('''
+    var ds=desktops(),count=0;
+    for(var i=0;i<ds.length;++i) ds[i].widgets(p.plugin).forEach(function(w){w.remove();++count;});
+    reply(count);
+''', {}))
+    recovery_file().unlink(missing_ok=True)
+    shutil.rmtree(package)
+
+
+def move(connector, corner, *, initial=False, size=None):
     screen=next((screen for screen in screens() if screen['name']==connector),None)
     if screen is None: raise ValueError('Monitor desconectado. Atualize a lista e escolha novamente.')
-    if not package_installed(): raise ValueError('Instale o Relógio Moderno antes de configurar.')
+    if not package_installed(): raise ValueError(f'Instale o {NAME} antes de configurar.')
     leave_edit_mode()
-    recovery=state_directory()/'widget-recovery.json'
+    recovery=recovery_file()
     if recovery.is_symlink(): raise ValueError('Registro de recuperação simbólico não permitido.')
     if recovery.exists(): rollback_move(json.loads(recovery.read_text()),recovery)
-    plan=result(position_script(connector,corner,screen['area'],initial=initial))
+    plan=result(position_script(connector,corner,screen['area'],initial=initial,size=size))
     if plan.get('preserve'): return
     if plan['previous']: atomic(recovery,json.dumps(plan).encode())
     try:
@@ -348,7 +424,7 @@ def install():
     available = screens()
     ordered = sorted(available, key=lambda screen: (not screen['primary'], screen['name']))
     target = ordered[1] if len(ordered) > 1 else ordered[0]
-    move(target['name'], 'top-left', initial=True)
+    move(target['name'], FIRST_CORNER, initial=True)
 
 
 def appearance_script(*, apply=False):
@@ -414,13 +490,20 @@ def first_login():
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Relógio Moderno Callas OS')
+    parser = argparse.ArgumentParser(description='Relógios Callas OS')
+    parser.add_argument('--clock', choices=('moderno', 'japones'), default='moderno')
     action = parser.add_mutually_exclusive_group(required=True)
     for flag in ('install','screens','edit','first-login','prepare-first-login','repair-appearance','migrate-appearance'):
         action.add_argument('--'+flag, action='store_true')
     action.add_argument('--move', nargs=2, metavar=('MONITOR','CANTO'))
     action.add_argument('--prepare-clean', metavar='USUARIO')
+    action.add_argument('--size', metavar='TAMANHO')
+    action.add_argument('--uninstall', action='store_true')
     args = parser.parse_args()
+    if args.clock == 'japones':
+        if not (args.install or args.screens or args.edit or args.move or args.size or args.uninstall):
+            parser.error('Operação exclusiva do Relógio Moderno.')
+        globals().update(JAPANESE)
     if args.prepare_clean:
         if os.geteuid() != 0: raise ValueError('Preparação da instalação requer root.')
         account = pwd.getpwnam(args.prepare_clean)
@@ -436,6 +519,8 @@ def main():
     with user_lock():
         if args.install: install()
         elif args.move: move(*args.move)
+        elif args.size: resize(args.size)
+        elif args.uninstall: uninstall()
         elif args.prepare_first_login: prepare_first_login()
         elif args.first_login: first_login()
         elif args.repair_appearance: repair_appearance()
@@ -447,10 +532,10 @@ def main():
                 gdbus('org.freedesktop.DBus.Properties.Set', 'org.kde.PlasmaShell', 'editMode', '<true>')
             else:
                 dbus.Interface(plasma_object(), 'org.freedesktop.DBus.Properties').Set('org.kde.PlasmaShell','editMode',dbus.Boolean(True))
-        print('Relógio Moderno: operação concluída.')
+        print(NAME + ': operação concluída.')
 
 
 if __name__ == '__main__':
     try: main()
     except Exception as error:
-        print('Relógio Moderno: '+str(error), file=sys.stderr); sys.exit(1)
+        print(NAME+': '+str(error), file=sys.stderr); sys.exit(1)

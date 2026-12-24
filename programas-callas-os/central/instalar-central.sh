@@ -73,12 +73,15 @@ programs=(
     temas/callas-dolphin.py
     central/callas-central-portable.py
     central/callas-portable-apps.py
+    central/callas-extras.py
     claude/instalar-claude.sh
 )
 resources=(
     programas-callas-os/atualizador/callas-apps.json
     programas-callas-os/central/callas-portable-apps.json
     programas-callas-os/relogio/relogio-moderno.plasmoid
+    programas-callas-os/relogio/relogio-japones.plasmoid
+    programas-callas-os/central/smart-video-pt_BR.po
     assets/central-callas-os/default-app-icons.json
 )
 # Usados só para gerar os temas; a Central guarda as cópias finais no perfil.

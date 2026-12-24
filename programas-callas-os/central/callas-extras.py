@@ -1,0 +1,1104 @@
+#!/usr/bin/env python3
+"""Personal extras of the Central: apps and adjustments kept in the user's profile.
+
+Runs as the desktop user with the standard library only. The two --root-* actions
+are the exception: they go through sudo, touch one system file each and validate
+everything they receive.
+"""
+import ast
+import gettext
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import platform as machine
+import pwd
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+
+HERE = Path(__file__).resolve().parent
+HOME = Path.home()
+DATA = Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share')
+CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config')
+STATE = Path(os.environ.get('XDG_STATE_HOME') or HOME / '.local/state') / 'callas-central'
+UNITS = CONFIG / 'systemd/user'
+AUTOSTART = CONFIG / 'autostart'
+APPLICATIONS = DATA / 'applications'
+
+VIDEO = 'luisbocanegra.smart.video.wallpaper.reborn'
+VIDEO_RELEASE = 'https://api.github.com/repos/luisbocanegra/plasma-smart-video-wallpaper-reborn/releases/latest'
+VIDEO_DOMAIN = 'plasma_wallpaper_' + VIDEO
+CLOCK = 'local.callas.relogionoite'
+DISCORD_URL = 'https://discord.com/api/download?platform=linux&format=tar.gz'
+NVIBRANT = DATA / 'callas-nvibrant'
+NVIDIA = Path('/proc/driver/nvidia/version')
+RISE_REPO = 'https://github.com/evozniak/risemode-driver.git'
+RISE_TAG = 'v0.1.7'
+RISE_BINARY = HOME / '.local/bin/risemode-driver'
+RISE_UNIT = UNITS / 'risemode-driver.service'
+RISE_RULE = Path('/etc/udev/rules.d/70-callas-risemode.rules')
+RISE_OLD_RULE = Path('/etc/udev/rules.d/99-risemode.rules')
+RISE_CONTAINER = 'risemode-build'
+FSTAB = Path('/etc/fstab')
+MOUNT_MARK = 'x-callas.mount'
+MOUNT_TYPES = ('ext4', 'btrfs', 'xfs')
+
+
+# --- basics ----------------------------------------------------------------
+
+def run(argv, **options):
+    print('$ ' + ' '.join(map(str, argv)), flush=True)
+    result = subprocess.run(argv, stdin=subprocess.DEVNULL, **options)
+    if result.returncode:
+        raise RuntimeError(f'{Path(argv[0]).name} terminou com o código {result.returncode}.')
+
+
+def query(argv, *, optional=False, timeout=30):
+    try:
+        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        if optional:
+            return ''
+        raise
+    if result.returncode:
+        if optional:
+            return ''
+        raise RuntimeError(result.stderr.strip() or Path(argv[0]).name + ' falhou.')
+    return result.stdout
+
+
+def write(path, data, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix='.callas-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data.encode() if isinstance(data, str) else data)
+            os.fchmod(stream.fileno(), mode)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def read_json(path, fallback):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return fallback
+
+
+def download(url, target, limit=400 * 1024 * 1024):
+    """Save an HTTPS download and return its SHA-256."""
+    request = urllib.request.Request(url, headers={'User-Agent': 'CallasOS-Central'})
+    digest, size = hashlib.sha256(), 0
+    with urllib.request.urlopen(request, timeout=60) as response, open(target, 'wb') as out:
+        if not response.url.startswith('https://'):
+            raise RuntimeError('O download saiu de uma conexão segura e foi cancelado.')
+        while block := response.read(1024 * 1024):
+            size += len(block)
+            if size > limit:
+                raise RuntimeError('O download passou do tamanho esperado.')
+            digest.update(block)
+            out.write(block)
+    return digest.hexdigest()
+
+
+def extract(archive, target):
+    """Unpack regular files only, always inside the target folder."""
+    with tarfile.open(archive) as bundle:
+        for member in bundle:
+            path = PurePosixPath(member.name)
+            if path.is_absolute() or '..' in path.parts:
+                raise RuntimeError('O pacote baixado tem um caminho inválido.')
+            if member.isdir():
+                (target / path).mkdir(parents=True, exist_ok=True)
+            elif member.isfile():
+                (target / path).parent.mkdir(parents=True, exist_ok=True)
+                with bundle.extractfile(member) as source, open(target / path, 'wb') as out:
+                    shutil.copyfileobj(source, out)
+                (target / path).chmod(0o755 if member.mode & 0o100 else 0o644)
+
+
+def replace_folder(new, target):
+    """Swap a folder, putting the old one back if the last step fails."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.callas-', dir=target.parent) as scratch:
+        previous = Path(scratch) / 'anterior'
+        staged = Path(scratch) / 'novo'
+        shutil.copytree(new, staged)
+        if target.exists():
+            target.rename(previous)
+        try:
+            staged.rename(target)
+        except OSError:
+            if previous.exists():
+                previous.rename(target)
+            raise
+
+
+def refresh_menu():
+    for command in (['update-desktop-database', str(APPLICATIONS)], ['kbuildsycoca6', '--noincremental']):
+        if shutil.which(command[0]):
+            query(command, optional=True)
+
+
+def restart_plasma():
+    print('==> Reiniciando o painel do Plasma', flush=True)
+    if subprocess.run(['systemctl', '--user', 'restart', 'plasma-plasmashell.service'],
+                      stdin=subprocess.DEVNULL, capture_output=True).returncode:
+        print('Saia da sessão e entre de novo para concluir.', flush=True)
+
+
+def plasma(script):
+    """Evaluate a Plasma script that prints one JSON value."""
+    output = query(['gdbus', 'call', '--session', '--dest', 'org.kde.plasmashell', '--object-path', '/PlasmaShell',
+                    '--method', 'org.kde.PlasmaShell.evaluateScript', json.dumps(script, ensure_ascii=False)])
+    try:
+        text = str(ast.literal_eval(output.strip())[0])
+        return json.loads(text.split('CALLAS_OK:', 1)[1])
+    except (ValueError, SyntaxError, IndexError):
+        raise RuntimeError('O Plasma não confirmou a alteração: ' + output.strip()[:300]) from None
+
+
+# --- Discord oficial (.tar.gz) ---------------------------------------------
+
+def desktop_command(path):
+    """First word of Exec= in a launcher, or an empty string."""
+    import shlex
+    try:
+        for line in path.read_text(encoding='utf-8').splitlines():
+            if line.startswith('Exec='):
+                return shlex.split(line[5:])[0]
+    except (OSError, UnicodeError, ValueError, IndexError):
+        pass
+    return ''
+
+
+def discord_binary(folder):
+    return next((folder / name for name in ('discord', 'Discord') if (folder / name).is_file()), None)
+
+
+def documents():
+    folder = query(['xdg-user-dir', 'DOCUMENTS'], optional=True).strip()
+    return Path(folder) if folder.startswith('/') and Path(folder) != HOME else HOME / 'Documentos'
+
+
+def discord_folder():
+    """Folder of the official build, wherever the person already keeps it."""
+    command = desktop_command(APPLICATIONS / 'discord.desktop')
+    folders = [Path(command).parent] if command.startswith(str(HOME) + '/') else []
+    for folder in (*folders, documents() / 'Discord'):
+        if discord_binary(folder) and any((folder / name).exists()
+                                          for name in ('updater_bootstrap', 'resources', 'launcher.conf')):
+            return folder
+    return None
+
+
+def discord_running(folder):
+    roots = (str(folder) + '/', str(CONFIG / 'discord') + '/')
+    for process in Path('/proc').iterdir():
+        if process.name.isdecimal():
+            try:
+                if os.readlink(process / 'exe').startswith(roots):
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def discord_launcher(folder):
+    icon = folder / 'discord.png'
+    entry = APPLICATIONS / 'discord.desktop'
+    if entry.is_file() and not desktop_command(entry).startswith(str(folder) + '/'):
+        write(STATE / 'discord-anterior.desktop', entry.read_bytes())
+    write(entry,
+          '[Desktop Entry]\nType=Application\nName=Discord\nGenericName=Internet Messenger\n'
+          'Comment=Chat de voz, vídeo e texto\n'
+          f'Exec="{discord_binary(folder)}" %U\nIcon={icon if icon.is_file() else "discord"}\nTerminal=false\n'
+          'StartupNotify=true\nStartupWMClass=discord\nCategories=Network;InstantMessaging;Chat;\n'
+          'Keywords=discord;chat;voz;\nMimeType=x-scheme-handler/discord;\n')
+    refresh_menu()
+
+
+def install_discord():
+    current = discord_folder()
+    target = current or documents() / 'Discord'
+    if not current and target.exists() and any(target.iterdir()):
+        raise RuntimeError(f'A pasta {target} já existe com outros arquivos. Mova-a e tente de novo.')
+    if current and discord_running(current):
+        raise RuntimeError('O Discord está aberto. Feche-o também pelo ícone da bandeja e tente de novo.')
+    with tempfile.TemporaryDirectory(prefix='callas-discord-') as scratch:
+        scratch = Path(scratch)
+        print('==> Baixando o Discord do site oficial', flush=True)
+        download(DISCORD_URL, scratch / 'discord.tar.gz')
+        extract(scratch / 'discord.tar.gz', scratch / 'novo')
+        source = next((folder for folder in (scratch / 'novo', *(scratch / 'novo').iterdir())
+                       if folder.is_dir() and discord_binary(folder)), None)
+        if source is None:
+            raise RuntimeError('O pacote do Discord mudou de estrutura. Nada foi alterado.')
+        print('==> Instalando em ' + str(target), flush=True)
+        for path in source.rglob('*'):
+            if path.is_file():
+                write(target / path.relative_to(source), path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
+    discord_launcher(target)
+    print('Discord oficial instalado. Ele termina de se atualizar na primeira abertura.')
+
+
+def remove_discord():
+    folder = discord_folder()
+    if folder is None:
+        raise RuntimeError('O Discord oficial não está instalado.')
+    if discord_running(folder):
+        raise RuntimeError('O Discord está aberto. Feche-o também pelo ícone da bandeja e tente de novo.')
+    if folder.name.casefold() != 'discord' or folder.is_symlink():
+        raise RuntimeError(f'O Discord está em {folder}. Remova essa pasta pelo gerenciador de arquivos.')
+    for entry in (APPLICATIONS / 'discord.desktop', AUTOSTART / 'discord.desktop'):
+        if desktop_command(entry).startswith(str(folder) + '/'):
+            entry.unlink()
+    # The folder sits in Documents: the trash keeps anything saved there by hand.
+    query(['gio', 'trash', str(folder)])
+    refresh_menu()
+    print('Discord movido para a lixeira. Sua conta e suas configurações foram preservadas.')
+
+
+# --- NVIBRANT (NVIDIA Digital Vibrance) ------------------------------------
+
+def nvibrant_level():
+    level = read_json(NVIBRANT / 'nivel.json', 100)
+    return level if type(level) is int and 0 <= level <= 100 else 100
+
+
+def nvibrant_program():
+    """The copy managed here, or the one pip or pipx already put in the profile."""
+    return next((path for path in (NVIBRANT / 'venv/bin/nvibrant', HOME / '.local/bin/nvibrant') if path.is_file()), None)
+
+
+def set_nvibrant(level):
+    if not 0 <= level <= 100:
+        raise ValueError('Intensidade inválida.')
+    program = nvibrant_program()
+    if program is None:
+        raise RuntimeError('Instale o Digital Vibrance primeiro.')
+    # One value per video output; outputs without a monitor ignore theirs.
+    values = ' '.join([str(round(level * 1023 / 100))] * 6)
+    script = NVIBRANT / 'DigitalVibrance.sh'
+    write(script, f'#!/bin/sh\nexec "{program}" {values}\n', 0o755)
+    write(NVIBRANT / 'nivel.json', json.dumps(level))
+    write(AUTOSTART / 'callas-nvibrant.desktop',
+          f'[Desktop Entry]\nType=Application\nName=Digital Vibrance\nExec="{script}"\n'
+          'Icon=preferences-desktop-color\nTerminal=false\nOnlyShowIn=KDE;\n')
+    run([str(script)])
+    retire_old_nvibrant()
+
+
+def old_nvibrant():
+    """Autostart entries made by hand that run nvibrant, directly or in a small script."""
+    found = []
+    for entry in sorted(AUTOSTART.glob('*.desktop')):
+        command = desktop_command(entry)
+        if entry.name == 'callas-nvibrant.desktop' or not command:
+            continue
+        try:
+            with open(command, 'rb') as stream:
+                start = stream.read(4096)
+        except OSError:
+            start = b''
+        if Path(command).name == 'nvibrant' or start.startswith(b'#!') and b'nvibrant' in start:
+            found.append(entry)
+    return found
+
+
+def retire_old_nvibrant():
+    """A second autostart would undo the level chosen here; keep a copy of it."""
+    for entry in old_nvibrant():
+        write(STATE / 'nvibrant-anterior' / entry.name, entry.read_bytes())
+        entry.unlink()
+        print(f'A inicialização antiga ({entry.name}) foi substituída. Cópia em {STATE / "nvibrant-anterior"}.')
+
+
+def install_nvibrant():
+    if not NVIDIA.exists():
+        raise RuntimeError('O Digital Vibrance precisa de uma placa NVIDIA com o driver oficial.')
+    print('==> Preparando o NVIBRANT', flush=True)
+    python = '/usr/bin/python3' if Path('/usr/bin/python3').is_file() else 'python3'
+    environment = {key: value for key, value in os.environ.items() if key not in ('PYTHONHOME', 'PYTHONPATH')}
+    try:
+        run([python, '-m', 'venv', str(NVIBRANT / 'venv')], env=environment)
+    except RuntimeError:
+        raise RuntimeError('Falta o módulo venv do Python (pacote python3-venv no Debian e no Ubuntu).') from None
+    run([str(NVIBRANT / 'venv/bin/python'), '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
+         '--upgrade', 'nvibrant'], env=environment)
+    set_nvibrant(nvibrant_level())
+    print('Digital Vibrance ativado. Ele volta sozinho a cada início; ajuste a intensidade em Configurar.')
+
+
+def remove_nvibrant():
+    if program := nvibrant_program():
+        query([str(program), *['0'] * 6], optional=True)
+    retire_old_nvibrant()
+    (AUTOSTART / 'callas-nvibrant.desktop').unlink(missing_ok=True)
+    shutil.rmtree(NVIBRANT, ignore_errors=True)
+    print('Digital Vibrance removido. As cores voltaram ao padrão.')
+
+
+# --- Smart Video Wallpaper -------------------------------------------------
+
+def video_folder():
+    for base in (DATA, Path('/usr/local/share'), Path('/usr/share')):
+        folder = base / 'plasma/wallpapers' / VIDEO
+        if (folder / 'metadata.json').is_file():
+            return folder
+    return None
+
+
+def compile_catalog(messages):
+    """Write a gettext .mo from {msgid bytes: msgstr bytes}."""
+    import struct
+    entries = sorted(messages.items())
+    offset = 28 + 16 * len(entries)
+    ids = texts = b''
+    id_table, text_table = [], []
+    for key, _ in entries:
+        id_table += [len(key), offset + len(ids)]
+        ids += key + b'\0'
+    for _, value in entries:
+        text_table += [len(value), offset + len(ids) + len(texts)]
+        texts += value + b'\0'
+    header = struct.pack('<7I', 0x950412de, 0, len(entries), 28, 28 + 8 * len(entries), 0, offset)
+    return header + struct.pack(f'<{4 * len(entries)}I', *id_table, *text_table) + ids + texts
+
+
+def read_catalog(path):
+    """Read the raw entries of a gettext .mo, keeping contexts and plurals."""
+    import struct
+    data = path.read_bytes()
+    order = '<' if data[:4] == b'\xde\x12\x04\x95' else '>'
+    count, ids, texts = struct.unpack_from(order + '3I', data, 8)
+    result = {}
+    for index in range(count):
+        size, start = struct.unpack_from(order + '2I', data, ids + 8 * index)
+        length, begin = struct.unpack_from(order + '2I', data, texts + 8 * index)
+        result[data[start:start + size]] = data[begin:begin + length]
+    return result
+
+
+def parse_po(text):
+    """Entries of the small .po shipped with the Central."""
+    result = {}
+    for block in text.split('\n\n'):
+        fields, current = {}, None
+        for line in block.splitlines():
+            if line.startswith('#') or not line.strip():
+                continue
+            match = re.match(r'(msgctxt|msgid_plural|msgid|msgstr(?:\[\d+\])?)\s+(".*")$', line)
+            if match:
+                current = match[1]
+                fields[current] = ast.literal_eval(match[2])
+            elif line.startswith('"') and current:
+                fields[current] += ast.literal_eval(line)
+        if 'msgid' not in fields:
+            continue
+        key = fields['msgid']
+        if 'msgctxt' in fields:
+            key = fields['msgctxt'] + '\x04' + key
+        if 'msgid_plural' in fields:
+            key += '\0' + fields['msgid_plural']
+        values = [value for name, value in sorted(fields.items()) if name.startswith('msgstr')]
+        result[key.encode()] = '\0'.join(values).encode()
+    return result
+
+
+def translate_video(folder):
+    """Fill the gaps of the official Brazilian translation with ours."""
+    target = folder / 'contents/locale/pt_BR/LC_MESSAGES' / (VIDEO_DOMAIN + '.mo')
+    messages = read_catalog(target) if target.is_file() else {}
+    header = messages.get(b'')
+    messages.update(parse_po((HERE / 'smart-video-pt_BR.po').read_text(encoding='utf-8')))
+    if header:
+        messages[b''] = header
+    data = compile_catalog(messages)
+    if target.is_file() and target.read_bytes() == data:
+        return False
+    write(target, data)
+    with open(target, 'rb') as stream:
+        gettext.GNUTranslations(stream)
+    return True
+
+
+def install_video():
+    folder = video_folder()
+    if folder and not folder.is_relative_to(DATA):
+        raise RuntimeError('O Smart Video veio com o sistema e é atualizado junto com ele.')
+    print('==> Consultando a versão oficial no GitHub', flush=True)
+    with tempfile.TemporaryDirectory(prefix='callas-video-') as scratch:
+        scratch = Path(scratch)
+        download(VIDEO_RELEASE, scratch / 'release.json', 4 * 1024 * 1024)
+        release = read_json(scratch / 'release.json', {})
+        asset = next((item for item in release.get('assets', []) if item.get('name', '').endswith('.tar.gz')), None)
+        if not asset or not str(asset.get('digest', '')).startswith('sha256:'):
+            raise RuntimeError('O projeto não publicou um pacote verificável. Nada foi alterado.')
+        print('==> Baixando o Smart Video Wallpaper ' + str(release.get('tag_name', '')), flush=True)
+        if 'sha256:' + download(asset['browser_download_url'], scratch / 'video.tar.gz') != asset['digest']:
+            raise RuntimeError('O pacote baixado não confere com o publicado. Nada foi alterado.')
+        extract(scratch / 'video.tar.gz', scratch / 'novo')
+        metadata = next((scratch / 'novo').rglob('metadata.json'), None)
+        if metadata is None or read_json(metadata, {}).get('KPlugin', {}).get('Id') != VIDEO:
+            raise RuntimeError('O pacote do Smart Video mudou de estrutura. Nada foi alterado.')
+        translate_video(metadata.parent)
+        replace_folder(metadata.parent, DATA / 'plasma/wallpapers' / VIDEO)
+    if folder:
+        restart_plasma()
+    else:
+        try:
+            sync_automatic(True)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f'Ative a lista única de vídeos em Configurar. {error}')
+    print('Smart Video Wallpaper instalado em português. '
+          'Escolha-o em Configurar área de trabalho → Tipo de papel de parede.')
+
+
+def remove_video():
+    folder = video_folder()
+    if folder is None or not folder.is_relative_to(DATA):
+        raise RuntimeError('O Smart Video não foi instalado neste perfil.')
+    if any(item['active'] for item in video_lists()):
+        raise RuntimeError('O Smart Video está em uso. Escolha outro papel de parede em todos os monitores e tente de novo.')
+    sync_automatic(False)
+    shutil.rmtree(folder)
+    print('Smart Video Wallpaper removido. Seus vídeos foram preservados.')
+
+
+VIDEO_READ = '''(function(){
+var ds=desktopsForActivity(currentActivity()),names=%s,out=[];
+for(var i=0;i<ds.length;++i){var d=ds[i];if(d.screen<0)continue;
+ d.currentConfigGroup=["Wallpaper",%s,"General"];
+ var name="";for(var n=0;n<names.length;++n)if(screenForConnector(names[n])===d.screen)name=names[n];
+ out.push({id:d.id,screen:d.screen,name:name,active:d.wallpaperPlugin===%s,urls:String(d.readConfig("VideoUrls","[]"))});}
+print("CALLAS_OK:"+JSON.stringify(out));})();'''
+
+VIDEO_WRITE = '''(function(){
+var changes=%s,done=[];
+for(var i=0;i<changes.length;++i){var c=changes[i],d=desktopById(c.id);if(!d)continue;
+ if(c.activate)d.wallpaperPlugin=%s;
+ d.currentConfigGroup=["Wallpaper",%s,"General"];d.writeConfig("VideoUrls",c.urls);d.reloadConfig();done.push(c.id);}
+print("CALLAS_OK:"+JSON.stringify(done));})();'''
+
+
+def output_names():
+    try:
+        return [item['name'] for item in outputs()]
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+        return []
+
+
+def video_lists():
+    plugin = json.dumps(VIDEO)
+    result = plasma(VIDEO_READ % (json.dumps(output_names()), plugin, plugin))
+    for item in result:
+        try:
+            videos = json.loads(item.pop('urls') or '[]')
+        except ValueError:
+            videos = []
+        item['videos'] = [video for video in videos if isinstance(video, dict) and isinstance(video.get('filename'), str)] \
+            if isinstance(videos, list) else []
+    return sorted(result, key=lambda item: item['screen'])
+
+
+def write_videos(changes):
+    if changes:
+        plugin = json.dumps(VIDEO)
+        payload = [dict(id=key, urls=json.dumps(videos, ensure_ascii=False, separators=(',', ':')), activate=activate)
+                   for key, videos, activate in changes]
+        done = plasma(VIDEO_WRITE % (json.dumps(payload), plugin, plugin))
+        if len(done) != len(changes):
+            raise RuntimeError('Um monitor foi desconectado durante a cópia.')
+
+
+def copy_videos(source):
+    lists = video_lists()
+    origin = next((item for item in lists if str(item['id']) == source), None)
+    if origin is None:
+        raise ValueError('Monitor desconectado. Atualize a lista.')
+    if not origin['videos']:
+        raise ValueError('Esse monitor ainda não tem vídeos na lista.')
+    others = [item for item in lists if item is not origin]
+    if not others:
+        raise ValueError('Só há um monitor ligado.')
+    write(STATE / 'videos-anteriores.json', json.dumps(lists, ensure_ascii=False))
+    write_videos([(item['id'], origin['videos'], True) for item in others])
+    remember_videos(video_lists())
+    print(f'Lista com {len(origin["videos"])} vídeo(s) copiada para {len(others)} monitor(es).')
+
+
+def merge_videos(lists, seen):
+    """Offer each new video to every monitor, switched off, without undoing removals."""
+    fresh = {}
+    for item in lists:
+        for video in item['videos']:
+            if video['filename'] not in seen:
+                fresh.setdefault(video['filename'], video)
+    changes = []
+    for item in lists:
+        own = {video['filename'] for video in item['videos']}
+        missing = [dict(video, enabled=False) for name, video in fresh.items() if name not in own]
+        if missing:
+            changes.append((item['id'], item['videos'] + missing, False))
+    return changes
+
+
+def remember_videos(lists):
+    write(STATE / 'videos.json', json.dumps(sorted({video['filename'] for item in lists for video in item['videos']}),
+                                            ensure_ascii=False))
+
+
+def sync_videos():
+    lists = video_lists()
+    changes = merge_videos(lists, set(read_json(STATE / 'videos.json', [])))
+    write_videos(changes)
+    remember_videos(video_lists() if changes else lists)
+    print('Listas de vídeos conferidas.' if not changes else f'Vídeos novos adicionados em {len(changes)} monitor(es).')
+
+
+def sync_enabled():
+    return (UNITS / 'callas-video-sync.path').is_file()
+
+
+def sync_automatic(enabled):
+    path, service = UNITS / 'callas-video-sync.path', UNITS / 'callas-video-sync.service'
+    if not enabled:
+        if path.exists():
+            query(['systemctl', '--user', 'disable', '--now', path.name], optional=True)
+        for unit in (path, service):
+            unit.unlink(missing_ok=True)
+        query(['systemctl', '--user', 'daemon-reload'], optional=True)
+        print('As listas de vídeos voltaram a ser separadas por monitor.')
+        return
+    sync_videos()
+    watched = CONFIG / 'plasma-org.kde.plasma.desktop-appletsrc'
+    # Plasma saves in bursts: wait for it to settle and handle the burst once.
+    write(service, '[Unit]\nDescription=Vídeos de papel de parede em todos os monitores (Callas OS)\n'
+                   'StartLimitIntervalSec=0\n\n[Service]\nType=oneshot\nExecStartPre=/usr/bin/sleep 2\n'
+                   f'ExecStart=/usr/bin/python3 "{Path(__file__).resolve()}" --videos-sync\n')
+    write(path, '[Unit]\nDescription=Observa a lista de vídeos do papel de parede (Callas OS)\n\n'
+                f'[Path]\nPathChanged={str(watched).replace("%", "%%")}\n\n[Install]\nWantedBy=default.target\n')
+    try:
+        run(['systemctl', '--user', 'daemon-reload'])
+        run(['systemctl', '--user', 'enable', '--now', path.name])
+    except RuntimeError:
+        path.unlink()
+        service.unlink()
+        raise
+    print('Pronto: um vídeo novo em um monitor passa a aparecer na lista dos outros.')
+
+
+# --- Rise Mode -------------------------------------------------------------
+
+def rise_connected():
+    try:
+        return any(':AA88:8666.' in device.name.upper() for device in Path('/sys/bus/hid/devices').iterdir())
+    except OSError:
+        return False
+
+
+def rise_build(source, platform):
+    if shutil.which('distrobox'):
+        release = re.search(r'(?m)^VERSION_ID="?(\d+)', Path('/etc/os-release').read_text())
+        version = release[1] if release and platform.get('family') == 'fedora' else 'latest'
+        names = [line.split('|')[1].strip() for line in query(['distrobox', 'list'], optional=True).splitlines()
+                 if line.count('|') > 1]
+        if RISE_CONTAINER not in names:
+            print('==> Criando o ambiente de compilação (cerca de 2 GB na primeira vez)', flush=True)
+            run(['distrobox', 'create', '--yes', '--name', RISE_CONTAINER,
+                 '--image', 'registry.fedoraproject.org/fedora-toolbox:' + version])
+        enter = ['distrobox', 'enter', RISE_CONTAINER, '--']
+        run([*enter, 'sudo', 'dnf', 'install', '-y', 'rust', 'cargo', 'gcc', 'make', 'pkgconf-pkg-config',
+             'systemd-devel', 'hidapi-devel'])
+    else:
+        enter = []
+        packages = {
+            'pacman': ['pacman', '-S', '--needed', '--noconfirm', 'rust', 'gcc', 'pkgconf', 'hidapi'],
+            'dnf': ['dnf', 'install', '-y', 'rust', 'cargo', 'gcc', 'pkgconf-pkg-config', 'systemd-devel', 'hidapi-devel'],
+            'apt': ['apt-get', 'install', '-y', 'cargo', 'gcc', 'pkg-config', 'libudev-dev', 'libhidapi-dev'],
+            'zypper': ['zypper', '--non-interactive', 'install', 'cargo', 'gcc', 'pkgconf', 'systemd-devel', 'libhidapi-devel'],
+        }.get(platform.get('manager'))
+        if not packages:
+            raise RuntimeError('Instale o Distrobox para compilar o driver neste sistema.')
+        run(['sudo', '-A', '--', *packages])
+    print('==> Compilando o driver', flush=True)
+    run([*enter, 'cargo', 'build', '--release', '--locked', '--manifest-path', str(source / 'Cargo.toml')])
+
+
+def install_rise(platform):
+    if not shutil.which('git'):
+        raise RuntimeError('O git não está disponível neste sistema.')
+    cache = Path(os.environ.get('XDG_CACHE_HOME') or HOME / '.cache')
+    cache.mkdir(parents=True, exist_ok=True)
+    # The build container shares the home folder, not /tmp of every system.
+    with tempfile.TemporaryDirectory(prefix='callas-risemode-', dir=cache) as scratch:
+        source = Path(scratch) / 'risemode-driver'
+        print('==> Baixando o driver de evozniak/risemode-driver', flush=True)
+        run(['git', '-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', '1', '--branch', RISE_TAG,
+             RISE_REPO, str(source)])
+        rise_build(source, platform)
+        built = source / 'target/release/risemode-driver'
+        if 'not found' in query(['ldd', str(built)]):
+            raise RuntimeError('Faltam bibliotecas no sistema para o driver do Rise Mode.')
+        write(RISE_BINARY, built.read_bytes(), 0o755)
+    if not RISE_RULE.is_file() and not RISE_OLD_RULE.is_file():
+        print('==> Liberando o acesso ao display (pede a senha)', flush=True)
+        root('--root-risemode', 'on')
+    write(RISE_UNIT, '[Unit]\nDescription=RiseMode Driver (temperatura da CPU no display do water cooler)\n\n'
+                     f'[Service]\nExecStart="{RISE_BINARY}"\nRestart=always\nRestartSec=3\n\n'
+                     '[Install]\nWantedBy=default.target\n')
+    write(STATE / 'risemode.json', json.dumps(RISE_TAG.removeprefix('v')))
+    run(['systemctl', '--user', 'daemon-reload'])
+    run(['systemctl', '--user', 'enable', RISE_UNIT.name])
+    run(['systemctl', '--user', 'restart', RISE_UNIT.name])
+    print('Rise Mode instalado. Se o display não responder, reconecte o USB do cooler.')
+
+
+def remove_rise():
+    query(['systemctl', '--user', 'disable', '--now', RISE_UNIT.name], optional=True)
+    if RISE_RULE.is_file():
+        root('--root-risemode', 'off')
+    for path in (RISE_UNIT, RISE_BINARY, STATE / 'risemode.json'):
+        path.unlink(missing_ok=True)
+    query(['systemctl', '--user', 'daemon-reload'], optional=True)
+    print('Rise Mode removido.')
+
+
+# --- catalogue -------------------------------------------------------------
+
+def clock(*arguments):
+    helper = next((path for path in (HERE / 'callas-widget.py', Path('/usr/local/libexec/callas-widget'))
+                   if path.is_file()), None)
+    if helper is None:
+        raise RuntimeError('Atualize a Central para usar o relógio.')
+    # PySide6 lives in the private environment of the standalone Central.
+    python = HERE / 'venv/bin/python'
+    run([str(python) if python.is_file() else '/usr/bin/python3', str(helper), '--clock', 'japones', *arguments])
+
+
+NOTICES = {
+    'smart-video': 'O plugin é baixado do projeto oficial no GitHub e já fica em português. '
+                   'Ao atualizar, o painel do Plasma reinicia por alguns segundos.',
+    'relogio-japones': 'O relógio entra na área de trabalho. O tamanho e o canto são ajustados em Configurar.',
+    'nvibrant': 'As cores ficam mais vivas na hora e a cada início do sistema. A intensidade é ajustada em Configurar.',
+    'discord': 'É a versão oficial do site do Discord, sem Flatpak, para detectar seus jogos. '
+               'Ela fica na pasta Discord dos seus documentos.',
+    'risemode': 'O driver é compilado neste computador e pode levar vários minutos. No Bazzite, a primeira vez baixa '
+                'cerca de 2 GB. A senha é pedida para liberar o display.',
+}
+
+
+def rows(platform):
+    """Extras that make sense on this machine, in the format of the Programs page."""
+    native, family = bool(platform.get('native')), platform.get('family')
+    x86 = machine.machine() == 'x86_64'
+    result = []
+
+    def add(key, title, icon, description, installed, version='', *, origin='', configure=False, desktop='',
+            updatable=True, removable=True):
+        result.append(dict(id='extra:' + key, name=key, title=title, icon=icon, description=description, source='extra',
+                           installed=installed, version=version, origin=origin, configure=configure, desktop=desktop,
+                           managed=updatable, removable=installed and removable, notice=NOTICES[key]))
+
+    folder = video_folder()
+    metadata = read_json(folder / 'metadata.json', {}) if folder else {}
+    add('smart-video', 'Smart Video Wallpaper', 'smart-video', 'Vídeos como papel de parede, em português e em todos os monitores',
+        folder is not None, str(metadata.get('KPlugin', {}).get('Version', '')), origin='Papel de parede do Plasma',
+        configure=True, updatable=folder is None or folder.is_relative_to(DATA),
+        removable=folder is not None and folder.is_relative_to(DATA))
+    package = DATA / 'plasma/plasmoids' / CLOCK
+    add('relogio-japones', 'Relógio Japonês', 'relogio-japones', 'Relógio vertical com letras em estilo japonês e tamanho ajustável',
+        (package / 'metadata.json').is_file(), origin='Widget do Plasma', configure=True, updatable=False)
+    if NVIDIA.exists() and x86 or NVIBRANT.exists():
+        add('nvibrant', 'Digital Vibrance (NVIDIA)', 'nvibrant', 'Cores mais vivas na tela, aplicadas a cada início',
+            (NVIBRANT / 'nivel.json').is_file() or nvibrant_program() is not None and bool(old_nvibrant()), origin='NVIBRANT', configure=True)
+    if family != 'arch' and x86:  # Arch already has it as a normal package.
+        discord = discord_folder()
+        add('discord', 'Discord', 'discord', 'Conversas e comunidades, na versão oficial que detecta seus jogos',
+            discord is not None, origin='Site oficial', desktop=str(APPLICATIONS / 'discord.desktop'))
+    if not native and (rise_connected() or RISE_UNIT.is_file()):
+        version = read_json(STATE / 'risemode.json', '')
+        add('risemode', 'Rise Mode Aura Ice', 'risemode', 'Temperatura do processador no display do water cooler',
+            RISE_UNIT.is_file() and RISE_BINARY.is_file(), version if isinstance(version, str) else '',
+            origin='evozniak/risemode-driver')
+    return result
+
+
+def install(key, platform):
+    actions = {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'discord': install_discord,
+               'nvibrant': install_nvibrant, 'risemode': lambda: install_rise(platform)}
+    if key not in actions or 'extra:' + key not in {row['id'] for row in rows(platform)}:
+        raise ValueError('Este item não está disponível nesta distribuição.')
+    actions[key]()
+
+
+def remove(key):
+    actions = {'smart-video': remove_video, 'relogio-japones': lambda: clock('--uninstall'), 'discord': remove_discord,
+               'nvibrant': remove_nvibrant, 'risemode': remove_rise}
+    if key not in actions:
+        raise ValueError('Item desconhecido.')
+    actions[key]()
+
+
+# --- monitor principal -----------------------------------------------------
+
+def outputs():
+    data = json.loads(query(['kscreen-doctor', '-j']))
+    return [item for item in data['outputs'] if item.get('connected') and item.get('enabled', True)]
+
+
+MONITOR_OPTIONS = ('painel', 'overlays', 'janelas', 'login')
+OVERLAY_RULES = (('monprincipal-overlay', 'gameoverlayui', 'Overlay da Steam no monitor principal'),
+                 ('monprincipal-gsr', 'gpu-screen-recorder', 'GPU Screen Recorder no monitor principal'))
+WINDOW_RULES = (('lembrar-brave', 'brave', 2, 'Lembrar janela do Brave', ''),
+                ('lembrar-spotify', 'spotify', 2, 'Lembrar janela do Spotify', ''),
+                ('lembrar-discord', 'discord', 2, 'Lembrar janela do Discord', ''),
+                ('lembrar-steam', 'steam', 1, 'Lembrar janela principal da Steam', 'Steam'))
+
+
+def move_desktop(monitor):
+    """Panels and desktop icons follow the primary monitor; no file is moved."""
+    folder = query(['xdg-user-dir', 'DESKTOP'], optional=True).strip() or str(HOME / 'Desktop')
+    empty = DATA / 'monitor-secundario-vazio'
+    empty.mkdir(parents=True, exist_ok=True)
+    for _ in range(12):  # Plasma renumbers the screens shortly after the change; the primary is 0.
+        if plasma('print("CALLAS_OK:"+screenForConnector(%s));' % json.dumps(monitor)) == 0:
+            break
+        time.sleep(.25)
+    plasma('''(function(){var p=%s,index=screenForConnector(p.name),moved=0;
+if(index<0)throw new Error("Monitor desconectado");
+panels().forEach(function(panel){panel.screen=index;moved++;});
+desktops().forEach(function(d){if(d.type!=="org.kde.plasma.folder"||d.screen<0)return;
+ d.currentConfigGroup=["General"];var url=String(d.readConfig("url","desktop:/"));
+ if(d.screen===index){if(url===p.empty)d.writeConfig("url","desktop:/");}
+ else if(url==="desktop:/"||url===p.desktop)d.writeConfig("url",p.empty);
+ d.reloadConfig();});
+print("CALLAS_OK:"+moved);})();''' % json.dumps(
+        {'name': monitor, 'empty': empty.as_uri(), 'desktop': Path(folder).as_uri()}))
+    print('Painéis e ícones da área de trabalho: ' + monitor)
+
+
+def window_geometry(term, title):
+    """Largest normal window of a program, as KWin reports it."""
+    def call(path, method, argument):
+        return query(['gdbus', 'call', '--session', '--dest', 'org.kde.KWin', '--object-path', path,
+                      '--method', method, argument], optional=True)
+    best = None
+    for identifier in sorted(set(re.findall(r'\{[0-9a-fA-F-]{36}\}', call('/WindowsRunner', 'org.kde.krunner1.Match', term)))):
+        info = call('/KWin', 'org.kde.KWin.getWindowInfo', identifier)
+
+        def field(name):
+            match = re.search(rf"'{name}': <([^>]*)>", info)
+            return match[1].strip("'").split(' ')[-1] if match and name != 'caption' else match[1].strip("'") if match else ''
+        try:
+            if (term not in field('resourceClass').lower() or title and field('caption') != title
+                    or field('type') not in ('0', '')):
+                continue
+            size = [round(float(field(name))) for name in ('x', 'y', 'width', 'height')]
+        except ValueError:
+            continue
+        maximized = all(field(name) not in ('0', '') for name in ('maximizeHorizontal', 'maximizeVertical'))
+        if best is None or size[2] * size[3] > best[0][2] * best[0][3]:
+            best = size, maximized
+    return best
+
+
+def kwin_rules(overlays, windows):
+    path = CONFIG / 'kwinrulesrc'
+    if path.is_file():
+        write(STATE / 'kwinrulesrc-anterior', path.read_bytes(), 0o600)
+
+    def put(group, key, value):
+        run_quiet(['kwriteconfig6', '--file', 'kwinrulesrc', '--group', group, '--key', key, str(value)])
+
+    order = []
+    for key in ('Order', 'rules'):
+        value = query(['kreadconfig6', '--file', 'kwinrulesrc', '--group', 'General', '--key', key], optional=True).strip()
+        if value:
+            order = [item for item in value.split(',') if item]
+            break
+    rules = []
+    if overlays:
+        for group, window, title in OVERLAY_RULES:
+            rules.append((group, dict(Description=title, wmclass=window, wmclasscomplete='false', wmclassmatch=2,
+                                      screen=0, screenrule=3)))
+    if windows:
+        for group, window, match, description, title in WINDOW_RULES:
+            values = dict(Description=description, wmclass=window, wmclasscomplete='false', wmclassmatch=match,
+                          positionrule=4, sizerule=4, maximizehorizrule=4, maximizevertrule=4)
+            if title:
+                values.update(title=title, titlematch=1)
+            found = window_geometry(window, title)
+            if found:
+                (x, y, width, height), maximized = found
+                values.update(position=f'{x},{y}', maximizehoriz=str(maximized).lower(),
+                              maximizevert=str(maximized).lower())
+                if not maximized:
+                    values['size'] = f'{width},{height}'
+            print(description + (': posição gravada' if found else ': fechado, vale a partir da próxima abertura'))
+            rules.append((group, values))
+    for group, values in rules:
+        for key, value in values.items():
+            put(group, key, value)
+        if group not in order:
+            order.append(group)
+    put('General', 'Order', ','.join(order))
+    # KWin 6 reads Order; older versions read these two.
+    put('General', 'rules', ','.join(order))
+    put('General', 'count', len(order))
+    run_quiet(['gdbus', 'call', '--session', '--dest', 'org.kde.KWin', '--object-path', '/KWin',
+               '--method', 'org.kde.KWin.reconfigure'])
+
+
+def run_quiet(argv):
+    query(argv)
+
+
+def apply_monitor(monitor, options):
+    unknown = set(options) - set(MONITOR_OPTIONS)
+    if unknown:
+        raise ValueError('Opção de monitor desconhecida.')
+    if shutil.which('xrandr'):
+        # Steam and X11 overlays ask Xwayland, not KWin, for the primary screen.
+        query(['xrandr', '--output', monitor, '--primary'], optional=True)
+    if 'painel' in options:
+        move_desktop(monitor)
+    if 'overlays' in options or 'janelas' in options:
+        kwin_rules('overlays' in options, 'janelas' in options)
+    if 'login' in options:
+        if login_account() is None:
+            print('Tela de login: este sistema não usa a configuração de monitores do KDE, então ela não foi alterada.')
+            return
+        time.sleep(1)  # KWin saves the new order shortly after applying it.
+        root('--root-login', str(CONFIG / 'kwinoutputconfig.json'))
+
+
+# --- discos ----------------------------------------------------------------
+
+def fstab_entries(text):
+    """UUID → (mount point, managed here) for every UUID line."""
+    found = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) >= 4 and fields[0].startswith('UUID='):
+            found[fields[0][5:].strip('"').lower()] = (fields[1], MOUNT_MARK in fields[3].split(','))
+    return found
+
+
+def disks():
+    """Linux partitions on internal disks other than the system one."""
+    tree = json.loads(query(['lsblk', '-J', '-b', '-o', 'NAME,PATH,SIZE,FSTYPE,UUID,LABEL,TYPE,MODEL,RM,HOTPLUG,MOUNTPOINTS']))
+    entries = fstab_entries(FSTAB.read_text(encoding='utf-8'))
+    result = []
+    for disk in tree['blockdevices']:
+        parts, queue = [], [disk]
+        while queue:
+            item = queue.pop(0)
+            parts.append(item)
+            queue += item.get('children', [])
+        mounts = {point for part in parts for point in part.get('mountpoints') or () if point}
+        if disk.get('type') != 'disk' or mounts & {'/', '/usr', '/boot', '/boot/efi', '/efi', '/sysroot', '/home', '/var', '/etc', '[SWAP]'}:
+            continue
+        for part in parts:
+            if part.get('fstype') not in MOUNT_TYPES or not part.get('uuid') or part.get('type') not in ('disk', 'part'):
+                continue
+            point, managed = entries.get(part['uuid'].lower(), ('', False))
+            result.append(dict(uuid=part['uuid'], path=part['path'], size=part['size'], fstype=part['fstype'],
+                               label=part.get('label') or '', model=(disk.get('model') or 'Disco').strip(),
+                               mounted=next((item for item in part.get('mountpoints') or () if item), ''),
+                               automatic=point, managed=managed))
+    return result
+
+
+def mount_base():
+    # /mnt is a link to /var/mnt on image-based systems.
+    return Path('/mnt').resolve()
+
+
+def root(*arguments):
+    run(['sudo', '-A', '--', '/usr/bin/python3', '-I', str(Path(__file__).resolve()), *arguments], cwd='/')
+
+
+def save_fstab(text):
+    write(FSTAB.with_name('fstab.callas-anterior'), FSTAB.read_bytes())
+    write(FSTAB, text)
+    if shutil.which('restorecon'):
+        query(['restorecon', str(FSTAB)], optional=True)
+    query(['systemctl', 'daemon-reload'], optional=True)
+
+
+def root_mount(uuid, name, user):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,31}', name):
+        raise ValueError('Use um nome com letras, números, hífen ou sublinhado, sem espaços.')
+    account = pwd.getpwuid(int(user))
+    if account.pw_uid == 0:
+        raise ValueError('Usuário inválido.')
+    disk = next((item for item in disks() if item['uuid'] == uuid), None)
+    if disk is None:
+        raise ValueError('Esse disco não está disponível. Atualize a lista.')
+    if disk['automatic']:
+        raise ValueError('Esse disco já monta sozinho em ' + disk['automatic'])
+    before = FSTAB.read_text(encoding='utf-8')
+    target = mount_base() / name
+    used = {os.path.realpath(line.split()[1]) for line in before.splitlines()
+            if len(line.split()) > 1 and not line.lstrip().startswith('#')}
+    if str(target) in used or os.path.ismount(target) or target.is_symlink() or (target.is_dir() and any(target.iterdir())):
+        raise ValueError(f'O nome {name} já está em uso. Escolha outro.')
+    if disk['mounted']:
+        try:
+            query(['umount', disk['path']])
+        except RuntimeError:
+            raise RuntimeError('O disco está em uso. Feche os programas que usam esse disco e tente de novo.') from None
+    target.mkdir(parents=True, exist_ok=True)
+    check = 2 if disk['fstype'] == 'ext4' else 0
+    line = f'UUID={uuid} {target} {disk["fstype"]} defaults,nosuid,nodev,nofail,x-systemd.device-timeout=5,{MOUNT_MARK} 0 {check}\n'
+    save_fstab(before + ('' if before.endswith('\n') or not before else '\n') + line)
+    try:
+        query(['mount', str(target)])
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        save_fstab(before)
+        target.rmdir()
+        raise RuntimeError(f'O disco não montou, e nada foi alterado. {error}') from error
+    # A new disk belongs to root; without this Steam cannot create its library.
+    if target.stat().st_uid == 0:
+        os.chown(target, account.pw_uid, account.pw_gid)
+    print(f'Pronto: montado em {target} e vai montar sozinho a cada início.')
+
+
+def root_unmount(uuid):
+    before = FSTAB.read_text(encoding='utf-8')
+    point, managed = fstab_entries(before).get(uuid.lower(), ('', False))
+    if not managed:
+        raise ValueError('Essa montagem não foi criada pela Central.')
+    save_fstab(''.join(line for line in before.splitlines(keepends=True)
+                       if not (line.split()[:1] and line.split()[0].strip('"').lower() == 'uuid=' + uuid.lower()
+                               and MOUNT_MARK in line)))
+    print(f'{point} não monta mais sozinho. Seus arquivos continuam no disco.')
+
+
+def login_account():
+    """Account of a login screen drawn by KWin; an X11 one ignores its settings."""
+    manager = Path(os.path.realpath('/etc/systemd/system/display-manager.service')).name
+    try:
+        if manager.startswith('plasmalogin'):
+            return pwd.getpwnam('plasmalogin')
+        if manager.startswith('sddm'):
+            files = [*sorted(Path('/usr/lib/sddm/sddm.conf.d').glob('*.conf')),
+                     *sorted(Path('/etc/sddm.conf.d').glob('*.conf')), Path('/etc/sddm.conf')]
+            server = ''
+            for path in files:
+                if path.is_file():
+                    for value in re.findall(r'(?m)^\s*DisplayServer\s*=\s*(\S+)', path.read_text(errors='replace')):
+                        server = value
+            if server.startswith('wayland'):
+                return pwd.getpwnam('sddm')
+    except (KeyError, OSError):
+        pass
+    return None
+
+
+def root_login(source):
+    """Copy the monitor layout to the account that draws the login screen."""
+    account = login_account()
+    if account is None:
+        raise RuntimeError('Não reconheci a tela de login deste sistema.')
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, 'rb') as stream:
+        if os.fstat(stream.fileno()).st_uid != int(os.environ.get('SUDO_UID', '-1')):
+            raise ValueError('O arquivo de monitores não pertence a você.')
+        data = stream.read(4 * 1024 * 1024)
+    json.loads(data)
+    folder = Path(account.pw_dir) / '.config'
+    if folder.is_symlink() or not Path(account.pw_dir).is_dir():
+        raise RuntimeError('A pasta da tela de login não é segura para alterar.')
+    folder.mkdir(mode=0o700, exist_ok=True)
+    target = folder / 'kwinoutputconfig.json'
+    write(target, data)
+    for path in (folder, target):
+        os.chown(path, account.pw_uid, account.pw_gid, follow_symlinks=False)
+    if shutil.which('restorecon'):
+        query(['restorecon', '-R', str(folder)], optional=True)
+    print('Tela de login: usa os mesmos monitores a partir da próxima entrada.')
+
+
+def root_risemode(action):
+    if action == 'on':
+        write(RISE_RULE, 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="aa88", ATTRS{idProduct}=="8666", '
+                         'MODE="0660", TAG+="uaccess"\n')
+    else:
+        RISE_RULE.unlink(missing_ok=True)
+    query(['udevadm', 'control', '--reload-rules'])
+    query(['udevadm', 'trigger', '--subsystem-match=hidraw'])
+
+
+def host():
+    """Platform for command-line use; the interface passes the one it already knows."""
+    if not (HERE / 'portable.json').is_file():
+        return {'family': 'arch', 'manager': 'pacman', 'native': True}
+    import runpy
+    return runpy.run_path(str(HERE / 'callas-central-portable.py'))['host_platform']()
+
+
+def main(arguments):
+    if arguments and arguments[0].startswith('--root-'):
+        if os.geteuid() != 0:
+            raise ValueError('Esta etapa requer autorização administrativa.')
+        match arguments:
+            case ['--root-mount', uuid, name, user]:
+                root_mount(uuid, name, user)
+            case ['--root-unmount', uuid]:
+                root_unmount(uuid)
+            case ['--root-login', source]:
+                root_login(source)
+            case ['--root-risemode', ('on' | 'off') as action]:
+                root_risemode(action)
+            case _:
+                raise ValueError('Operação inválida.')
+        return
+    if os.geteuid() == 0:
+        raise ValueError('Execute como o usuário da sessão gráfica.')
+    match arguments:
+        case ['--list']:
+            print(json.dumps(rows(host()), ensure_ascii=False))
+        case ['--install', key]:
+            install(key, host())
+        case ['--remove', key]:
+            remove(key)
+        case ['--nvibrant', level]:
+            set_nvibrant(int(level))
+            print(f'Intensidade: {level}%.')
+        case ['--videos']:
+            print(json.dumps({'monitors': [dict(id=item['id'], name=item['name'] or f'Monitor {item["screen"] + 1}',
+                                                total=len(item['videos']), active=item['active']) for item in video_lists()],
+                              'automatic': sync_enabled()}, ensure_ascii=False))
+        case ['--videos-copy', source]:
+            copy_videos(source)
+        case ['--videos-sync']:
+            sync_videos()
+        case ['--videos-auto', ('on' | 'off') as state]:
+            sync_automatic(state == 'on')
+        case ['--disks']:
+            print(json.dumps(disks(), ensure_ascii=False))
+        case ['--mount', uuid, name]:
+            root('--root-mount', uuid, name, str(os.getuid()))
+        case ['--unmount', uuid]:
+            root('--root-unmount', uuid)
+        case _:
+            raise ValueError('Operação inválida.')
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except Exception as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(1)

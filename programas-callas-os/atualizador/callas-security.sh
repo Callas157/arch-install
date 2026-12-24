@@ -22,7 +22,7 @@ if [[ ${2:-} == --appearance-only ]]; then
   exit 0
 fi
 
-for name in callas-widget.py relogio-moderno.plasmoid callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh callas-secure-boot.service callas-secure-boot.initcpio; do
+for name in callas-widget.py relogio-moderno.plasmoid relogio-japones.plasmoid callas-extras.py smart-video-pt_BR.po callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh callas-secure-boot.service callas-secure-boot.initcpio; do
   [[ -f $stage/$name && ! -L $stage/$name && $(stat -c %u "$stage/$name") == 0 ]] || {
     echo "Arquivo verificado ausente/inseguro: $name" >&2; exit 1;
   }
@@ -164,6 +164,7 @@ fi
 # Distribute the optional clock without installing a user applet on Update.
 install -o root -g root -m 0755 "$stage/callas-widget.py" /usr/local/libexec/callas-widget
 install -o root -g root -m 0644 "$stage/relogio-moderno.plasmoid" /usr/local/share/callas-os/relogio-moderno.plasmoid
+install -o root -g root -m 0644 "$stage/relogio-japones.plasmoid" /usr/local/share/callas-os/relogio-japones.plasmoid
 
 # This is an opt-in maintenance tool. Never execute it during setup or Update.
 # It requires explicit destructive confirmation from the Central and fresh root auth.

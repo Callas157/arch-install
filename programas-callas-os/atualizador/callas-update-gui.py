@@ -23,7 +23,7 @@ import sys
 from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QRectF, QEvent, QProcess, QProcessEnvironment
 from PySide6.QtGui import QIcon, QPalette, QColor, QFont, QPixmap, QPainter, QPainterPath
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
     QGridLayout, QPushButton, QComboBox, QLabel, QProgressBar, QPlainTextEdit, QFrame,
     QLineEdit, QMessageBox, QInputDialog, QStyle, QDialog, QCheckBox,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QScrollArea, QStackedWidget, QToolButton, QButtonGroup, QSizePolicy)
@@ -84,6 +84,10 @@ CLAUDE_SCRIPT = Path(__file__).resolve().with_name('instalar-claude.sh')
 CLAUDE_PACKAGE = Path('/usr/lib/claude-desktop/claude-desktop')
 
 
+# Optional extras: Smart Video, clock, Digital Vibrance, official Discord and Rise Mode.
+EXTRAS_HELPER = Path(__file__).resolve().with_name('callas-extras.py')
+
+
 def claude_program():
     """Return the Claude row; packages made by third parties can only be opened."""
     folder = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share') / 'callas-claude'
@@ -102,7 +106,21 @@ def claude_program():
 def helper_command(helper, *arguments):
     """Portable helpers need the isolated Python that ships PySide6."""
     command = [str(helper), *map(str, arguments)]
-    return [sys.executable, *command] if PORTABLE and command[0].endswith('.py') else command
+    return [sys.executable, *command] if command[0].endswith('.py') else command
+
+
+def with_extras(dialog, callback):
+    """Read the optional extras after a catalog query; a failure only hides them."""
+    if not EXTRAS_HELPER.is_file():
+        callback([]); return
+    def loaded(code, output, error):
+        try:
+            rows = json.loads(output) if code == 0 else []
+        except ValueError:
+            rows = []
+        callback(rows if isinstance(rows, list) else [])
+    dialog.run_helper(['--list'], False, loaded, helper=EXTRAS_HELPER,
+                      **({'background': True} if isinstance(dialog, NativeAppsDialog) else {}))
 
 
 def codex_launcher():
@@ -420,6 +438,18 @@ class MonitorDialog(QDialog):
         self.choices = QVBoxLayout()
         controls.addLayout(self.choices)
         controls.addWidget(self.message)
+        self.options = {}
+        if PORTABLE and EXTRAS_HELPER.is_file():
+            extras = panel_layout(layout)
+            extras.addWidget(QLabel('Levar junto para o monitor principal', objectName='stage'))
+            for key, text in (('painel', 'Painéis e ícones da área de trabalho'),
+                              ('overlays', 'Overlay da Steam e do GPU Screen Recorder'),
+                              ('janelas', 'Lembrar onde ficam Brave, Spotify, Discord e Steam (abra e posicione antes)'),
+                              ('login', 'Tela de login (pede a senha)')):
+                choice = QCheckBox(text)
+                remember(choice, 'monitor_' + key, default=True)
+                extras.addWidget(choice)
+                self.options[key] = choice
         layout.addStretch()
         actions = QHBoxLayout()
         self.refresh = QPushButton('Atualizar lista')
@@ -476,9 +506,10 @@ class MonitorDialog(QDialog):
                 size = monitor.get('size', {})
                 primary = monitor.get('priority') == 1
                 label = f"{monitor['name']} — {size.get('width', '?')} × {size.get('height', '?')}"
-                label += ' — Principal atual' if primary else ' — Definir como principal'
+                label += (' — Principal atual' + (' (aplicar de novo)' if self.options else '') if primary
+                          else ' — Definir como principal')
                 button = QPushButton(option_icon('video-display'), label)
-                button.setEnabled(not primary)
+                button.setEnabled(not primary or bool(self.options))
                 button.clicked.connect(lambda checked=False, name=monitor['name']: self.select(name))
                 self.choices.addWidget(button)
         except (ValueError, KeyError, TypeError, RuntimeError) as exc:
@@ -492,10 +523,11 @@ class MonitorDialog(QDialog):
             if getattr(self, 'controller', None):
                 self.controller.confirm_action('Definir monitor principal', text, lambda: self.select(name, True), 'Aplicar'); return
             if QMessageBox.question(self, 'Definir monitor principal', text) != QMessageBox.Yes: return
+        options = ['--com-' + key for key, choice in self.options.items() if choice.isChecked()]
         self.message.setText('Aplicando configuração…' if PORTABLE else
                              'Aplicando configuração. Autorize o ajuste do login quando solicitado…')
         self.execute(['--set-primary', name, '--expected', json.dumps([o['name'] for o in self.snapshot]),
-                      '--gui-auth'], self.applied)
+                      '--gui-auth', *options], self.applied)
 
     def applied(self, code, output, error):
         if code:
@@ -505,7 +537,7 @@ class MonitorDialog(QDialog):
             else: QMessageBox.warning(self, 'Monitores', (error + '\n' + output).strip())
         else:
             self.detect()
-            if PORTABLE: self.message.setText('Monitor principal configurado.')
+            if PORTABLE: self.message.setText('Monitor principal configurado.\n' + output.strip())
             elif getattr(self, 'controller', None): self.message.setText('Monitor principal configurado. Confira o login na próxima entrada.\n' + self.message.text())
             else: QMessageBox.information(self, 'Monitores', 'Monitor principal configurado. Confira o login na próxima entrada.')
 
@@ -558,14 +590,24 @@ class ClockConfigPage(QWidget):
     CORNERS = {'top-left': ('↖', 'Superior esquerdo'), 'top-right': ('↗', 'Superior direito'),
                'bottom-left': ('↙', 'Inferior esquerdo'), 'bottom-right': ('↘', 'Inferior direito')}
 
-    def __init__(self, owner):
+    def __init__(self, owner, title='Relógio Moderno', clock=(), sizes=()):
         super().__init__(owner)
         self.owner = owner; self.corner_buttons = {}
+        self.clock = tuple(clock)
         layout = QVBoxLayout(self); layout.setContentsMargins(26, 24, 26, 24)
-        page_heading(layout, 'Relógio Moderno', 'appointment-soon', 'Posição na área de trabalho')
+        page_heading(layout, title, 'appointment-soon',
+                     'Posição e tamanho na área de trabalho' if sizes else 'Posição na área de trabalho')
         intro = QLabel('Clique em um dos quatro cantos do monitor desejado para mover o relógio.\n'
                        'Você também pode arrastar e redimensionar livremente pelo modo de edição da área de trabalho.')
         intro.setWordWrap(True); layout.addWidget(intro)
+        self.size_buttons = {}
+        if sizes:
+            row = QHBoxLayout(); row.addWidget(QLabel('Tamanho'))
+            for key, text in sizes:
+                button = QPushButton(text)
+                button.clicked.connect(lambda checked=False, value=key, name=text: self.resize_clock(value, name))
+                row.addWidget(button); self.size_buttons[key] = button
+            row.addStretch(); layout.addLayout(row)
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         self.monitors = QWidget(); self.grid = QGridLayout(self.monitors); self.grid.setAlignment(Qt.AlignTop)
         self.grid.setSpacing(16); scroll.setWidget(self.monitors); layout.addWidget(scroll, 1)
@@ -575,7 +617,7 @@ class ClockConfigPage(QWidget):
         refresh = QPushButton('Atualizar monitores'); refresh.clicked.connect(self.refresh); controls.addWidget(refresh)
         self.edit = QPushButton('Mover livremente'); self.edit.clicked.connect(self.edit_desktop); controls.addWidget(self.edit)
         controls.addStretch()
-        self.back = QPushButton('Voltar'); self.back.clicked.connect(owner.close_clock_config); controls.addWidget(self.back)
+        self.back = QPushButton('Voltar'); self.back.clicked.connect(owner.close_config); controls.addWidget(self.back)
         layout.addLayout(controls)
 
     def clear_monitors(self):
@@ -598,7 +640,7 @@ class ClockConfigPage(QWidget):
                 self.status.setText('Escolha um canto. A posição só muda quando você clicar.')
             except (ValueError, TypeError, RuntimeError) as exc:
                 self.clear_monitors(); self.status.setText(str(exc))
-        self.owner.run_helper(['--screens'], False, loaded, helper=WIDGET_HELPER)
+        self.owner.run_helper([*self.clock, '--screens'], False, loaded, helper=WIDGET_HELPER)
 
     def add_monitor(self, index, screen):
         card = QFrame(objectName='card'); box = QVBoxLayout(card)
@@ -624,13 +666,118 @@ class ClockConfigPage(QWidget):
         def moved(code, output, error):
             self.status.setText((f'Relógio movido para {connector}: {self.CORNERS[corner][1].lower()}.' if code == 0
                                  else error or output or 'Não foi possível mover o relógio.'))
-        self.owner.run_helper(['--move',connector,corner], False, moved, helper=WIDGET_HELPER)
+        self.owner.run_helper([*self.clock, '--move',connector,corner], False, moved, helper=WIDGET_HELPER)
+
+    def resize_clock(self, size, name):
+        self.status.setText('Ajustando o tamanho…')
+        def resized(code, output, error):
+            self.status.setText(f'Tamanho do relógio: {name.lower()}.' if code == 0
+                                else error or output or 'Não foi possível ajustar o tamanho.')
+        self.owner.run_helper([*self.clock, '--size', size], False, resized, helper=WIDGET_HELPER)
 
     def edit_desktop(self):
         def opened(code, output, error):
             self.status.setText('Modo de edição aberto. Arraste o relógio na área de trabalho.' if code == 0
                                 else error or output or 'Não foi possível abrir o modo de edição.')
-        self.owner.run_helper(['--edit'], False, opened, helper=WIDGET_HELPER)
+        self.owner.run_helper([*self.clock, '--edit'], False, opened, helper=WIDGET_HELPER)
+
+
+class ExtraConfigPage(QWidget):
+    """Shared frame of the settings opened by Configurar in Programas."""
+    def __init__(self, owner, title, icon, description):
+        super().__init__(owner)
+        self.owner = owner
+        layout = QVBoxLayout(self); layout.setContentsMargins(26, 24, 26, 24); layout.setSpacing(12)
+        page_heading(layout, title, icon, description)
+        self.panel = panel_layout(layout)
+        self.status = QLabel(); self.status.setWordWrap(True); self.status.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.status)
+        layout.addStretch()
+        self.actions = QHBoxLayout(); self.actions.addStretch()
+        back = QPushButton('Voltar'); back.clicked.connect(owner.close_config); self.actions.addWidget(back)
+        layout.addLayout(self.actions)
+
+    def run(self, args, done, waiting='Aplicando…'):
+        self.status.setText(waiting)
+        def finished(code, output, error):
+            if code: self.status.setText(error.strip() or 'Não foi possível concluir.')
+            else: done(output)
+        self.owner.run_helper(args, False, finished, helper=EXTRAS_HELPER)
+
+    def refresh(self): pass
+
+
+class VideoConfigPage(ExtraConfigPage):
+    def __init__(self, owner):
+        super().__init__(owner, 'Smart Video Wallpaper', 'video-display', 'Vídeos iguais em todos os monitores')
+        self.automatic = QCheckBox('Automático: um vídeo novo em um monitor aparece na lista dos outros')
+        self.automatic.clicked.connect(self.change_automatic)
+        self.panel.addWidget(self.automatic)
+        note = QLabel('O vídeo novo entra desmarcado nos outros monitores: você escolhe onde ele toca. '
+                      'Remover um vídeo de um monitor não remove dos outros.', objectName='subtitle')
+        note.setWordWrap(True); self.panel.addWidget(note)
+        self.panel.addWidget(QLabel('Copiar agora a lista inteira de um monitor', objectName='stage'))
+        self.monitors = QVBoxLayout(); self.panel.addLayout(self.monitors)
+        choose = QPushButton('Escolher vídeos')
+        choose.clicked.connect(lambda: subprocess.Popen(['systemsettings', 'kcm_wallpaper'], start_new_session=True))
+        self.actions.insertWidget(0, choose)
+
+    def refresh(self, message=''):
+        while self.monitors.count(): self.monitors.takeAt(0).widget().deleteLater()
+        def loaded(output):
+            try: data = json.loads(output); monitors = data['monitors']
+            except (ValueError, KeyError, TypeError):
+                self.status.setText('Não consegui ler os vídeos dos monitores.'); return
+            self.automatic.setChecked(data.get('automatic') is True)
+            for item in monitors:
+                button = QPushButton(option_icon('video-display'),
+                                     f"{item['name']} — {item['total']} vídeo(s) — Copiar para os outros monitores")
+                button.setEnabled(bool(item['total']) and len(monitors) > 1)
+                button.clicked.connect(lambda checked=False, value=item: self.copy(value))
+                self.monitors.addWidget(button)
+            self.status.setText(message or ('' if len(monitors) > 1 else 'Só há um monitor ligado.'))
+        self.run(['--videos'], loaded, 'Lendo os vídeos de cada monitor…')
+
+    def change_automatic(self, checked):
+        self.run(['--videos-auto', 'on' if checked else 'off'],
+                 lambda output: self.refresh((output.strip().splitlines() or [''])[-1]))
+
+    def copy(self, monitor, confirmed=False):
+        if not confirmed:
+            title = 'Copiar vídeos'
+            text = f"Substituir a lista de vídeos dos outros monitores pela lista de {monitor['name']}?"
+            controller = getattr(self.owner, 'controller', None)
+            if controller is not None:
+                controller.confirm_action(title, text, lambda: self.copy(monitor, True), 'Copiar')
+            elif QMessageBox.question(self, title, text) == QMessageBox.Yes: self.copy(monitor, True)
+            return
+        self.run(['--videos-copy', str(monitor['id'])], lambda output: self.refresh(output.strip()))
+
+
+class VibranceConfigPage(ExtraConfigPage):
+    def __init__(self, owner):
+        super().__init__(owner, 'Digital Vibrance', 'video-display', 'Intensidade das cores na placa NVIDIA')
+        self.label = QLabel(objectName='stage'); self.panel.addWidget(self.label)
+        self.slider = QSlider(Qt.Horizontal); self.slider.setRange(0, 100); self.slider.setPageStep(10)
+        self.slider.setAccessibleName('Intensidade das cores')
+        self.slider.valueChanged.connect(self.show_level)
+        self.panel.addWidget(self.slider)
+        note = QLabel('0% é a cor normal e 100% é a mais viva. O valor volta sozinho a cada início.', objectName='subtitle')
+        note.setWordWrap(True); self.panel.addWidget(note)
+        apply = QPushButton('Aplicar', objectName='install'); apply.clicked.connect(self.apply)
+        self.actions.insertWidget(0, apply)
+
+    def show_level(self, value): self.label.setText(f'Intensidade: {value}%')
+
+    def refresh(self):
+        data = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+        level = read_json_file(data / 'callas-nvibrant/nivel.json', 100)
+        self.slider.setValue(level if type(level) is int else 100); self.show_level(self.slider.value())
+        self.status.clear()
+
+    def apply(self):
+        self.run(['--nvibrant', str(self.slider.value())],
+                 lambda output: self.status.setText((output.strip().splitlines() or ['Aplicado.'])[-1]))
 
 
 def app_desktop_entry(app):
@@ -668,7 +815,7 @@ class NativeAppsDialog(QDialog):
         self.catalog_stale = True
         root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0)
         self.stack = QStackedWidget(); root.addWidget(self.stack)
-        self.content = QWidget(); self.stack.addWidget(self.content); self.clock_page = None
+        self.content = QWidget(); self.stack.addWidget(self.content); self.config_pages = {}
         layout = QVBoxLayout(self.content); layout.setContentsMargins(24, 16, 24, 16); layout.setSpacing(10)
         page_heading(layout, 'Programas', 'applications-all')
         self.catalog_panel = QWidget(); panel = QVBoxLayout(self.catalog_panel); panel.setContentsMargins(0, 0, 0, 0)
@@ -796,7 +943,7 @@ class NativeAppsDialog(QDialog):
             title.setObjectName('stage')
             title.setWordWrap(True)
             header.addWidget(title, 1)
-            if app['source'] not in ('codex', 'claude'):
+            if app['source'] not in ('codex', 'claude', 'extra'):
                 check = QCheckBox()
                 check.setAccessibleName('Selecionar ' + app['title'])
                 check.setEnabled(not app['installed'])
@@ -813,7 +960,7 @@ class NativeAppsDialog(QDialog):
             source = {'repo': 'Arch', 'aur': 'AUR', 'flatpak': 'Flatpak',
                       'native': 'Nativo', 'local': 'Instalado por você',
                       'plasmoid': 'Widget do Plasma', 'codex': 'Perfil do usuário',
-                      'claude': 'Anthropic'}[app['source']]
+                      'claude': 'Anthropic', 'extra': app.get('origin', '')}[app['source']]
             version = app['version'] if app['installed'] else ''
             info = QLabel(f'{source} · {version or ("Instalado" if app["installed"] else "Disponível")}',
                           objectName='subtitle')
@@ -822,12 +969,17 @@ class NativeAppsDialog(QDialog):
             box.addWidget(info)
             box.addStretch()
             widget = app['source'] == 'plasmoid'
-            primary = QPushButton(('Configurar' if widget else 'Abrir') if app['installed'] else 'Instalar',
-                                  objectName='install')
+            configure = widget or app.get('configure', False)
+            background = app['source'] == 'extra' and not configure and not app['desktop']
+            primary = QPushButton(('Configurar' if configure else 'Em uso' if background else 'Abrir')
+                                  if app['installed'] else 'Instalar', objectName='install')
+            if background and app['installed']:
+                primary.setEnabled(False)
+                primary.setToolTip('Funciona sozinho, sem janela para abrir.')
             primary.clicked.connect(lambda checked=False, item=app: self.launch_or_install(item))
             actions = QHBoxLayout()
             actions.addWidget(primary, 1)
-            if not widget:
+            if not widget and (app['source'] != 'extra' or app['managed']):
                 upgrade = QPushButton('Atualizar')
                 upgrade.setEnabled(app['installed'] and app['source'] not in ('native', 'local') and app.get('managed', True))
                 if app['source'] == 'native':
@@ -841,13 +993,13 @@ class NativeAppsDialog(QDialog):
     def launch_or_install(self, app):
         if self.busy: return
         if not app['installed']:
-            if app['source'] in ('codex', 'claude'):
+            if app['source'] in ('codex', 'claude', 'extra'):
                 self.change_program(app, 'Instalar', confirmed=False)
             else:
                 self.install_ids([app['id']])
             return
-        if app['source'] == 'plasmoid':
-            self.show_clock_config()
+        if app['source'] == 'plasmoid' or app.get('configure'):
+            self.show_config(app)
             return
         try:
             if app['source'] == 'codex':
@@ -856,7 +1008,7 @@ class NativeAppsDialog(QDialog):
                 command = [app['desktop']]
             elif app['source'] == 'flatpak':
                 command = ['/usr/bin/flatpak', 'run', *([] if PORTABLE else ['--system']), app['name']]
-            elif app['source'] in ('native', 'local'):
+            elif app['source'] in ('native', 'local', 'extra'):
                 if not app['desktop']:
                     raise ValueError(f'Atalho de {app["title"]} indisponível no menu do sistema.')
                 command = ['/usr/bin/gio', 'launch', app['desktop']]
@@ -875,7 +1027,9 @@ class NativeAppsDialog(QDialog):
         if self.busy: return
         title = f'{action} {app["title"]}'
         if not confirmed:
-            text = (f'{title}? Feche o aplicativo antes de atualizar.'
+            text = (f"{title}? {app['notice']}"
+                    if app['source'] == 'extra' else
+                    f'{title}? Feche o aplicativo antes de atualizar.'
                     if action == 'Atualizar' else
                     f'{title}? O download tem cerca de 190 MB e vem direto da Anthropic. '
                     'É preciso ter uma conta, e o Claude Code exige um plano pago. '
@@ -911,6 +1065,8 @@ class NativeAppsDialog(QDialog):
             if not CLAUDE_SCRIPT.is_file():
                 finished(1, '', 'Atualize a Central para habilitar o Claude Code.'); return
             self.run_helper([str(CLAUDE_SCRIPT)], False, finished, helper=shutil.which('bash') or '/bin/bash', stream=True)
+        elif app['source'] == 'extra':
+            self.run_helper(['--install', app['name']], False, finished, helper=EXTRAS_HELPER, stream=True)
         else:
             user = pwd.getpwuid(os.getuid()).pw_name
             self.run_helper(['--update', user, app['id']], True, finished)
@@ -922,15 +1078,22 @@ class NativeAppsDialog(QDialog):
         self.progress.setVisible(busy)
         if not busy: self.set_catalog_controls()
         self.selection_changed()
-        if self.clock_page is not None: self.clock_page.setEnabled(not busy)
+        for page in self.config_pages.values(): page.setEnabled(not busy)
 
-    def show_clock_config(self):
-        if self.busy or not any(app['source'] == 'plasmoid' and app['installed'] for app in self.apps): return
-        if self.clock_page is None:
-            self.clock_page = ClockConfigPage(self); self.stack.addWidget(self.clock_page)
-        self.stack.setCurrentWidget(self.clock_page); self.clock_page.refresh()
+    def show_config(self, app):
+        if self.busy or not app['installed']: return
+        page = self.config_pages.get(app['name'])
+        if page is None:
+            page = {'smart-video': VideoConfigPage, 'nvibrant': VibranceConfigPage,
+                    'relogio-japones': lambda owner: ClockConfigPage(
+                        owner, 'Relógio Japonês', ('--clock', 'japones'),
+                        (('pequeno', 'Pequeno'), ('medio', 'Médio'), ('grande', 'Grande'))),
+                    }.get(app['name'], ClockConfigPage)(self)
+            self.config_pages[app['name']] = page
+            self.stack.addWidget(page)
+        self.stack.setCurrentWidget(page); page.refresh()
 
-    def close_clock_config(self):
+    def close_config(self):
         if not self.busy: self.stack.setCurrentWidget(self.content)
 
     def run_helper(self, args, privileged, callback, *, helper=None, stream=False, background=False):
@@ -998,6 +1161,10 @@ class NativeAppsDialog(QDialog):
         self.status.setText('Atualizando a lista…' if self.apps else 'Consultando programas instalados…')
         self.status.show()
         def loaded(code, output, error):
+            if code: show(code, output, error, [])
+            else: with_extras(self, lambda extras: show(code, output, error, extras))
+
+        def show(code, output, error, extras):
             try:
                 if code: raise RuntimeError(error or 'Não foi possível consultar o catálogo.')
                 apps = json.loads(output)
@@ -1010,7 +1177,9 @@ class NativeAppsDialog(QDialog):
                              version='.'.join(map(str, version)) if version else '')
                 # The Codex installer prepares Arch dependencies.
                 extra = [codex] if installed or not PORTABLE else []
-                rows = [claude_program(), *sorted([*apps, *extra], key=lambda app: app['title'].casefold())]
+                pinned = [app for app in extras if app['name'] == 'smart-video']
+                extra += [app for app in extras if app not in pinned]
+                rows = [claude_program(), *pinned, *sorted([*apps, *extra], key=lambda app: app['title'].casefold())]
                 if rows != self.apps:
                     self.apps = rows
                     self.render_cards()
@@ -1208,16 +1377,23 @@ class UninstallDialog(QDialog):
         if self.busy: return
         self.status.setText('Identificando aplicativos instalados…')
         def loaded(code, output, error):
+            if code: show(code, output, error, [])
+            else: with_extras(self, lambda extras: show(code, output, error, extras))
+
+        def show(code, output, error, extras):
             try:
                 if code: raise RuntimeError(error or 'Não foi possível consultar os aplicativos.')
                 apps = json.loads(output)
                 if not isinstance(apps, list): raise ValueError('Lista de aplicativos inválida.')
+                apps += [dict(app, kind='extra', id=app['name'], name=app['title'], source=app['origin'], blocked=False,
+                              reason='Remove este item e preserva seus arquivos e configurações pessoais.')
+                         for app in extras if app['removable']]
                 claude = claude_program()
                 if claude['installed'] and claude['managed'] and CLAUDE_SCRIPT.is_file():
                     apps = [app for app in apps if (app['kind'], app['id']) != ('native', claude['name'])]
                     apps.append(dict(claude, kind='claude', name=claude['title'], source='Anthropic', blocked=False,
                                      reason='Remove o aplicativo. Preserva conversas e configurações.'))
-                    apps.sort(key=lambda app: app['name'].casefold())
+                apps.sort(key=lambda app: app['name'].casefold())
                 self.apps = apps; self.filter_apps()
                 count = sum(not app['blocked'] for app in apps)
                 self.status.setText((message + '\n' if message else '') + f'{count} aplicativos disponíveis. Componentes protegidos ficam ocultos.')
@@ -1268,6 +1444,8 @@ class UninstallDialog(QDialog):
                 self.refresh(message=app['name'] + ' desinstalado. Dados pessoais preservados.')
         if app['kind'] == 'claude':
             self.run_helper([str(CLAUDE_SCRIPT), '--remover'], False, removed, helper=shutil.which('bash') or '/bin/bash')
+        elif app['kind'] == 'extra':
+            self.run_helper(['--remove', app['id']], False, removed, helper=EXTRAS_HELPER)
         else:
             self.run_helper(['--remove', app['kind'], app['id']], admin, removed)
 
@@ -2038,9 +2216,9 @@ def save_choice(name, checked):
         print(f'Não foi possível lembrar a opção: {error}', file=sys.stderr)
 
 
-def remember(choice, name):
+def remember(choice, name, default=False):
     """Restore a checkbox and save it whenever the person changes it."""
-    choice.setChecked(saved_choices().get(name) is True)
+    choice.setChecked(saved_choices().get(name, default) is True)
     choice.clicked.connect(lambda checked: save_choice(name, checked))
 
 
@@ -2197,7 +2375,8 @@ def central_palette():
 
 
 class HelperPage(QDialog):
-    def __init__(self, title, parent, *, show_back=True):
+    def __init__(self, title, parent, *, show_back=True, icon='preferences-desktop-theme',
+                 description='Prévia e configuração dos temas Glass.'):
         super().__init__(parent)
         self.worker = None
         outer = QVBoxLayout(self)
@@ -2215,8 +2394,7 @@ class HelperPage(QDialog):
             back = QPushButton('Voltar')
             back.clicked.connect(self.reject)
             self.content.addWidget(back, alignment=Qt.AlignLeft)
-        page_heading(self.content, title, 'preferences-desktop-theme',
-                     'Prévia e configuração dos temas Glass.')
+        page_heading(self.content, title, icon, description)
         self.feedback = QLabel()
         self.feedback.setTextFormat(Qt.PlainText)
         self.feedback.setWordWrap(True)
@@ -2263,6 +2441,70 @@ class HelperPage(QDialog):
     def reject(self):
         if self.worker is None:
             super().reject()
+
+
+
+class PortableDisksPage(HelperPage):
+    """Mount a second disk at every boot, for games and files."""
+    def __init__(self, parent=None):
+        super().__init__('Armazenamento', parent, icon='drive-harddisk',
+                         description='Monte outro HD ou SSD sozinho a cada início, sem pedir senha.')
+        note = QLabel('O disco fica sempre no mesmo lugar, pronto para as bibliotecas da Steam, da Epic e de outros jogos. '
+                      'Nada é formatado nem apagado.')
+        note.setWordWrap(True); self.content.addWidget(note)
+        self.list = QVBoxLayout(); self.content.addLayout(self.list)
+        tools = QPushButton('Abrir gerenciador de discos')
+        tools.clicked.connect(lambda: self.controller.launch_command(('gnome-disks', 'partitionmanager')))
+        self.content.addWidget(tools, alignment=Qt.AlignLeft)
+        self.content.addStretch()
+        QTimer.singleShot(0, self.refresh)
+
+    def refresh(self, message=''):
+        def loaded(output):
+            while self.list.count(): self.list.takeAt(0).widget().deleteLater()
+            self.controls = []
+            disks = json.loads(output)
+            for disk in disks: self.add_disk(disk)
+            self.feedback.setText(message or ('' if disks else
+                'Nenhum outro disco interno com formato do Linux (ext4, Btrfs ou XFS). '
+                'Discos do Windows (NTFS) precisam ser formatados antes, e formatar apaga tudo o que há neles.'))
+        self.run((EXTRAS_HELPER, '--disks'), loaded)
+
+    def add_disk(self, disk):
+        card = QFrame(objectName='card'); box = QVBoxLayout(card)
+        title = QLabel(f"{disk['label'] or disk['model']} — {disk['size'] / 1e9:.0f} GB", objectName='stage')
+        title.setTextFormat(Qt.PlainText); box.addWidget(title)
+        where = (f"Monta sozinho em {disk['automatic']}" if disk['automatic'] else
+                 f"Aberto agora em {disk['mounted']}, mas não monta sozinho" if disk['mounted'] else 'Não monta sozinho')
+        info = QLabel(f"{disk['model']} · {disk['path']} · {disk['fstype']}\n{where}", objectName='subtitle')
+        info.setTextFormat(Qt.PlainText); info.setWordWrap(True); box.addWidget(info)
+        row = QHBoxLayout()
+        if not disk['automatic']:
+            name = QLineEdit(re.sub(r'[^A-Za-z0-9_-]', '', disk['label']).lstrip('-_')[:32] or 'HD')
+            name.setAccessibleName('Nome da pasta do disco'); name.setMaximumWidth(220)
+            row.addWidget(QLabel('Nome da pasta')); row.addWidget(name)
+            button = QPushButton('Montar a cada início', objectName='install')
+            button.clicked.connect(lambda: self.change('--mount', disk, name.text().strip()))
+            self.controls += [name, button]; row.addWidget(button)
+        elif disk['managed']:
+            button = QPushButton('Parar de montar sozinho')
+            button.clicked.connect(lambda: self.change('--unmount', disk))
+            self.controls.append(button); row.addWidget(button)
+        row.addStretch(); box.addLayout(row)
+        self.list.addWidget(card)
+
+    def change(self, action, disk, *name, confirmed=False):
+        if self.worker is not None: return
+        label = disk['label'] or disk['model']
+        text = (f'Montar {label} a cada início na pasta {name[0]}? A senha é pedida só agora. '
+                'Feche programas que estejam usando esse disco.' if name else
+                f'Parar de montar {label} a cada início? Seus arquivos continuam no disco.')
+        if not confirmed:
+            self.controller.confirm_action('Armazenamento', text,
+                                           lambda: self.change(action, disk, *name, confirmed=True), 'Continuar')
+            return
+        self.run((EXTRAS_HELPER, action, disk['uuid'], *name),
+                 lambda output: self.refresh(output.strip().splitlines()[-1] if output.strip() else 'Concluído.'))
 
 
 class ThemePreview(QWidget):
@@ -2678,8 +2920,7 @@ class Window(QWidget):
         self.buttons = []
         workstation_actions = (
             (('Monitores', 'video-display', self.monitors),
-             ('Armazenamento', 'drive-harddisk',
-              lambda: self.launch_command(('gnome-disks', 'partitionmanager'))),
+             ('Armazenamento', 'drive-harddisk', lambda: self.open_page(PortableDisksPage)),
              ('Kernel e drivers', 'system-software-update', lambda: self.start('report')),
              ('Configurações do KDE', 'computer', lambda: self.launch_system_settings()))
             if PORTABLE else

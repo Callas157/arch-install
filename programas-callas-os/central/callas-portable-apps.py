@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import platform as machine
 import re
 import shutil
 import subprocess
@@ -105,6 +106,10 @@ def choose(entry, sources, platform, native, flatpaks, *, flatpak=True, reposito
     return None
 
 
+def official_discord(platform):
+    return platform['family'] != 'arch' and machine.machine() == 'x86_64'
+
+
 def personal_applications():
     return Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share') / 'applications'
 
@@ -153,6 +158,12 @@ def rows():
             if selected is None:
                 continue
             kind, name, installed = selected
+            if entry['name'] == 'discord' and official_discord(platform):
+                # callas-extras.py offers the official build, which detects games;
+                # a package installed before still shows up here to open and update.
+                if not installed:
+                    continue
+                row['title'] += ' (Flatpak)' if kind == 'flatpak' else ' (pacote)'
             personal = '' if installed else desktop_file((sources[entry['name']].get('local'),),
                                                          (personal_applications(),))
             if personal:
@@ -289,8 +300,11 @@ def main(arguments):
             remove(kind, identifier)
         case ['--list-json']:
             print(json.dumps(monitors()))
-        case ['--set-primary', name, '--expected', expected, *_]:
+        case ['--set-primary', name, '--expected', expected, *options]:
             set_primary(name, json.loads(expected))
+            chosen = [option.removeprefix('--com-') for option in options if option.startswith('--com-')]
+            if chosen:
+                module('callas-extras').apply_monitor(name, chosen)
         case _:
             raise ValueError('Operação inválida.')
 

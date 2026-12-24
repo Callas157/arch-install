@@ -41,11 +41,11 @@ class WidgetGuiTests(unittest.TestCase):
         dialog = window.active_page; dialog.apps = [dict(ROW)]; dialog.render_cards(); dialog.catalog_panel.show()
         screens = [dict(name=name, width=1920, height=1080) for name in ('DP-1','HDMI-1','DP-3')]
         with patch.object(dialog, 'run_helper') as run:
-            dialog.show_clock_config()
+            dialog.show_config(dialog.apps[0])
             args, privileged, callback = run.call_args.args
             self.assertEqual(args, ['--screens']); self.assertFalse(privileged)
             callback(0, json.dumps(screens), '')
-        page = dialog.clock_page; APP.processEvents()
+        page = dialog.config_pages[ROW['name']]; APP.processEvents()
         self.assertEqual(len(page.corner_buttons), 12)
         self.assertIs(page.window(), window); self.assertFalse(page.isWindow())
         with patch.object(dialog, 'run_helper') as run:
@@ -79,8 +79,8 @@ class WidgetGuiTests(unittest.TestCase):
     def test_failure_remains_visible_and_refresh_discards_disconnected_screens(self):
         dialog = gui.NativeAppsDialog(); dialog.apps = [dict(ROW)]
         with patch.object(dialog, 'run_helper') as run:
-            dialog.show_clock_config(); run.call_args.args[2](0, '[{"name":"DP-1","width":1920,"height":1080}]', '')
-            page=dialog.clock_page
+            dialog.show_config(dialog.apps[0]); run.call_args.args[2](0, '[{"name":"DP-1","width":1920,"height":1080}]', '')
+            page=dialog.config_pages[ROW['name']]
             page.corner_buttons[('DP-1','top-left')].click()
             run.call_args.args[2](1, '', 'Monitor desconectado')
             self.assertIn('Monitor desconectado',page.status.text())

@@ -1,5 +1,15 @@
 # Histórico do Callas OS
 
+## 3.56.0 — 2026-12-24
+
+- **Smart Video Wallpaper** fica no topo de **Programas**, ao lado do Claude Code. A Central instala o plugin oficial já em português. Um vídeo novo em um monitor aparece na lista dos outros, e também dá para copiar a lista inteira de um monitor.
+- **Relógio Japonês** em **Programas**, para qualquer distribuição, com escolha de canto e de tamanho: pequeno, médio ou grande.
+- **Digital Vibrance (NVIDIA)** instala o NVIBRANT, liga as cores a cada início e tem ajuste de intensidade. Só aparece com placa NVIDIA.
+- **Discord** oficial do site, sem Flatpak, no Bazzite, Fedora, openSUSE, Debian e Ubuntu, para detectar os jogos. Quem já tem o Discord oficial na pasta pessoal é reconhecido. No Callas OS, Arch e CachyOS continua o pacote do sistema.
+- **Rise Mode Aura Ice** em **Programas** fora do Callas OS, quando o cooler está conectado.
+- **Monitores**, fora do Callas OS, também leva painéis, ícones, overlays, posição das janelas e tela de login para o monitor principal. Cada parte pode ser desmarcada.
+- **Armazenamento**, fora do Callas OS, monta outro HD ou SSD a cada início, sem formatar nada. Se a montagem falhar, a configuração anterior volta.
+
 ## 3.55.1 — 2026-12-24
 
 - No Dolphin com vidro, o quadrado tracejado não aparece mais em volta de um arquivo ou pasta que não foi selecionado. A cor de seleção continua igual.

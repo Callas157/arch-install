@@ -1,0 +1,280 @@
+"""Itens opcionais de Programas, monitor principal e disco extra."""
+import gettext
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+from test_defaults_gui import ROWS, gui  # noqa: E402
+
+FEDORA = {'family': 'fedora', 'manager': 'rpm-ostree'}
+ARCH = {'family': 'arch', 'manager': 'pacman'}
+
+
+def load(home):
+    with patch.dict(os.environ, HOME=str(home), XDG_DATA_HOME='', XDG_CONFIG_HOME='', XDG_STATE_HOME='', XDG_CACHE_HOME=''):
+        spec = importlib.util.spec_from_file_location('extras', ROOT / 'central/callas-extras.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    return module
+
+
+class ExtrasCase(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        self.x = load(self.home)
+        self.put('documents', lambda: self.home / 'Documentos')
+        self.put('refresh_menu', lambda: None)
+
+    def put(self, name, value):
+        patcher = patch.object(self.x, name, value)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class CatalogTests(ExtrasCase):
+    def names(self, platform, *, nvidia=False, cooler=False):
+        with patch.object(self.x, 'NVIDIA', self.home if nvidia else self.home / 'x'), \
+                patch.object(self.x, 'rise_connected', return_value=cooler), \
+                patch.object(self.x.machine, 'machine', return_value='x86_64'):
+            return [row['name'] for row in self.x.rows(platform)]
+
+    def test_each_system_sees_only_what_it_can_use(self):
+        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones'])
+        self.assertEqual(self.names(FEDORA, nvidia=True, cooler=True),
+                         ['smart-video', 'relogio-japones', 'nvibrant', 'discord', 'risemode'])
+        # Callas OS already configures the cooler by itself.
+        self.assertNotIn('risemode', self.names(dict(ARCH, native=True), cooler=True))
+
+    def test_unavailable_item_is_refused(self):
+        with patch.object(self.x, 'NVIDIA', self.home / 'x'), self.assertRaises(ValueError):
+            self.x.install('nvibrant', ARCH)
+
+
+class DiscordTests(ExtrasCase):
+    def existing(self, folder):
+        folder.mkdir(parents=True)
+        for name in ('discord', 'updater_bootstrap'):
+            (folder / name).write_text('x')
+        self.x.write(self.x.APPLICATIONS / 'discord.desktop', f'[Desktop Entry]\nExec="{folder}/discord" %U\n')
+
+    def test_recognises_the_folder_chosen_by_the_person(self):
+        self.assertIsNone(self.x.discord_folder())
+        self.existing(self.home / 'Outra pasta/Discord')
+        self.assertEqual(self.x.discord_folder(), self.home / 'Outra pasta/Discord')
+
+    def test_never_writes_over_an_unrelated_folder(self):
+        (self.home / 'Documentos/Discord').mkdir(parents=True)
+        (self.home / 'Documentos/Discord/prints.txt').write_text('meu')
+        with patch.object(self.x, 'download') as download, self.assertRaises(RuntimeError):
+            self.x.install_discord()
+        download.assert_not_called()
+
+    def test_open_discord_is_not_replaced(self):
+        self.existing(self.home / 'Documentos/Discord')
+        with patch.object(self.x, 'discord_running', return_value=True), \
+                patch.object(self.x, 'download') as download, self.assertRaisesRegex(RuntimeError, 'aberto'):
+            self.x.install_discord()
+        download.assert_not_called()
+
+    def test_custom_launcher_is_kept_as_a_copy(self):
+        self.x.write(self.x.APPLICATIONS / 'discord.desktop', '[Desktop Entry]\nExec=/opt/meu/discord\n')
+        folder = self.home / 'Documentos/Discord'
+        folder.mkdir(parents=True)
+        (folder / 'discord').write_text('x')
+        self.x.discord_launcher(folder)
+        self.assertIn('/opt/meu', (self.x.STATE / 'discord-anterior.desktop').read_text())
+        self.assertIn('StartupWMClass=discord', (self.x.APPLICATIONS / 'discord.desktop').read_text())
+
+
+class VibranceTests(ExtrasCase):
+    def test_old_script_is_recognised_and_replaced_once(self):
+        program = self.home / '.local/bin/nvibrant'
+        self.x.write(program, '#!/bin/sh\n', 0o755)
+        script = self.home / 'N apagar/DigitalVibrance.sh'
+        self.x.write(script, '#!/usr/bin/env bash\nnvibrant 1023 1023\n', 0o755)
+        self.x.write(self.x.AUTOSTART / 'DigitalVibrance.sh.desktop', f"[Desktop Entry]\nExec='{script}'\n")
+        self.x.write(self.x.AUTOSTART / 'steam.desktop', '[Desktop Entry]\nExec=/usr/bin/steam -silent\n')
+        with patch.object(self.x, 'NVIDIA', self.home):
+            row = next(row for row in self.x.rows(ARCH) if row['name'] == 'nvibrant')
+        self.assertTrue(row['installed'])
+        with patch.object(self.x, 'run') as run:
+            self.x.set_nvibrant(50)
+        self.assertEqual(run.call_args.args[0], [str(self.x.NVIBRANT / 'DigitalVibrance.sh')])
+        self.assertIn(' 512 512 512 512 512 512', (self.x.NVIBRANT / 'DigitalVibrance.sh').read_text())
+        self.assertEqual(sorted(path.name for path in self.x.AUTOSTART.iterdir()),
+                         ['callas-nvibrant.desktop', 'steam.desktop'])
+        self.assertTrue((self.x.STATE / 'nvibrant-anterior/DigitalVibrance.sh.desktop').is_file())
+        self.assertTrue(script.is_file())
+        with self.assertRaises(ValueError):
+            self.x.set_nvibrant(101)
+
+
+class VideoTests(ExtrasCase):
+    def test_new_video_reaches_the_others_switched_off_and_removals_stay(self):
+        a, b, c = ({'filename': name, 'enabled': True} for name in 'abc')
+        lists = [dict(id=1, videos=[a, c]), dict(id=2, videos=[b])]
+        # "b" was already known: it was removed from monitor 1 on purpose.
+        self.assertEqual(self.x.merge_videos(lists, {'a', 'b'}),
+                         [(2, [b, dict(c, enabled=False)], False)])
+        self.assertEqual(self.x.merge_videos(lists, {'a', 'b', 'c'}), [])
+
+    def test_translation_compiles_and_keeps_the_official_header(self):
+        folder = self.home / 'plugin'
+        self.assertTrue(self.x.translate_video(folder))
+        self.assertFalse(self.x.translate_video(folder))
+        with open(next(folder.rglob('*.mo')), 'rb') as stream:
+            catalog = gettext.GNUTranslations(stream)
+        self.assertEqual(catalog.gettext('Slideshow'), 'Apresentação de slides')
+
+
+class DiskTests(ExtrasCase):
+    UUID = '11111111-2222-3333-4444-555555555555'
+
+    def setUp(self):
+        super().setUp()
+        self.fstab = self.home / 'fstab'
+        self.before = '# sistema\nUUID=aaaa / btrfs defaults 0 0\nUUID=bbbb /mnt/Meu ext4 defaults 0 2'
+        self.fstab.write_text(self.before)
+        self.disk = dict(uuid=self.UUID, path='/dev/sdz1', fstype='ext4', automatic='', mounted='')
+        self.put('FSTAB', self.fstab)
+        self.put('mount_base', lambda: self.home / 'mnt')
+        self.put('disks', lambda: [self.disk])
+        self.calls = []
+
+    def query(self, fail=''):
+        def query(argv, **_):
+            self.calls.append(argv[0])
+            if argv[0] == fail:
+                raise RuntimeError('falhou')
+            return ''
+        return patch.object(self.x, 'query', query)
+
+    def user(self):
+        return str(os.getuid())
+
+    def test_adds_one_line_and_removes_only_it(self):
+        with self.query():
+            self.x.root_mount(self.UUID, 'Jogos', self.user())
+            text = self.fstab.read_text()
+            self.assertTrue(text.startswith(self.before + '\n'))
+            self.assertIn('nofail', text)
+            self.assertEqual(self.x.fstab_entries(text)[self.UUID], (str(self.home / 'mnt/Jogos'), True))
+            with self.assertRaises(ValueError):
+                self.x.root_unmount('bbbb')
+            self.x.root_unmount(self.UUID)
+        self.assertEqual(self.fstab.read_text(), self.before + '\n')
+
+    def test_failed_mount_restores_the_file(self):
+        with self.query('mount'), self.assertRaises(RuntimeError):
+            self.x.root_mount(self.UUID, 'Jogos', self.user())
+        self.assertEqual(self.fstab.read_text(), self.before)
+        self.assertFalse((self.home / 'mnt/Jogos').exists())
+
+    def test_refuses_bad_names_unknown_disks_and_busy_folders(self):
+        (self.home / 'mnt/Cheia').mkdir(parents=True)
+        (self.home / 'mnt/Cheia/arquivo').write_text('x')
+        for uuid, name in ((self.UUID, '../etc'), (self.UUID, 'a b'), (self.UUID, ''), ('outro', 'HD'), (self.UUID, 'Cheia')):
+            with self.query(), self.assertRaises(ValueError):
+                self.x.root_mount(uuid, name, self.user())
+        self.assertEqual(self.fstab.read_text(), self.before)
+
+    def test_system_disk_is_never_listed(self):
+        tree = {'blockdevices': [
+            dict(name='nvme0n1', type='disk', children=[
+                dict(path='/dev/nvme0n1p3', type='part', fstype='btrfs', uuid='aaaa', size=9, mountpoints=['/var/home', '/'])]),
+            dict(name='sda', type='disk', model=None, children=[
+                dict(path='/dev/sda1', type='part', fstype='ext4', uuid='BBBB', size=9, label=None, mountpoints=[None]),
+                dict(path='/dev/sda2', type='part', fstype='ntfs', uuid='cccc', size=9, mountpoints=[None])])]}
+        found = load(self.home)
+        with patch.object(found, 'FSTAB', self.fstab), patch.object(found, 'query', return_value=json.dumps(tree)):
+            result = found.disks()
+        self.assertEqual([(disk['path'], disk['automatic'], disk['managed']) for disk in result],
+                         [('/dev/sda1', '/mnt/Meu', False)])
+
+
+class MonitorTests(ExtrasCase):
+    def test_unknown_option_is_refused_and_x11_login_is_left_alone(self):
+        with self.assertRaises(ValueError):
+            self.x.apply_monitor('DP-1', ['outra'])
+        with patch.object(self.x.shutil, 'which', return_value=None), patch.object(self.x, 'login_account', return_value=None), \
+                patch.object(self.x, 'root') as root:
+            self.x.apply_monitor('DP-1', ['login'])
+        root.assert_not_called()
+
+    def test_window_rules_keep_the_personal_ones(self):
+        written = {}
+
+        def query(argv, **_):
+            if argv[0] == 'kreadconfig6':
+                return 'minha-regra\n' if argv[-1] == 'Order' else ''
+            if argv[0] == 'kwriteconfig6':
+                written[argv[4], argv[6]] = argv[7]
+            return ''
+        with patch.object(self.x, 'query', query), patch.object(self.x, 'window_geometry', return_value=None):
+            self.x.kwin_rules(True, False)
+        self.assertEqual(written['General', 'Order'], 'minha-regra,monprincipal-overlay,monprincipal-gsr')
+        self.assertEqual(written['monprincipal-overlay', 'screenrule'], '3')
+
+
+class ExtrasGuiTests(unittest.TestCase):
+    ROW = dict(id='extra:x', name='x', title='X', icon='x', description='', source='extra', installed=True, version='',
+               origin='Projeto', configure=False, desktop='', managed=True, removable=True, notice='Aviso.')
+
+    def dialog(self, *extras):
+        dialog = gui.NativeAppsDialog()
+        self.addCleanup(dialog.deleteLater)
+        with patch.object(gui, 'EXTRAS_HELPER', ROOT / 'central/callas-extras.py'), \
+                patch.object(dialog, 'run_helper') as run:
+            dialog.refresh()
+            run.call_args.args[2](0, json.dumps(ROWS), '')
+            self.assertEqual(run.call_args.args[0], ['--list'])
+            run.call_args.args[2](0, json.dumps(extras), '')
+        return dialog
+
+    def row(self, name, **values):
+        return dict(self.ROW, id='extra:' + name, name=name, title=name, **values)
+
+    def test_smart_video_comes_right_after_claude(self):
+        dialog = self.dialog(self.row('aaa'), self.row('smart-video', configure=True))
+        self.assertEqual([app['name'] for app, _ in dialog.card_widgets][:3], ['claude-desktop', 'smart-video', 'aaa'])
+        with patch.object(dialog, 'run_helper') as run:
+            dialog.launch_or_install(dialog.apps[1])
+            self.assertEqual(run.call_args.args[0], ['--videos'])
+
+    def test_install_asks_first_and_uses_the_helper(self):
+        dialog = self.dialog(self.row('nvibrant', installed=False, configure=True))
+        app = next(app for app in dialog.apps if app['name'] == 'nvibrant')
+        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.Yes) as ask, \
+                patch.object(dialog, 'run_helper') as run:
+            dialog.launch_or_install(app)
+        self.assertIn('Aviso.', ask.call_args.args[2])
+        self.assertEqual(run.call_args.args[0], ['--install', 'nvibrant'])
+
+    def test_failure_of_the_extras_keeps_the_catalog(self):
+        dialog = gui.NativeAppsDialog()
+        self.addCleanup(dialog.deleteLater)
+        with patch.object(gui, 'EXTRAS_HELPER', ROOT / 'central/callas-extras.py'), \
+                patch.object(dialog, 'run_helper') as run:
+            dialog.refresh()
+            run.call_args.args[2](0, json.dumps(ROWS), '')
+            run.call_args.args[2](1, '', 'erro')
+        self.assertGreater(len(dialog.apps), 1)
+
+    def test_every_item_has_an_icon(self):
+        icons = json.loads((ROOT.parent / 'assets/central-callas-os/default-app-icons.json').read_text())['icons']
+        for name in ('smart-video', 'relogio-japones', 'nvibrant', 'discord', 'risemode'):
+            self.assertIn(name, icons)
+
+
+if __name__ == '__main__':
+    unittest.main()
