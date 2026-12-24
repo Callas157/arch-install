@@ -124,9 +124,24 @@ class VideoTests(ExtrasCase):
         a, b, c = ({'filename': name, 'enabled': True} for name in 'abc')
         lists = [dict(id=1, videos=[a, c]), dict(id=2, videos=[b])]
         # "b" was already known: it was removed from monitor 1 on purpose.
-        self.assertEqual(self.x.merge_videos(lists, {'a', 'b'}),
+        self.assertEqual(self.x.merge_videos(lists, {'a', 'b'}, {1, 2}),
                          [(2, [b, dict(c, enabled=False)], False)])
-        self.assertEqual(self.x.merge_videos(lists, {'a', 'b', 'c'}), [])
+        self.assertEqual(self.x.merge_videos(lists, {'a', 'b', 'c'}, {1, 2}), [])
+
+    def test_monitor_connected_later_receives_the_whole_list(self):
+        a, b = ({'filename': name, 'enabled': True} for name in 'ab')
+        lists = [dict(id=1, videos=[a, b]), dict(id=9, videos=[])]
+        self.assertEqual(self.x.merge_videos(lists, {'a', 'b'}, {1}),
+                         [(9, [dict(a, enabled=False), dict(b, enabled=False)], False)])
+
+    def test_package_comes_from_the_kde_store_and_is_checked(self):
+        item = {'data': [{'id': 2139746, 'version': '2.0', 'downloadname1': 'v1.tar.gz', 'downloadlink1': 'https://a/1',
+                          'downloadmd5sum1': 'x', 'download_version1': '1.0', 'downloadname2': 'v2.tar.gz',
+                          'downloadlink2': 'https://a/2', 'downloadmd5sum2': 'y', 'download_version2': '2.0'}]}
+        self.assertEqual(self.x.store_file(item), ('2.0', 'https://a/2', 'y'))
+        for broken in ({}, {'data': []}, {'data': [{'id': 1}]}):
+            with self.assertRaises(RuntimeError):
+                self.x.store_file(broken)
 
     def test_translation_compiles_and_keeps_the_official_header(self):
         folder = self.home / 'plugin'

@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.56.1 — 2026-12-24
+
+- O **Smart Video Wallpaper** agora é baixado da KDE Store, conferido e traduzido para português em seguida.
+- A lista única de vídeos já vem ligada ao instalar ou atualizar o Smart Video: um vídeo adicionado em um monitor aparece em todos. Um monitor conectado pela primeira vez recebe a lista inteira. Quem desligar essa opção continua com ela desligada.
+
 ## 3.56.0 — 2026-12-24
 
 - **Smart Video Wallpaper** fica no topo de **Programas**, ao lado do Claude Code. A Central instala o plugin oficial já em português. Um vídeo novo em um monitor aparece na lista dos outros, e também dá para copiar a lista inteira de um monitor.

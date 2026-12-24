@@ -33,7 +33,7 @@ AUTOSTART = CONFIG / 'autostart'
 APPLICATIONS = DATA / 'applications'
 
 VIDEO = 'luisbocanegra.smart.video.wallpaper.reborn'
-VIDEO_RELEASE = 'https://api.github.com/repos/luisbocanegra/plasma-smart-video-wallpaper-reborn/releases/latest'
+VIDEO_STORE = 'https://api.kde-look.org/ocs/v1/content/data/2139746?format=json'  # store.kde.org/p/2139746
 VIDEO_DOMAIN = 'plasma_wallpaper_' + VIDEO
 CLOCK = 'local.callas.relogionoite'
 DISCORD_URL = 'https://discord.com/api/download?platform=linux&format=tar.gz'
@@ -93,10 +93,10 @@ def read_json(path, fallback):
         return fallback
 
 
-def download(url, target, limit=400 * 1024 * 1024):
-    """Save an HTTPS download and return its SHA-256."""
+def download(url, target, limit=400 * 1024 * 1024, algorithm='sha256'):
+    """Save an HTTPS download and return its checksum."""
     request = urllib.request.Request(url, headers={'User-Agent': 'CallasOS-Central'})
-    digest, size = hashlib.sha256(), 0
+    digest, size = hashlib.new(algorithm), 0
     with urllib.request.urlopen(request, timeout=60) as response, open(target, 'wb') as out:
         if not response.url.startswith('https://'):
             raise RuntimeError('O download saiu de uma conexão segura e foi cancelado.')
@@ -431,34 +431,46 @@ def translate_video(folder):
     return True
 
 
+def store_file(item):
+    """Link and MD5 (the only checksum the KDE Store gives) of the current package."""
+    data = item.get('data')
+    data = data[0] if isinstance(data, list) and data else data
+    if not isinstance(data, dict) or str(data.get('id')) != '2139746':
+        raise RuntimeError('A KDE Store não respondeu como esperado. Tente de novo mais tarde.')
+    files = [(data.get(f'download_version{n}') == data.get('version'), data[f'downloadlink{n}'], data[f'downloadmd5sum{n}'])
+             for n in range(1, 100) if str(data.get(f'downloadname{n}', '')).endswith('.tar.gz')
+             and data.get(f'downloadlink{n}') and data.get(f'downloadmd5sum{n}')]
+    if not files:
+        raise RuntimeError('A KDE Store não tem um pacote verificável do Smart Video. Nada foi alterado.')
+    return str(data.get('version', '')), *max(files, key=lambda file: file[0])[1:]
+
+
 def install_video():
     folder = video_folder()
     if folder and not folder.is_relative_to(DATA):
         raise RuntimeError('O Smart Video veio com o sistema e é atualizado junto com ele.')
-    print('==> Consultando a versão oficial no GitHub', flush=True)
+    print('==> Consultando a KDE Store', flush=True)
     with tempfile.TemporaryDirectory(prefix='callas-video-') as scratch:
         scratch = Path(scratch)
-        download(VIDEO_RELEASE, scratch / 'release.json', 4 * 1024 * 1024)
-        release = read_json(scratch / 'release.json', {})
-        asset = next((item for item in release.get('assets', []) if item.get('name', '').endswith('.tar.gz')), None)
-        if not asset or not str(asset.get('digest', '')).startswith('sha256:'):
-            raise RuntimeError('O projeto não publicou um pacote verificável. Nada foi alterado.')
-        print('==> Baixando o Smart Video Wallpaper ' + str(release.get('tag_name', '')), flush=True)
-        if 'sha256:' + download(asset['browser_download_url'], scratch / 'video.tar.gz') != asset['digest']:
-            raise RuntimeError('O pacote baixado não confere com o publicado. Nada foi alterado.')
+        download(VIDEO_STORE, scratch / 'item.json', 4 * 1024 * 1024)
+        version, link, checksum = store_file(read_json(scratch / 'item.json', {}))
+        print(f'==> Baixando o Smart Video Wallpaper {version} da KDE Store', flush=True)
+        if download(link, scratch / 'video.tar.gz', algorithm='md5') != checksum:
+            raise RuntimeError('O pacote baixado não confere com o da KDE Store. Nada foi alterado.')
         extract(scratch / 'video.tar.gz', scratch / 'novo')
         metadata = next((scratch / 'novo').rglob('metadata.json'), None)
         if metadata is None or read_json(metadata, {}).get('KPlugin', {}).get('Id') != VIDEO:
             raise RuntimeError('O pacote do Smart Video mudou de estrutura. Nada foi alterado.')
+        print('==> Aplicando a tradução para português', flush=True)
         translate_video(metadata.parent)
         replace_folder(metadata.parent, DATA / 'plasma/wallpapers' / VIDEO)
-    if folder:
-        restart_plasma()
-    else:
+    if not (STATE / 'videos-separados').exists():
         try:
             sync_automatic(True)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             print(f'Ative a lista única de vídeos em Configurar. {error}')
+    if folder:
+        restart_plasma()
     print('Smart Video Wallpaper instalado em português. '
           'Escolha-o em Configurar área de trabalho → Tipo de papel de parede.')
 
@@ -470,6 +482,7 @@ def remove_video():
     if any(item['active'] for item in video_lists()):
         raise RuntimeError('O Smart Video está em uso. Escolha outro papel de parede em todos os monitores e tente de novo.')
     sync_automatic(False)
+    (STATE / 'videos-separados').unlink(missing_ok=True)
     shutil.rmtree(folder)
     print('Smart Video Wallpaper removido. Seus vídeos foram preservados.')
 
@@ -536,30 +549,44 @@ def copy_videos(source):
     print(f'Lista com {len(origin["videos"])} vídeo(s) copiada para {len(others)} monitor(es).')
 
 
-def merge_videos(lists, seen):
-    """Offer each new video to every monitor, switched off, without undoing removals."""
-    fresh = {}
+def merge_videos(lists, seen, monitors=()):
+    """Offer each new video to every monitor, switched off, without undoing removals.
+
+    A monitor connected for the first time receives the whole list.
+    """
+    fresh, every = {}, {}
     for item in lists:
         for video in item['videos']:
+            every.setdefault(video['filename'], video)
             if video['filename'] not in seen:
                 fresh.setdefault(video['filename'], video)
     changes = []
     for item in lists:
         own = {video['filename'] for video in item['videos']}
-        missing = [dict(video, enabled=False) for name, video in fresh.items() if name not in own]
+        missing = [dict(video, enabled=False) for name, video in (fresh if item['id'] in monitors else every).items()
+                   if name not in own]
         if missing:
             changes.append((item['id'], item['videos'] + missing, False))
     return changes
 
 
 def remember_videos(lists):
-    write(STATE / 'videos.json', json.dumps(sorted({video['filename'] for item in lists for video in item['videos']}),
-                                            ensure_ascii=False))
+    # Monitors unplugged now stay known, so their removals are respected later.
+    monitors = {*known_videos()[1], *(item['id'] for item in lists)}
+    write(STATE / 'videos.json', json.dumps(dict(
+        videos=sorted({video['filename'] for item in lists for video in item['videos']}),
+        monitors=sorted(monitors)), ensure_ascii=False))
+
+
+def known_videos():
+    saved = read_json(STATE / 'videos.json', {})
+    saved = saved if isinstance(saved, dict) else {}
+    return set(saved.get('videos', ())), set(saved.get('monitors', ()))
 
 
 def sync_videos():
     lists = video_lists()
-    changes = merge_videos(lists, set(read_json(STATE / 'videos.json', [])))
+    changes = merge_videos(lists, *known_videos())
     write_videos(changes)
     remember_videos(video_lists() if changes else lists)
     print('Listas de vídeos conferidas.' if not changes else f'Vídeos novos adicionados em {len(changes)} monitor(es).')
@@ -577,6 +604,7 @@ def sync_automatic(enabled):
         for unit in (path, service):
             unit.unlink(missing_ok=True)
         query(['systemctl', '--user', 'daemon-reload'], optional=True)
+        write(STATE / 'videos-separados', '')
         print('As listas de vídeos voltaram a ser separadas por monitor.')
         return
     sync_videos()
@@ -594,6 +622,7 @@ def sync_automatic(enabled):
         path.unlink()
         service.unlink()
         raise
+    (STATE / 'videos-separados').unlink(missing_ok=True)
     print('Pronto: um vídeo novo em um monitor passa a aparecer na lista dos outros.')
 
 
@@ -686,7 +715,8 @@ def clock(*arguments):
 
 
 NOTICES = {
-    'smart-video': 'O plugin é baixado do projeto oficial no GitHub e já fica em português. '
+    'smart-video': 'O plugin é baixado da KDE Store e traduzido para português. Um vídeo adicionado em um monitor '
+                   'passa a aparecer na lista de todos. '
                    'Ao atualizar, o painel do Plasma reinicia por alguns segundos.',
     'relogio-japones': 'O relógio entra na área de trabalho. O tamanho e o canto são ajustados em Configurar.',
     'nvibrant': 'As cores ficam mais vivas na hora e a cada início do sistema. A intensidade é ajustada em Configurar.',
@@ -712,7 +742,7 @@ def rows(platform):
     folder = video_folder()
     metadata = read_json(folder / 'metadata.json', {}) if folder else {}
     add('smart-video', 'Smart Video Wallpaper', 'smart-video', 'Vídeos como papel de parede, em português e em todos os monitores',
-        folder is not None, str(metadata.get('KPlugin', {}).get('Version', '')), origin='Papel de parede do Plasma',
+        folder is not None, str(metadata.get('KPlugin', {}).get('Version', '')), origin='KDE Store',
         configure=True, updatable=folder is None or folder.is_relative_to(DATA),
         removable=folder is not None and folder.is_relative_to(DATA))
     package = DATA / 'plasma/plasmoids' / CLOCK
