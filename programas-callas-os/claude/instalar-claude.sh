@@ -188,7 +188,7 @@ conferir_bibliotecas() {
 }
 
 criar_atalhos() {
-    local id origem tamanho
+    local id origem tamanho largura maior=0 icone=claude-desktop
     # O KDE e o login pelo navegador localizam o aplicativo por este nome.
     id=$(grep -aoE '"desktopName"[[:space:]]*:[[:space:]]*"[A-Za-z0-9._-]+\.desktop"' "$app/resources/app.asar" |
         sed -n '1s/.*"\([^"]*\)\.desktop"$/\1/p' || true)
@@ -197,6 +197,10 @@ criar_atalhos() {
         [[ -f $origem ]] || continue
         tamanho=${origem%/apps/*}; tamanho=${tamanho##*/}
         install -Dm 0644 "$origem" "$icons/$tamanho/apps/claude-desktop.png"
+        # O menu do KDE pode manter em cache que o nome não existe; o caminho
+        # completo do maior ícone oficial não depende desse cache.
+        largura=${tamanho%%x*}
+        if [[ $largura =~ ^[0-9]+$ ]] && ((largura > maior)); then maior=$largura; icone=$origem; fi
     done
     install -d "$applications"
     apagar_atalhos
@@ -224,7 +228,7 @@ Name=Claude
 Comment=Chat e Claude Code
 Exec="$raiz/abrir" %u
 TryExec=$raiz/abrir
-Icon=claude-desktop
+Icon=$icone
 Terminal=false
 Categories=Development;Utility;Network;
 Keywords=Claude;Code;Chat;IA;

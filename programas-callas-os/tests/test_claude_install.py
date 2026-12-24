@@ -73,9 +73,10 @@ class ClaudeInstallTests(unittest.TestCase):
             shutil.copy2('/bin/sleep', package / 'claude-desktop')
             (package / 'resources/app.asar').write_bytes(
                 b'\0\1{"name":"x","desktopName": "com.exemplo.Claude.desktop"}\xff')
-            icon = tree / 'usr/share/icons/hicolor/48x48/apps/claude-desktop.png'
-            icon.parent.mkdir(parents=True)
-            icon.write_bytes(b'png')
+            for size in ('48x48', '256x256', '128x128'):
+                icon = tree / f'usr/share/icons/hicolor/{size}/apps/claude-desktop.png'
+                icon.parent.mkdir(parents=True)
+                icon.write_bytes(b'png')
             tar = self.root / 'data.tar'
             with tarfile.open(tar, 'w') as archive:
                 archive.add(tree / 'usr', './usr')
@@ -124,6 +125,9 @@ class ClaudeInstallTests(unittest.TestCase):
         entry = self.desktop.read_text()
         self.assertIn(f'Exec="{self.data / "callas-claude/abrir"}" %u', entry)
         self.assertIn('StartupWMClass=com.exemplo.Claude\n', entry)
+        icon = self.data / 'callas-claude/icones/256x256/apps/claude-desktop.png'
+        self.assertIn(f'Icon={icon}\n', entry)
+        self.assertTrue(icon.is_file())
         self.assertIn('MimeType=x-scheme-handler/claude;', entry)
         self.assertIn('default com.exemplo.Claude.desktop x-scheme-handler/claude',
                       (self.home / 'mime.log').read_text())
@@ -139,6 +143,18 @@ class ClaudeInstallTests(unittest.TestCase):
         self.publish('1.9.0', '2.0.0')
         updated = self.run_script()
         self.assertIn('Claude 2.0.0 instalado', updated.stdout, updated.stderr)
+
+    def test_same_version_repairs_shortcut_while_application_is_open(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.desktop.write_text(self.desktop.read_text().replace('Icon=/', 'Icon=quebrado/'))
+        process = subprocess.Popen([str(self.app), '60'])
+        try:
+            result = self.run_script()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('Icon=/', self.desktop.read_text())
+        finally:
+            process.kill()
+            process.wait()
 
     def test_running_application_is_preserved(self):
         self.assertEqual(self.run_script().returncode, 0)
