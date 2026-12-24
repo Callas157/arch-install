@@ -5,7 +5,8 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
 
 ## O que ele faz
 
-- Um ícone na bandeja, iniciado com a sessão, sem janela nem pop-up. Aviso de bateria baixa opcional, desligado.
+- Um ícone na bandeja, iniciado com a sessão, sem janela nem pop-up. Aos 10%, uma notificação do
+  sistema com som, uma vez por descarga; os dois podem ser desligados em Geral.
 - Botão direito: uma linha curta por aparelho (`Logitech G733: 53%`). Clicar na linha abre a seção do aparelho.
 - A última carga conhecida continua à vista com o aparelho desligado e depois de reiniciar o PC.
 - Cabo USB do mouse e do teclado detectado sozinho. No fone, a recarga aparece se ele a informar.
@@ -24,7 +25,8 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
   confirmação de cada bloco e para na primeira falha. Os ajustes vêm da cópia guardada na última leitura ou gravação;
   o rádio só é lido se ainda não há cópia ou quando a pessoa pede. No cabo, tudo é relido depois de gravar.
 - A regra udev libera só a interface do fabricante de cada aparelho, nunca a de teclas.
-- Callas Baterias e Solaar só deixam de iniciar quando a pessoa pede, em Geral, e podem voltar pelo mesmo botão.
+- Callas Baterias e Solaar só deixam de iniciar quando a pessoa pede, em Geral, e podem voltar pelo mesmo botão. O cartão
+  só aparece quando um deles ainda abre com a sessão.
 
 ## Alternativas descartadas
 

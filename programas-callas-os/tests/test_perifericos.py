@@ -350,6 +350,8 @@ class AntigosTests(unittest.TestCase):
             self.assertEqual((inicio / 'callas-baterias.desktop').read_text(), 'original')
             self.assertFalse((inicio / 'solaar.desktop').exists())
             self.assertFalse(sistema.antigos_desligados())
+            (inicio / 'freewolf-battery.desktop').write_text('[Desktop Entry]\nHidden=true\n')
+            self.assertEqual(sistema.antigos_presentes(), ['callas-baterias.desktop', 'solaar.desktop'])  # oculto não conta
 
 
 class InterfaceTests(unittest.TestCase):
@@ -394,14 +396,71 @@ class InterfaceTests(unittest.TestCase):
         self.central.janela.close()
         self.assertFalse(self.central.janela.isVisible())
 
-    def test_aviso_so_quando_ligado_nas_opcoes_e_uma_vez(self):
-        with patch.object(self.central.bandeja, 'showMessage') as mostrar:
+    def test_alerta_aos_10_por_cento_uma_vez_por_descarga(self):
+        with patch.object(self.app.alerta, 'avisar') as avisar:
+            self.leitura('fone', nivel=11)
+            self.leitura('mouse', nivel=9, cabo=True)        # carregando
+            self.leitura('teclado', nivel=5, ligado=False)   # só a última carga guardada
+            avisar.assert_not_called()
+            for nivel in (10, 9, 11, 10):  # oscilar em volta de 10% não repete o alerta
+                self.leitura('fone', nivel=nivel)
+            avisar.assert_called_once()
+            self.assertEqual(avisar.call_args.args[1:], ('Logitech G733', '10%', True))
+            self.leitura('mouse', nivel=9, estimada=True)    # saiu do cabo ainda baixo
+            self.assertEqual(avisar.call_args.args[1:], ('Attack Shark X6', '~9%', True))
+            self.leitura('fone', nivel=60)
             self.leitura('fone', nivel=10)
-            mostrar.assert_not_called()
-            self.central.config.por('avisar', True)
-            self.leitura('fone', nivel=9)
-            self.leitura('fone', nivel=8)
+            self.assertEqual(avisar.call_count, 3)
+
+    def test_alerta_do_controle_usa_o_nivel_e_respeita_as_opcoes(self):
+        with patch.object(self.app.alerta, 'avisar') as avisar:
+            self.leitura('controle', faixa='normal')
+            avisar.assert_not_called()
+            self.central.config.por('som', False)
+            self.leitura('controle', faixa='baixa')
+            self.assertEqual(avisar.call_args.args[1:], ('Controle Xbox', 'baixa', False))
+            self.central.config.por('avisar', False)
+            self.leitura('fone', nivel=5)
+            avisar.assert_called_once()
+
+    def test_alerta_sem_notify_send_usa_o_icone_da_bandeja(self):
+        from callas_perifericos import alerta
+        with patch.object(alerta.shutil, 'which', return_value=None), \
+                patch.object(self.central.bandeja, 'showMessage') as mostrar:
+            alerta.avisar(self.central, 'Logitech G733', '10%', True)
             mostrar.assert_called_once()
+
+    def test_clicar_na_notificacao_abre_o_aplicativo(self):
+        from callas_perifericos import alerta
+        falso = self.estado.ESTADO / 'notify-send'
+        falso.parent.mkdir(parents=True, exist_ok=True)
+        falso.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$0.txt"\necho default\n')
+        falso.chmod(0o755)
+        with patch.object(alerta.shutil, 'which', lambda nome: str(falso) if nome == 'notify-send' else None), \
+                patch.object(self.central, 'abrir') as abrir:
+            alerta.avisar(self.central, 'Logitech G733', '10%', False)
+            limite = time.monotonic() + 5
+            while not abrir.called and time.monotonic() < limite:
+                self.qt.processEvents()
+            abrir.assert_called_once()
+        self.assertIn('Logitech G733: bateria em 10%', Path(str(falso) + '.txt').read_text())
+
+    def test_sobre_leva_ao_repositorio(self):
+        from callas_perifericos import paginas
+        self.central.abrir('sobre')
+        pagina = self.central.janela.pilha.currentWidget()
+        self.assertEqual(pagina.chave, 'sobre')
+        with patch.object(paginas.QDesktopServices, 'openUrl') as abrir:
+            pagina.repositorio.click()
+        self.assertEqual(abrir.call_args.args[0].toString(), 'https://github.com/Callas157/arch-install')
+
+    def test_cartao_dos_antigos_so_aparece_se_houver_algum(self):
+        from callas_perifericos import sistema
+        for presentes, visivel in (([], False), (['solaar.desktop'], True)):
+            with patch.object(sistema, 'antigos_presentes', return_value=presentes), \
+                    patch.object(sistema, 'antigos_desligados', return_value=False):
+                self.central.abrir('geral')
+                self.assertEqual(self.central.janela.paginas['geral'].antigos.isVisible(), visivel)
 
     def test_mouse_envia_so_o_que_mudou(self):
         self.central.abrir('mouse')

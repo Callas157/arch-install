@@ -40,7 +40,13 @@ def comando(*argumentos):
 
 
 def antigos_presentes():
-    return [nome for nome in ANTIGOS if (CONFIG / 'autostart' / nome).is_file() or (SISTEMA / nome).is_file()]
+    """Os que ainda abrem com a sessão. Um arquivo do usuário vale mais que o do sistema, e Hidden=true o desativa."""
+    def abre(nome):
+        for caminho in (CONFIG / 'autostart' / nome, SISTEMA / nome):
+            if caminho.is_file():
+                return 'Hidden=true' not in caminho.read_text(encoding='utf-8', errors='replace')
+        return False
+    return [nome for nome in ANTIGOS if abre(nome)]
 
 
 def antigos_desligados():

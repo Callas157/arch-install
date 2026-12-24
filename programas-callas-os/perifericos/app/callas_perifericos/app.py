@@ -10,16 +10,16 @@ from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QButtonGroup, QHBoxLayout, QMainWindow, QMenu, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget
 
-from . import NOME, estado, sistema
+from . import NOME, alerta, estado, sistema
 from .controle import Controle
 from .fone import Fone
 from .mouse import Mouse
 from .pagina_mouse import PaginaMouse
-from .paginas import PaginaBaterias, PaginaControle, PaginaFone, PaginaGeral, PaginaTeclado
+from .paginas import PaginaBaterias, PaginaControle, PaginaFone, PaginaGeral, PaginaSobre, PaginaTeclado
 from .teclado import Teclado
 from .visual import AZUL, CINZA, ESTILO, icone, logo, texto
 
-PAGINAS = (PaginaBaterias, PaginaFone, PaginaMouse, PaginaTeclado, PaginaControle, PaginaGeral)
+PAGINAS = (PaginaBaterias, PaginaFone, PaginaMouse, PaginaTeclado, PaginaControle, PaginaGeral, PaginaSobre)
 
 
 class Central(QObject):
@@ -42,6 +42,7 @@ class Central(QObject):
             self.linhas[chave] = self.menu.addAction('', lambda c=chave: self.abrir(c))
         self.menu.addSeparator()
         self.menu.addAction('Abrir configurações', lambda: self.abrir('baterias'))
+        self.menu.addAction('Sobre', lambda: self.abrir('sobre'))
         self.menu.addAction('Sair', QApplication.quit)
         self.bandeja.setContextMenu(self.menu)
         self.bandeja.activated.connect(self.clicou)
@@ -78,12 +79,11 @@ class Central(QObject):
         self.bandeja.setToolTip('\n'.join(a.text() for a in self.linhas.values() if a.isVisible()) or NOME)
         baixas = {c for c, aparelho in self.aparelhos.items() if aparelho.leitura.baixa and not aparelho.leitura.cabo}
         self.bandeja.setIcon(logo(bool(baixas)))
-        for baixa in baixas - self.avisados:
-            aparelho = self.aparelhos[baixa]
-            if aparelho.leitura.ligado and self.config.ler('avisar', False):
-                self.avisados.add(baixa)
-                self.bandeja.showMessage(NOME, f'{aparelho.nome}: bateria em {aparelho.leitura.curta}.', logo(True))
-        self.avisados &= baixas
+        if alerta.recuperou(leitura):
+            self.avisados.discard(chave)
+        elif alerta.precisa(leitura) and chave not in self.avisados and self.config.ler('avisar', True):
+            self.avisados.add(chave)
+            alerta.avisar(self, self.aparelhos[chave].nome, leitura.valor, self.config.ler('som', True))
         if self.janela:
             self.janela.recebeu(chave, leitura)
 

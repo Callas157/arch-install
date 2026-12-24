@@ -29,10 +29,18 @@ A instalação começa pela [ISO oficial do Arch Linux](https://archlinux.org/do
 >
 > Faça backup dos seus arquivos antes de começar e confira o modelo e o tamanho do disco.
 
-No terminal da ISO, como `root`, copie e execute o comando do **[link curto](https://bit.ly/archcallas157)**:
+Para instalar o Callas OS pela ISO, no terminal da ISO como `root`, copie e execute **um dos dois comandos** abaixo.
+
+**[Link curto](https://bit.ly/archcallas157)**
 
 ```bash
 bash <(curl -sL bit.ly/archcallas157)
+```
+
+**[Link direto do GitHub](https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)
 ```
 
 Escolha o disco, informe seu usuário e senha e siga as etapas na tela. Ao concluir, remova a mídia da ISO e reinicie.
@@ -63,42 +71,95 @@ curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/program
 
 O desinstalador restaura a aparência anterior e remove a Central e os temas dela. Os aplicativos instalados e seus arquivos pessoais são preservados. No Callas OS, a Central faz parte do sistema e não é removida por este comando.
 
+## Central Callas OS
+
+Um só lugar para instalar programas, trocar o visual e cuidar do sistema. No Callas OS, ela já vem nos **Favoritos** do menu do KDE. Em outra distribuição com KDE Plasma, use o [link da Central](#baixar-a-central).
+
+<p align="center">
+  <img src="assets/readme/central-programas.png" alt="Aba Programas da Central Callas OS com Claude Code, Smart Video Wallpaper, Ark, Bazaar, Boxes e Brave" width="720">
+</p>
+
+| Aba | O que você faz nela |
+| --- | --- |
+| **Estação de trabalho** | Configura monitores e armazenamento, vê o hardware, limpa e diagnostica o sistema |
+| **Aparência** | Aplica um dos seis temas Glass na área de trabalho e na tela de bloqueio |
+| **Programas** | Instala, atualiza e remove aplicativos com um clique |
+| **Atualizações** | Atualiza o sistema e os aplicativos, sempre quando você mandar |
+
+## Callas Periféricos
+
+A bateria do fone, do mouse, do teclado e do controle em **um só ícone** ao lado do relógio. Para instalar, abra a Central e vá em **Programas → Callas Periféricos**.
+
+<p align="center">
+  <img src="assets/readme/callas-perifericos.png" alt="Callas Periféricos com a bateria do Logitech G733, do Attack Shark X6, do FreeWolf F75 e do controle Xbox" width="720">
+</p>
+
+<table>
+  <tr>
+    <td width="36%" align="center">
+      <img src="assets/readme/callas-perifericos-menu.png" alt="Menu do ícone com a bateria de cada aparelho" width="191"><br>
+      <strong>Botão direito no ícone</strong>
+    </td>
+    <td width="64%">
+      <ul>
+        <li><strong>Aviso aos 10%:</strong> notificação do sistema com som, uma vez por descarga.</li>
+        <li><strong>Sempre à vista:</strong> a última carga continua na lista com o aparelho desligado.</li>
+        <li><strong>Cabo reconhecido sozinho:</strong> a lista mostra a porcentagem e “carregando”.</li>
+        <li><strong>Discreto:</strong> inicia com o sistema sem abrir janela.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+| Aparelho | Bateria | Ajustes |
+| --- | --- | --- |
+| Fone Logitech G733 | Porcentagem | Luzes, equalizador, retorno do microfone e desligamento automático |
+| Mouse Attack Shark X6 | Porcentagem; sem fio, pode ser estimada (`~80%`) | Botões, macros, DPI, sensor, taxa de resposta e luz |
+| Teclado FreeWolf F75 | Porcentagem | — |
+| Controle do Xbox, no receptor USB | Nível: cheia, alta, normal ou baixa | Brilho da logo |
+
+Funciona no Callas OS, Arch Linux, CachyOS, Fedora e Bazzite.
+
 ## Aplicativos
 
-| Para quê | O que vem no Callas OS |
-| --- | --- |
-| Jogar | Steam **(nativo)** · ProtonPlus **(Flatpak)** |
-| Conversar | Discord **(nativo)** |
-| Navegar | Brave Origin **(nativo, AUR)** na instalação limpa, com Bonjourr e [SteamDB](https://steamdb.info/extension/) |
-| Gravar e editar | GPU Screen Recorder **(nativo)** · Shotcut **(nativo)** |
-| Ouvir música | Spotify **(nativo, AUR)** |
-| Assistir a vídeos | Haruna **(nativo)** |
-| Baixar arquivos | qBittorrent **(nativo)** |
-| Instalar e acompanhar apps | Bazaar **(Flatpak)** · Mission Center **(Flatpak)** |
-| Gerenciar arquivos | Dolphin **(nativo)** · Ark **(nativo)** |
-| Máquinas virtuais | GNOME Boxes **(nativo)**, com suporte a redirecionamento USB |
-| Baterias de periféricos | Callas Baterias **(aplicativo do projeto)**, para FreeWolf F75 e variantes Attack Shark suportadas |
-| Acessórios e sistema | Solaar **(nativo)** · Konsole **(nativo)** · Kate **(nativo)** · Spectacle **(nativo)** · Fastfetch **(nativo)** · NekoFetch **(nativo, script do projeto)** |
+O que já vem instalado no Callas OS:
 
-Os aplicativos nativos são instalados no sistema. Os marcados com **AUR** vêm do Arch User Repository, e os **Flatpaks**, do Flathub. O **Claude Code** e o **Codex** são opcionais e podem ser instalados na aba **Programas** da Central.
+| Para quê | Aplicativos |
+| --- | --- |
+| Jogar | Steam · ProtonPlus **(Flatpak)** |
+| Conversar | Discord |
+| Navegar | Brave Origin **(AUR)**, com Bonjourr e [SteamDB](https://steamdb.info/extension/) |
+| Gravar e editar | GPU Screen Recorder · Shotcut |
+| Ouvir e assistir | Spotify **(AUR)** · Haruna |
+| Baixar arquivos | qBittorrent |
+| Instalar e acompanhar apps | Bazaar **(Flatpak)** · Mission Center **(Flatpak)** |
+| Arquivos e máquinas virtuais | Dolphin · Ark · GNOME Boxes |
+| Periféricos | Callas Baterias **(do projeto)** · Solaar |
+| Sistema | Konsole · Kate · Spectacle · Fastfetch · NekoFetch |
+
+Os que não têm marcação vêm dos repositórios do Arch. Na aba **Programas**, você também encontra opcionais como **Claude Code**, **Codex**, **Callas Periféricos**, Epic Games Launcher, papel de parede em vídeo e relógios para a área de trabalho.
 
 ## Drivers e periféricos
 
-| Hardware | Preparação do sistema |
+O instalador reconhece o hardware e prepara o que ele precisa:
+
+| Hardware | Preparação |
 | --- | --- |
-| NVIDIA compatível com `nvidia-open` | **610.57.04** Open DKMS por padrão, Vulkan e bibliotecas de 32 bits |
+| NVIDIA compatível com `nvidia-open` | Driver Open DKMS atual do Arch, Vulkan e bibliotecas de 32 bits |
 | AMD Radeon | Mesa, RADV e Vulkan |
 | Intel | Mesa e Vulkan Intel |
-| Logitech G920 | Driver nativo e troca automática do modo USB |
-| Acessórios Logitech compatíveis | Gerenciamento pelo Solaar |
-| FreeWolf F75 e variantes Attack Shark suportadas | Indicadores de bateria pelo Callas Baterias; suporte depende da identificação HID do dispositivo |
-| Rise Mode Aura Ice Black `aa88:8666` | Driver preparado quando o dispositivo é detectado |
+| Volante Logitech G920 | Driver nativo e troca automática do modo USB |
+| Rise Mode Aura Ice Black `aa88:8666` | Temperatura no display, quando o aparelho é detectado |
 
-A instalação inclui os kernels **Linux e Linux LTS** atuais do Arch, com seus headers. O LTS tem uma entrada de recuperação no GRUB. Em GPUs compatíveis, o instalador usa a pilha NVIDIA assinada do Arquivo do Arch e confere os módulos nos dois kernels. Os painéis **Kernel Linux** e **Driver NVIDIA** permitem trocar ou reverter versões compatíveis. A administração direta pelo Pacman segue disponível.
+O sistema vem com dois kernels, **Linux** e **Linux LTS**. O LTS fica no menu de inicialização como entrada de recuperação. Os painéis **Kernel Linux** e **Driver NVIDIA** da Central trocam ou revertem versões.
 
 ## Identidade visual
 
-O ambiente inicia com o tema **Callas Blue**, painel inferior e o wallpaper escuro na tela de login e na tela de bloqueio. Os seis temas globais estão na aba **Aparência** da Central e nas configurações do KDE. A troca do fundo da tela de login é manual.
+O Callas OS inicia com o tema **Callas Blue** e o wallpaper escuro nas telas de login e de bloqueio. Os outros temas ficam em **Central → Aparência**.
+
+<p align="center">
+  <img src="assets/readme/central-aparencia.png" alt="Aba Aparência da Central com os seis temas Glass e as prévias da área de trabalho e da tela de bloqueio" width="720">
+</p>
 
 <table>
   <tr>
@@ -113,23 +174,18 @@ O ambiente inicia com o tema **Callas Blue**, painel inferior e o wallpaper escu
   </tr>
 </table>
 
-Veja também a [arte da tela de inicialização do Plymouth](assets/plymouth/callas/splash.png) e a [coleção de wallpapers](assets/wallpapers/).
+Veja também a [tela de inicialização](assets/plymouth/callas/splash.png) e a [coleção de wallpapers](assets/wallpapers/).
 
 ## Atualizações
 
-Abra a **Central Callas OS** nos **Favoritos** do menu do KDE. As atualizações na Central são manuais. Steam e Discord mantêm seus próprios atualizadores.
+Nada atualiza sozinho pela Central: você escolhe a hora. Steam e Discord mantêm os próprios atualizadores.
 
-<p align="center">
-  <img src="assets/readme/central-atualizacoes.png" alt="Aba Atualizações da Central Callas OS com as ações Aplicar atualização e Atualizar geral" width="900">
-</p>
-
-| Onde | O que você pode fazer |
+| No Callas OS | O que faz |
 | --- | --- |
-| **Atualizações → Callas OS Update** | Aplica correções, configurações e migrações do projeto, preservando kernel, headers e NVIDIA |
-| **Atualizações → Atualizar geral** | Atualiza o Arch, AUR e Flatpaks, preserva a versão NVIDIA escolhida e verifica a compatibilidade e o boot |
-| **Programas → Atualizar aplicativos nativos** | Atualiza aplicativos compatíveis com a base instalada |
-| **Estação de trabalho** | Configura monitores, kernel e drivers e reúne ferramentas de limpeza, armazenamento e backups |
+| **Callas OS Update** | Traz as novidades do projeto, sem mexer em kernel e NVIDIA |
+| **Atualizar geral** | Atualiza Arch, AUR e Flatpaks e confere se o sistema vai iniciar bem |
+| **Programas → Atualizar aplicativos nativos** | Atualiza só os aplicativos |
 
-Se uma operação ficar pendente, veja os detalhes em **Atividade**. Logs e backups ficam em **Documentos → Callas OS**. [Detalhes sobre atualizações de kernel e NVIDIA](programas-callas-os/instrucoes/atualizacao-kernel.md)
+Se algo ficar pendente, veja **Atividade** na Central. Logs e backups ficam em **Documentos → Callas OS**. [Detalhes sobre kernel e NVIDIA](programas-callas-os/instrucoes/atualizacao-kernel.md)
 
 **[Versão atual](programas-callas-os/atualizador/VERSION)** · **[Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)**

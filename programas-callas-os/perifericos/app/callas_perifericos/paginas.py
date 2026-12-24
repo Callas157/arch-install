@@ -1,9 +1,10 @@
-"""Seções da janela: Baterias, Fone, Teclado, Controle e Geral. O mouse tem arquivo próprio."""
-from PySide6.QtCore import Qt, QTimer
+"""Seções da janela: Baterias, Fone, Teclado, Controle, Geral e Sobre. O mouse tem arquivo próprio."""
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QScrollArea, QVBoxLayout, QWidget
 
-from . import __version__, fone, sistema
-from .visual import CINZA, Barra, Cor, Deslizante, Lista, AZUL, botao, cartao, icone, linha, texto
+from . import NOME, REPOSITORIO, __version__, alerta, fone, sistema
+from .visual import CINZA, Barra, Cor, Deslizante, Lista, AZUL, botao, cartao, icone, linha, logo, texto
 
 
 class Pagina(QWidget):
@@ -326,24 +327,30 @@ class PaginaGeral(Pagina):
         self.inicio = QCheckBox('Iniciar com o sistema, só com o ícone ao lado do relógio')
         self.inicio.clicked.connect(self.mudar_inicio)
         coluna.addWidget(self.inicio)
-        self.alerta = QCheckBox('Avisar uma vez quando uma bateria ficar baixa')
-        self.alerta.clicked.connect(lambda ligado: self.central.config.por('avisar', ligado))
+        self.alerta = QCheckBox(f'Avisar quando a bateria de um aparelho chegar a {alerta.LIMITE}%')
+        self.alerta.clicked.connect(lambda ligado: (self.central.config.por('avisar', ligado), self.som.setEnabled(ligado)))
         coluna.addWidget(self.alerta)
-        antigos = cartao(self.coluna, 'Callas Baterias e Solaar', 'Este aplicativo faz o papel dos dois. Desligue os antigos '
-                         'para não ver ícones repetidos nem os pop-ups deles. Nada é desinstalado e dá para voltar atrás.')
+        self.som = QCheckBox('Tocar um som junto com o aviso')
+        self.som.clicked.connect(lambda ligado: self.central.config.por('som', ligado))
+        coluna.addWidget(self.som)
+        coluna.addWidget(texto('O aviso aparece uma vez por descarga. O controle do Xbox não informa porcentagem: nele, '
+                               'o aviso vem quando o nível fica baixo.', 'fraco'))
+        coluna.addWidget(botao('Testar o aviso', lambda: alerta.avisar(self.central, 'Teste', f'{alerta.LIMITE}%', self.som.isChecked())),
+                         0, Qt.AlignLeft)
+        antigos = cartao(self.coluna, 'Ícones repetidos', 'O Callas Baterias ou o Solaar ainda abre com o sistema e mostra as '
+                         'mesmas baterias. Este botão só impede que eles abram sozinhos: nada é desinstalado, e dá para voltar atrás.')
+        self.antigos = antigos.parentWidget()
         self.trocar = botao('', self.mudar_antigos)
         antigos.addWidget(self.trocar, 0, Qt.AlignLeft)
-        sobre = cartao(self.coluna, 'Sobre')
-        sobre.addWidget(texto(f'Callas Periféricos {__version__}. Não tem ligação com Logitech, Attack Shark, FreeWolf ou Microsoft.'))
-        sobre.addWidget(texto('O formato do mouse foi conferido com as notas dos projetos rust-shark, ATKsoft, '
-                              'attack-shark-x11-driver e attack-shark-r1-rs (licença MIT); o do fone, com o Solaar.', 'fraco'))
 
     def abrir(self):
         self.inicio.setChecked(sistema.inicia_sozinho())
-        self.alerta.setChecked(bool(self.central.config.ler('avisar', False)))
+        self.alerta.setChecked(bool(self.central.config.ler('avisar', True)))
+        self.som.setChecked(bool(self.central.config.ler('som', True)))
+        self.som.setEnabled(self.alerta.isChecked())
         desligados = sistema.antigos_desligados()
-        self.trocar.setText('Voltar a iniciar os antigos' if desligados else 'Desligar os antigos')
-        self.trocar.setEnabled(desligados or bool(sistema.antigos_presentes()))
+        self.trocar.setText('Deixar os antigos abrirem de novo' if desligados else 'Não abrir mais os antigos')
+        self.antigos.setVisible(desligados or bool(sistema.antigos_presentes()))
 
     def mudar_inicio(self, ligar):
         try:
@@ -365,3 +372,38 @@ class PaginaGeral(Pagina):
             mensagem = f'Não consegui concluir: {erro.strerror}'
         self.abrir()
         self.aviso.setText(mensagem)
+
+
+class PaginaSobre(Pagina):
+    chave, titulo = 'sobre', 'Sobre'
+
+    def montar(self):
+        self.situacao.hide()
+        coluna = cartao(self.coluna)
+        topo = QHBoxLayout()
+        topo.setSpacing(16)
+        imagem = QLabel()
+        imagem.setPixmap(logo().pixmap(64, 64))
+        topo.addWidget(imagem, 0, Qt.AlignTop)
+        nomes = QVBoxLayout()
+        nomes.addWidget(texto(NOME, 'titulo'))
+        nomes.addWidget(texto(f'Versão {__version__}', 'fraco'))
+        topo.addLayout(nomes, 1)
+        coluna.addLayout(topo)
+        coluna.addWidget(texto('Bateria e ajustes do fone Logitech G733, do mouse Attack Shark X6, do teclado FreeWolf F75 e do '
+                               'controle do Xbox, em um só ícone ao lado do relógio.'))
+        distro = cartao(self.coluna, 'Parte do Callas OS')
+        distro.addWidget(texto('O Callas OS é uma distribuição Linux brasileira, baseada no Arch Linux com KDE Plasma, feita para jogos '
+                               'e uso diário. O Callas Periféricos nasceu nele e também funciona no Arch, CachyOS, Fedora e Bazzite, '
+                               'pela Central Callas OS.'))
+        fileira = QHBoxLayout()
+        self.repositorio = botao('Abrir o Callas OS no GitHub', lambda: QDesktopServices.openUrl(QUrl(REPOSITORIO)), True)
+        novidades = botao('Ver as novidades', lambda: QDesktopServices.openUrl(
+            QUrl(REPOSITORIO + '/blob/main/programas-callas-os/atualizador/CHANGELOG.md')))
+        fileira.addWidget(self.repositorio)
+        fileira.addWidget(novidades)
+        fileira.addStretch()
+        distro.addLayout(fileira)
+        creditos = cartao(self.coluna, 'Agradecimentos')
+        creditos.addWidget(texto('Projetos livres que ajudaram a entender os aparelhos: Solaar no fone; rust-shark, ATKsoft, '
+                                 'attack-shark-x11-driver e attack-shark-r1-rs no mouse; OpenRGBAK820Plugin no teclado.', 'fraco'))

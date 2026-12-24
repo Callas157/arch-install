@@ -123,9 +123,10 @@ class DistributionTests(unittest.TestCase):
         self.assertIn(' | bash', readme)
         self.assertTrue(installer.with_name('desinstalar-central.sh').is_file())
         self.assertIn('/programas-callas-os/central/desinstalar-central.sh | bash', readme)
-        self.assertIn('bit.ly/archcallas157', readme)
-        for removed in ('instalar-claude.sh', 'main/instalar-arch.sh'):
-            self.assertNotIn(removed, readme)
+        # Os dois comandos da ISO ficam no README: o curto e o longo. Nenhum sai sem pedido expresso.
+        self.assertIn('bash <(curl -sL bit.ly/archcallas157)', readme)
+        self.assertIn('bash <(curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)', readme)
+        self.assertNotIn('instalar-claude.sh', readme)
 
     def test_standalone_installer_is_user_scoped_for_atomic_desktops(self):
         repository = Path(__file__).resolve().parents[2]

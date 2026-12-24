@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.60.0 — 2026-12-24
+
+- **Callas Periféricos 1.1.0**: quando o fone, o mouse ou o teclado chega a **10%** de bateria, aparece uma notificação do sistema com som, uma vez por descarga. O controle do Xbox não informa porcentagem: nele, o aviso vem quando o nível fica baixo. Em **Geral**, dá para testar o aviso ou desligar a notificação e o som.
+- **Sobre** ganhou página própria e entrada no menu do ícone, com a versão, a ligação com o Callas OS e botões para o repositório no GitHub e para as novidades.
+- A opção sobre o Callas Baterias e o Solaar explica o que faz e só aparece quando um deles ainda abre com o sistema.
+
 ## 3.59.0 — 2026-12-24
 
 - **Callas Periféricos** em **Programas**, para qualquer distribuição: um só ícone ao lado do relógio com a bateria do fone Logitech G733, do mouse Attack Shark X6, do teclado FreeWolf F75 e do controle Xbox no receptor USB. Ele inicia com o sistema sem abrir janela nem pop-up.
