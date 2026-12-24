@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.49.0 — 2026-12-24
+
+- O Update retém um pacote do AUR quando o mantenedor muda e explica como conferir e aceitar o novo. Os demais pacotes continuam sendo atualizados. A proteção responde à onda de pacotes órfãos sequestrados no AUR em 2026.
+- Antes de instalar um pacote do AUR, o Callas OS lê o script que roda como administrador e recusa o pacote se o script baixar e executar código, como nos ataques com `npm install`. A verificação cobre padrões conhecidos e não substitui a leitura da receita.
+- A atualização individual de aplicativos do AUR na aba Programas volta a funcionar. Antes, a Central encerrava com erro porque o aplicativo já estava instalado.
+- O registro da ferramenta do HD500G é criado e gravado com a conta do usuário, sem que o administrador abra arquivos na pasta pessoal.
+- A política de assinaturas do Pacman é substituída por inteiro, sem risco de ficar pela metade em uma queda de energia.
+
 ## 3.48.0 — 2026-12-24
 
 - A aba Kernel Linux oferece **Preparar para Fortnite**. O botão instala o kernel CachyOS EAC, assina as entradas do Arch e reinicia na BIOS. Depois que o usuário limpa as chaves e ativa o Secure Boot, o sistema cadastra os certificados, testa o boot EAC e o torna principal sem outra intervenção.

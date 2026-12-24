@@ -147,9 +147,9 @@ class Installer:
         result = run(['/usr/bin/pacman','-T',dependency],capture=True,check=False)
         if result.returncode not in (0,127): raise RuntimeError(result.stderr or 'Consulta de dependência falhou')
         return result.returncode != 0
-    def install(self,package,dependency=False):
+    def install(self,package,dependency=False,upgrade=False):
         if not NAME.fullmatch(package) or package in PINNED: raise ValueError('Pacote inválido ou NVIDIA bloqueada')
-        if not self.missing(package): return
+        if not upgrade and not self.missing(package): return
         if package in self.visiting or len(self.visiting) >= 16: raise ValueError('Ciclo de dependências no AUR')
         self.visiting.add(package)
         try:
@@ -162,6 +162,9 @@ class Installer:
             result = next((item for item in info.get('results',[]) if item.get('Name')==package),None)
             if not result or not NAME.fullmatch(result.get('PackageBase','')): raise ValueError('Pacote não encontrado no AUR: '+package)
             base = result['PackageBase']
+            policy = native_policy()
+            problem = policy.aur_maintainer_problem(result)
+            if problem: raise ValueError(problem)
             with tempfile.TemporaryDirectory(prefix='callas-aur-install-',dir='/var/tmp') as temp:
                 directory = Path(temp)
                 work = self.workspace(directory)
@@ -195,14 +198,19 @@ class Installer:
                              work=work, checkout=True)
                 archives = self.stage_packages(directory, work, expected)
                 if package not in archives: raise ValueError('Pacote solicitado não foi produzido')
-                native_policy().guarded_transaction(['-U','--needed','--noconfirm',*(['--asdeps'] if dependency else []),*archives.values()], runner=run)
+                for archive in archives.values(): policy.check_install_script(archive)
+                policy.guarded_transaction(['-U','--needed','--noconfirm',*(['--asdeps'] if dependency else []),*archives.values()], runner=run)
+                policy.remember_new_aur([result])
         finally: self.visiting.remove(package)
 
 def main():
     os.environ['CALLAS_KERNEL_UPDATE_CONTEXT'] = 'apps'
-    if os.geteuid()!=0 or len(sys.argv)<3: raise ValueError('Uso interno: callas-aur-install USUARIO PACOTE...')
+    if os.geteuid()!=0 or len(sys.argv)<3: raise ValueError('Uso interno: callas-aur-install USUARIO [--upgrade] PACOTE...')
     installer=Installer(sys.argv[1])
-    for package in sys.argv[2:]: installer.install(package)
+    packages=sys.argv[2:]
+    # The Central updates one installed application by rebuilding it.
+    upgrade=packages[0]=='--upgrade'
+    for package in packages[upgrade:]: installer.install(package,upgrade=upgrade)
 
 if __name__=='__main__':
     try: main()

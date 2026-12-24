@@ -135,6 +135,8 @@ class ShellTests(unittest.TestCase):
             base = Path(temp)
             (base / 'etc').mkdir()
             (base / 'etc/pacman.conf').write_text('[options]\nSigLevel = Never\n[core]\nSigLevel = Never\n')
+            os.link(base / 'etc/pacman.conf', base / 'previous.conf')
+            (base / 'etc/pacman.conf').chmod(0o640)
             bindir = base / 'bin'; bindir.mkdir()
             fake = bindir / 'pacman'
             fake.write_text('#!/bin/bash\n[[ $1 == -Q || $1 == -Qq ]] && exit 1\nexit 23\n')
@@ -151,6 +153,10 @@ class ShellTests(unittest.TestCase):
             policy = (base / 'etc/pacman.conf').read_text()
             self.assertNotIn('SigLevel = Never', policy)
             self.assertIn('SigLevel = Required', policy)
+            # Replaced as a whole: a power cut never leaves a truncated policy.
+            self.assertIn('SigLevel = Never', (base / 'previous.conf').read_text())
+            self.assertEqual((base / 'etc/pacman.conf').stat().st_mode & 0o777, 0o640)
+            self.assertEqual([p.name for p in (base / 'etc').glob('*pacman*')], ['pacman.conf'])
 
     def test_kernel_failure_and_success_are_logged_and_marked(self):
         text = (UPDATER / 'callas-kernel-check.sh').read_text()

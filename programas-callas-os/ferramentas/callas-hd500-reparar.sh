@@ -11,9 +11,9 @@ OWNER="${SUDO_USER:-}"
 [[ $EUID == 0 && -n "$OWNER" && "$OWNER" != root ]] && id "$OWNER" >/dev/null ||
   { echo 'Execute com sudo bash, a partir da sua conta normal.' >&2; exit 2; }
 HOME_USER="$(getent passwd "$OWNER" | cut -d: -f6)"
-LOG="$HOME_USER/callas-hd500-$(date +%Y%m%d-%H%M%S).log"
-touch "$LOG"; chown "$OWNER":"$(id -gn "$OWNER")" "$LOG"
-exec > >(tee -a "$LOG") 2>&1
+# A pasta pertence ao usuario: root nunca abre nem muda o dono de um arquivo nela.
+LOG="$(runuser -u "$OWNER" -- mktemp "$HOME_USER/callas-hd500-$(date +%Y%m%d-%H%M%S)-XXXXXX.log")"
+exec > >(runuser -u "$OWNER" -- tee -a "$LOG") 2>&1
 fail(){ echo "FALHA: $*"; echo "Log: $LOG"; exit 1; }
 phase(){ printf '\n==> %s\n' "$*"; }
 trap 'echo "Erro na linha $LINENO; log: $LOG" >&2' ERR

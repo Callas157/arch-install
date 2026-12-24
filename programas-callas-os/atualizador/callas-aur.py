@@ -207,6 +207,16 @@ def run_update(apps_only=False):
         targets = sorted((upgrades | broken | devel) - PINNED)
         for pkg in targets:
             name(pkg)
+        policy = native_policy()
+        info = policy.aur_info(foreign - PINNED)
+        policy.remember_new_aur(info.values())
+        held = {pkg: problem for pkg in targets if pkg in info
+                and (problem := policy.aur_maintainer_problem(info[pkg]))}
+        for problem in held.values():
+            print('ATENÇÃO: atualização retida. ' + problem, flush=True)
+        targets = [pkg for pkg in targets if pkg not in held]
+        if held and not targets:
+            raise ValueError('; '.join(held.values()))
         if not targets:
             print('AUR atualizado; nenhum pacote sinalizado para recompilação.')
             return
@@ -214,25 +224,47 @@ def run_update(apps_only=False):
         planned = {pkg for kind, _, _, pkgs in actions if kind == 'AUR' for pkg in pkgs}
         if not set(targets) <= planned:
             raise ValueError('O plano não inclui todos os pacotes pendentes')
+        dependencies = policy.aur_info(planned - set(info))
+        # Also covers split packages and dependencies pulled in by this plan.
+        problems = {policy.aur_maintainer_problem(entry) for pkg, entry in {**info, **dependencies}.items() if pkg in planned} - {''}
+        if problems:
+            raise ValueError('; '.join(sorted(problems)))
         for kind, reason, source, pkgs in actions:
             if kind == 'INSTALL':
                 native_policy().guarded_transaction(['-S', '--needed', '--asdeps', '--noconfirm', source + '/' + pkgs[0]], runner=command)
             else:
                 archives = builder.build(source, pkgs)
-                native_policy().guarded_transaction(['-U', '--noconfirm', *archives], runner=command)
+                for archive in archives:
+                    policy.check_install_script(archive)
+                policy.guarded_transaction(['-U', '--noconfirm', *archives], runner=command)
                 new_dependencies = [pkg for pkg in pkgs if pkg not in foreign and reason != 'TARGET']
                 if new_dependencies:
                     command(['/usr/bin/pacman', '-D', '--asdeps', *new_dependencies])
-        remaining = set(builder.run(['/usr/bin/checkrebuild'], capture=True).stdout.split()) & foreign
+        policy.remember_new_aur(dependencies.values())
+        remaining = (set(builder.run(['/usr/bin/checkrebuild'], capture=True).stdout.split()) & foreign) - set(held)
         if remaining:
             raise ValueError('Ainda há pacotes sinalizados após recompilar: ' + ', '.join(sorted(remaining)))
+        if held:
+            raise ValueError('Os demais pacotes foram atualizados. ' + '; '.join(held.values()))
         print('Atualização e recompilações necessárias do AUR concluídas.')
+
+def trust(package):
+    policy = native_policy()
+    info = policy.aur_info([name(package)]).get(package)
+    if not info:
+        raise ValueError('Pacote não encontrado no AUR: ' + package)
+    maintainer = info.get('Maintainer') or ''
+    policy.remember_aur_maintainers({name(info['PackageBase']): maintainer})
+    print(f'{info["PackageBase"]}: mantenedor aceito: {maintainer or "nenhum (órfão)"}. Execute o Update novamente.')
 
 def main():
     os.environ['CALLAS_KERNEL_UPDATE_CONTEXT'] = 'apps'
-    if os.geteuid() != 0 or sys.argv[1:] not in ([], ['--apps-only']):
+    trusting = len(sys.argv) == 3 and sys.argv[1] == '--trust'
+    if os.geteuid() != 0 or not trusting and sys.argv[1:] not in ([], ['--apps-only']):
         raise SystemExit('Uso interno do Atualizador do sistema.')
     os.umask(0o077)
+    if trusting:
+        return trust(sys.argv[2])
     run_update(apps_only=sys.argv[1:] == ['--apps-only'])
 
 if __name__ == '__main__':

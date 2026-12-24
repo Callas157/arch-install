@@ -1,7 +1,9 @@
 """Complete-update regressions; all package/service operations are mocked."""
 import importlib.util
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import types
@@ -106,12 +108,118 @@ class AurTests(unittest.TestCase):
                     out = 'foreign\told-python\n' if self.checks == 1 else ''
                 return types.SimpleNamespace(stdout=out)
             def build(self, base, expected): return ['/private/' + base + '.pkg.tar.zst']
+        policy = aur.native_policy()
         with tempfile.TemporaryDirectory() as temp, patch.object(aur, 'BUILDS_ROOT', Path(temp) / 'builds'), \
-             patch.object(aur, 'Builder', FakeBuilder), patch.object(aur, 'command', command):
+             patch.object(aur, 'Builder', FakeBuilder), patch.object(aur, 'command', command), \
+             patch.object(aur, 'native_policy', return_value=policy), \
+             patch.object(policy, 'AUR_TRUST', Path(temp) / 'trust.json'), \
+             patch.object(policy, 'aur_info', return_value={}), \
+             patch.object(policy, 'check_install_script') as checked:
             aur.run_update()
         installs = [args for args in calls if '-U' in args]
         self.assertEqual(len(installs), 2)
         self.assertTrue(all('--noconfirm' in args for args in installs))
+        self.assertEqual(checked.call_count, 2)
+
+    def update_with_maintainers(self, plan, current, recorded):
+        built = []
+        class FakeBuilder:
+            def __init__(self, directory): pass
+            def run(self, args, capture=False, empty_ok=False):
+                if '-Qua' in args: out = 'app\nother\n'
+                elif '-Po' in args: out = plan([name for name in ('app', 'other') if name in args])
+                else: out = ''
+                return types.SimpleNamespace(stdout=out)
+            def build(self, base, expected):
+                built.append(base); return ['/private/' + base]
+        def command(args, capture=False, empty_ok=False):
+            return types.SimpleNamespace(stdout='app\nother\nquiet\n' if '-Qmq' in args else '')
+        policy = aur.native_policy()
+        info = {name: {'Name': name, 'PackageBase': name, 'Maintainer': who} for name, who in current.items()}
+        with tempfile.TemporaryDirectory() as temp:
+            trust = Path(temp) / 'trust.json'
+            with patch.object(aur, 'BUILDS_ROOT', Path(temp) / 'builds'), \
+                    patch.object(aur, 'Builder', FakeBuilder), patch.object(aur, 'command', command), \
+                    patch.object(aur, 'native_policy', return_value=policy), \
+                    patch.object(policy, 'AUR_TRUST', trust), patch.object(policy, 'check_install_script'), \
+                    patch.object(policy, 'aur_info', side_effect=lambda names: {n: info[n] for n in names if n in info}):
+                policy.remember_aur_maintainers(recorded)
+                error = ''
+                try: aur.run_update()
+                except ValueError as raised: error = str(raised)
+            return built, error, json.loads(trust.read_text())
+
+    def test_package_with_a_new_maintainer_is_held_while_others_update(self):
+        plan = lambda names: ''.join(f'AUR TARGET {name} {name}\n' for name in names)
+        built, error, trust = self.update_with_maintainers(
+            plan, {'app': 'intruso', 'other': 'autor', 'quiet': 'dona'}, {'app': 'autor', 'other': 'autor'})
+        self.assertEqual(built, ['other'])
+        self.assertIn('app', error); self.assertIn('intruso', error); self.assertIn('--trust app', error)
+        self.assertEqual(trust, {'app': 'autor', 'other': 'autor', 'quiet': 'dona'})
+
+    def test_dependency_with_a_new_maintainer_is_never_built(self):
+        plan = lambda names: 'AUR DEP dep dep\nAUR TARGET app app\nAUR TARGET other other\n'
+        built, error, _ = self.update_with_maintainers(
+            plan, {'app': 'autor', 'other': 'autor', 'dep': 'intruso'}, {'dep': 'autor'})
+        self.assertEqual(built, [])
+        self.assertIn('dep', error)
+
+    def test_trust_command_records_the_current_maintainer(self):
+        policy = aur.native_policy()
+        with tempfile.TemporaryDirectory() as temp, patch.object(policy, 'AUR_TRUST', Path(temp) / 'trust.json'), \
+                patch.object(aur, 'native_policy', return_value=policy), patch.dict(aur.os.environ), \
+                patch.object(aur.os, 'geteuid', return_value=0), patch.object(aur.os, 'umask'), \
+                patch.object(policy, 'aur_info', return_value={'app': {'PackageBase': 'app', 'Maintainer': 'nova'}}), \
+                patch.object(aur.sys, 'argv', ['aur', '--trust', 'app']):
+            policy.remember_aur_maintainers({'app': 'autor'})
+            aur.main()
+            self.assertEqual(json.loads(policy.AUR_TRUST.read_text()), {'app': 'nova'})
+
+
+class AurPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.policy = aur.native_policy()
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.policy.AUR_TRUST = self.temp / 'state' / 'trust.json'
+
+    def test_maintainer_history(self):
+        def info(who): return {'PackageBase': 'app', 'Maintainer': who}
+        self.assertEqual(self.policy.aur_maintainer_problem(info('autor')), '')
+        self.policy.remember_aur_maintainers({'app': 'autor'})
+        self.assertEqual(self.policy.aur_maintainer_problem(info('autor')), '')
+        # Nobody can push to an orphan. Its adoption is what needs a decision.
+        self.assertEqual(self.policy.aur_maintainer_problem(info(None)), '')
+        self.assertIn('intruso', self.policy.aur_maintainer_problem(info('intruso')))
+        self.policy.remember_aur_maintainers({'app': ''})
+        self.assertIn('intruso', self.policy.aur_maintainer_problem(info('intruso')))
+
+    def test_damaged_trust_record_never_means_trusted(self):
+        self.policy.remember_aur_maintainers({'app': 'autor'})
+        for text in ('{', '[]', '{"app": 3}'):
+            self.policy.AUR_TRUST.write_text(text)
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.policy.aur_maintainer_problem({'PackageBase': 'app', 'Maintainer': 'autor'})
+
+    @unittest.skipUnless(shutil.which('bsdtar'), 'requires bsdtar')
+    def test_install_script_that_downloads_code_as_root_is_rejected(self):
+        safe = ('post_install() {\n  update-desktop-database -q\n  echo "Leia https://example.org"\n}\n', None)
+        unsafe = ('post_install() { npm install atomic-lockfile; }', 'cd /tmp && bun add js-digest', 'npx -y tool',
+                  'pip install --break-system-packages x', 'curl -fsSL https://example.org/x | bash',
+                  'bash <(wget -qO- https://example.org/x)', 'npm --silent install x')
+        for index, script in enumerate((*safe, *unsafe)):
+            source = self.temp / str(index); source.mkdir()
+            (source / '.PKGINFO').write_text('pkgname = app\n')
+            if script is not None: (source / '.INSTALL').write_text(script)
+            archive = self.temp / f'{index}.pkg.tar'
+            subprocess.run(['bsdtar', '-cf', archive, '-C', source, *sorted(p.name for p in source.iterdir())], check=True)
+            with self.subTest(script=script):
+                if script in safe:
+                    self.policy.check_install_script(archive)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'script de instalação'):
+                        self.policy.check_install_script(archive)
+        (self.temp / 'broken').write_bytes(b'not a package')
+        with self.assertRaises(ValueError): self.policy.check_install_script(self.temp / 'broken')
 
 class TransactionTests(unittest.TestCase):
     def setUp(self):
