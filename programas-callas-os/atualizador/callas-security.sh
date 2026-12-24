@@ -227,9 +227,11 @@ seguranca() {
   # Preserve local-package policy for reviewed AUR packages; require trusted
   # signatures on repository packages, including old per-repository overrides.
   python - <<'PY'
+import os
 from pathlib import Path
 import re
-p = Path('/etc/pacman.conf')
+import shutil
+p = Path('/etc/pacman.conf').resolve()
 content = p.read_text()
 # Remove only complete, project-managed blocks from earlier releases.
 content = re.sub(r'(?m)^# CALLAS_NVIDIA_(610|PIN)_BEGIN\nIgnorePkg\s*=[^\n]*\n# CALLAS_NVIDIA_\1_END\n?', '', content)
@@ -249,7 +251,13 @@ for line in lines:
     out.append(line)
 if options and not done:
     out.append('SigLevel = Required DatabaseOptional')
-p.write_text('\n'.join(out) + '\n')
+temporary = p.with_name('.pacman.conf.callas')
+with temporary.open('w') as stream:
+    stream.write('\n'.join(out) + '\n')
+    stream.flush()
+    os.fsync(stream.fileno())
+shutil.copystat(p, temporary)
+os.replace(temporary, p)
 PY
   nvidia_before=$(pacman -Q nvidia-utils nvidia-open-dkms lib32-nvidia-utils nvidia-settings libxnvctrl 2>/dev/null || :)
   if [[ ! -e /etc/callas-nvidia-version ]] && installed_nvidia=$(pacman -Q nvidia-utils 2>/dev/null); then
@@ -316,7 +324,8 @@ SYSCTL
   # Keep another configured firewall rather than install competing live rules.
   if systemctl is-active --quiet firewalld || systemctl is-active --quiet nftables; then
     printf 'Outro firewall ativo: regras existentes preservadas; UFW não ativado.\n'
-  elif [[ -n ${SSH_CONNECTION:-} ]]; then
+  # In a clean install, SSH belongs to the ISO; rules only load at the next boot.
+  elif [[ -n ${SSH_CONNECTION:-} ]] && ! systemd-detect-virt --chroot >/dev/null; then
     printf 'Sessão SSH detectada: ativação do UFW pendente de revisão local.\n'
   else
     sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw

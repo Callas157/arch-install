@@ -135,6 +135,8 @@ class ShellTests(unittest.TestCase):
             base = Path(temp)
             (base / 'etc').mkdir()
             (base / 'etc/pacman.conf').write_text('[options]\nSigLevel = Never\n[core]\nSigLevel = Never\n')
+            os.link(base / 'etc/pacman.conf', base / 'previous.conf')
+            (base / 'etc/pacman.conf').chmod(0o640)
             bindir = base / 'bin'; bindir.mkdir()
             fake = bindir / 'pacman'
             fake.write_text('#!/bin/bash\n[[ $1 == -Q || $1 == -Qq ]] && exit 1\nexit 23\n')
@@ -151,6 +153,27 @@ class ShellTests(unittest.TestCase):
             policy = (base / 'etc/pacman.conf').read_text()
             self.assertNotIn('SigLevel = Never', policy)
             self.assertIn('SigLevel = Required', policy)
+            # Replaced as a whole: a power cut never leaves a truncated policy.
+            self.assertIn('SigLevel = Never', (base / 'previous.conf').read_text())
+            self.assertEqual((base / 'etc/pacman.conf').stat().st_mode & 0o777, 0o640)
+            self.assertEqual([p.name for p in (base / 'etc').glob('*pacman*')], ['pacman.conf'])
+
+    def test_remote_session_only_postpones_the_firewall_of_the_running_system(self):
+        text = (UPDATER / 'callas-security.sh').read_text()
+        start = text.index('  if systemctl is-active --quiet firewalld')
+        block = text[start:text.index('  # No server is enabled by this migration.', start)]
+        for chroot, enabled in ((True, True), (False, False)):
+            with self.subTest(chroot=chroot), tempfile.TemporaryDirectory() as temp:
+                base = Path(temp)
+                (base / 'default').write_text('IPV6=no\n'); (base / 'ufw.conf').write_text('ENABLED=no\n')
+                script = block.replace('/etc/default/ufw', str(base / 'default')).replace('/etc/ufw/ufw.conf', str(base / 'ufw.conf'))
+                fakes = ('systemctl() { [[ $1 != is-active ]] && echo "$*" >> "$CALLS"; }\n'
+                         'ufw() { :; }\n'
+                         f'systemd-detect-virt() {{ return {0 if chroot else 1}; }}\n')
+                subprocess.run(['bash', '-c', 'set -Eeuo pipefail\n' + fakes + script], check=True, capture_output=True,
+                               env=dict(os.environ, SSH_CONNECTION='1.2.3.4 1 5.6.7.8 22', CALLS=str(base / 'calls')))
+                self.assertEqual((base / 'ufw.conf').read_text(), 'ENABLED=yes\n' if enabled else 'ENABLED=no\n')
+                self.assertEqual((base / 'calls').exists(), enabled)
 
     def test_kernel_failure_and_success_are_logged_and_marked(self):
         text = (UPDATER / 'callas-kernel-check.sh').read_text()

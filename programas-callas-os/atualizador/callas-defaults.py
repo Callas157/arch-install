@@ -185,7 +185,11 @@ def update_one(user, key):
     if int(query(['/usr/bin/vercmp', candidate, current])) <= 0:
         print(f'{entry["title"]}: nenhuma versão mais recente disponível na fonte consultada.', flush=True)
         return
-    apps.install(entry, user)
+    if entry['source'] == 'aur':
+        # A plain AUR install stops when the package is already present.
+        apps.command(['/usr/local/libexec/callas-aur-install', user, '--upgrade', name])
+    else:
+        apps.install(entry, user)
     result = apps.inventory()[kind].get(name)
     if not result or int(query(['/usr/bin/vercmp', result, current])) <= 0:
         raise RuntimeError('Não foi possível confirmar a atualização do aplicativo.')

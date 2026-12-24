@@ -363,6 +363,37 @@ class InitialAurTests(unittest.TestCase):
             self.assertEqual(keyring.stat().st_mode & 0o777, 0o700)
             self.assertEqual((keyring / 'gpg.conf').read_text(), f'keyring {public_key}\n')
 
+    def test_upgrade_rebuilds_an_installed_package_that_a_plain_install_skips(self):
+        installer = aur.Installer('fixture')
+        with patch.object(installer, 'missing', return_value=False), \
+                patch.object(aur.urllib.request, 'urlopen', side_effect=OSError('AUR consultado')):
+            installer.install('app')
+            with self.assertRaisesRegex(OSError, 'AUR consultado'):
+                installer.install('app', upgrade=True)
+
+    def test_upgrade_option_reaches_every_requested_package(self):
+        with patch.object(aur.os, 'geteuid', return_value=0), patch.dict(aur.os.environ), \
+                patch.object(aur, 'Installer') as installer:
+            for arguments, upgrade in ((['app'], False), (['--upgrade', 'app'], True)):
+                with patch.object(aur.sys, 'argv', ['aur', 'fixture', *arguments]):
+                    aur.main()
+                installer.return_value.install.assert_called_with('app', upgrade=upgrade)
+
+    def test_new_maintainer_stops_the_build_before_the_recipe_is_downloaded(self):
+        response = json.dumps({'results': [{'Name': 'app', 'PackageBase': 'app', 'Maintainer': 'intruso'}]}).encode()
+        installer = aur.Installer('fixture')
+        policy = aur.native_policy()
+        with tempfile.TemporaryDirectory() as temp:
+            policy.AUR_TRUST = Path(temp) / 'trust.json'
+            policy.remember_aur_maintainers({'app': 'autor'})
+            with patch.object(aur, 'native_policy', return_value=policy), \
+                    patch.object(installer, 'missing', return_value=False), \
+                    patch.object(aur, 'run') as run, \
+                    patch.object(aur.urllib.request, 'urlopen', return_value=io.BytesIO(response)):
+                with self.assertRaisesRegex(ValueError, 'mantenedor'):
+                    installer.install('app', upgrade=True)
+            run.assert_not_called()
+
     def test_complete_initial_build_installs_dependencies_as_root_without_prompts(self):
         installed=set(); calls=[]
         recipe='pkgname = app\ndepends = native-lib>=2\n'
@@ -408,14 +439,21 @@ class InitialAurTests(unittest.TestCase):
             options.pop('dir', None)
             return tempfile.TemporaryDirectory(**options)
 
-        response=json.dumps({'results':[{'Name':'app','PackageBase':'app'}]}).encode()
+        response=json.dumps({'results':[{'Name':'app','PackageBase':'app','Maintainer':'autor'}]}).encode()
+        policy = aur.native_policy()
+        trust = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'trust.json'
+        policy.AUR_TRUST = trust
+        checked = self.enterContext(patch.object(policy, 'check_install_script'))
         with (
+            patch.object(aur, 'native_policy', return_value=policy),
             patch.object(aur, 'tempfile', types.SimpleNamespace(TemporaryDirectory=build_directory)),
             patch.object(aur, 'run', side_effect=simulate),
             patch.object(aur.urllib.request, 'urlopen', return_value=io.BytesIO(response)),
         ):
             aur.Installer('fixture').install('app')
         self.assertEqual(installed,{'native-lib','app'})
+        self.assertEqual([Path(call.args[0]).name for call in checked.call_args_list], ['app-1-1-x86_64.pkg.tar.zst'])
+        self.assertEqual(json.loads(trust.read_text()), {'app': 'autor'})
         self.assertFalse(any('sudo' in arg or '--review'==arg for call in calls for arg in call))
     def test_metadata_keeps_dependencies_and_checks_pgp(self):
         deps,packages,keys=aur.metadata('pkgname = app\ndepends = libfoo>=2\nmakedepends_x86_64 = git\nvalidpgpkeys = '+'A'*40)

@@ -5,12 +5,15 @@ Check the complete pending transaction in an isolated database. If it contains
 base changes, defer the official phase to General. A pretransaction hook also
 guards the resolved transaction without refreshing the live databases.
 """
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
 
 FROZEN = frozenset(('base', 'filesystem', 'glibc', 'bash', 'coreutils', 'sudo', 'util-linux',
     'grub', 'efibootmgr', 'sddm', 'kwin', 'mesa', 'lib32-mesa', 'gdm', 'dbus', 'dbus-broker',
@@ -27,6 +30,95 @@ GRAPHICS_PACKAGES = {
     'anv': ('vulkan-intel', 'lib32-vulkan-intel'),
     'lavapipe': ('vulkan-swrast', 'lib32-vulkan-swrast'),
 }
+
+
+AUR_TRUST = Path('/var/lib/callas-os/aur-maintainers.json')
+# Package scripts run as root. None of these belongs in one: they fetch code
+# that neither pacman nor the recipe's checksums ever saw.
+REMOTE_CODE = (
+    re.compile(r'''(?:^|[\s;&|(/`"'])(?:npm|pnpm|yarn|bun|pip3?|pipx)(?=\s)[^\n;&|]*\s(?:install|i|ci|add|exec|dlx|x|create)\b''', re.M),
+    re.compile(r'''(?:^|[\s;&|(/`"'])(?:npx|bunx|pnpx|uvx)\s+\S''', re.M),
+    re.compile(r'\b(?:curl|wget)\b[^\n;]*\|[^\n;]*\b(?:(?:ba|da|z)?sh|python3?|perl|node)\b'),
+    re.compile(r'(?:\b(?:(?:ba|da|z)?sh|source|eval)\b|(?:^|\s)\.\s)[^\n;]*[<$]\([^\n]*\b(?:curl|wget)\b', re.M),
+)
+
+
+def aur_info(names):
+    """Map package name to its public AUR record; unknown names are omitted."""
+    names, found = sorted(names), {}
+    for start in range(0, len(names), 100):
+        query = urllib.parse.urlencode([('arg[]', name) for name in names[start:start + 100]])
+        request = urllib.request.Request('https://aur.archlinux.org/rpc/v5/info?' + query,
+                                         headers={'User-Agent': 'CallasOS-Installer'})
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = response.read(4 * 1024 * 1024 + 1)
+        if len(data) > 4 * 1024 * 1024:
+            raise ValueError('Resposta AUR excedeu o limite')
+        answer = json.loads(data)
+        if answer.get('type') == 'error' or not isinstance(answer.get('results'), list):
+            raise ValueError('Consulta ao AUR recusada')
+        found.update((item['Name'], item) for item in answer['results'])
+    return found
+
+
+def aur_maintainers():
+    try:
+        data = json.loads(AUR_TRUST.read_text())
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict) or not all(isinstance(value, str) for value in data.values()):
+        raise ValueError('Registro de mantenedores do AUR inválido: ' + str(AUR_TRUST))
+    return data
+
+
+def remember_aur_maintainers(maintainers):
+    data = {**aur_maintainers(), **maintainers}
+    AUR_TRUST.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix='.aur-maintainers-', dir=AUR_TRUST.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(data, stream, indent=1, sort_keys=True); stream.write('\n')
+            stream.flush(); os.fsync(stream.fileno()); os.fchmod(stream.fileno(), 0o644)
+        os.replace(temporary, AUR_TRUST)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def aur_maintainer_problem(info):
+    """Hijacked packages arrive as updates from whoever adopted an orphan.
+
+    Trust starts at the first sight of each package. An orphan cannot receive
+    commits, so only a different named maintainer needs a human decision.
+    """
+    base, current = info['PackageBase'], info.get('Maintainer') or ''
+    known = aur_maintainers().get(base)
+    if known is None or not current or current == known:
+        return ''
+    return (f'{base} mudou de mantenedor no AUR: {known or "nenhum (órfão)"} -> {current}. '
+            f'Confira https://aur.archlinux.org/pkgbase/{base} e, se confiar, execute: '
+            f'sudo /usr/local/libexec/callas-aur --trust {info.get("Name", base)}')
+
+
+def remember_new_aur(entries):
+    known = aur_maintainers()
+    new = {info['PackageBase']: info.get('Maintainer') or '' for info in entries if info['PackageBase'] not in known}
+    if new:
+        remember_aur_maintainers(new)
+
+
+def check_install_script(archive):
+    """Refuse a built package whose root script downloads code. Not a malware scan."""
+    result = subprocess.run(['/usr/bin/bsdtar', '-xOf', str(archive), '.INSTALL'], stdin=subprocess.DEVNULL,
+                            capture_output=True, env=dict(os.environ, LC_ALL='C'))
+    if result.returncode:
+        if b'.INSTALL: Not found in archive' in result.stderr:
+            return
+        raise ValueError('Não consegui ler o script de instalação de ' + Path(archive).name)
+    text = re.sub(r'\\\n', ' ', result.stdout.decode('utf-8', 'replace'))
+    text = re.sub(r'(?m)^\s*#.*$', '', text)
+    if any(pattern.search(text) for pattern in REMOTE_CODE):
+        raise ValueError('O script de instalação de ' + Path(archive).name +
+                         ' baixa e executa código como administrador. Pacote recusado; nada foi instalado.')
 
 
 def frozen(name): return name in FROZEN or name.startswith(PREFIXES)

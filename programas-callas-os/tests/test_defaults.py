@@ -110,6 +110,17 @@ class DefaultsTests(unittest.TestCase):
             self.helper.update_one('fixture', 'native:haruna')
             apps.return_value.install.assert_called_once_with(self.haruna, 'fixture')
 
+    def test_targeted_aur_update_requests_a_rebuild_of_the_installed_package(self):
+        with patch.object(self.helper, 'defaults', return_value=[self.spotify]), \
+                patch.object(self.helper, 'apps_module') as apps, \
+                patch.object(self.helper, 'metadata', return_value={'available': '2.0'}), \
+                patch.object(self.helper, 'query', return_value='1'):
+            apps.return_value.inventory.side_effect = [
+                {'native': {'spotify': '1.0'}}, {'native': {'spotify': '2.0'}}]
+            self.helper.update_one('fixture', 'native:spotify')
+            apps.return_value.command.assert_called_once_with(
+                ['/usr/local/libexec/callas-aur-install', 'fixture', '--upgrade', 'spotify'])
+
     def test_targeted_update_skips_older_version(self):
         with patch.object(self.helper, 'defaults', return_value=[self.haruna]), \
                 patch.object(self.helper, 'apps_module') as apps, \
