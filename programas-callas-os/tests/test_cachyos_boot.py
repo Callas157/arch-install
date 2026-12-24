@@ -24,7 +24,8 @@ class CachyOSBootTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / 'lock'
             with patch.object(boot, 'open', side_effect=lambda name, *_: lock.with_name(Path(name).name).open('a'), create=True), patch.multiple(
-                boot, esp=lambda: None, package_module=lambda: SimpleNamespace(install=lambda mode: None)
+                boot, esp=lambda: None, package_module=lambda: SimpleNamespace(
+                    enable_repository=lambda: None, install=lambda mode: None)
             ), patch.object(boot, 'prepare_eac') as prepare, patch.object(boot, 'select_boot_profile') as select:
                 boot.install_cachyos('eac')
                 prepare.assert_called_once()
@@ -34,7 +35,8 @@ class CachyOSBootTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / 'lock'
             with patch.object(boot, 'open', side_effect=lambda name, *_: lock.with_name(Path(name).name).open('a'), create=True), patch.multiple(
-                boot, esp=lambda: None, package_module=lambda: SimpleNamespace(install=lambda mode: None)
+                boot, esp=lambda: None, package_module=lambda: SimpleNamespace(
+                    enable_repository=lambda: None, install=lambda mode: None)
             ), patch.object(boot, 'prepare_eac') as eac, patch.object(boot, 'prepare_cachyos') as regular, patch.object(
                 boot, 'select_boot_profile'
             ) as select:
@@ -48,7 +50,8 @@ class CachyOSBootTests(unittest.TestCase):
             lock = Path(tmp) / 'lock'
             with patch.object(boot, 'open', side_effect=lambda name, *_: lock.with_name(Path(name).name).open('a'), create=True), patch.multiple(
                 boot, esp=lambda: None, hardware=lambda: ('ativo', 'ativo'),
-                package_module=lambda: SimpleNamespace(install=lambda mode: None),
+                package_module=lambda: SimpleNamespace(
+                    enable_repository=lambda: None, install=lambda mode: None),
             ), patch.object(boot, 'trusted_key', return_value=False), patch.object(
                 boot, 'prepare_cachyos'
             ) as regular, patch.object(boot, 'prepare_eac') as eac, patch.object(

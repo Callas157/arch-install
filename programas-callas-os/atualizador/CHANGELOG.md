@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 3.47.0 — 2026-12-24
+
+- A instalação limpa usa o driver NVIDIA mais recente dos repositórios do Arch, junto dos kernels atuais, sem versão fixada. AMD e Intel continuam com o Mesa atual.
+- A Central prepara o repositório oficial assinado do CachyOS ao instalar o kernel CachyOS, com ou sem Easy Anti-Cheat. Antes, a opção exigia que ele já estivesse configurado no Pacman.
+- Máquinas com pouca memória, como VMs, baixam a base no disco escolhido em vez de interromper a instalação. O instalador recusa um disco pequeno demais antes de formatar, espera o relógio e o chaveiro da ISO e repete downloads que falharem.
+- A partição EFI de novas instalações passa a 2 GiB para acomodar os kernels Arch, LTS e CachyOS com NVIDIA e suas imagens assinadas.
+- Uma falha no NekoFetch deixa de interromper a instalação.
+- A Central portátil é instalada no perfil do usuário e usa `ujust update` no Bazzite.
+
 ## 3.46.0 — 2026-12-07
 
 - A Central pode ser instalada separadamente em sessões KDE Plasma de distribuições Arch, Fedora, atômicas com rpm-ostree, Debian/Ubuntu e openSUSE. O modo portátil usa o gerenciador de atualizações nativo, encaminha programas ao KDE Discover, atualiza Flatpaks separadamente e substitui ajustes específicos do Callas por Configurações do KDE.

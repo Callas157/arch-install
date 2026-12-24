@@ -13,7 +13,7 @@ mountpoint -q /mnt/boot || { echo 'ERRO: /mnt/boot não está montado. Não mexi
 [[ $(findmnt -no FSTYPE /mnt/boot) == vfat ]] || { echo 'ERRO: /mnt/boot não contém a partição EFI FAT32.' >&2; exit 1; }
 [[ -f /mnt/etc/arch-release && -f /mnt/etc/callas-nvidia-version ]] || { echo 'ERRO: não encontrei o Callas OS NVIDIA instalado em /mnt.' >&2; exit 1; }
 versao_nvidia=$(< /mnt/etc/callas-nvidia-version)
-[[ $versao_nvidia == 595.* || $versao_nvidia == 610.57.04 || $versao_nvidia == 620.85.02 ]] || { echo 'ERRO: versão NVIDIA não reconhecida para esta recuperação.' >&2; exit 1; }
+[[ $versao_nvidia =~ ^(595|6[1-9][0-9]|[7-9][0-9]{2})(\.[0-9]+){1,3}$ ]] || { echo 'ERRO: versão NVIDIA não reconhecida para esta recuperação.' >&2; exit 1; }
 [[ -f /mnt/usr/local/share/callas-os/install-config.sh ]] || { echo 'ERRO: o script de configuração interrompido não foi encontrado.' >&2; exit 1; }
 [[ -d /mnt/usr/local/share/callas-os/security-stage ]] || { echo 'ERRO: arquivos verificados da instalação não estão presentes.' >&2; exit 1; }
 [[ -f /mnt/usr/local/share/callas-os/security-stage/callas-security.sh ]] || { echo 'ERRO: fase interna da instalação ausente; não é seguro retomar.' >&2; exit 1; }

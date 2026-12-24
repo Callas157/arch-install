@@ -23,6 +23,19 @@ NVIDIA_OPTIONAL = {'nvidia-settings': 'extra', 'libxnvctrl': 'extra',
 PACKAGE = re.compile(r'[a-zA-Z0-9@_+.\-]+')
 VERSION = re.compile(r'[a-zA-Z0-9_.+:\-]+')
 PCI_DEVICES = Path('/sys/bus/pci/devices')
+PACMAN_CONF = Path('/etc/pacman.conf')
+# https://wiki.cachyos.org/cachyos_basic/download/ publishes the full fingerprint.
+CACHY_KEY = '882DCFE48E2051D48E2562ABF3B607488DB35A47'
+CACHY_KEYSERVERS = ('hkps://keyserver.ubuntu.com', 'hkps://keys.openpgp.org')
+# Without Upgrade, a plain system upgrade never replaces Arch or AUR packages.
+CACHY_BLOCK = """# CALLAS_CACHYOS_BEGIN
+[cachyos]
+SigLevel = Required DatabaseOptional
+Usage = Sync Search Install
+Server = https://mirror.cachyos.org/repo/$arch/$repo
+Server = https://mirror.zyner.org/cachyos/repo/$arch/$repo
+# CALLAS_CACHYOS_END
+"""
 
 
 def output(*command):
@@ -111,6 +124,50 @@ def require_trusted_repo(repo):
             trusted = False
     if not (required and trusted):
         raise ValueError(f'O repositório {repo} precisa exigir assinaturas de pacotes de chaves confiáveis.')
+
+
+def import_cachyos_key():
+    for server in CACHY_KEYSERVERS:
+        result = subprocess.run(['/usr/bin/pacman-key', '--keyserver', server, '--recv-keys', CACHY_KEY],
+                                stdin=subprocess.DEVNULL, timeout=120)
+        if result.returncode == 0:
+            break
+    else:
+        raise ValueError('Não consegui baixar a chave oficial do CachyOS. Confira a internet e tente novamente.')
+    subprocess.run(['/usr/bin/pacman-key', '--lsign-key', CACHY_KEY],
+                   stdin=subprocess.DEVNULL, check=True, timeout=120)
+
+
+def enable_repository():
+    """Add the official repository on request. pacman.conf changes only after it works."""
+    if os.geteuid():
+        raise ValueError('A configuração do repositório CachyOS requer acesso administrativo.')
+    current = PACMAN_CONF.read_text()
+    managed = CACHY_BLOCK.splitlines()[0] in current.splitlines()
+    names = re.findall(r'(?m)^[ \t]*\[([^\]]+)\]', current)
+    if not managed and any(CACHY_REPO.fullmatch(name) for name in names):
+        return
+    if not managed:
+        import_cachyos_key()
+    with tempfile.TemporaryDirectory(prefix='callas-cachyos-repo-', dir='/run') as temporary:
+        config = Path(temporary) / 'pacman.conf'
+        config.write_text('[options]\nArchitecture = auto\nSigLevel = Required DatabaseOptional\n\n' + CACHY_BLOCK)
+        # Refresh only this database; the Arch databases keep matching the system.
+        subprocess.run(['/usr/bin/pacman', '--config', str(config), '-Sy', '--noconfirm'],
+                       stdin=subprocess.DEVNULL, check=True, timeout=300)
+    if managed:
+        return
+    with tempfile.NamedTemporaryFile('w', dir=PACMAN_CONF.parent, prefix='.pacman.conf-', delete=False) as output_file:
+        candidate = Path(output_file.name)
+        try:
+            output_file.write(current.rstrip('\n') + '\n\n' + CACHY_BLOCK)
+            output_file.flush()
+            os.fchmod(output_file.fileno(), PACMAN_CONF.stat().st_mode & 0o777)
+            os.fsync(output_file.fileno())
+            candidate.replace(PACMAN_CONF)
+        finally:
+            candidate.unlink(missing_ok=True)
+    print('Repositório oficial do CachyOS adicionado ao Pacman.', flush=True)
 
 
 def compatible_repositories():

@@ -138,7 +138,7 @@ GPU_PACOTES=(mesa)
 if grep -q '^10de:' <<<"$GPU_PCI"; then
   NVIDIA=1
   GPU_PACOTES+=(egl-wayland)
-  echo "GPU NVIDIA detectada: a instalação buscará a pilha Open DKMS 620.85.02 assinada."
+  echo "GPU NVIDIA detectada: usando o driver Open DKMS mais recente do Arch."
 fi
 if grep -q '^1002:' <<<"$GPU_PCI"; then
   AMD_GPU=1
@@ -344,7 +344,6 @@ done
 # Full installation output, excluding hidden password input and without shell tracing.
 CALLAS_INSTALL_LOG=$(mktemp /var/tmp/callas-install.XXXXXXXX.log)
 CALLAS_SECURITY_TMP=
-CALLAS_ARCHIVES=
 CALLAS_PACKAGE_CACHE=
 CALLAS_OWNS_TARGET=0
 finish_installation() {
@@ -353,7 +352,6 @@ finish_installation() {
   exec 1>&3 2>&4
   wait "$CALLAS_INSTALL_LOG_PID" || :
   [[ -z ${CALLAS_SECURITY_TMP:-} ]] || rm -rf -- "$CALLAS_SECURITY_TMP"
-  [[ -z ${CALLAS_ARCHIVES:-} ]] || rm -rf -- "$CALLAS_ARCHIVES"
   [[ -z ${CALLAS_PACKAGE_CACHE:-} ]] || rm -rf -- "$CALLAS_PACKAGE_CACHE"
   if (( CALLAS_OWNS_TARGET )) && mountpoint -q /mnt; then
     install -d -m 0700 /mnt/var/log/callas-os/Instalacao
@@ -378,6 +376,12 @@ trap finish_installation EXIT
 
 # ---------------- Preparação da ISO ----------------
 timedatectl set-ntp true
+# Relógio atrasado ou chaveiro ainda em preparação invalidam assinaturas em VMs lentas.
+for _ in {1..30}; do
+  [[ $(timedatectl show -p NTPSynchronized --value) != yes ]] || break
+  sleep 1
+done
+systemctl start pacman-init.service || :
 sed -i 's/^#ParallelDownloads.*/ParallelDownloads = 10/' /etc/pacman.conf
 sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
 pacman -Sy --noconfirm archlinux-keyring
@@ -550,38 +554,22 @@ verificar_pares_kernel() {
 verificar_pares_kernel "$kernel_plan"
 printf 'Kernels e headers disponíveis nos repositórios do Arch:\n%s\n' "$kernel_plan"
 
-baixar_pacote_arch() {
-  local url=$1 arquivo
-  [[ $url == https://archive.archlinux.org/packages/* ]] || return 1
-  arquivo="$CALLAS_ARCHIVES/${url##*/}"
-  curl --proto '=https' --proto-redir '=https' -fLSs --retry 2 --connect-timeout 15 --max-time 900 \
-    "$url" -o "$arquivo" &&
-  curl --proto '=https' --proto-redir '=https' -fLSs --retry 2 --connect-timeout 15 --max-time 60 \
-    "$url.sig" -o "$arquivo.sig" &&
-  pacman-key --verify "$arquivo.sig" "$arquivo"
-}
-
+# A pilha vem dos mesmos repositórios dos kernels, sem versão fixada.
+CALLAS_NVIDIA_PACKAGES=()
 if (( NVIDIA )); then
-  echo '>>> Preparando NVIDIA 620.85.02'
-  CALLAS_ARCHIVES=$(mktemp -d /tmp/callas-archives.XXXXXXXX)
-  policy="$CALLAS_SECURITY_TMP/callas-kernel-policy.py"
-  manifest="$CALLAS_SECURITY_TMP/callas-nvidia-default.json"
-  python "$policy" --nvidia-install-current > "$manifest"
-  mapfile -t nvidia_urls < <(python -c 'import json,sys; print(*json.load(open(sys.argv[1]))["packages"].values(), sep="\n")' "$manifest")
-  (( ${#nvidia_urls[@]} >= 3 )) || { echo 'ERRO: pilha NVIDIA inicial incompleta.' >&2; exit 1; }
-  for url in "${nvidia_urls[@]}"; do
-    baixar_pacote_arch "$url" || {
-      echo "ERRO: não foi possível preparar ${url##*/} com assinatura válida. Discos preservados." >&2
-      exit 1
-    }
-  done
-  python "$policy" --nvidia-check-current-hardware "$CALLAS_ARCHIVES/nvidia-utils-620.85.02-1-x86_64.pkg.tar.zst"
+  CALLAS_NVIDIA_PACKAGES=(nvidia-open-dkms nvidia-utils lib32-nvidia-utils nvidia-settings libxnvctrl)
+  nvidia_plan=$(LC_ALL=C pacman -Spdd --print-format '%n %v' -- "${CALLAS_NVIDIA_PACKAGES[@]}")
+  nvidia_version=$(awk '{ sub(/^[0-9]+:/, "", $2); sub(/-[^-]*$/, "", $2); print $2 }' <<< "$nvidia_plan" | sort -u)
+  [[ $nvidia_version =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || {
+    echo 'ERRO: os repositórios ainda não oferecem a pilha NVIDIA completa na mesma versão. Nenhum disco foi alterado.' >&2
+    exit 1
+  }
+  printf 'Driver NVIDIA disponível nos repositórios do Arch: %s\n' "$nvidia_version"
 fi
 
 # Dependências gráficas do Steam. O driver virtual ou de software evita
 # puxar NVIDIA em uma VM que apresenta apenas VMSVGA, Virtio ou VGA.
 gpu_multilib=(lib32-mesa)
-# O lib32-nvidia-utils vem do conjunto NVIDIA assinado montado separadamente.
 if (( AMD_GPU )); then
   gpu_multilib+=(vulkan-radeon lib32-vulkan-radeon)
 fi
@@ -614,7 +602,7 @@ CALLAS_BASE_PACKAGES=(
   noto-fonts noto-fonts-emoji ttf-dejavu ttf-liberation
   flatpak
   zram-generator ufw plasma-firewall rebuild-detector pacman-contrib gpu-screen-recorder-ui
-  "${gpu_multilib[@]}" vulkan-icd-loader lib32-vulkan-icd-loader
+  "${CALLAS_NVIDIA_PACKAGES[@]}" "${gpu_multilib[@]}" vulkan-icd-loader lib32-vulkan-icd-loader
 )
 
 # Resolve the full base as a fresh installation while keeping the ISO database
@@ -622,25 +610,87 @@ CALLAS_BASE_PACKAGES=(
 CALLAS_PREFLIGHT_DB="$CALLAS_SECURITY_TMP/package-db"
 install -d -m 0700 "$CALLAS_PREFLIGHT_DB/local"
 ln -s /var/lib/pacman/sync "$CALLAS_PREFLIGHT_DB/sync"
-CALLAS_PACKAGE_CACHE=$(mktemp -d /tmp/callas-pacman-cache.XXXXXXXX)
-chmod 0755 "$CALLAS_PACKAGE_CACHE"
 CALLAS_PACSTRAP_CONFIG="$CALLAS_SECURITY_TMP/pacstrap.conf"
-sed -e '/^[[:space:]]*CacheDir[[:space:]]*=/d' \
-  -e "/^\[options\]/a CacheDir = $CALLAS_PACKAGE_CACHE" /etc/pacman.conf > "$CALLAS_PACSTRAP_CONFIG"
-printf '>>> Conferindo e baixando a base da versão %s antes de alterar os discos\n' \
+definir_cache_pacotes() {
+  CALLAS_PACKAGE_CACHE=$1
+  chmod 0755 "$CALLAS_PACKAGE_CACHE"
+  sed -e '/^[[:space:]]*CacheDir[[:space:]]*=/d' \
+    -e "/^\[options\]/a CacheDir = $CALLAS_PACKAGE_CACHE" /etc/pacman.conf > "$CALLAS_PACSTRAP_CONFIG"
+}
+baixar_base() {
+  local tentativa
+  for tentativa in 1 2 3; do
+    if pacman --dbpath "$CALLAS_PREFLIGHT_DB" --cachedir "$CALLAS_PACKAGE_CACHE" \
+        -Sw --noconfirm --disable-download-timeout -- "$@"; then
+      return 0
+    fi
+    printf 'Falha ao baixar os pacotes (tentativa %s de 3).\n' "$tentativa" >&2
+    sleep 5
+  done
+  return 1
+}
+# O /tmp da ISO fica na memória. Reserve 2 GiB para a própria instalação.
+base_cabe_na_memoria() {
+  local base=$1 livre_tmp=$2 memoria=$3
+  (( livre_tmp >= base && memoria >= base + 2 * 1024 ** 3 ))
+}
+# O cache no disco sai antes dos aplicativos, então os dois não se somam.
+espaco_minimo_disco() {
+  local reserva=$(( 6 * 1024 ** 3 ))
+  if (( $2 > reserva )); then reserva=$2; fi
+  printf '%s\n' "$(( $1 + reserva + 2 * 1024 ** 3 ))"
+}
+
+printf '>>> Conferindo a base da versão %s antes de alterar os discos\n' \
   "$(< "$CALLAS_SECURITY_TMP/VERSION")"
 CALLAS_PACKAGE_PLAN=$(LC_ALL=C pacman --dbpath "$CALLAS_PREFLIGHT_DB" \
-  --cachedir "$CALLAS_PACKAGE_CACHE" -Sp --noconfirm --print-format '%s' -- "${CALLAS_BASE_PACKAGES[@]}")
-CALLAS_CACHE_BYTES=$(awk '/^[0-9]+$/ { total += $1 } END { printf "%.0f\n", total }' <<< "$CALLAS_PACKAGE_PLAN")
-CALLAS_CACHE_FREE=$(df -B1 --output=avail -- "$CALLAS_PACKAGE_CACHE" | tail -n 1)
-if (( CALLAS_CACHE_BYTES == 0 || CALLAS_CACHE_FREE < CALLAS_CACHE_BYTES )); then
-  echo 'ERRO: não foi possível reservar espaço na sessão da ISO para baixar a base. Nenhum disco foi formatado.' >&2
+  -Sp --noconfirm --print-format '%s %r/%n' -- "${CALLAS_BASE_PACKAGES[@]}")
+CALLAS_CACHE_BYTES=$(awk '/^[0-9]+ / { total += $1 } END { printf "%.0f\n", total }' <<< "$CALLAS_PACKAGE_PLAN")
+mapfile -t CALLAS_PLAN_NAMES < <(awk '/^[0-9]+ / { print $2 }' <<< "$CALLAS_PACKAGE_PLAN")
+if (( CALLAS_CACHE_BYTES == 0 || ${#CALLAS_PLAN_NAMES[@]} == 0 )); then
+  echo 'ERRO: não foi possível calcular o tamanho da base. Nenhum disco foi formatado.' >&2
   exit 1
 fi
-if ! pacman --dbpath "$CALLAS_PREFLIGHT_DB" --cachedir "$CALLAS_PACKAGE_CACHE" \
-    -Sw --noconfirm -- "${CALLAS_BASE_PACKAGES[@]}"; then
-  echo 'ERRO: falha ao preparar os pacotes essenciais. Nenhum disco foi formatado.' >&2
+CALLAS_INSTALLED_BYTES=$(LC_ALL=C pacman --dbpath "$CALLAS_PREFLIGHT_DB" -Si -- "${CALLAS_PLAN_NAMES[@]}" |
+  awk -F: '$1 ~ /^Installed Size/ { split($2, v, " ")
+    fator = v[2] == "GiB" ? 1024 ^ 3 : v[2] == "MiB" ? 1024 ^ 2 : v[2] == "KiB" ? 1024 : 1
+    total += v[1] * fator } END { printf "%.0f\n", total }')
+CALLAS_TMP_FREE=$(df -B1 --output=avail -- /tmp | tail -n 1)
+CALLAS_MEMORY_FREE=$(awk '$1 == "MemAvailable:" { printf "%.0f\n", $2 * 1024 }' /proc/meminfo)
+CALLAS_DISK_CACHE=0
+if ! base_cabe_na_memoria "$CALLAS_CACHE_BYTES" "$CALLAS_TMP_FREE" "$CALLAS_MEMORY_FREE"; then
+  CALLAS_DISK_CACHE=1
+fi
+CALLAS_DISK_BYTES=$(blockdev --getsize64 "$DISCO")
+CALLAS_DISK_REQUIRED=$(espaco_minimo_disco "$CALLAS_INSTALLED_BYTES" \
+  "$(( CALLAS_DISK_CACHE ? CALLAS_CACHE_BYTES : 0 ))")
+if (( CALLAS_DISK_BYTES < CALLAS_DISK_REQUIRED )); then
+  printf 'ERRO: %s tem %s GiB e a instalação precisa de pelo menos %s GiB. Nenhum disco foi formatado.\n' \
+    "$DISCO" "$(( CALLAS_DISK_BYTES / 1024 ** 3 ))" "$(( CALLAS_DISK_REQUIRED / 1024 ** 3 + 1 ))" >&2
   exit 1
+fi
+
+definir_cache_pacotes "$(mktemp -d /tmp/callas-pacman-cache.XXXXXXXX)"
+if (( CALLAS_DISK_CACHE )); then
+  echo 'Pouca memória para baixar a base antes da formatação: os pacotes serão baixados no disco escolhido.'
+  # Só o pacote usado para reconhecer a placa precisa ser conferido antes.
+  CALLAS_PRELOAD=()
+  if (( NVIDIA )); then CALLAS_PRELOAD=(nvidia-utils); fi
+else
+  CALLAS_PRELOAD=("${CALLAS_BASE_PACKAGES[@]}")
+fi
+if (( ${#CALLAS_PRELOAD[@]} )); then
+  if (( CALLAS_DISK_CACHE )); then
+    pacman --dbpath "$CALLAS_PREFLIGHT_DB" --cachedir "$CALLAS_PACKAGE_CACHE" \
+      -Swdd --noconfirm --disable-download-timeout -- "${CALLAS_PRELOAD[@]}"
+  elif ! baixar_base "${CALLAS_PRELOAD[@]}"; then
+    echo 'ERRO: falha ao preparar os pacotes essenciais. Nenhum disco foi formatado.' >&2
+    exit 1
+  fi
+fi
+if (( NVIDIA )); then
+  nvidia_utils=("$CALLAS_PACKAGE_CACHE"/nvidia-utils-"$nvidia_version"-*.pkg.tar.zst)
+  python "$CALLAS_SECURITY_TMP/callas-kernel-policy.py" --nvidia-check-package "${nvidia_utils[0]}" "$nvidia_version"
 fi
 
 # Revalida TODOS os dispositivos selecionados antes de qualquer gravação.
@@ -664,7 +714,7 @@ fi
 echo ">>> Particionando $DISCO"
 wipefs -af "$DISCO"
 sgdisk --zap-all "$DISCO"
-sgdisk -n 1:0:+1G -t 1:ef00 -c 1:"EFI" "$DISCO"
+sgdisk -n 1:0:+2G -t 1:ef00 -c 1:"EFI" "$DISCO"
 sgdisk -n 2:0:0   -t 2:8300 -c 2:"ARCH" "$DISCO"
 partprobe "$DISCO"
 udevadm settle
@@ -712,7 +762,18 @@ echo ">>> Instalando pacotes (isso demora)"
 if (( ${#CALLAS_BOOT_PACKAGES[@]} )); then
   printf '>>> Instalando dependências de Secure Boot e TPM 2.0 selecionadas: %s\n' "${CALLAS_BOOT_PACKAGES[*]}"
 fi
+if (( CALLAS_DISK_CACHE )); then
+  rm -rf -- "$CALLAS_PACKAGE_CACHE"
+  install -d -m 0755 /mnt/var/cache/callas-install
+  definir_cache_pacotes /mnt/var/cache/callas-install
+  baixar_base "${CALLAS_BASE_PACKAGES[@]}" || {
+    echo 'ERRO: não foi possível baixar a base. Confira a internet e execute o instalador novamente.' >&2
+    exit 1
+  }
+fi
 pacstrap -C "$CALLAS_PACSTRAP_CONFIG" -c -K /mnt "${CALLAS_BASE_PACKAGES[@]}"
+rm -rf -- "$CALLAS_PACKAGE_CACHE"
+CALLAS_PACKAGE_CACHE=
 
 genfstab -U /mnt > /mnt/etc/fstab
 if [[ $CALLAS_TPM_MODE == tpm2 ]]; then
@@ -726,19 +787,6 @@ fi
 
 installed_kernels=$(LC_ALL=C arch-chroot /mnt pacman -Q linux linux-headers linux-lts linux-lts-headers)
 verificar_pares_kernel "$installed_kernels"
-if (( NVIDIA )); then
-  install -d /mnt/var/cache/pacman/pkg /mnt/var/tmp
-  install -m 0644 -- "$CALLAS_ARCHIVES/"* /mnt/var/cache/pacman/pkg/
-  rm -rf -- "$CALLAS_ARCHIVES"
-  CALLAS_ARCHIVES=
-  cat > /mnt/var/tmp/callas-install-pacman.conf <<'CALLAS_LOCAL_PACMAN'
-[options]
-Architecture = auto
-SigLevel = Required
-LocalFileSigLevel = Required
-CALLAS_LOCAL_PACMAN
-fi
-
 UUID_RAIZ="$(blkid -s UUID -o value "$RAIZ")"
 
 # ---------------- Arquivos integrados ----------------
@@ -2476,45 +2524,15 @@ printf '127.0.0.1 localhost\n::1 localhost\n127.0.1.1 %s.localdomain %s\n' "$hos
 sed -i 's/^#ParallelDownloads.*/ParallelDownloads = 10/; s/^#Color/Color/' /etc/pacman.conf
 sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
 
-# A pilha NVIDIA inicial foi baixada e verificada antes de formatar.
+# O registro acompanha a pilha instalada com a base.
 if (( nvidia )); then
-  nvidia_manifest=/usr/local/share/callas-os/security-stage/callas-nvidia-default.json
-  nvidia_version=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$nvidia_manifest")
-  [[ $nvidia_version == 620.85.02 ]] || { echo 'ERRO: versão NVIDIA inicial inesperada.' >&2; exit 1; }
-  mapfile -t nvidia_urls < <(python -c 'import json,sys; print(*json.load(open(sys.argv[1]))["packages"].values(), sep="\n")' "$nvidia_manifest")
-  nvidia_pkgs=()
-  for url in "${nvidia_urls[@]}"; do
-    nvidia_pkgs+=("/var/cache/pacman/pkg/${url##*/}")
-  done
-  (( ${#nvidia_pkgs[@]} >= 3 )) || { echo 'ERRO: pilha NVIDIA inicial incompleta.' >&2; exit 1; }
-
-  # O hook DKMS usa o registro da versão enquanto o pacote é instalado.
+  nvidia_version=$(pacman -Q nvidia-utils)
+  nvidia_version=${nvidia_version#* }
+  nvidia_version=${nvidia_version#*:}
+  nvidia_version=${nvidia_version%-*}
   printf '%s\n' "$nvidia_version" > /etc/callas-nvidia-version
   chmod 0644 /etc/callas-nvidia-version
-  install -d -m 0755 /etc/pacman.d/hooks
-  cat > /etc/pacman.d/hooks/30-callas-nvidia-initial-compat.hook <<'CALLAS_NVIDIA_INIT_HOOK'
-[Trigger]
-Operation = Install
-Operation = Upgrade
-Type = Package
-Target = nvidia-open-dkms
-
-[Action]
-Description = Preparar compatibilidade NVIDIA antes do DKMS
-When = PostTransaction
-Exec = /usr/local/libexec/callas-nvidia-prepare --compat-installed
-CALLAS_NVIDIA_INIT_HOOK
-  pacman --config /var/tmp/callas-install-pacman.conf -U --noconfirm -- "${nvidia_pkgs[@]}" ||
-    { echo 'ERRO: a instalação da pilha NVIDIA assinada falhou.' >&2; exit 1; }
-  rm -f /etc/pacman.d/hooks/30-callas-nvidia-initial-compat.hook
-  for pacote in nvidia-open-dkms nvidia-utils lib32-nvidia-utils; do
-    [[ $(pacman -Q "$pacote") == "$pacote $nvidia_version-1" ]] || {
-      echo "ERRO: $pacote não corresponde à NVIDIA $nvidia_version." >&2
-      exit 1
-    }
-  done
 fi
-rm -f /var/tmp/callas-install-pacman.conf
 
 printf '%%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-wheel
 chmod 0440 /etc/sudoers.d/10-wheel
@@ -2879,7 +2897,7 @@ SUDO_USER="$usuario" bash "$CALLAS_RELEASE_DIR/callas-security.sh" "$usuario" --
 # systemd-fsck faz a checagem segura após queda de energia; falhas graves
 # são registradas, nunca levam a uma formatação ou reparação destrutiva.
 "$libexec/callas-storage-setup" "$usuario" "$@"
-como_usuario "$libexec/callas-nekofetch"
+como_usuario "$libexec/callas-nekofetch" || aviso 'Não consegui configurar o NekoFetch.'
 CALLAS_INSTALL_FINISH
 
 cat > /mnt/usr/local/share/callas-os/install-personalizar.sh <<'CALLAS_INSTALL_APP_DEFAULTS'

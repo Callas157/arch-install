@@ -91,3 +91,61 @@ class CachyosPackagesTests(unittest.TestCase):
             self.assertEqual(passed.returncode, 0)
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn('linux', rejected.stderr)
+
+    def enable(self, conf, failing=()):
+        """Run enable_repository with real files and only the commands replaced."""
+        commands = []
+
+        def run(argv, **kwargs):
+            commands.append(argv)
+            if '--config' in argv:
+                config = Path(argv[argv.index('--config') + 1]).read_text()
+                self.assertIn('[cachyos]', config)
+                self.assertNotIn('[core]', config)
+            failed = any(word in argv for word in failing)
+            if failed and kwargs.get('check'):
+                raise subprocess.CalledProcessError(1, argv)
+            return subprocess.CompletedProcess(argv, int(failed))
+
+        real = tempfile.TemporaryDirectory
+        with (patch.object(packages.os, 'geteuid', return_value=0),
+              patch.object(packages, 'PACMAN_CONF', conf),
+              patch.object(packages.tempfile, 'TemporaryDirectory', side_effect=lambda **_: real(dir=conf.parent)),
+              patch.object(packages.subprocess, 'run', side_effect=run)):
+            packages.enable_repository()
+        return commands
+
+    def test_repository_is_added_last_once_and_never_upgrades_arch_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / 'pacman.conf'
+            original = '[options]\nHoldPkg = pacman\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n'
+            conf.write_text(original)
+            conf.chmod(0o644)
+            commands = self.enable(conf)
+            text = conf.read_text()
+            self.assertTrue(text.startswith(original.rstrip('\n')))
+            self.assertLess(text.index('[core]'), text.index('[cachyos]'))
+            self.assertIn('Usage = Sync Search Install\n', text)
+            self.assertIn('SigLevel = Required', text)
+            self.assertEqual(conf.stat().st_mode & 0o777, 0o644)
+            self.assertIn(['/usr/bin/pacman-key', '--lsign-key', packages.CACHY_KEY], commands)
+            again = self.enable(conf)
+            self.assertEqual(conf.read_text(), text)
+            self.assertFalse(any('pacman-key' in command[0] for command in again))
+
+    def test_failed_repository_setup_leaves_pacman_untouched(self):
+        for failing in ('--recv-keys', '--lsign-key', '-Sy'):
+            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as tmp:
+                conf = Path(tmp) / 'pacman.conf'
+                conf.write_text('[options]\n\n[core]\n')
+                with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                    self.enable(conf, failing=(failing,))
+                self.assertEqual(conf.read_text(), '[options]\n\n[core]\n')
+
+    def test_existing_administrator_repository_is_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / 'pacman.conf'
+            conf.write_text('[options]\n\n[cachyos-v3]\nInclude = /etc/pacman.d/cachyos-v3-mirrorlist\n')
+            before = conf.read_text()
+            self.assertEqual(self.enable(conf), [])
+            self.assertEqual(conf.read_text(), before)

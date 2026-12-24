@@ -39,7 +39,7 @@ class InstallerFlowTests(unittest.TestCase):
 
     def test_preflight_and_boot_precede_provisioning(self):
         source = (ROOT / 'instalar-arch.sh').read_text()
-        self.assertLess(source.index('-Sw --noconfirm -- "${CALLAS_BASE_PACKAGES[@]}"'),
+        self.assertLess(source.index('baixar_base "${CALLAS_PRELOAD[@]}"'),
                         source.index('wipefs -af "$DISCO"'))
         core = source.index('"$CALLAS_CONFIG" finalizar')
         apps = source.index('"$CALLAS_CONFIG" aplicativos', core)

@@ -22,9 +22,7 @@ class NvidiaInstallationIntegration(unittest.TestCase):
 
     def test_clean_install_stages_signed_preparer_before_disk_operations(self):
         script = INSTALLER.read_text()
-        self.assertIn('callas-nvidia-default.json', script)
-        self.assertIn('pacman-key --verify "$arquivo.sig" "$arquivo"', script)
-        self.assertLess(script.index('--nvidia-check-current-hardware'), script.index('wipefs -af "$DISCO"'))
+        self.assertLess(script.index('--nvidia-check-package'), script.index('wipefs -af "$DISCO"'))
         self.assertIn('programas-callas-os/instalador/callas-nvidia-prepare.py', RELEASE.read_text())
 
     def test_clean_install_checks_both_repository_pairs_before_formatting(self):
@@ -32,7 +30,6 @@ class NvidiaInstallationIntegration(unittest.TestCase):
         self.assertLess(script.index('verificar_pares_kernel "$kernel_plan"'),
                         script.index('wipefs -af "$DISCO"'))
         self.assertIn('verificar_pares_kernel "$installed_kernels"', script)
-        self.assertIn('LocalFileSigLevel = Required', script)
         config = script.split("<<'CALLAS_CHROOT'", 1)[1]
         self.assertNotIn('pacman -Syu', config)
         self.assertNotIn('IgnorePkg', config)
@@ -51,22 +48,17 @@ class NvidiaInstallationIntegration(unittest.TestCase):
         titles = [line.split("'", 2)[1] for line in menu.splitlines() if line.startswith('menuentry ')]
         self.assertEqual(titles[:2], ['Callas OS Linux', 'Callas OS (kernel LTS - recuperação)'])
 
-    def test_clean_install_patches_before_dkms_then_verifies_both_kernels(self):
+    def test_clean_install_records_repository_driver_then_verifies_both_kernels(self):
         script = INSTALLER.read_text()
         chroot = script.split("cat > /mnt/usr/local/share/callas-os/install-config.sh <<'CALLAS_CHROOT'", 1)[1]
-        self.assertIn("30-callas-nvidia-initial-compat.hook", chroot)
-        self.assertIn('When = PostTransaction', chroot)
-        self.assertIn('Exec = /usr/local/libexec/callas-nvidia-prepare --compat-installed', chroot)
-        local_install = 'pacman --config /var/tmp/callas-install-pacman.conf -U --noconfirm'
-        self.assertLess(chroot.index('printf \'%s\\n\' "$nvidia_version"'), chroot.index(local_install))
-        self.assertLess(chroot.index(local_install),
+        self.assertLess(chroot.index('printf \'%s\\n\' "$nvidia_version"'),
                         chroot.index('"$libexec/callas-nvidia-prepare"'))
         self.assertLess(chroot.index('"$libexec/callas-nvidia-prepare"'),
                         chroot.index('mkinitcpio -P'))
         self.assertLess(chroot.index('mkinitcpio -P'),
                         chroot.index('bash "$CALLAS_RELEASE_DIR/callas-security.sh"'))
         self.assertIn('linux-lts', chroot)
-        self.assertIn('nvidia-open-dkms nvidia-utils lib32-nvidia-utils', chroot)
+        self.assertIn('nvidia-open-dkms nvidia-utils lib32-nvidia-utils', script)
 
     def test_manual_switch_has_validation_and_pre_dkms_hook(self):
         policy = POLICY.read_text()

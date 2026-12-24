@@ -1564,7 +1564,7 @@ class KernelDialog(QDialog):
             self.lts.setText(f"Arch Linux LTS · recuperação  ·  {state.get('lts') or 'pacote ausente'}")
             version = state.get('cachyos')
             self.cachyos_status.setText(f'Kernel padrão {version} instalado. Mantido por Atualizar geral.' if version
-                                        else 'Instalação requer pacotes CachyOS de uma origem assinada configurada no Pacman.')
+                                        else 'Não instalado. A Central usa o repositório oficial assinado do CachyOS.')
             setup = ('Componentes EAC instalados.' if state.get('eac_packages')
                      else 'Componentes EAC opcionais.')
             self.eac_status.setText('Kernel assinado para Fortnite e outros jogos com EAC. ' + setup)

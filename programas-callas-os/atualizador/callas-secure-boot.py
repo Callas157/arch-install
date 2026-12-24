@@ -501,7 +501,9 @@ def install_cachyos(profile):
             regular_signature()
         with open('/run/lock/callas-nvidia-selection.lock', 'a') as driver_lock:
             fcntl.flock(driver_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            package_module().install(profile)
+            packages = package_module()
+            packages.enable_repository()
+            packages.install(profile)
         if profile != 'standard':
             prepare_eac()
         if profile != 'eac':

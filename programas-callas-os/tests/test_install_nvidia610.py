@@ -24,7 +24,8 @@ class Nvidia610Test(unittest.TestCase):
             self.assertIn(package, pacstrap.replace('\\\n', ' ').split())
         self.assertNotIn('--kernel-default', installer)
         self.assertLess(installer.index('pacman -Sp'), installer.index('wipefs -af "$DISCO"'))
-        self.assertIn('--nvidia-install-current', installer)
+        self.assertIn('"${CALLAS_NVIDIA_PACKAGES[@]}"', pacstrap)
+        self.assertNotIn('archive.archlinux.org', installer)
 
     def test_build_account_is_provisioned_before_installer_aur(self):
         installer = INSTALLER.read_text(encoding='utf-8')
@@ -76,10 +77,10 @@ class Nvidia610Test(unittest.TestCase):
 
     def test_main_installer_validates_before_mkinitcpio(self):
         source = INSTALLER.read_text(encoding='utf-8')
-        self.assertLess(source.index('--nvidia-check-current-hardware'), source.index('wipefs -af "$DISCO"'))
+        self.assertLess(source.index('--nvidia-check-package'), source.index('wipefs -af "$DISCO"'))
         self.assertLess(source.index('"$libexec/callas-nvidia-prepare"'), source.index('mkinitcpio -P'))
         self.assertEqual(source.count('"$libexec/callas-nvidia-prepare"'), 1)
-        self.assertIn('620.85.02', source)
+        self.assertNotIn('620.85.02', source)
 
     def test_rescue_never_wipes_and_has_strict_mount_guards(self):
         script = RESCUE.read_text(encoding='utf-8')

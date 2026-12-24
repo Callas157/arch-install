@@ -189,6 +189,7 @@ PRIMARY_PAIR = ('linux', PAIRS['linux'])
 INITIAL_KERNEL = '7.2.15.arch1-1'
 # Older saved installers consume --nvidia-install-default and expect 610.
 INITIAL_DRIVER = '610.57.04'
+# Kept for saved installers that call --nvidia-install-current.
 CLEAN_DRIVER = '620.85.02'
 DRIVER_COMPAT = ('595.71.05', INITIAL_DRIVER)
 
@@ -1008,6 +1009,11 @@ def main():
         return 0
     if args == ['--kernel-default']:
         print(INITIAL_KERNEL)
+        return 0
+    if len(args) == 3 and args[0] == '--nvidia-check-package':
+        if not DRIVER_VERSION.fullmatch(args[2]):
+            raise ValueError('Versão NVIDIA inválida.')
+        check_nvidia_hardware(Path(args[1]), args[2])
         return 0
     if len(args) == 2 and args[0] in ('--nvidia-check-hardware', '--nvidia-check-current-hardware'):
         version = CLEAN_DRIVER if args[0] == '--nvidia-check-current-hardware' else INITIAL_DRIVER
