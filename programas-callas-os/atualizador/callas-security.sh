@@ -324,7 +324,8 @@ SYSCTL
   # Keep another configured firewall rather than install competing live rules.
   if systemctl is-active --quiet firewalld || systemctl is-active --quiet nftables; then
     printf 'Outro firewall ativo: regras existentes preservadas; UFW não ativado.\n'
-  elif [[ -n ${SSH_CONNECTION:-} ]]; then
+  # In a clean install, SSH belongs to the ISO; rules only load at the next boot.
+  elif [[ -n ${SSH_CONNECTION:-} ]] && ! systemd-detect-virt --chroot >/dev/null; then
     printf 'Sessão SSH detectada: ativação do UFW pendente de revisão local.\n'
   else
     sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw

@@ -6,6 +6,7 @@
 - Antes de instalar um pacote do AUR, o Callas OS lê o script que roda como administrador e recusa o pacote se o script baixar e executar código, como nos ataques com `npm install`. A verificação cobre padrões conhecidos e não substitui a leitura da receita.
 - A atualização individual de aplicativos do AUR na aba Programas volta a funcionar. Antes, a Central encerrava com erro porque o aplicativo já estava instalado.
 - O registro da ferramenta do HD500G é criado e gravado com a conta do usuário, sem que o administrador abra arquivos na pasta pessoal.
+- A instalação feita por SSH na ISO também ativa o firewall no sistema novo. Antes, ele ficava desligado até o primeiro Callas OS Update.
 - A política de assinaturas do Pacman é substituída por inteiro, sem risco de ficar pela metade em uma queda de energia.
 
 ## 3.48.1 — 2026-12-24
