@@ -57,7 +57,7 @@ Em uma sessão **KDE Plasma** já instalada, use este comando para baixar soment
 curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh | bash
 ```
 
-O instalador cria o atalho da Central no menu KDE e usa o gerenciador de pacotes da distribuição. Aplicativos são gerenciados pelo KDE Discover; atualizações Flatpak ficam separadas. Kernel, NVIDIA, Secure Boot e configurações exclusivas do Callas OS permanecem nas ferramentas nativas da distribuição.
+O instalador cria o atalho da Central no menu KDE e usa o gerenciador de pacotes da distribuição. A aba **Programas** mostra os aplicativos do Callas OS em versão nativa ou Flatpak, conforme o sistema, e a aba **Aparência** aplica os temas Glass no seu perfil. As atualizações Flatpak ficam separadas. Kernel, NVIDIA, Secure Boot e configurações exclusivas do Callas OS permanecem nas ferramentas nativas da distribuição.
 
 ### Baixar o Claude (Chat e Claude Code)
 
