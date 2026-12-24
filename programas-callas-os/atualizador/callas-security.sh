@@ -292,7 +292,7 @@ PY
   # handles buttons, pedals and force feedback on linux and linux-lts.
   # Keep this before 73-seat-late.rules so logind grants the active local seat
   # read/write input access for FFB, without a global input group or mode 0666.
-  # Do not replace the existing Solaar/headset hidraw rules.
+  # Do not replace the headset hidraw rules.
   install -d -m 0755 /etc/udev/rules.d
   cat > /etc/udev/rules.d/70-callas-g920.rules <<'CALLAS_G920_UDEV'
 SUBSYSTEM=="input", KERNEL=="event*|js*", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c262", MODE="0660", TAG+="uaccess"
@@ -448,11 +448,6 @@ SPOTIFY_HOOK
     python "$stage/callas-widget.py" --prepare-clean "$usuario"
   fi
 # CALLAS_CLOCK_CLEAN_END
-  # Shared by clean-install --installation and option 5 --config-update.
-  # pyside6 is installed only through callas-native's protected transaction.
-  python "$stage/callas-baterias-install.py" --install-system "$usuario" \
-    --payload "$stage/callas-baterias.tar.gz"
-
   /usr/local/libexec/callas-game-logs --install-system
   if [[ ${2:-} == --config-update ]]; then
     /usr/local/libexec/put-update --instalar-para "$usuario" --preserve-schedule
@@ -462,6 +457,9 @@ SPOTIFY_HOOK
   # Same graphical updater for clean installation and option 5; updates are manual.
   python "$stage/callas-update-gui-install.py" --install-system "$usuario" \
     --gui "$stage/callas-update-gui.py"
+  # Shared by --installation and --config-update: Callas Periféricos takes the
+  # place of Callas Baterias and Solaar, with the package the Central also uses.
+  python /usr/local/lib/callas-update/callas-extras.py --root-callas-os "$usuario"
   # CALLAS_GLASS_BEGIN
   if [[ ${2:-} == --installation ]]; then
     install -m 0755 "$stage/callas-kde-desligamento-login.sh" /usr/local/libexec/callas-kde-desligamento-login

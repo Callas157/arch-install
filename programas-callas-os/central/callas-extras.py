@@ -59,6 +59,19 @@ PERIPHERALS_RULES = ''.join(
     f'SUBSYSTEM=="hidraw", SUBSYSTEMS=="usb", ATTRS{{modalias}}=="usb:v{vendor}p{product}d*in{interface}", TAG+="uaccess"\n'
     for vendor, product, interface in (('1A2C', '8FFF', '00'), ('1A2C', 'A073', '00'), ('1D57', 'FA60', '02'),
                                        ('1D57', 'FA61', '02'), ('046D', '0AB5', '03')))
+PERIPHERALS_REFUSED = STATE / 'perifericos-removido'  # taken out by the person: Callas OS Update does not bring it back
+# Callas OS had Callas Baterias and Solaar where this app is now.
+BATTERIES_APPLET = 'br.com.callas.ordem-baterias'
+BATTERIES_SYSTEM = tuple(map(Path, (
+    '/usr/local/share/callas-os/baterias', '/usr/local/share/plasma/plasmoids/' + BATTERIES_APPLET,
+    '/usr/local/libexec/callas-baterias-install', '/etc/systemd/user/callas-baterias.service',
+    '/etc/xdg/autostart/callas-baterias.desktop', '/usr/local/share/applications/callas-baterias.desktop',
+    '/usr/local/bin/callas-baterias', '/etc/udev/rules.d/71-callas-baterias.rules')))
+PANEL = CONFIG / 'plasma-org.kde.plasma.desktop-appletsrc'
+PANEL_LATER = CONFIG / 'autostart/callas-baterias-limpeza.desktop'
+SOLAAR_FLATPAK = 'io.github.pwr_solaar.solaar'
+SOLAAR_SYSTEM = (Path('/usr/local/share/applications/solaar.desktop'),)
+SOLAAR_RULE = Path('/etc/udev/rules.d/59-callas-logitech-hidraw.rules')
 FSTAB = Path('/etc/fstab')
 MOUNT_MARK = 'x-callas.mount'
 MOUNT_TYPES = ('ext4', 'btrfs', 'xfs')
@@ -967,23 +980,35 @@ def peripherals_python(platform):
     return str(python)
 
 
-def install_peripherals(platform):
-    if not PERIPHERALS_PACKAGE.is_file():
-        raise RuntimeError('Atualize a Central para instalar o Callas Periféricos.')
-    launcher, first = PERIPHERALS / 'callas-perifericos', not peripherals_version()
-    python = peripherals_python(platform)
+def peripherals_files(python):
+    launcher = PERIPHERALS / 'callas-perifericos'
+    return {
+        launcher: (f'#!/bin/sh\nexport PYTHONPATH="{PERIPHERALS}/app"\nexec "{python}" -m callas_perifericos "$@"\n', 0o755),
+        PERIPHERALS_ENTRY: ('[Desktop Entry]\nType=Application\nName=Callas Periféricos\n'
+                            'Comment=Baterias, luzes, macros e ajustes do fone, mouse, teclado e controle\n'
+                            f'Exec="{launcher}"\nIcon=callas-perifericos\nTerminal=false\nCategories=Settings;HardwareSettings;\n'
+                            'Keywords=bateria;fone;mouse;teclado;controle;macro;rgb;\n', 0o644)}
+
+
+def deploy_peripherals(python):
+    launcher = PERIPHERALS / 'callas-perifericos'
     with tempfile.TemporaryDirectory(prefix='callas-perifericos-') as scratch:
         extract(PERIPHERALS_PACKAGE, Path(scratch))
         if launcher.is_file():
             query([str(launcher), '--sair'], optional=True)
         replace_folder(Path(scratch) / 'app', PERIPHERALS / 'app')
-    write(launcher, f'#!/bin/sh\nexport PYTHONPATH="{PERIPHERALS}/app"\nexec "{python}" -m callas_perifericos "$@"\n', 0o755)
+    for path, (text, mode) in peripherals_files(python).items():
+        write(path, text, mode)
     write(PERIPHERALS_ICON, (PERIPHERALS / 'app/callas_perifericos/icones/callas-perifericos.svg').read_bytes())
-    write(PERIPHERALS_ENTRY, '[Desktop Entry]\nType=Application\nName=Callas Periféricos\n'
-                             'Comment=Baterias, luzes, macros e ajustes do fone, mouse, teclado e controle\n'
-                             f'Exec="{launcher}"\nIcon=callas-perifericos\nTerminal=false\nCategories=Settings;HardwareSettings;\n'
-                             'Keywords=bateria;fone;mouse;teclado;controle;macro;rgb;\n')
     refresh_menu()
+
+
+def install_peripherals(platform):
+    if not PERIPHERALS_PACKAGE.is_file():
+        raise RuntimeError('Atualize a Central para instalar o Callas Periféricos.')
+    launcher, first = PERIPHERALS / 'callas-perifericos', not peripherals_version()
+    deploy_peripherals(peripherals_python(platform))
+    PERIPHERALS_REFUSED.unlink(missing_ok=True)
     if not PERIPHERALS_RULE.is_file() or PERIPHERALS_RULE.read_text(encoding='utf-8') != PERIPHERALS_RULES:
         print('==> Liberando o acesso aos aparelhos (pede a senha)', flush=True)
         root('--root-perifericos', 'on')
@@ -1005,6 +1030,7 @@ def remove_peripherals():
     for path in (PERIPHERALS_ENTRY, PERIPHERALS_ICON):
         path.unlink(missing_ok=True)
     shutil.rmtree(PERIPHERALS, ignore_errors=True)
+    write(PERIPHERALS_REFUSED, '')
     refresh_menu()
     print('Callas Periféricos removido. Suas macros continuam guardadas para uma nova instalação.')
 
@@ -1018,6 +1044,175 @@ def root_peripherals(action):
         PERIPHERALS_RULE.unlink(missing_ok=True)
     query(['udevadm', 'control', '--reload-rules'])
     query(['udevadm', 'trigger', '--subsystem-match=hidraw'])
+
+
+# --- Callas Periféricos on Callas OS: clean installation and Callas OS Update ---
+
+def peripherals_current():
+    """Whether the installed app is the one of this release, so that a running one is left alone."""
+    expected = {path: text.encode() for path, (text, _) in peripherals_files(system_python()).items()}
+    with tarfile.open(PERIPHERALS_PACKAGE, 'r:gz') as package:
+        expected |= {PERIPHERALS / member.name: package.extractfile(member).read()
+                     for member in package.getmembers() if member.isfile()}
+    return PERIPHERALS_ICON.is_file() and all(
+        path.is_file() and path.read_bytes() == data for path, data in expected.items())
+
+
+def clear_panel():
+    """Take the applet of Callas Baterias out of the panel. False when it is still there."""
+    def ask(action):
+        return query(['qdbus6', 'org.kde.plasmashell', '/PlasmaShell', 'org.kde.PlasmaShell.evaluateScript',
+                      f'let left = 0; for (const p of panels()) for (const w of p.widgets()) '
+                      f'if (w.type === "{BATTERIES_APPLET}") {{ left++; {action} }} print(left);'], timeout=10).strip()
+    try:
+        ask('w.remove();')
+        for _ in range(5):  # Plasma takes it out after answering; a locked panel keeps it
+            if ask('') == '0':
+                return True
+            time.sleep(0.5)
+        return False
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        # Plasma is closed. Its file is only read here: while open, Plasma writes it with delay.
+        return not PANEL.is_file() or BATTERIES_APPLET not in PANEL.read_text(encoding='utf-8', errors='replace')
+
+
+def finish_panel():
+    """First login after the change, when Plasma was closed during it."""
+    for _ in range(30):
+        if clear_panel():
+            shutil.rmtree(DATA / 'plasma/plasmoids' / BATTERIES_APPLET, ignore_errors=True)
+            PANEL_LATER.unlink(missing_ok=True)
+            return
+        time.sleep(2)
+
+
+def forget_autostart(name):
+    """Drop an autostart entry of a program that is gone, and the copy the app keeps to bring it back."""
+    (CONFIG / 'autostart' / name).unlink(missing_ok=True)
+    copies = STATE.parent / 'callas-perifericos/antigos'
+    (copies / name).unlink(missing_ok=True)
+    marker = copies / 'desligados'
+    if marker.is_file():
+        left = [item for item in marker.read_text(encoding='utf-8').split() if item != name]
+        if left:
+            write(marker, '\n'.join(left))
+        else:
+            marker.unlink()
+
+
+def retire_batteries():
+    if (UNITS / 'callas-baterias.service').is_file() or BATTERIES_SYSTEM[3].is_file():
+        query(['systemctl', '--user', 'disable', '--now', 'callas-baterias.service'], optional=True)
+    for path in (UNITS / 'callas-baterias.service', APPLICATIONS / 'callas-baterias.desktop',
+                 HOME / '.local/bin/callas-baterias'):
+        path.unlink(missing_ok=True)
+    forget_autostart('callas-baterias.desktop')
+    applet = DATA / 'plasma/plasmoids' / BATTERIES_APPLET
+    if clear_panel():
+        shutil.rmtree(applet, ignore_errors=True)
+        PANEL_LATER.unlink(missing_ok=True)
+        return
+    # Plasma can only take out an applet it still finds, so one copy stays until the next login.
+    if not applet.is_dir() and BATTERIES_SYSTEM[1].is_dir():
+        shutil.copytree(BATTERIES_SYSTEM[1], applet)
+    write(PANEL_LATER, '[Desktop Entry]\nType=Application\nName=Callas OS\nOnlyShowIn=KDE;\n'
+                       f'Exec=/usr/bin/python3 {Path(__file__).resolve()} --limpar-painel\nTerminal=false\n')
+
+
+def retire_solaar():
+    """Close Solaar and drop the autostart Callas OS wrote. The package itself leaves through the catalogue."""
+    user = str(os.getuid())
+    query(['pkill', '-u', user, '-x', 'solaar'], optional=True)
+    for _ in range(25):
+        if not query(['pgrep', '-u', user, '-x', 'solaar'], optional=True):
+            break
+        time.sleep(0.2)
+    entry = CONFIG / 'autostart/solaar.desktop'
+    text = entry.read_text(encoding='utf-8', errors='replace') if entry.is_file() else ''
+    if '--window=hide' in text or 'Substituído pelo Callas Periféricos' in text:
+        forget_autostart(entry.name)
+
+
+def provision_peripherals(solaar):
+    """Run as the person, without a password or a window: files, autostart and the end of the old programs."""
+    launcher, autostart = PERIPHERALS / 'callas-perifericos', CONFIG / 'autostart/callas-perifericos.desktop'
+    old = CONFIG / 'autostart/callas-baterias.desktop'
+    first = not peripherals_version()
+    # Whoever had turned off the icon of Callas Baterias does not get a new one at login.
+    unwanted = first and old.is_file() and 'Hidden=true' in old.read_text(encoding='utf-8', errors='replace')
+    refused = first and PERIPHERALS_REFUSED.is_file()
+    running = not first and bool(query(['pgrep', '-u', str(os.getuid()), '-f', '[-]m callas_perifericos'], optional=True))
+    changed = not refused and not peripherals_current()
+    if changed:
+        if not has_qt(system_python()):
+            raise RuntimeError('O PySide6 não funcionou neste sistema; os programas anteriores foram mantidos.')
+        deploy_peripherals(system_python())
+        if first and not unwanted:
+            query([str(launcher), '--iniciar-sozinho'])
+    retire_batteries()
+    if solaar:
+        retire_solaar()
+    if refused:
+        print('Callas Periféricos: removido por você; não foi reinstalado.')
+        return
+    session = re.search(r'^(WAYLAND_DISPLAY|DISPLAY)=', query(['systemctl', '--user', 'show-environment'], optional=True), re.M)
+    if changed and session and (running or autostart.is_file()):
+        query(['systemd-run', '--user', '--collect', '--quiet', str(launcher), '--bandeja'], optional=True)
+    print('Callas Periféricos ' + ('instalado.' if first else 'atualizado.' if changed else 'já está em dia.'))
+
+
+def solaar_leaving():
+    """The catalogue takes Solaar out once; a later installation by the person is left alone."""
+    import runpy
+    apps = runpy.run_path('/usr/local/libexec/callas-apps')
+    return any(item['name'] == 'solaar' and item['action'] == 'remove' for item in apps['pending']('apps'))
+
+
+def callas_os_profiles(user):
+    """The person of the installation, plus the others that already use the app or had Callas Baterias for everybody."""
+    before = BATTERIES_SYSTEM[0].is_dir()
+    for account in pwd.getpwall():
+        home = Path(account.pw_dir)
+        if account.pw_name == user or (1000 <= account.pw_uid < 60000 and (
+                (home / '.local/share/callas-perifericos/app').is_dir()
+                or before and (home / '.config' / PANEL.name).is_file())):
+            yield account
+
+
+def root_callas_os(user):
+    if pwd.getpwnam(user).pw_uid == 0:
+        raise ValueError('Usuário normal necessário.')
+    if not has_qt(system_python()):
+        run(['/usr/local/libexec/callas-native', '--install', 'pyside6', 'qt6-svg'])
+    leaving, profiles = solaar_leaving(), list(callas_os_profiles(user))
+    for account in sorted(profiles, key=lambda item: item.pw_name != user):
+        runtime = f'/run/user/{account.pw_uid}'
+        session = [f'XDG_RUNTIME_DIR={runtime}', f'DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus'
+                   ] if Path(runtime, 'bus').exists() else []
+        command = ['runuser', '-u', account.pw_name, '--', 'env', '-i', 'PATH=/usr/bin:/bin', f'HOME={account.pw_dir}',
+                   f'USER={account.pw_name}', f'LOGNAME={account.pw_name}', 'LANG=C.UTF-8', *session, '/usr/bin/python3',
+                   str(Path(__file__).resolve()), '--callas-os', 'sem-solaar' if leaving else 'com-solaar']
+        if subprocess.run(command, stdin=subprocess.DEVNULL, cwd='/').returncode:
+            if account.pw_name == user:
+                raise RuntimeError('Callas Periféricos não foi instalado; Callas Baterias e Solaar foram mantidos no sistema.')
+            print(f'Aviso: não consegui preparar o Callas Periféricos para {account.pw_name}.', file=sys.stderr)
+    homes = [Path(account.pw_dir) for account in profiles]
+    if any((home / '.local/share/callas-perifericos/app').is_dir() for home in homes):
+        write(PERIPHERALS_RULE, PERIPHERALS_RULES)
+    old = list(BATTERIES_SYSTEM)
+    if leaving or not Path('/usr/bin/solaar').exists():
+        old += SOLAAR_SYSTEM
+        if not any((folder / 'app' / SOLAAR_FLATPAK).is_dir()
+                   for folder in (Path('/var/lib/flatpak'), *(home / '.local/share/flatpak' for home in homes))):
+            old.append(SOLAAR_RULE)
+    for path in old:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    if subprocess.run(['systemd-detect-virt', '--quiet', '--chroot']).returncode:  # not inside the installer
+        query(['udevadm', 'control', '--reload-rules'], optional=True)
+        query(['udevadm', 'trigger', '--subsystem-match=hidraw'], optional=True)
 
 
 # --- catalogue -------------------------------------------------------------
@@ -1429,6 +1624,8 @@ def main(arguments):
                 root_risemode(action)
             case ['--root-perifericos', ('on' | 'off') as action]:
                 root_peripherals(action)
+            case ['--root-callas-os', user]:
+                root_callas_os(user)
             case _:
                 raise ValueError('Operação inválida.')
         return
@@ -1441,6 +1638,10 @@ def main(arguments):
             install(key, host())
         case ['--remove', key]:
             remove(key)
+        case ['--callas-os', ('com-solaar' | 'sem-solaar') as solaar]:
+            provision_peripherals(solaar == 'sem-solaar')
+        case ['--limpar-painel']:
+            finish_panel()
         case ['--dependencies', *keys]:
             install_dependencies(keys, host())
         case ['--nvibrant', level]:

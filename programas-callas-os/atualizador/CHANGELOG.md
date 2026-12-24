@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 3.61.0 — 2026-12-24
+
+- **Callas OS**: o Callas Periféricos entra no lugar do Callas Baterias e do Solaar, na instalação limpa e no **Callas OS Update**. O novo é instalado primeiro; só depois os antigos saem, com serviço, atalhos, regras e o ajuste do painel. Se algo falhar, os antigos ficam.
+- O Solaar é removido uma única vez. Quem quiser usá-lo pode instalar de novo pela Central, e o Update não mexe mais nele.
+- Suas escolhas valem: o Callas Periféricos removido pela Central não volta no próximo Update, e quem tinha desligado o início automático do Callas Baterias recebe o novo sem início automático. Uma versão igual já aberta não é reiniciada.
+- Outras contas do mesmo computador recebem a mesma troca. Com o Plasma fechado, o ajuste antigo do painel sai no próximo login.
+
 ## 3.60.0 — 2026-12-24
 
 - **Callas Periféricos 1.1.0**: quando o fone, o mouse ou o teclado chega a **10%** de bateria, aparece uma notificação do sistema com som, uma vez por descarga. O controle do Xbox não informa porcentagem: nele, o aviso vem quando o nível fica baixo. Em **Geral**, dá para testar o aviso ou desligar a notificação e o som.

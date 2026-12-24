@@ -40,7 +40,7 @@ def validate(data):
     seen = set()
     policy = native()
     for entry in data['applications']:
-        if not isinstance(entry, dict) or set(entry) - {'name', 'source', 'state', 'phase', 'replacement'}:
+        if not isinstance(entry, dict) or set(entry) - {'name', 'source', 'state', 'phase', 'replacement', 'once'}:
             raise ValueError('Campos de aplicativo inválidos')
         name = entry.get('name', '')
         source = entry.get('source')
@@ -48,6 +48,7 @@ def validate(data):
                 or source not in ('repo', 'aur', 'flatpak')
                 or entry.get('state') not in ('present', 'absent')
                 or entry.get('phase') not in PHASES
+                or ('once' in entry and (entry['once'] is not True or entry['state'] != 'absent'))
                 or (source != 'flatpak' and policy.frozen(name))
                 or (source == 'flatpak' and entry['phase'] != 'flatpaks')
                 or (source != 'flatpak' and entry['phase'] == 'flatpaks')):
@@ -166,12 +167,15 @@ def plan(entries, installed, managed):
     # An explicit absent entry also handles machines predating these receipts.
     retired = [dict(entry, state='absent') for entry in managed
                if entry['state'] == 'present' and (family(entry), entry['name']) not in current]
+    # 'once' retires an app a single time: whoever installs it again later keeps it.
+    settled = {(family(entry), entry['name']) for entry in managed if entry['state'] == 'absent'}
     for entry in [*entries, *retired]:
         present = entry['name'] in installed[family(entry)]
         if (entry['state'] == 'present' and not present
                 and family(entry) + ':' + entry['name'] not in choices):
             actions.append(dict(entry, action='install'))
-        elif entry['state'] == 'absent' and present:
+        elif (entry['state'] == 'absent' and present
+                and not (entry.get('once') and (family(entry), entry['name']) in settled)):
             actions.append(dict(entry, action='remove'))
     return sorted(actions, key=lambda entry: entry['action'] == 'remove')
 

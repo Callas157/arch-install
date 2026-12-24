@@ -154,19 +154,6 @@ if steam:
 else:
     avisos.append("Steam nativa não encontrada. Mantive as entradas dela.")
 
-solaar_id = "io.github.pwr_solaar.solaar"
-solaar = shutil.which("solaar")
-if solaar:
-    comando_solaar = launcher("/usr/bin/env", "GTK_THEME=Adwaita:dark", solaar, "--window=hide")
-elif flatpak(solaar_id):
-    comando_solaar = launcher("flatpak", "run", solaar_id, "--window=hide")
-else:
-    comando_solaar = ""
-if comando_solaar:
-    planos["solaar"] = ("solaar.desktop", desktop("Solaar", comando_solaar, "solaar"))
-else:
-    avisos.append("Solaar não encontrado. Mantive as entradas dele.")
-
 gsr_id = "com.dec05eba.gpu_screen_recorder"
 gsr = shutil.which("gsr-ui")
 if gsr:

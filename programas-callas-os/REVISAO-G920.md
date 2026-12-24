@@ -18,7 +18,7 @@ A configuração compartilhada cria `70-callas-g920.rules`, restrita aos nós
 de entrada de `046d:c262`, com `0660` e `uaccess` antes de `73-seat-late.rules`.
 Isso permite leitura/escrita, inclusive force feedback, à sessão local ativa.
 Não adiciona grupos, não libera todos os dispositivos e não altera a regra
-hidraw existente do Solaar/headset. O pacote é protegido na revisão de órfãos.
+hidraw do headset. O pacote é protegido na revisão de órfãos.
 
 As regras são recarregadas fora do chroot. Na instalação, ficam prontas para
 o primeiro boot. Após o Update, reconecte um volante já conectado ou use-o

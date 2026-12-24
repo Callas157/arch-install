@@ -136,8 +136,8 @@ class FirstLoginTests(unittest.TestCase):
         auto = self.config/'autostart'
         self.assertIn('callas-autostart steam /usr/bin/steam -silent',(auto/'steam.desktop').read_text())
         self.assertIn('callas-autostart discord /usr/bin/discord',(auto/'callas-discord.desktop').read_text())
-        solaar=(auto/'solaar.desktop').read_text()
-        self.assertIn('--window=hide',solaar); self.assertNotIn('callas-autostart',solaar)
+        # Callas Periféricos took the place of Solaar, even when Solaar is installed by choice.
+        self.assertFalse((auto/'solaar.desktop').exists())
         self.assertFalse(any('brave' in p.read_text().lower() and 'Exec=' in p.read_text() for p in auto.glob('*.desktop')))
     def test_invalid_app_is_rejected_without_consuming_steam_marker(self):
         self.configure(first=True)

@@ -292,12 +292,13 @@ def request(url):
             if missing_gui:
                 self.assertTrue((stage/'callas-update-gui.py').is_file())
                 self.assertTrue((stage/'callas-update-gui-install.py').is_file())
-            self.assertTrue(counter.exists())
-            before=counter.read_bytes()
+            # A launcher that already brought every current file has nothing else to fetch.
+            self.assertEqual(counter.exists(), legacy_files is None or not set(names) <= set(legacy_files))
+            before=counter.read_bytes() if counter.exists() else b''
             self.assertTrue(all('/'+ref in line for line in before.decode().splitlines()))
             result=subprocess.run(['bash','-c',code],env=env,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            self.assertEqual(counter.read_bytes(),before,'complete stage downloaded again')
+            self.assertEqual(counter.read_bytes() if counter.exists() else b'',before,'complete stage downloaded again')
 
     def test_direct_upgrade_from_historical_launchers_without_intermediate_releases(self):
         fixtures=json.loads((Path(__file__).parent/'fixtures/historical-release-files.json').read_text())

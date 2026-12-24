@@ -88,7 +88,7 @@ Um só lugar para instalar programas, trocar o visual e cuidar do sistema. No Ca
 
 ## Callas Periféricos
 
-A bateria do fone, do mouse, do teclado e do controle em **um só ícone** ao lado do relógio. Para instalar, abra a Central e vá em **Programas → Callas Periféricos**.
+A bateria do fone, do mouse, do teclado e do controle em **um só ícone** ao lado do relógio. No Callas OS, ele já vem instalado. Nas outras distribuições, abra a Central e vá em **Programas → Callas Periféricos**.
 
 <p align="center">
   <img src="assets/readme/callas-perifericos.png" alt="Callas Periféricos com a bateria do Logitech G733, do Attack Shark X6, do FreeWolf F75 e do controle Xbox" width="720">
@@ -134,10 +134,10 @@ O que já vem instalado no Callas OS:
 | Baixar arquivos | qBittorrent |
 | Instalar e acompanhar apps | Bazaar **(Flatpak)** · Mission Center **(Flatpak)** |
 | Arquivos e máquinas virtuais | Dolphin · Ark · GNOME Boxes |
-| Periféricos | Callas Baterias **(do projeto)** · Solaar |
+| Periféricos | Callas Periféricos **(do projeto)** |
 | Sistema | Konsole · Kate · Spectacle · Fastfetch · NekoFetch |
 
-Os que não têm marcação vêm dos repositórios do Arch. Na aba **Programas**, você também encontra opcionais como **Claude Code**, **Codex**, **Callas Periféricos**, Epic Games Launcher, papel de parede em vídeo e relógios para a área de trabalho.
+Os que não têm marcação vêm dos repositórios do Arch. Na aba **Programas**, você também encontra opcionais como **Claude Code**, **Codex**, Epic Games Launcher, papel de parede em vídeo e relógios para a área de trabalho.
 
 ## Drivers e periféricos
 

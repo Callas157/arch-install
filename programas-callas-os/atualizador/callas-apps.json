@@ -27,6 +27,13 @@
       "replacement": "gpu-screen-recorder-ui"
     },
     {
+      "name": "solaar",
+      "source": "repo",
+      "state": "absent",
+      "phase": "apps",
+      "once": true
+    },
+    {
       "name": "spotify",
       "source": "aur",
       "state": "present",

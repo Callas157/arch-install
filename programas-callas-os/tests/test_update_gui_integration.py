@@ -43,6 +43,9 @@ class GraphicalUpdaterIntegrationTests(unittest.TestCase):
                 runner.write_text('''import importlib.util, json, os, sys
 from pathlib import Path
 source, *args = sys.argv[1:]
+if source == '/usr/local/lib/callas-update/callas-extras.py':  # covered by test_troca_perifericos
+    assert args == ['--root-callas-os', 'fixture'], args
+    sys.exit()
 assert args == ['--install-system', 'fixture', '--gui', str(Path(source).with_name('callas-update-gui.py'))], args
 spec=importlib.util.spec_from_file_location('staged_deploy',source)
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)

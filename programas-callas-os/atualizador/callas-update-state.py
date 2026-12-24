@@ -20,7 +20,7 @@ DEPENDENCIES={
                    'callas-dolphin-style.cpp', 'callas-plasma-icon.png', 'callas-kde-menu.png',
                    'callas-kde-menu-black.png'),
     'storage':('callas-automount.py','callas-steam-libraries.py','callas-steam-libraries.desktop','callas-autostart.py'),
-    'security':('callas-browser.py','callas-defaults.py','default-app-icons.json','callas-uninstall.py','callas-apps.py','callas-apps.json','callas-update-gui.py','callas-update-gui-install.py','callas-baterias-install.py','callas-baterias.tar.gz','callas-security.sh','callas-game-logs.py','callas-native.py','callas-kernel-policy.py','callas-nvidia-prepare.py','callas-hd500-reparar.sh'),
+    'security':('callas-browser.py','callas-defaults.py','default-app-icons.json','callas-uninstall.py','callas-apps.py','callas-apps.json','callas-update-gui.py','callas-update-gui-install.py','callas-security.sh','callas-game-logs.py','callas-native.py','callas-kernel-policy.py','callas-nvidia-prepare.py','callas-hd500-reparar.sh'),
     'apps':('callas-apps.py','callas-apps.json','callas-spotify-permissions.sh','callas-aur-install.py','callas-native.py','callas-kernel-check.sh'),
     'tools':('callas-monitores.py','callas-janelas.py','callas-inicio-kde.sh','callas-kde-desligamento-login.sh'),
     'boot':('callas.script','callas.plymouth','callas-boot-theme.py','callas-kernel-check.sh'),
@@ -38,7 +38,7 @@ REQUIRED={
                    '/usr/share/icons/hicolor/scalable/apps/callas-kde-menu-black.png',
                    '/usr/share/sddm/themes/callas-glass/Main.qml'),
     'storage':('/usr/local/libexec/callas-steam-libraries','/etc/xdg/autostart/callas-steam-libraries.desktop'),
-    'security':('/usr/local/lib/callas-update/callas-update-gui.py','/usr/local/libexec/callas-update-gui-install','/usr/local/share/callas-os/baterias/callas_baterias.py','/usr/local/libexec/callas-baterias-install','/etc/systemd/user/callas-baterias.service','/etc/udev/rules.d/71-callas-baterias.rules','/etc/xdg/autostart/callas-baterias.desktop','/etc/callas-os/security-version','/etc/systemd/system/callas-game-events.service','/etc/sudoers.d/20-callas-security','/etc/udev/rules.d/70-callas-g920.rules'),
+    'security':('/usr/local/lib/callas-update/callas-update-gui.py','/usr/local/libexec/callas-update-gui-install','/etc/callas-os/security-version','/etc/systemd/system/callas-game-events.service','/etc/sudoers.d/20-callas-security','/etc/udev/rules.d/70-callas-g920.rules'),
     'apps':(),
     'tools':('/usr/local/share/applications/io.github.Callas157.Monitores.desktop','/etc/systemd/user/callas-janelas.service'),
     'boot': ('/etc/grub.d/09_callas', '/boot/grub/grub.cfg',
@@ -185,15 +185,9 @@ def installed_files(phase):
         else:
             result[name] = None
     if phase == 'security':
-        for folder in ('/usr/local/share/callas-os/baterias',
-                       '/usr/local/share/plasma/plasmoids/br.com.callas.ordem-baterias'):
-            tree = Path(folder)
-            result[folder] = {
-                str(p.relative_to(tree)): ('link:' + os.readlink(p) if p.is_symlink()
-                    else hashlib.sha256(p.read_bytes()).hexdigest())
-                for p in sorted(tree.rglob('*'))
-                if (p.is_file() or p.is_symlink()) and '__pycache__' not in p.parts
-            }
+        # Observed, not required: whoever removes Callas Periféricos keeps it removed.
+        rule = Path('/etc/udev/rules.d/71-callas-perifericos.rules')
+        result[str(rule)] = hashlib.sha256(rule.read_bytes()).hexdigest() if rule.is_file() else None
     return result
 
 def intact(user):

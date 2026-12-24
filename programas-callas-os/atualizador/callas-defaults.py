@@ -53,9 +53,9 @@ def defaults():
                 or (entry['source'] != 'flatpak' and apps.native().frozen(entry['name']))
                 or identity(entry) in seen):
             raise ValueError('Aplicativo padrão fora do escopo')
-        # A retired managed app cannot be offered as a restoration option.
+        # A retired managed app cannot be offered as a restoration option, unless it only leaves once.
         if any(e['name'] == entry['name'] and apps.family(e) == identity(entry).split(':')[0]
-               and e['state'] == 'absent' for e in apps.catalog()):
+               and e['state'] == 'absent' and not e.get('once') for e in apps.catalog()):
             raise ValueError('Aplicativo retirado da distribuição não pode ser restaurado')
         seen.add(identity(entry))
     return data['defaults']

@@ -8,6 +8,7 @@ Ao clicar em Callas OS Update, o lançador consulta a main. Se houver uma entreg
 
 - Adicionar: incluir uma entrada `present`, com `source` igual a `repo`, `aur` ou `flatpak`, e a fase correspondente (`security`, `apps` ou `flatpaks`). As fontes nativas usam as transações protegidas existentes, sem sincronização/upgrade geral. AUR compila como usuário normal.
 - Remover: usar `absent`. Para máquinas que já receberam este catálogo, retirar uma entrada anteriormente `present` também solicita a remoção, usando o registro local de propriedade. Para alcançar instalações anteriores ao catálogo, manter uma entrada `absent` explícita é necessário: a ausência de um arquivo de código no GitHub, sozinha, não identifica um pacote instalado.
+- Remover uma única vez: `absent` com `"once": true`. Depois da primeira reconciliação concluída, quem instalar o aplicativo de novo fica com ele. É o caso do Solaar, trocado pelo Callas Periféricos e mantido em `defaults` como opção voluntária.
 - Substituir: declarar o substituto `present` e o anterior `absent`, com `replacement` apontando para o novo nome, na mesma fase. A instalação deve ter sucesso e ser confirmada antes da remoção. Manter a fase de um aplicativo ao editar sua entrada; ela identifica seu registro de migração.
 
 Os aplicativos ausentes da lista e que nunca foram gerenciados pelo catálogo são preservados. O catálogo inicial cobre os aplicativos já provisionados pelas etapas de aplicativos/Flatpak do Update e a migração do GPU Screen Recorder; não assume controle de todos os pacotes do Arch nem do cliente Codex opcional.
@@ -32,7 +33,7 @@ Flatpaks são separados por escopo e referência completa; runtimes e dados não
 
 ## Restauração seletiva dos padrões
 
-O campo `defaults` do mesmo catálogo descreve apenas os aplicativos comuns oferecidos em **Aplicativos nativos → Aplicativos padrão Callas OS**. Ele não adiciona aplicativos à reconciliação automática: `applications` continua sendo o contrato de presença/remoção do Update. Aplicativos já retirados (`absent`), base e drivers não podem entrar na oferta. A lista corresponde aos aplicativos da instalação limpa, sem seus drivers ou ferramentas essenciais.
+O campo `defaults` do mesmo catálogo descreve apenas os aplicativos comuns oferecidos em **Aplicativos nativos → Aplicativos padrão Callas OS**. Ele não adiciona aplicativos à reconciliação automática: `applications` continua sendo o contrato de presença/remoção do Update. Aplicativos já retirados (`absent` sem `once`), base e drivers não podem entrar na oferta. A lista corresponde aos aplicativos da instalação limpa, sem seus drivers ou ferramentas essenciais.
 
 O submenu mantém **Atualizar aplicativos** no fluxo anterior de atualização dos aplicativos instalados. A outra opção expande a própria janela e mostra cartões com seleção, instalação individual e instalação dos selecionados. A consulta de versões/tamanhos é somente leitura, sem sudo ou sincronização do banco pacman. Repositórios oficiais usam metadados locais; AUR consulta seu RPC e não informa tamanho antecipado; Flatpaks usam informações da instalação ou do remoto. Falhas de metadados não viram tamanho zero nem impedem ver a lista. Tamanhos são rotulados e não prometem incluir todas as dependências.
 

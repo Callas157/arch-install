@@ -5,7 +5,7 @@
 # NVIDIA compatível com nvidia-open ou Mesa | microcódigo AMD/Intel
 # Teclado: EUA Internacional | Steam, Discord, AUR (Paru), Flatpak
 # ProtonPlus (Flathub) | Nekofetch + Fastfetch | Ark (RAR, ZIP e 7z)
-# Solaar na bandeja | xone para receptor Xbox Wireless | qBittorrent | Spotify (AUR)
+# Callas Periféricos na bandeja | xone para receptor Xbox Wireless | qBittorrent | Spotify (AUR)
 #
 # ATENÇÃO: APAGA TODO O DISCO ESCOLHIDO NO INÍCIO DO SCRIPT
 # Tema GRUB + Plymouth Callas OS | atualizador do KDE | Spotify
@@ -593,7 +593,7 @@ CALLAS_BASE_PACKAGES=(
   konsole dolphin kate ark gwenview okular spectacle kdeplasma-addons
   unrar unarchiver zip unzip libarchive 7zip lrzip lzop arj cpio
   uv fastfetch chafa python python-dbus python-gobject pyside6 python-evdev ttf-jetbrains-mono-nerd
-  solaar libappindicator qbittorrent gnome-boxes haruna
+  libappindicator qbittorrent gnome-boxes haruna
   xdg-desktop-portal-kde xdg-user-dirs kvantum
   kwallet-pam kwalletmanager
   pipewire pipewire-alsa pipewire-pulse wireplumber
@@ -1646,19 +1646,6 @@ if steam:
     planos["steam"] = ("steam.desktop", desktop("Steam", launcher("/usr/local/libexec/callas-autostart", "steam", steam, "-silent"), "steam"))
 else:
     avisos.append("Steam nativa não encontrada. Mantive as entradas dela.")
-
-solaar_id = "io.github.pwr_solaar.solaar"
-solaar = shutil.which("solaar")
-if solaar:
-    comando_solaar = launcher("/usr/bin/env", "GTK_THEME=Adwaita:dark", solaar, "--window=hide")
-elif flatpak(solaar_id):
-    comando_solaar = launcher("flatpak", "run", solaar_id, "--window=hide")
-else:
-    comando_solaar = ""
-if comando_solaar:
-    planos["solaar"] = ("solaar.desktop", desktop("Solaar", comando_solaar, "solaar"))
-else:
-    avisos.append("Solaar não encontrado. Mantive as entradas dele.")
 
 gsr_id = "com.dec05eba.gpu_screen_recorder"
 gsr = shutil.which("gsr-ui")
@@ -2785,21 +2772,6 @@ RISEMODE_SERVICE
     rm -f /usr/local/bin/risemode-driver /etc/udev/rules.d/99-risemode.rules /etc/systemd/system/risemode-driver.service
     systemctl daemon-reload || :
   fi
-fi
-
-# Solaar nativo como padrão. Os overrides também deixam pronta a versão Flatpak
-# para quem a instalar no futuro. Somente o usuário da sessão ganha o acesso udev.
-install -d /etc/udev/rules.d
-cat > /etc/udev/rules.d/59-callas-logitech-hidraw.rules <<'UDEV'
-SUBSYSTEM=="hidraw", KERNEL=="hidraw*", ATTRS{idVendor}=="046d", MODE="0660", TAG+="uaccess"
-SUBSYSTEM=="hidraw", KERNEL=="hidraw*", KERNELS=="*046D:*", MODE="0660", TAG+="uaccess"
-UDEV
-como_usuario flatpak override --user --device=all --env=GTK_THEME=Adwaita:dark io.github.pwr_solaar.solaar ||
-  aviso 'Não consegui preparar os ajustes do Solaar Flatpak.'
-if [[ -f /usr/share/applications/solaar.desktop ]]; then
-  install -d /usr/local/share/applications
-  sed 's|^Exec=|Exec=env GTK_THEME=Adwaita:dark |' /usr/share/applications/solaar.desktop \
-    > /usr/local/share/applications/solaar.desktop
 fi
 CALLAS_INSTALL_PREPARE
 
