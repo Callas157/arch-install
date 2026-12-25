@@ -409,11 +409,11 @@ class UpdaterGuiTests(unittest.TestCase):
         self.assertEqual(window.stage.text(), 'Concluído com sucesso')
         window.close(); window.deleteLater()
 
-    def test_system_and_callas_offer_reboot_only_after_success_without_package_changes(self):
+    def test_system_update_offers_reboot_only_after_success_without_package_changes(self):
         class Process:
             def __init__(self, code): self.returncode = code
             def poll(self): return self.returncode
-        for action in ('sistema', 'callas'):
+        for action in ('sistema',):
             for code in (0, 1, 2):
                 with self.subTest(action=action, code=code):
                     window = gui.Window()
@@ -443,6 +443,34 @@ class UpdaterGuiTests(unittest.TestCase):
                             reboot.assert_called_once_with(['/usr/bin/systemctl', 'reboot'], capture_output=True, text=True)
                             self.assertIsNone(window.pending_confirmation)
                     window.close(); window.deleteLater()
+        from PySide6.QtCore import QCoreApplication, QEvent
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_callas_update_reopens_the_central_instead_of_restarting_the_computer(self):
+        for changed, packages, reboot, reopen in ((True, {}, False, True), (False, {}, False, False),
+                                                  (True, {'linux': '2'}, True, False)):
+            with self.subTest(changed=changed, packages=packages):
+                window = gui.Window(); window.show()
+                master, slave = gui.pty.openpty(); os.close(slave)
+                window.master = master; os.set_blocking(master, False)
+                window.notifier = gui.QSocketNotifier(master, gui.QSocketNotifier.Read, window)
+                window.process = Mock(returncode=0); window.process.poll.return_value = 0
+                window.action = 'callas'; window.live_title = 'Callas OS Update'; window.before = {}
+                if changed: window.program = b'previous version'
+                with patch.object(gui, 'package_state', return_value=packages), \
+                     patch.object(gui, 'OS_RELEASE', Path('/nonexistent')), \
+                     patch.object(gui.Path, 'exists', return_value=False), \
+                     patch.object(window, 'refresh_programs'):
+                    window.poll()
+                self.assertEqual(window.reboot_pending, reboot)
+                self.assertEqual(window.restart_panel.isHidden(), not reboot)
+                self.assertEqual(window.notice.isVisible(), reopen)
+                if reopen:
+                    self.assertIn('Não é preciso reiniciar', window.status.text())
+                    self.assertEqual(window.notice.buttons[0].text(), 'Reabrir agora')
+                    window.notice.buttons[0].click()
+                    self.assertTrue(window.relaunch)
+                window.close(); window.deleteLater()
         from PySide6.QtCore import QCoreApplication, QEvent
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 

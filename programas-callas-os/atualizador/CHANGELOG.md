@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.68.1 — 2026-12-25
+
+- Atualizar a Central pelo Callas OS Update não pede mais para reiniciar o computador. Se a Central mudou, ela oferece Reabrir agora e volta na versão nova. O reinício só aparece se kernel, driver ou outro componente essencial tiver mudado.
+
 ## 3.68.0 — 2026-12-25
 
 - Programas: novo aplicativo **Oversteer**, para configurar volantes, pedais e câmbios. No Callas OS, Arch e CachyOS é instalado o pacote nativo (AUR); no Bazzite, no Fedora e nas outras distribuições, a versão Flatpak do Flathub.

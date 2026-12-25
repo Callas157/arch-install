@@ -362,6 +362,13 @@ def reboot_reason(before, after):
     return ('Kernel e drivers não mudaram. O reinício só faz valer o que é lido ao ligar o computador, '
             'e pode ficar para depois.')
 
+def program_stamp():
+    """Identify the installed Central, to know whether an update replaced the one that is open."""
+    try:
+        return hashlib.sha256(Path(__file__).resolve().read_bytes()).digest()
+    except OSError:
+        return None
+
 def progress_state(text):
     """Only use real percentages; activities without totals remain animated."""
     lower = text.casefold()
@@ -3882,6 +3889,7 @@ class Window(QWidget):
         self.before = None
         self.action = None
         self.pending = ''
+        self.program = program_stamp()
         self.reboot_pending = False
         self.setWindowFlag(Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -4639,6 +4647,10 @@ class Window(QWidget):
             ('Mais tarde', lambda: QTimer.singleShot(3600 * 1000, self, self.check_version)),
             ('Não', lambda: None)))
 
+    def program_changed(self):
+        installed = program_stamp()
+        return installed is not None and installed != self.program
+
     def offer_relaunch(self):
         self.show_notice('Central atualizada', 'Reabra a Central para usar a nova versão.', (
             ('Reabrir agora', self.reopen), ('Depois', lambda: None)))
@@ -5053,13 +5065,18 @@ class Window(QWidget):
                     'CALLAS_REBOOT_REQUIRED=1' in self.details.toPlainText().splitlines()
                     or reboot_needed(self.before, after, Path('/run/reboot-required').exists())))
                 self.reboot_pending = (portable_reboot if PORTABLE else
-                    self.action in ('sistema', 'callas') or
+                    self.action == 'sistema' or
                     reboot_needed(self.before, after, Path('/run/reboot-required').exists()))
                 self.restart_panel.setVisible(self.reboot_pending)
                 if PORTABLE and self.reboot_pending:
                     self.status.setText('Atualização preparada. Reinicie para iniciar pela nova versão do sistema.')
                 elif PORTABLE:
                     self.status.setText('Atualização concluída. O sistema não solicitou reinicialização.')
+                elif self.action == 'callas' and not self.reboot_pending:
+                    # Apps and settings only: at most the Central itself has to open again.
+                    self.status.setText('Atualização concluída. Não é preciso reiniciar o computador.')
+                    if self.program_changed():
+                        self.offer_relaunch()
                 elif self.action in ('sistema', 'callas'):
                     self.status.setText('Atualização concluída. ' + reboot_reason(self.before, after))
                 elif after is None or self.before is None:
