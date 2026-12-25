@@ -403,6 +403,35 @@ class NavigationTests(unittest.TestCase):
             QTest.mouseClick(window.active_page, gui.Qt.BackButton)
         self.assertIs(window.active_page, programs)
 
+    def test_program_that_needs_a_restart_says_so_before_and_after(self):
+        window = gui.Window(); window.show()
+        window.navigation['apps'].click()
+        page = window.active_page
+        app = dict(id='native:brave-origin', name='brave-origin', title='Brave Origin', icon='brave-origin', description='',
+                   source='native', version='', desktop='', installed=False, restart=True, missing=[],
+                   notice='Ele só aparece depois de reiniciar o PC.')
+        page.apps = [app]
+        labels = lambda: [button.text() for button in window.notice.buttons]
+        with patch.object(page, 'run_helper') as run, patch.object(gui, 'write_log', return_value=True), \
+                patch.object(page, 'refresh') as refresh, patch.object(gui.subprocess, 'run') as system:
+            system.return_value.returncode = 0
+            page.install_ids([app['id']])
+            self.assertIn('depois de reiniciar o PC', window.notice.text.text())
+            self.assertEqual(labels(), ['Sim', 'Não'])
+            window.notice.buttons[1].click(); run.assert_not_called()
+            page.install_ids([app['id']]); window.notice.buttons[0].click()
+            run.call_args.args[2](0, gui.RESTART_MARK + '\n', '')
+            self.assertIn('Reinicie o PC', refresh.call_args.kwargs['message'])
+            self.assertEqual(labels(), ['Sim', 'Não'])
+            window.notice.buttons[1].click(); system.assert_not_called()
+            waiting = dict(app, pending='install', removal=dict(kind='native', id='brave-origin', blocked=False, reason=''))
+            page.apps = [waiting]; page.render_cards()
+            self.assertEqual(page.checks, {})
+            page.launch_or_install(waiting); window.notice.buttons[0].click()
+            self.assertEqual(system.call_args.args[0], ['/usr/bin/systemctl', 'reboot'])
+            page.uninstall_program(waiting); window.notice.buttons[0].click()
+            self.assertEqual(run.call_args.args[0], ['--remove', 'native', 'brave-origin'])
+
     def test_missing_dependency_asks_yes_or_no_and_then_continues(self):
         window = gui.Window(); window.show()
         window.navigation['apps'].click()

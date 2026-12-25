@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -49,7 +50,6 @@ class SourceTests(unittest.TestCase):
     def test_atomic_systems_offer_flatpak_and_hide_the_rest(self):
         self.assertEqual(choose('okular', BAZZITE), ('flatpak', 'org.kde.okular', False))
         self.assertIsNone(choose('gnome-disk-utility', BAZZITE))
-        self.assertIsNone(choose('brave-origin-bin', BAZZITE))
         self.assertIsNone(choose('okular', BAZZITE, flatpak=False))
 
     def test_installed_version_always_wins(self):
@@ -95,6 +95,74 @@ class SourceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 apps.native_transaction('remove', 'steam')
         run.assert_not_called()
+
+    def brave_rows(self, *, native=(), booted=(), waiting=None):
+        layer = [{'booted': True, 'requested-packages': list(booted)}]
+        if waiting is not None:
+            layer.insert(0, {'booted': False, 'staged': True, 'requested-packages': list(waiting)})
+        class Portable:
+            host_platform = staticmethod(lambda: BAZZITE)
+        class Extras:
+            missing = staticmethod(lambda platform, *keys: [])
+        modules = {'callas-central-portable': Portable, 'callas-extras': Extras}
+        entry, source = ENTRIES['brave-origin-bin'], {'brave-origin-bin': SOURCES['brave-origin-bin']}
+        with patch.object(apps, 'module', side_effect=modules.get), \
+                patch.object(apps, 'catalog', return_value=([entry], source)), \
+                patch.object(apps, 'native_inventory', return_value=dict.fromkeys(native, '1.101.68')), \
+                patch.object(apps, 'flatpak_inventory', return_value={}), \
+                patch.object(apps, 'query', return_value=json.dumps({'deployments': layer})):
+            return apps.rows()
+
+    def test_brave_origin_is_offered_everywhere_from_the_official_repository(self):
+        for system in (BAZZITE, FEDORA, {'family': 'debian', 'manager': 'apt', 'immutable': False},
+                       {'family': 'opensuse', 'manager': 'zypper', 'immutable': False}):
+            with patch.object(apps.machine, 'machine', return_value='x86_64'):
+                self.assertEqual(choose('brave-origin-bin', system), ('native', 'brave-origin', False))
+            with patch.object(apps.machine, 'machine', return_value='riscv64'):
+                self.assertIsNone(choose('brave-origin-bin', system))
+        self.assertEqual(choose('brave-origin-bin', ARCH, aur=True), ('aur', 'brave-origin-bin', False))
+
+    def test_brave_origin_on_an_atomic_system_waits_for_the_restart(self):
+        [row] = self.brave_rows()
+        self.assertFalse(row['installed'] or row.get('pending'))
+        self.assertIn('reiniciar', row['notice'])
+        [row] = self.brave_rows(waiting=['brave-origin'])
+        self.assertEqual((row['installed'], row['pending'], row['removal']['blocked']), (False, 'install', False))
+        [row] = self.brave_rows(native=['brave-origin'], booted=['brave-origin'])
+        self.assertTrue(row['installed'] and not row['updatable'] and not row['removal']['blocked'])
+        self.assertNotIn('pending', row)
+        [row] = self.brave_rows(native=['brave-origin'], booted=['brave-origin'], waiting=[])
+        self.assertEqual(row['pending'], 'remove')
+
+    def test_only_the_added_package_changes_an_atomic_system(self):
+        class Portable:
+            host_platform = staticmethod(lambda: BAZZITE)
+            package_command = staticmethod(lambda platform, action, name: ['rpm-ostree', action, name])
+        with patch.object(apps, 'module', return_value=Portable), patch.object(apps, 'run') as run:
+            apps.native_transaction('install', 'brave-origin')
+            self.assertEqual(run.call_args.args[0][3:], ['rpm-ostree', 'install', 'brave-origin', '--idempotent', '--assumeyes'])
+            run.reset_mock()
+            with self.assertRaises(ValueError):
+                apps.native_transaction('remove', 'steam')
+        run.assert_not_called()
+
+    def test_failed_installation_takes_back_only_the_repository_it_added(self):
+        for added in (['/etc/yum.repos.d/brave-browser.repo'], []):
+            with patch.object(apps, 'add_brave_repository', return_value=added), \
+                    patch.object(apps, 'native_transaction', side_effect=RuntimeError('sem rede')), \
+                    patch.object(apps.subprocess, 'run') as run:
+                with self.assertRaises(RuntimeError):
+                    apps.install_from_vendor('brave-origin', BAZZITE)
+            self.assertEqual([call.args[0][-1] for call in run.call_args_list], added)
+
+    def test_existing_repository_is_kept_and_a_disabled_one_does_not_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertFalse(apps.has_repository(folder, apps.BRAVE_RPM))
+            file = Path(folder) / 'brave.repo'
+            file.write_text(apps.BRAVE_REPO)
+            self.assertTrue(apps.has_repository(folder, apps.BRAVE_RPM))
+            file.write_text(apps.BRAVE_REPO.replace('enabled=1', 'enabled=0'))
+            self.assertFalse(apps.has_repository(folder, apps.BRAVE_RPM))
 
     def test_primary_monitor_requires_the_confirmed_screens(self):
         screens = [{'name': 'DP-1', 'id': 1, 'priority': 1}, {'name': 'HDMI-A-1', 'id': 2, 'priority': 2}]

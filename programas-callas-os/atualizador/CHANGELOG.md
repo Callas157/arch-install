@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.71.0 — 2026-12-25
+
+- Programas: o **Brave Origin** aparece agora também no Bazzite, no Fedora, no Debian, no Ubuntu e no openSUSE, sempre com o pacote oficial da Brave. Antes ele só aparecia no Callas OS, no Arch e no CachyOS.
+- No Bazzite e em outros sistemas atômicos, a Central avisa antes, com Sim ou Não, que ele entra como pacote do sistema e só aparece depois de reiniciar o PC. O cartão mostra quando falta reiniciar e permite desistir. As versões novas chegam junto com Atualizar sistema.
+- Se a instalação falhar, o repositório da Brave que a Central tinha adicionado é retirado.
+
 ## 3.70.0 — 2026-12-25
 
 - A Central do Callas OS tem agora a mesma aparência e a mesma organização da Central do Bazzite e das outras distribuições: mesmas abas, mesmos botões nos mesmos lugares e mesmo tamanho de janela. Só a última linha da Estação de trabalho é própria do Callas OS: Kernel Linux, Diagnóstico de jogo e o driver de vídeo.

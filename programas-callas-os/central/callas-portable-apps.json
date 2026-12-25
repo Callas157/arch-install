@@ -2,7 +2,7 @@
   "schema": 1,
   "applications": {
     "ark": {"flatpak": "org.kde.ark", "native": {"arch": "ark", "fedora": "ark", "debian": "ark", "opensuse": "ark"}},
-    "brave-origin-bin": {"native": {"arch": "brave-origin-bin"}},
+    "brave-origin-bin": {"repository": "brave", "description": "Versão enxuta do Brave, sem os recursos extras", "native": {"arch": "brave-origin-bin", "fedora": "brave-origin", "debian": "brave-origin", "opensuse": "brave-origin"}},
     "brave-bin": {"flatpak": "com.brave.Browser", "native": {"arch": "brave-bin", "fedora": "brave-browser", "debian": "brave-browser", "opensuse": "brave-browser"}},
     "discord": {"flatpak": "com.discordapp.Discord", "local": "discord", "native": {"arch": "discord", "fedora": "discord", "debian": "discord", "opensuse": "discord"}},
     "epic-games-launcher-bin": {"flatpak": "com.epicgames.launcher", "local": "epic_games_launcher", "native": {"arch": "epic-games-launcher-bin"}},

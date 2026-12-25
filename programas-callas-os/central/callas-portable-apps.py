@@ -14,14 +14,37 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.request
 
 APP = Path(__file__).resolve().parent
 CATALOG = APP / 'callas-apps.json'
 SOURCES = APP / 'callas-portable-apps.json'
+RESTART = 'CALLAS_REBOOT_REQUIRED=1'
 CLOCK = 'com.github.prayag2.modernclock'
 FLATHUB = 'https://dl.flathub.org/repo/flathub.flatpakrepo'
 FLATPAK_ID = re.compile(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+')
 FLATPAK_REF = re.compile(r'[A-Za-z0-9._-]+/[A-Za-z0-9_]+/[A-Za-z0-9._-]+')
+
+# Official repositories, as published in https://brave.com/origin/linux/.
+BRAVE_RPM = 'https://brave-browser-rpm-release.s3.brave.com'
+BRAVE_APT = 'https://brave-browser-apt-release.s3.brave.com'
+BRAVE_KEYRING = '/usr/share/keyrings/brave-browser-archive-keyring.gpg'
+BRAVE_REPO = f'''[brave-browser]
+name=Brave Browser
+enabled=1
+autorefresh=1
+gpgcheck=1
+gpgkey={BRAVE_RPM}/brave-core.asc
+baseurl={BRAVE_RPM}/$basearch
+'''
+BRAVE_SOURCES = f'''Types: deb
+URIs: {BRAVE_APT}
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: {BRAVE_KEYRING}
+'''
 
 
 def module(name):
@@ -94,6 +117,8 @@ def choose(entry, sources, platform, native, flatpaks, *, flatpak=True, reposito
     if identifier in flatpaks:
         return 'flatpak', identifier, True
     installable = bool(package) and not platform.get('immutable')
+    if sources.get('repository') and platform['manager'] != 'pacman':
+        return ('native', package, False) if package and official_builds(platform) else None
     if platform['manager'] == 'pacman':
         if installable and (entry['source'] == 'repo' or package in repository):
             return 'native', package, False
@@ -143,11 +168,32 @@ def updatable(kind, platform):
     return kind in ('flatpak', 'aur') or platform['manager'] in ('dnf', 'apt', 'zypper')
 
 
+def layered(name, platform):
+    """Whether this package is added over a system image, instead of being part of it."""
+    return bool(platform.get('immutable')) and any(
+        source.get('repository') and source['native'].get(platform['family']) == name
+        for source in json.loads(SOURCES.read_text(encoding='utf-8'))['applications'].values())
+
+
+def next_layer():
+    """Packages added to the image of the next start; None when nothing waits for a restart."""
+    try:
+        deployments = json.loads(query(['rpm-ostree', 'status', '--json'], optional=True) or '{}').get('deployments')
+    except ValueError:
+        return None
+    if not deployments or deployments[0].get('booted'):
+        return None
+    return set(deployments[0].get('requested-packages') or ())
+
+
 def removal(kind, name, platform, flatpaks):
     """What --remove receives for this installed program, or why it stays."""
     if kind == 'flatpak':
         return {'kind': 'flatpak-' + flatpaks[name]['scope'], 'id': 'app/' + flatpaks[name]['ref'],
                 'blocked': False, 'reason': 'Remove só o aplicativo. Dados pessoais e runtimes são preservados.'}
+    if layered(name, platform):
+        return {'kind': 'native', 'id': name, 'blocked': False,
+                'reason': 'Remove o pacote acrescentado ao sistema. Ele sai quando o PC reiniciar.'}
     blocked = bool(platform.get('immutable'))
     return {'kind': 'native', 'id': name, 'blocked': blocked,
             'reason': 'Faz parte da imagem do sistema e não pode ser removido aqui.' if blocked else
@@ -163,6 +209,7 @@ def rows():
         foreign = query(['pacman', '-Qmq'], optional=True).split()
         repository = repository_packages([entry['name'] for entry in entries
                                           if entry['source'] == 'aur' and entry['name'] not in native])
+    waiting = next_layer() if platform.get('immutable') else None
     result = []
     for entry in entries:
         row = {key: entry[key] for key in ('title', 'icon', 'description')}
@@ -199,7 +246,16 @@ def rows():
             if kind != 'flatpak' and installed:
                 identifier = sources[entry['name']].get('flatpak', '')
                 row['desktop'] = desktop_file((name, entry['name'], entry['icon'], identifier, 'org.kde.' + entry['icon']))
-        if installed:
+            if sources[entry['name']].get('repository') and platform['manager'] != 'pacman':
+                row['description'] = sources[entry['name']]['description']
+                row['notice'] = 'A Central adiciona o repositório oficial da Brave ao sistema.'
+                if platform.get('immutable'):
+                    row['restart'] = True
+                    row['notice'] = ('Ele entra como pacote do sistema e só aparece depois de reiniciar o PC. '
+                                     + row['notice'])
+                    if waiting is not None and (name in waiting) != installed:
+                        row['pending'] = 'remove' if installed else 'install'
+        if installed or row.get('pending'):
             row.update(updatable=updatable(kind, platform), removal=removal(kind, name, platform, flatpaks))
         needs = {'aur': ['paru'], 'flatpak': ['flatpak']}.get(row['source'], [])
         row['missing'] = extras.missing(platform, *needs)
@@ -217,12 +273,71 @@ def flathub_scope():
     return 'user'
 
 
+def root_write(content, target):
+    with tempfile.NamedTemporaryFile(prefix='callas-') as file:
+        file.write(content)
+        file.flush()
+        run(['sudo', '-A', '--', 'install', '-D', '-o', 'root', '-g', 'root', '-m', '0644', file.name, target])
+
+
+def has_repository(folder, address):
+    """Whether an enabled repository file of this system already points to the address."""
+    for path in Path(folder).glob('*'):
+        try:
+            lines = [line.strip() for line in path.read_text(encoding='utf-8').splitlines()]
+        except (OSError, UnicodeError):
+            continue
+        if any(address in line and not line.startswith('#') for line in lines) and not any(
+                line.replace(' ', '').casefold() in ('enabled=0', 'enabled:no') for line in lines):
+            return True
+    return False
+
+
+def add_brave_repository(manager):
+    """Return the files created now, so a failed installation can take them back."""
+    if manager == 'apt':
+        if has_repository('/etc/apt/sources.list.d', BRAVE_APT):
+            return []
+        with urllib.request.urlopen(BRAVE_APT + '/brave-browser-archive-keyring.gpg', timeout=30) as response:
+            key = response.read(1024 * 1024)
+        if not key:
+            raise RuntimeError('A chave da Brave não foi baixada. Nada foi alterado.')
+        target = '/etc/apt/sources.list.d/brave-browser-release.sources'
+        root_write(key, BRAVE_KEYRING)
+        root_write(BRAVE_SOURCES.encode(), target)
+        return [target]
+    folder = '/etc/zypp/repos.d' if manager == 'zypper' else '/etc/yum.repos.d'
+    if has_repository(folder, BRAVE_RPM):
+        return []
+    target = folder + '/brave-browser.repo'
+    root_write(BRAVE_REPO.encode(), target)
+    return [target]
+
+
+def install_from_vendor(name, platform):
+    """Install from the official repository of the program, added on the first time."""
+    manager = platform['manager']
+    added = add_brave_repository(manager)
+    try:
+        if manager == 'apt':
+            run(['sudo', '-A', '--', 'apt-get', 'update'])
+        elif manager == 'zypper' and added:
+            run(['sudo', '-A', '--', 'zypper', '--non-interactive', '--gpg-auto-import-keys', 'refresh', 'brave-browser'])
+        native_transaction('install', name)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        if added:
+            # A repository without use could stop the next system update.
+            subprocess.run(['sudo', '-A', '--', 'rm', '-f', '--', *added], stdin=subprocess.DEVNULL, check=False)
+        raise
+
+
 def native_transaction(action, name):
     portable = module('callas-central-portable')
     platform = portable.host_platform()
-    if platform.get('immutable'):
+    if platform.get('immutable') and not layered(name, platform):
         raise ValueError('Neste sistema os pacotes nativos fazem parte da imagem e mudam com ela.')
-    run(['sudo', '-A', '--', *portable.package_command(platform, action, name)])
+    command = portable.package_command(platform, action, name)
+    run(['sudo', '-A', '--', *command, *(['--idempotent', '--assumeyes'] if platform.get('immutable') else [])])
 
 
 def aur_package(name):
@@ -236,7 +351,7 @@ def install(ids):
     failed = []
     for key in ids:
         row = choices[key]
-        if row['installed']:
+        if row['installed'] or row.get('pending'):
             continue
         print('==> Instalando ' + row['title'], flush=True)
         try:
@@ -247,9 +362,14 @@ def install(ids):
                      'flathub', row['name']])
             elif row['source'] == 'aur':
                 aur_package(row['name'])
+            elif row.get('notice'):
+                install_from_vendor(row['name'], module('callas-central-portable').host_platform())
             else:
                 native_transaction('install', row['name'])
-            print(row['title'] + ': instalado.', flush=True)
+            print(row['title'] + ': ' + ('pronto. Aparece depois de reiniciar o PC.' if row.get('restart') else
+                                         'instalado.'), flush=True)
+            if row.get('restart'):
+                print(RESTART, flush=True)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             failed.append(row['title'])
             print(f"{row['title']}: {error}", file=sys.stderr, flush=True)
@@ -292,7 +412,8 @@ def removable():
               for identifier, app in flatpak_inventory().items()]
     result.extend({**row['removal'], 'name': row['title'], 'version': row['version'],
                    'icon': row['icon'], 'source': 'Nativo'}
-                  for row in rows() if row['source'] in ('native', 'aur') and row['installed'])
+                  for row in rows() if row['source'] in ('native', 'aur')
+                  and (row['installed'] or row.get('pending')) and row.get('pending') != 'remove')
     return sorted(result, key=lambda app: app['name'].casefold())
 
 
@@ -302,6 +423,11 @@ def remove(kind, identifier):
         raise ValueError('Este aplicativo não pode ser removido pela Central.')
     if kind == 'native':
         native_transaction('remove', identifier)
+        platform = module('callas-central-portable').host_platform()
+        if platform.get('immutable') and identifier in native_inventory(platform['manager']):
+            print(app['name'] + ': sai do sistema quando o PC reiniciar. Dados pessoais preservados.')
+            print(RESTART)
+            return
     else:
         run(['flatpak', 'uninstall', '--' + kind.removeprefix('flatpak-'), '--noninteractive', '--assumeyes', identifier])
     print(app['name'] + ': removido. Dados pessoais preservados.')

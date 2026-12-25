@@ -100,6 +100,7 @@ PUBLISHED_VERSION = ('https://raw.githubusercontent.com/Callas157/arch-install/m
 PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
 PORTABLE_HELPER = Path(__file__).resolve().with_name('callas-central-portable.py')
 _PORTABLE_PLATFORM = None
+RESTART_MARK = 'CALLAS_REBOOT_REQUIRED=1'
 DEFAULT_ICONS = Path('/usr/local/share/callas-os/default-app-icons.json')
 MONITORS_HELPER = '/usr/local/libexec/callas-monitores'
 if PORTABLE:
@@ -997,6 +998,12 @@ class VibranceConfigPage(ExtraConfigPage):
                  lambda output: self.status.setText((output.strip().splitlines() or ['Aplicado.'])[-1]))
 
 
+def program_notices(apps):
+    """What the person must know before accepting these installations."""
+    return ''.join('\n\n' + (f'{app["title"]}: ' if len(apps) > 1 else '') + app['notice'] for app in apps
+                   if app['source'] == 'native' and app.get('notice'))
+
+
 def app_desktop_entry(app):
     output = subprocess.check_output(['/usr/bin/pacman', '-Qlq', '--', app['name']],
                                      text=True, timeout=4)
@@ -1221,12 +1228,19 @@ class NativeAppsDialog(QDialog):
         self.details_button.show()
         self.report(text)
 
-    def ask(self, title, text, label, callback):
+    def ask(self, title, text, label, callback, refuse='Cancelar'):
         controller = getattr(self, 'controller', None)
         if controller is not None:
-            controller.show_notice(title, text, ((label, callback), ('Cancelar', lambda: None)))
+            controller.show_notice(title, text, ((label, callback), (refuse, lambda: None)))
         elif QMessageBox.question(self, title, text) == QMessageBox.Yes:
             callback()
+
+    def offer_restart(self, title='Reiniciar o PC agora?', text=''):
+        def restart():
+            if self.busy or self.waiting(): return
+            result = subprocess.run(['/usr/bin/systemctl', 'reboot'], capture_output=True, text=True)
+            if result.returncode: self.report('Não foi possível reiniciar: ' + result.stderr.strip())
+        self.ask(title, text + 'Salve seus arquivos antes: o computador reinicia na hora.', 'Sim', restart, 'Não')
 
     def filtered(self):
         return bool(self.search.text()) or self.shown != 'all'
@@ -1333,9 +1347,11 @@ class NativeAppsDialog(QDialog):
         system = app['source'] == 'native' and app.get('removal', {}).get('blocked') and not self.updatable(app)
         if system: source = 'Do sistema'
         version = app['version'] if app['installed'] and app['version'] != 'Não informada' else ''
+        pending = app.get('pending')
+        if pending: version = 'sai ao reiniciar' if pending == 'remove' else 'falta reiniciar'
         names.addWidget(ElidedLabel(f'{source} · {version}' if version else source, objectName='programInfo'))
         header.addLayout(names, 1)
-        if not app['installed'] and app['source'] not in ('codex', 'claude', 'extra'):
+        if not app['installed'] and not pending and app['source'] not in ('codex', 'claude', 'extra'):
             check = QCheckBox(objectName='programCheck')
             check.setAccessibleName('Selecionar ' + app['title'])
             check.setToolTip('Selecionar para instalar vários de uma vez')
@@ -1358,6 +1374,7 @@ class NativeAppsDialog(QDialog):
         # The filled button stands only for something new to install.
         primary = QPushButton(('Configurar' if configure else 'Em uso' if background else 'Abrir')
                               if app['installed'] else 'Instalar', objectName='open' if app['installed'] else 'install')
+        if pending: primary.setText('Reiniciar')
         primary.setAccessibleName(primary.text() + ' ' + app['title'])
         if background and app['installed']:
             primary.setEnabled(False)
@@ -1373,6 +1390,8 @@ class NativeAppsDialog(QDialog):
                 extra.append(('Atualizar', 'system-software-update', 'cardAction', self.update_program))
             if self.uninstaller(app) or app['source'] in ('repo', 'aur', 'flatpak') and not app.get('removal'):
                 extra.append(('Desinstalar', 'edit-delete', 'cardRemove', self.uninstall_program))
+        if pending:
+            extra = [('Desinstalar', 'edit-delete', 'cardRemove', self.uninstall_program)] if pending == 'install' else []
         for text, glyph, style, slot in extra:
             button = QPushButton(option_icon(glyph), '', objectName=style)
             button.setIconSize(QSize(18, 18)); button.setFixedWidth(34)
@@ -1395,6 +1414,10 @@ class NativeAppsDialog(QDialog):
 
     def launch_or_install(self, app):
         if self.busy: return
+        if app.get('pending'):
+            self.offer_restart(text=f'{app["title"]} ' + (
+                'sai do sistema' if app['pending'] == 'remove' else 'aparece') + ' depois de reiniciar. ')
+            return
         if not app['installed']:
             if app['source'] in ('codex', 'claude', 'extra'):
                 self.change_program(app, 'Instalar', confirmed=False)
@@ -1492,7 +1515,7 @@ class NativeAppsDialog(QDialog):
         step(0)
 
     def uninstall_program(self, app, confirmed=False):
-        if self.busy or not app['installed'] or self.waiting(): return
+        if self.busy or not (app['installed'] or app.get('pending')) or self.waiting(): return
         command = self.uninstaller(app)
         if command is None:
             # Installed, but this list does not know how: the complete uninstaller does.
@@ -1504,6 +1527,7 @@ class NativeAppsDialog(QDialog):
         if not confirmed:
             text = 'Feche o programa antes de continuar. Seus arquivos e configurações pessoais serão preservados.'
             if privileged: text += ' A senha de administrador pode ser pedida.'
+            if app.get('restart') and app['installed']: text += '\n\nEle só sai do sistema depois de reiniciar o PC.'
             if not PORTABLE and app.get('removal'): text += '\n\nO Callas OS Update respeita esta escolha.'
             self.ask(f'Desinstalar {app["title"]}?', text, 'Desinstalar', lambda: self.uninstall_program(app, True))
             return
@@ -1514,8 +1538,12 @@ class NativeAppsDialog(QDialog):
                 self.details.appendPlainText('Não foi possível salvar o log em Documentos.')
             lines = (error or output).strip().splitlines()
             if code: self.show_details(True)
-            self.refresh(message=f'{app["title"]} desinstalado. Seus dados pessoais foram preservados.' if not code else
+            restart = not code and RESTART_MARK in output
+            self.refresh(message=f'{app["title"]} sai do sistema quando você reiniciar. Seus dados pessoais foram preservados.'
+                         if restart else
+                         f'{app["title"]} desinstalado. Seus dados pessoais foram preservados.' if not code else
                          f'{app["title"]} não foi desinstalado. {lines[-1] if lines else ""}'.strip())
+            if restart: self.offer_restart(text=f'{app["title"]} só sai do sistema depois de reiniciar. ')
         self.run_helper(arguments, privileged, removed, helper=helper, stream=True)
 
     def ask_missing(self, apps, proceed):
@@ -1528,6 +1556,7 @@ class NativeAppsDialog(QDialog):
         text = '\n'.join(item['text'] for item in missing.values())
         text += f'\n\nDeseja baixar {names} agora? Em seguida, a Central continua com: '
         text += ', '.join(app['title'] for app in apps) + '. A senha de administrador pode ser pedida.'
+        text += program_notices(apps)
 
         def ready(code, output, error):
             if code:
@@ -1747,8 +1776,10 @@ class NativeAppsDialog(QDialog):
             text = '' if one else ', '.join(app['title'] for app in selected) + '.\n\n'
             text += 'A senha de administrador pode ser pedida.'
             if not PORTABLE: text += ' O Callas OS Update volta a manter ' + ('este programa.' if one else 'estes programas.')
+            notices = program_notices(selected)
             self.ask(f'Instalar {selected[0]["title"]}?' if one else f'Instalar {len(selected)} programas?',
-                     text, 'Instalar', lambda: self.install_ids(ids, True))
+                     text + notices, 'Sim' if notices else 'Instalar', lambda: self.install_ids(ids, True),
+                     'Não' if notices else 'Cancelar')
             return
         self.begin('Instalando ' + (selected[0]['title'] if len(selected) == 1 else f'{len(selected)} programas') + '…')
         def installed(code, output, error):
@@ -1757,7 +1788,10 @@ class NativeAppsDialog(QDialog):
             if code: self.show_details(True)
             message = ('Instalação não concluída para todos os itens. Os detalhes mostram o motivo.' if code else
                        f'{selected[0]["title"]} instalado.' if len(selected) == 1 else f'{len(selected)} programas instalados.')
+            waiting = [app['title'] for app in selected if app.get('restart')] if RESTART_MARK in output else []
+            if waiting and not code: message += f' Reinicie o PC para usar: {", ".join(waiting)}.'
             self.refresh(message=message)
+            if waiting: self.offer_restart(text=f'{", ".join(waiting)} só aparece depois de reiniciar. ')
         personal = [app['id'] for app in selected if app['source'] == 'plasmoid']
         packages = [app['id'] for app in selected if app['source'] != 'plasmoid']
         user = pwd.getpwuid(os.getuid()).pw_name
@@ -1960,7 +1994,8 @@ class UninstallDialog(QDialog):
             if getattr(self, 'controller', None):
                 self.controller.refresh_programs()
             if not code:
-                self.refresh(message=app['name'] + ' desinstalado. Dados pessoais preservados.')
+                self.refresh(message=app['name'] + (' sai do sistema quando você reiniciar o PC.' if RESTART_MARK in output
+                                                    else ' desinstalado.') + ' Dados pessoais preservados.')
         if app['kind'] == 'claude':
             self.run_helper([str(CLAUDE_SCRIPT), '--remover'], False, removed, helper=shutil.which('bash') or '/bin/bash')
         elif app['kind'] == 'extra':
