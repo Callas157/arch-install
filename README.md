@@ -188,6 +188,6 @@ Nada atualiza sozinho pela Central: você escolhe a hora. Steam e Discord mantê
 
 Nas outras distribuições, use **Estação de trabalho → Manutenção → Atualizar sistema**.
 
-Se algo ficar pendente, veja **Atividade** na Central. Logs e backups ficam em **Documentos → Callas OS**. [Detalhes sobre kernel e NVIDIA](programas-callas-os/instrucoes/atualizacao-kernel.md)
+Se algo ficar pendente, veja **Histórico** na Central. Logs e backups ficam em **Documentos → Callas OS**. [Detalhes sobre kernel e NVIDIA](programas-callas-os/instrucoes/atualizacao-kernel.md)
 
 **[Versão atual](programas-callas-os/atualizador/VERSION)** · **[Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)**
