@@ -81,10 +81,11 @@ Um só lugar para instalar programas, trocar o visual e cuidar do sistema. No Ca
 
 | Aba | O que você faz nela |
 | --- | --- |
-| **Estação de trabalho** | Configura monitores e armazenamento, vê o hardware, limpa e diagnostica o sistema. Fora do Callas OS, também atualiza o sistema |
+| **Estação de trabalho** | Atualiza, limpa e diagnostica o sistema, configura monitores e armazenamento e mostra o hardware |
 | **Aparência** | Aplica um dos seis temas Glass na área de trabalho e na tela de bloqueio |
 | **Programas** | Instala, atualiza e remove aplicativos com um clique |
-| **Atualizações** (só no Callas OS) | Atualiza o Arch Linux e o Callas OS, sempre quando você mandar |
+
+A Central é igual em todas as distribuições. No Callas OS, a Estação de trabalho tem uma linha a mais: Kernel Linux, Diagnóstico de jogo e driver de vídeo. Ao abrir, a Central avisa quando há versão nova.
 
 ## Callas Periféricos
 
@@ -115,7 +116,7 @@ A bateria do fone, do mouse, do teclado e do controle em **um só ícone** ao la
 | --- | --- | --- |
 | Fone Logitech G733 | Porcentagem | Luzes, equalizador, retorno do microfone e desligamento automático |
 | Mouse Attack Shark X6 | Porcentagem; sem fio, pode ser estimada (`~80%`) | Botões, macros, DPI, sensor, taxa de resposta e luz |
-| Teclado FreeWolf F75 | Porcentagem | — |
+| Teclado FreeWolf F75 | Porcentagem | Brilho, efeitos, cor, velocidade e tempo até o RGB apagar |
 | Controle do Xbox, no receptor USB | Nível: cheia, alta, normal ou baixa | Brilho da logo |
 
 Funciona no Callas OS, Arch Linux, CachyOS, Fedora e Bazzite.
@@ -149,9 +150,8 @@ O instalador reconhece o hardware e prepara o que ele precisa:
 | AMD Radeon | Mesa, RADV e Vulkan |
 | Intel | Mesa e Vulkan Intel |
 | Volante Logitech G920 | Driver nativo e troca automática do modo USB |
-| Rise Mode Aura Ice Black `aa88:8666` | Temperatura no display, quando o aparelho é detectado |
 
-O sistema vem com dois kernels, **Linux** e **Linux LTS**. O LTS fica no menu de inicialização como entrada de recuperação. Os painéis **Kernel Linux** e **Driver NVIDIA** da Central trocam ou revertem versões.
+O sistema vem com dois kernels, **Linux** e **Linux LTS**. O LTS fica no menu de inicialização como entrada de recuperação. Os painéis **Kernel Linux** e **Driver NVIDIA** da Central trocam ou revertem versões. O water cooler **Rise Mode Aura Ice Black** é ativado por você, em **Programas**.
 
 ## Identidade visual
 
@@ -180,13 +180,11 @@ Veja também a [tela de inicialização](assets/plymouth/callas/splash.png) e a 
 
 Nada atualiza sozinho pela Central: você escolhe a hora. Steam e Discord mantêm os próprios atualizadores.
 
-| No Callas OS | O que faz |
+| Na Central | O que faz |
 | --- | --- |
-| **Atualizar sistema** | Atualiza Arch, AUR e Flatpaks e confere se o sistema vai iniciar bem |
-| **Atualizar Callas OS** | Traz as novidades do projeto, sem mexer em kernel e NVIDIA |
+| **Estação de trabalho → Atualizar sistema** | Atualiza a distribuição. No Callas OS, inclui Arch, AUR e Flatpaks e confere se o sistema vai iniciar bem |
+| **Procurar atualização**, no topo | Atualiza a Central. No Callas OS, traz também os temas e as configurações do projeto, sem mexer em kernel e NVIDIA |
 | **Programas → Atualizar todos** | Atualiza só os aplicativos |
-
-Nas outras distribuições, use **Estação de trabalho → Manutenção → Atualizar sistema**.
 
 Se algo ficar pendente, veja **Histórico** na Central. Logs e backups ficam em **Documentos → Callas OS**. [Detalhes sobre kernel e NVIDIA](programas-callas-os/instrucoes/atualizacao-kernel.md)
 
