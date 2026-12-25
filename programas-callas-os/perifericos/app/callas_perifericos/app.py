@@ -10,16 +10,17 @@ from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QButtonGroup, QHBoxLayout, QMainWindow, QMenu, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget
 
-from . import NOME, alerta, estado, sistema
+from . import NOME, alerta, estado, item, sistema
 from .controle import Controle
 from .fone import Fone
 from .mouse import Mouse
 from .pagina_mouse import PaginaMouse
 from .paginas import PaginaBaterias, PaginaControle, PaginaFone, PaginaGeral, PaginaSobre, PaginaTeclado
 from .teclado import Teclado
-from .visual import AZUL, CINZA, ESTILO, icone, logo, texto
+from .visual import AZUL, CINZA, ESTILO, bandeja, icone, logo, texto
 
 PAGINAS = (PaginaBaterias, PaginaFone, PaginaMouse, PaginaTeclado, PaginaControle, PaginaGeral, PaginaSobre)
+PARADO = 60  # segundos sem sinal até o aparelho sair da lista da bandeja
 
 
 class Central(QObject):
@@ -35,11 +36,14 @@ class Central(QObject):
         self.respondeu.connect(lambda resposta, resultado, erro: resposta(resultado, erro))
         self.leu.connect(self.recebeu)
         self.avisados, self.janela = set(), None
-        self.bandeja = QSystemTrayIcon(logo())
+        self.bandeja = item.criar(bandeja())
         self.menu = QMenu()
-        self.linhas = {}
-        for chave, aparelho in self.aparelhos.items():
+        self.linhas, self.esperas = {}, {}
+        for chave in self.aparelhos:
             self.linhas[chave] = self.menu.addAction('', lambda c=chave: self.abrir(c))
+            self.linhas[chave].setVisible(False)  # aparece quando o aparelho der sinal
+            self.esperas[chave] = QTimer(self, singleShot=True, interval=PARADO * 1000)
+            self.esperas[chave].timeout.connect(lambda c=chave: self.ocultar(c))
         self.menu.addSeparator()
         self.menu.addAction('Abrir configurações', lambda: self.abrir('baterias'))
         self.menu.addAction('Sobre', lambda: self.abrir('sobre'))
@@ -75,10 +79,12 @@ class Central(QObject):
         acao = self.linhas[chave]
         acao.setText(f'{self.aparelhos[chave].nome}: {leitura.curta}')
         acao.setIcon(icone(chave, AZUL if leitura.ligado else CINZA))
-        acao.setVisible(self.visivel(chave))
-        self.bandeja.setToolTip('\n'.join(a.text() for a in self.linhas.values() if a.isVisible()) or NOME)
-        baixas = {c for c, aparelho in self.aparelhos.items() if aparelho.leitura.baixa and not aparelho.leitura.cabo}
-        self.bandeja.setIcon(logo(bool(baixas)))
+        if leitura.ligado:
+            self.esperas[chave].stop()
+            acao.setVisible(True)
+        elif acao.isVisible() and not self.esperas[chave].isActive():
+            self.esperas[chave].start()
+        self.resumir()
         if alerta.recuperou(leitura):
             self.avisados.discard(chave)
         elif alerta.precisa(leitura) and chave not in self.avisados and self.config.ler('avisar', True):
@@ -86,6 +92,17 @@ class Central(QObject):
             alerta.avisar(self, self.aparelhos[chave].nome, leitura.valor, self.config.ler('som', True))
         if self.janela:
             self.janela.recebeu(chave, leitura)
+
+    def ocultar(self, chave):
+        self.linhas[chave].setVisible(False)
+        self.resumir()
+
+    def resumir(self):
+        """Dica e ponto vermelho do ícone, só com os aparelhos que estão na lista."""
+        na_lista = [chave for chave, acao in self.linhas.items() if acao.isVisible()]
+        self.bandeja.setToolTip('\n'.join(self.linhas[chave].text() for chave in na_lista) or NOME)
+        leituras = [self.aparelhos[chave].leitura for chave in na_lista]
+        self.bandeja.setIcon(bandeja(any(leitura.baixa and not leitura.cabo for leitura in leituras)))
 
     def encerrar(self):
         for aparelho in self.aparelhos.values():

@@ -7,8 +7,13 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
 
 - Um ícone na bandeja, iniciado com a sessão, sem janela nem pop-up. Aos 10%, uma notificação do
   sistema com som, uma vez por descarga; os dois podem ser desligados em Geral.
+- O ícone da bandeja é branco e chapado, uma bateria com botões de controle (`icones/bandeja.svg`). O colorido fica no
+  menu e na janela.
+- No KDE, o ícone fica à esquerda do de internet. O Plasma ordena por categoria e nome, sem arrastar, e o Qt só publica como
+  "Aplicativo"; por isso `item.py` publica o ícone como "Hardware". Fora do KDE, ou se o D-Bus falhar, vale o ícone do Qt.
 - Botão direito: uma linha curta por aparelho (`Logitech G733: 53%`). Clicar na linha abre a seção do aparelho.
-- A última carga conhecida continua à vista com o aparelho desligado e depois de reiniciar o PC.
+- A lista da bandeja só tem o que está em uso: 1 minuto sem sinal e o aparelho sai dela, voltando assim que responde. A
+  última carga conhecida continua na janela, com o horário, mesmo depois de reiniciar o PC.
 - Cabo USB do mouse e do teclado detectado sozinho. No fone, a recarga aparece se ele a informar.
 - Fone: luzes, equalizador, retorno do microfone e desligamento automático.
 - Mouse: botões, macros, DPI, sensor, luz e taxa de resposta.

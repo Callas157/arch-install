@@ -21,6 +21,14 @@ def localizar(vid, pid, interface):
     return None
 
 
+def trafego(caminho):
+    """Contador de pacotes USB do receptor, mantido pelo sistema. Ler não envia nada ao aparelho."""
+    try:
+        return int((SYS / Path(caminho).name / 'device/../../urbnum').read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def _ioctl(numero, tamanho):
     return (3 << 30) | (tamanho << 16) | (ord('H') << 8) | numero
 

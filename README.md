@@ -103,7 +103,7 @@ A bateria do fone, do mouse, do teclado e do controle em **um só ícone** ao la
     <td width="64%">
       <ul>
         <li><strong>Aviso aos 10%:</strong> notificação do sistema com som, uma vez por descarga.</li>
-        <li><strong>Sempre à vista:</strong> a última carga continua na lista com o aparelho desligado.</li>
+        <li><strong>Só o que está em uso:</strong> aparelho parado por 1 minuto sai da lista e volta sozinho; a última carga fica na janela.</li>
         <li><strong>Cabo reconhecido sozinho:</strong> a lista mostra a porcentagem e “carregando”.</li>
         <li><strong>Discreto:</strong> inicia com o sistema sem abrir janela.</li>
       </ul>

@@ -2,7 +2,7 @@
 import time
 
 from .aparelho import Aparelho
-from .hid import Hidraw, localizar
+from .hid import Hidraw, localizar, trafego
 
 VID, RECEPTOR, CABO, INTERFACE = 0x1A2C, 0x8FFF, 0xA073, 0
 CONSULTA = bytes.fromhex('00aa55cc330e') + bytes(59)
@@ -15,11 +15,11 @@ def interpretar(dados):
 
 
 class Teclado(Aparelho):
-    chave, nome, pausa = 'teclado', 'FreeWolf F75', 2.0
+    chave, nome, pausa = 'teclado', 'FreeWolf F75', 1.0
 
     def __init__(self, *argumentos):
         super().__init__(*argumentos)
-        self.proxima, self.anterior = 0.0, None
+        self.proxima, self.anterior, self.consultado, self.contador = 0.0, None, 0.0, None
 
     def consultar(self, caminho):
         porta = Hidraw(caminho)
@@ -37,7 +37,9 @@ class Teclado(Aparelho):
         if caminho is None:
             self.atualizar(ligado=False, cabo=False, receptor=False, nota='')
             return
-        if time.monotonic() < self.proxima:
+        # Desligado, o receptor fica mudo: se algo chegou por ele, o teclado acordou e já pode ser consultado.
+        acordou = not self.leitura.ligado and trafego(caminho) != self.contador and time.monotonic() - self.consultado > 4
+        if time.monotonic() < self.proxima and not acordou:
             return
         nivel = None
         try:
@@ -46,6 +48,8 @@ class Teclado(Aparelho):
             if not cabo:
                 self.proxima = time.monotonic() + 15
                 raise
+        finally:
+            self.consultado, self.contador = time.monotonic(), trafego(caminho)
         # O receptor não alcança o teclado enquanto ele está em USB; aí vale a última carga conhecida.
         self.proxima = time.monotonic() + (60 if nivel is not None else 15)
         campos = {} if nivel is None else {'nivel': nivel, 'quando': self.agora()}

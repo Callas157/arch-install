@@ -45,7 +45,7 @@ def luz():
 
 
 class Controle(Aparelho):
-    chave, nome, pausa = 'controle', 'Controle Xbox', 3.0
+    chave, nome, pausa = 'controle', 'Controle Xbox', 1.0
 
     def passo(self):
         dados = bateria()

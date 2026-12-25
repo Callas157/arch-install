@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.64.0 — 2026-12-24
+
+- **Callas Periféricos 1.2.0**: ícone novo na bandeja, branco e chapado como os outros ao lado do relógio: uma bateria com botões de controle. No KDE, ele fica ao lado do ícone de internet, separado dos ícones de Discord, Steam e outros programas. O ícone colorido continua no menu do sistema e na janela.
+- A lista do botão direito mostra só o que está em uso. Depois de **1 minuto** sem sinal, o fone, o mouse, o teclado ou o controle sai da lista e volta sozinho quando é ligado. A última carga e o horário continuam na janela.
+- O controle do Xbox e o teclado são percebidos mais rápido ao ligar.
+
 ## 3.63.0 — 2026-12-24
 
 - **Ícone novo da Central**: o escudo do Callas OS em forma de C, com o cristal no centro.

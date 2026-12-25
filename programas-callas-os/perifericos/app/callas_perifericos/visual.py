@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QColorDialog, QComboBox, QFrame, QHBoxLayout, QLab
 
 AZUL, CINZA, ALERTA = '#3d8bfd', '#8b93a3', '#ff5c5c'
 LOGO = Path(__file__).with_name('icones') / 'callas-perifericos.svg'
+BANDEJA = LOGO.with_name('bandeja.svg')
 TRACOS = {
     'fone': '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="2.5" y="13.5" width="4.5" height="7" rx="1.8"/>'
             '<rect x="17" y="13.5" width="4.5" height="7" rx="1.8"/>',
@@ -87,6 +88,10 @@ def desenhar(svg, lados, alerta=False):
         desenho.render(pintor, QRectF(0, 0, lado, lado))
         if alerta:
             pintor.setPen(Qt.NoPen)
+            pintor.setCompositionMode(QPainter.CompositionMode_Clear)  # um respiro entre o desenho e o ponto
+            pintor.setBrush(Qt.black)
+            pintor.drawEllipse(QRectF(lado * .55, -lado * .07, lado * .52, lado * .52))
+            pintor.setCompositionMode(QPainter.CompositionMode_SourceOver)
             pintor.setBrush(QColor(ALERTA))
             pintor.drawEllipse(QRectF(lado * .62, 0, lado * .38, lado * .38))
         pintor.end()
@@ -102,6 +107,11 @@ def icone(nome, cor=AZUL):
 
 def logo(alerta=False):
     return desenhar(LOGO.read_bytes(), (16, 22, 24, 32, 48, 64, 128), alerta)
+
+
+def bandeja(alerta=False):
+    """Branco e chapado, como os outros ícones ao lado do relógio."""
+    return desenhar(BANDEJA.read_bytes(), (16, 22, 24, 32, 44, 48, 64), alerta)
 
 
 def texto(conteudo='', nome=''):

@@ -179,6 +179,25 @@ class TecladoTests(Pasta):
             aparelho.passo()
         self.assertEqual((aparelho.leitura.curta, aparelho.leitura.ligado), ('90% carregando', True))
 
+    def test_parado_so_e_consultado_antes_da_hora_se_chegou_algo_dele(self):
+        aparelho = self.criar(teclado.Teclado)
+        agora, contador = [100.0], [7]
+        with patch.object(teclado, 'localizar', lambda vid, pid, interface: '/dev/r' if pid == teclado.RECEPTOR else None), \
+                patch.object(teclado, 'trafego', lambda caminho: contador[0]), \
+                patch.object(teclado.time, 'monotonic', lambda: agora[0]), \
+                patch.object(aparelho, 'consultar', return_value=None) as consultar:
+            aparelho.passo()
+            agora[0] += 10
+            aparelho.passo()
+            self.assertEqual(consultar.call_count, 1)  # silêncio: nada é enviado
+            contador[0], consultar.return_value = 8, 80
+            aparelho.passo()
+            self.assertEqual((consultar.call_count, aparelho.leitura.ligado), (2, True))
+            contador[0] = 9
+            agora[0] += 10
+            aparelho.passo()
+            self.assertEqual(consultar.call_count, 2)  # ligado: segue uma vez por minuto
+
 
 class FoneTests(Pasta):
     def test_voltage(self):
@@ -381,12 +400,87 @@ class InterfaceTests(unittest.TestCase):
     def visiveis(self):
         return [acao.text() for acao in self.central.linhas.values() if acao.isVisible()]
 
-    def test_menu_enxuto_guarda_a_ultima_carga(self):
+    def test_lista_mostra_so_o_que_esta_em_uso(self):
+        self.leitura('mouse', nivel=70, ligado=False)  # carga guardada de outro dia
         self.assertEqual(self.visiveis(), [])
+        for chave, dados, linha in (('fone', {'nivel': 15}, 'Logitech G733: 15%'), ('mouse', {'nivel': 70}, 'Attack Shark X6: 70%'),
+                                    ('teclado', {'nivel': 90}, 'FreeWolf F75: 90%'), ('controle', {'faixa': 'cheia'}, 'Controle Xbox: cheia')):
+            with self.subTest(chave=chave):
+                espera = self.central.esperas[chave]
+                self.assertEqual(espera.interval(), 60000)
+                self.leitura(chave, **dados)
+                self.assertEqual(self.visiveis(), [linha])
+                self.leitura(chave, **dados, ligado=False)
+                self.assertEqual(self.visiveis(), [linha])  # ainda dentro do minuto
+                self.assertTrue(espera.isActive())
+                self.leitura(chave, **dados)  # voltou antes: a contagem é cancelada
+                self.assertFalse(espera.isActive())
+                self.leitura(chave, **dados, ligado=False)
+                espera.timeout.emit()
+                self.assertEqual((self.visiveis(), self.central.bandeja.toolTip()), ([], 'Callas Periféricos'))
+                self.assertTrue(self.central.visivel(chave))  # na janela, a última carga continua
+                self.leitura(chave, **dados)
+                self.assertEqual(self.visiveis(), [linha])  # volta na hora
+                self.central.ocultar(chave)
+
+    def test_minuto_conta_de_verdade_e_nao_recomeca(self):
+        espera = self.central.esperas['fone']
+        espera.setInterval(80)
         self.leitura('fone', nivel=50)
-        self.leitura('teclado', nivel=90, cabo=True)
-        self.leitura('mouse', nivel=70, ligado=False, receptor=False)
-        self.assertEqual(self.visiveis(), ['Logitech G733: 50%', 'Attack Shark X6: 70%', 'FreeWolf F75: 90% carregando'])
+        self.leitura('fone', nivel=50, ligado=False)
+        fim = time.monotonic() + 2
+        while self.visiveis() and time.monotonic() < fim:
+            self.leitura('fone', nivel=50, ligado=False, nota=str(time.monotonic()))
+            self.qt.processEvents()
+        self.assertEqual(self.visiveis(), [])
+
+    def test_item_do_kde_fica_no_grupo_da_internet(self):
+        from callas_perifericos import barramento, item
+        with patch.dict(os.environ, {'XDG_CURRENT_DESKTOP': 'GNOME'}):
+            self.assertNotIsInstance(item.criar(self.central.bandeja.icon()), item.BandejaKDE)
+        with patch.dict(os.environ, {'XDG_CURRENT_DESKTOP': 'KDE'}):
+            bandeja = item.criar(self.central.bandeja.icon())
+        self.assertIsInstance(bandeja, item.BandejaKDE)
+        bandeja.setContextMenu(self.central.menu)
+        self.leitura('fone', nivel=50)
+        bandeja.setToolTip(self.central.bandeja.toolTip())
+
+        def pedir(interface, membro, *corpo):
+            assinatura, resposta = bandeja.atender({'interface': interface, 'membro': membro, 'corpo': corpo})
+            dados = bytearray(barramento.montar(barramento.RESPOSTA, 1, assinatura, resposta, resposta_a=1))
+            return barramento.separar(dados)['corpo']  # ida e volta pelo formato do D-Bus
+        dados = pedir(item.PROPRIEDADES, 'GetAll', item.ITEM)[0]
+        self.assertEqual((dados['Category'], dados['Title'], dados['ToolTip'][2]), ('Hardware', 'Periféricos Callas', 'Logitech G733: 50%'))
+        self.assertTrue(all(len(pixels) == largura * altura * 4 for largura, altura, pixels in dados['IconPixmap']))
+        linhas = pedir(item.MENU, 'GetLayout', 0, -1, [])[1][2]
+        self.assertEqual([propriedades.get('label', '--') for _, propriedades, _ in linhas if propriedades['visible']],
+                         ['Logitech G733: 50%', '--', 'Abrir configurações', 'Sobre', 'Sair'])
+        sobre = next(numero for numero, propriedades, _ in linhas if propriedades.get('label') == 'Sobre')
+        with patch.object(self.central, 'abrir') as abrir:
+            pedir(item.MENU, 'Event', sobre, 'clicked', 0, 0)
+            self.qt.processEvents()
+            abrir.assert_called_once_with('sobre')
+        with self.assertRaises(LookupError):
+            pedir(item.ITEM, 'Inexistente')
+
+    def test_sem_dbus_o_icone_do_qt_assume(self):
+        from callas_perifericos import item
+        bandeja = item.BandejaKDE(self.central.bandeja.icon())
+        bandeja.setContextMenu(self.central.menu)
+        with patch.object(item, 'Barramento', side_effect=OSError), patch.object(item.QSystemTrayIcon, 'show') as mostrar:
+            bandeja.show()
+            mostrar.assert_called_once()
+
+    def test_icone_da_bandeja_e_branco_e_so_marca_quem_esta_na_lista(self):
+        def cores():
+            imagem = self.central.bandeja.icon().pixmap(22, 22).toImage()
+            return {imagem.pixelColor(x, y).name() for x in range(22) for y in range(22) if imagem.pixelColor(x, y).alpha() == 255}
+        self.assertEqual(cores(), {'#ffffff'})
+        self.leitura('fone', nivel=15)
+        self.assertIn('#ff5c5c', cores())
+        self.leitura('fone', nivel=15, ligado=False)
+        self.central.ocultar('fone')
+        self.assertEqual(cores(), {'#ffffff'})
 
     def test_clicar_no_aparelho_abre_a_secao_dele(self):
         self.leitura('teclado', nivel=90)
