@@ -81,10 +81,10 @@ Um só lugar para instalar programas, trocar o visual e cuidar do sistema. No Ca
 
 | Aba | O que você faz nela |
 | --- | --- |
-| **Estação de trabalho** | Configura monitores e armazenamento, vê o hardware, limpa e diagnostica o sistema |
+| **Estação de trabalho** | Configura monitores e armazenamento, vê o hardware, limpa e diagnostica o sistema. Fora do Callas OS, também atualiza o sistema |
 | **Aparência** | Aplica um dos seis temas Glass na área de trabalho e na tela de bloqueio |
 | **Programas** | Instala, atualiza e remove aplicativos com um clique |
-| **Atualizações** | Atualiza o sistema e os aplicativos, sempre quando você mandar |
+| **Atualizações** (só no Callas OS) | Atualiza o Arch Linux e o Callas OS, sempre quando você mandar |
 
 ## Callas Periféricos
 
@@ -182,9 +182,11 @@ Nada atualiza sozinho pela Central: você escolhe a hora. Steam e Discord mantê
 
 | No Callas OS | O que faz |
 | --- | --- |
-| **Callas OS Update** | Traz as novidades do projeto, sem mexer em kernel e NVIDIA |
-| **Atualizar geral** | Atualiza Arch, AUR e Flatpaks e confere se o sistema vai iniciar bem |
+| **Atualizar sistema** | Atualiza Arch, AUR e Flatpaks e confere se o sistema vai iniciar bem |
+| **Atualizar Callas OS** | Traz as novidades do projeto, sem mexer em kernel e NVIDIA |
 | **Programas → Atualizar aplicativos nativos** | Atualiza só os aplicativos |
+
+Nas outras distribuições, use **Estação de trabalho → Manutenção → Atualizar sistema**.
 
 Se algo ficar pendente, veja **Atividade** na Central. Logs e backups ficam em **Documentos → Callas OS**. [Detalhes sobre kernel e NVIDIA](programas-callas-os/instrucoes/atualizacao-kernel.md)
 
