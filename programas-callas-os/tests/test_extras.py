@@ -1,10 +1,13 @@
 """Itens opcionais de Programas, monitor principal e disco extra."""
 import gettext
+import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -49,9 +52,9 @@ class CatalogTests(ExtrasCase):
             return [row['name'] for row in self.x.rows(platform)]
 
     def test_each_system_sees_only_what_it_can_use(self):
-        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'perifericos'])
+        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'perifericos', 'ventoy'])
         self.assertEqual(self.names(FEDORA, nvidia=True, cooler=True),
-                         ['smart-video', 'relogio-japones', 'perifericos', 'nvibrant', 'discord', 'epic', 'risemode'])
+                         ['smart-video', 'relogio-japones', 'perifericos', 'nvibrant', 'discord', 'epic', 'ventoy', 'risemode'])
         # On Callas OS the cooler is a choice too; the service of older installers hides the item.
         native = dict(ARCH, native=True)
         self.put('RISE_SYSTEM_UNIT', self.home / 'risemode-driver.service')
@@ -252,6 +255,92 @@ class EpicTests(ExtrasCase):
         self.assertEqual(self.x.epic_version(image), '')
 
 
+class VentoyTests(ExtrasCase):
+    def setUp(self):
+        super().setUp()
+        self.elevated = []
+        self.put('VENTOY', self.home / 'opt/callas-ventoy')
+        self.put('VENTOY_AUR', self.home / 'opt/ventoy')
+        self.put('ventoy_running', lambda: False)
+        self.put('ventoy_package', lambda: None)
+        self.put('root', lambda *arguments: self.elevated.append(arguments))
+
+    def archive(self, version='1.1.19', skip=''):
+        """A package with the layout of the official one."""
+        path = self.home / 'ventoy.tar.gz'
+        with tarfile.open(path, 'w:gz') as bundle:
+            for name in ('VentoyGUI.x86_64', 'ventoy/version', 'boot/boot.img', 'tool/x86_64/Ventoy2Disk.gtk3',
+                         'WebUI/static/img/VentoyLogo.png'):
+                if name != skip:
+                    member = tarfile.TarInfo(f'ventoy-{version}/{name}')
+                    data = version.encode()
+                    member.size, member.mode = len(data), 0o755
+                    bundle.addfile(member, io.BytesIO(data))
+        return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def release(self, **changes):
+        item = dict(name='ventoy-1.1.19-linux.tar.gz', digest='sha256:' + 'a' * 64,
+                    browser_download_url=self.x.VENTOY_FILES + 'v1.1.19/ventoy-1.1.19-linux.tar.gz')
+        other = dict(item, name='ventoy-1.1.19-windows.zip')
+        body = json.dumps({'assets': [other, dict(item, **changes)]}).encode()
+        return patch.object(self.x.urllib.request, 'urlopen', return_value=io.BytesIO(body))
+
+    def test_only_the_official_linux_package_with_a_checksum_is_accepted(self):
+        with self.release():
+            self.assertEqual(self.x.published_ventoy()[::2], ('1.1.19', 'a' * 64))
+        for changes in (dict(digest=None), dict(browser_download_url='https://exemplo.com/v.tar.gz'), dict(name='x.tar.gz')):
+            with self.release(**changes), self.assertRaises(RuntimeError):
+                self.x.published_ventoy()
+
+    def test_install_reaches_the_menu_and_a_second_time_downloads_nothing(self):
+        self.put('published_ventoy', lambda: ('1.1.19', 'https://x', 'abc'))
+        with patch.object(self.x, 'download', return_value='outro'), self.assertRaises(RuntimeError):
+            self.x.install_ventoy(FEDORA)
+        self.assertEqual(self.elevated, [])
+        self.assertFalse(self.x.VENTOY_ENTRY.exists())
+        with patch.object(self.x, 'download', return_value='abc'):
+            self.x.install_ventoy(FEDORA)
+        self.assertEqual((self.elevated[0][:2], self.elevated[0][3]), (('--root-ventoy', 'instalar'), 'abc'))
+        self.assertIn('Exec=' + str(self.x.VENTOY), self.x.VENTOY_ENTRY.read_text())
+        self.x.write(self.x.VENTOY / 'ventoy/version', '1.1.19\n')
+        with patch.object(self.x, 'download') as download:
+            self.x.install_ventoy(FEDORA)
+        download.assert_not_called()
+
+    def test_system_step_checks_the_package_again_and_keeps_the_settings(self):
+        path, digest = self.archive()
+        with self.assertRaises(RuntimeError):
+            self.x.root_ventoy('instalar', str(path), '0' * 64)
+        self.assertFalse(self.x.VENTOY.exists())
+        self.x.root_ventoy('instalar', str(path), digest)
+        settings = self.x.VENTOY / 'Ventoy2Disk.ini'
+        self.assertIn('Português Brasileiro', settings.read_text())
+        self.assertEqual(self.x.ventoy_version(), '1.1.19')
+        settings.write_text('minha escolha')
+        self.x.root_ventoy('instalar', *map(str, self.archive('1.1.20')))
+        self.assertEqual((self.x.ventoy_version(), settings.read_text()), ('1.1.20', 'minha escolha'))
+        with self.assertRaises(RuntimeError):
+            self.x.root_ventoy('instalar', *map(str, self.archive('1.1.21', skip='boot/boot.img')))
+        self.assertEqual(self.x.ventoy_version(), '1.1.20')
+        self.x.root_ventoy('remover')
+        self.assertFalse(self.x.VENTOY.exists())
+
+    def test_arch_uses_the_package_already_chosen(self):
+        for current, expected in ((None, 'ventoy-bin'), (('ventoy', '1.1.19'), 'ventoy')):
+            with patch.object(self.x, 'ventoy_package', return_value=current), \
+                    patch.object(self.x, 'install_package') as package:
+                self.x.install_ventoy(ARCH)
+            package.assert_called_once_with(expected, ARCH)
+        self.assertEqual(set(self.elevated), {('--root-ventoy', 'idioma')})
+
+    def test_open_ventoy_is_never_replaced_or_removed(self):
+        self.put('ventoy_running', lambda: True)
+        for action in (lambda: self.x.install_ventoy(FEDORA), self.x.remove_ventoy, lambda: self.x.root_ventoy('remover')):
+            with self.assertRaisesRegex(RuntimeError, 'aberto'):
+                action()
+        self.assertEqual(self.elevated, [])
+
+
 class VideoTests(ExtrasCase):
     def test_new_video_reaches_the_others_switched_off_and_removals_stay(self):
         a, b, c = ({'filename': name, 'enabled': True} for name in 'abc')
@@ -420,7 +509,7 @@ class ExtrasGuiTests(unittest.TestCase):
 
     def test_every_item_has_an_icon(self):
         icons = json.loads((ROOT.parent / 'assets/central-callas-os/default-app-icons.json').read_text())['icons']
-        for name in ('smart-video', 'relogio-japones', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos'):
+        for name in ('smart-video', 'relogio-japones', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos', 'ventoy'):
             self.assertIn(name, icons)
 
 

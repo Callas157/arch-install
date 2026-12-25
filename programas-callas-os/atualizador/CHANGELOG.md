@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.72.0 — 2026-12-25
+
+- Programas: novo aplicativo **Ventoy**, para criar pendrives que iniciam várias ISOs. No Callas OS, Arch e CachyOS é instalado o pacote do AUR; no Bazzite, no Fedora e nas outras distribuições, a versão oficial para Linux do site do Ventoy, porque não existe Flatpak.
+- O Ventoy entra no menu do sistema, aparece na pesquisa, abre em português e pede a senha a cada abertura. A Central também atualiza e desinstala, e não mexe nele enquanto a janela estiver aberta.
+
 ## 3.71.0 — 2026-12-25
 
 - Programas: o **Brave Origin** aparece agora também no Bazzite, no Fedora, no Debian, no Ubuntu e no openSUSE, sempre com o pacote oficial da Brave. Antes ele só aparecia no Callas OS, no Arch e no CachyOS.

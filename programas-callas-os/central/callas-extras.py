@@ -50,6 +50,13 @@ RISE_RULE = Path('/etc/udev/rules.d/70-callas-risemode.rules')
 RISE_OLD_RULE = Path('/etc/udev/rules.d/99-risemode.rules')
 RISE_SYSTEM_UNIT = Path('/etc/systemd/system/risemode-driver.service')  # from installers up to 3.66
 RISE_CONTAINER = 'risemode-build'
+VENTOY_RELEASE = 'https://api.github.com/repos/ventoy/Ventoy/releases/latest'
+VENTOY_FILES = 'https://github.com/ventoy/Ventoy/releases/download/'
+VENTOY = Path('/opt/callas-ventoy')  # it runs as root, so nobody else can write there
+VENTOY_AUR = Path('/opt/ventoy')
+VENTOY_PACKAGES = ('ventoy-bin', 'ventoy')
+VENTOY_ENTRY = APPLICATIONS / 'callas-ventoy.desktop'
+VENTOY_LANGUAGE = '[Ventoy]\nLanguage=Portuguese Brazilian (Português Brasileiro)\nPartStyle=0\nShowAllDevice=0\n'
 PERIPHERALS = DATA / 'callas-perifericos'
 PERIPHERALS_PACKAGE = HERE / 'callas-perifericos.tar.gz'
 PERIPHERALS_ENTRY = APPLICATIONS / 'callas-perifericos.desktop'
@@ -394,6 +401,10 @@ DEPENDENCIES = {
     'video': ('Qt Multimedia', 'Falta o componente do sistema que toca vídeos no Plasma.',
               {'pacman': 'qt6-multimedia', 'dnf': 'qt6-qtmultimedia', 'apt': 'qml6-module-qtmultimedia',
                'zypper': 'qt6-multimedia-imports'}),
+    'gtk3': ('GTK 3', 'Falta o componente que desenha a janela deste programa.',
+             {'pacman': 'gtk3', 'dnf': 'gtk3', 'apt': 'libgtk-3-0', 'zypper': 'libgtk-3-0'}),
+    'pkexec': ('pkexec', 'Falta o componente que pede a senha ao abrir este programa.',
+               {'pacman': 'polkit', 'dnf': 'polkit', 'apt': 'pkexec', 'zypper': 'pkexec'}),
 }
 
 
@@ -408,6 +419,9 @@ def dependency_present(key):
         return bool(query([system_python(), '-c', 'import ensurepip, venv; print(1)'], optional=True))
     if key == 'pyside6':
         return has_qt(system_python())
+    if key == 'gtk3':
+        ldconfig = shutil.which('ldconfig', path='/usr/sbin:/sbin:/usr/bin')
+        return ldconfig is not None and 'libgtk-3.so.0' in query([ldconfig, '-p'], optional=True)
     if key == 'video':
         folders = [Path('/usr') / folder for folder in ('lib/qt6/qml', 'lib64/qt6/qml')]
         folders += Path('/usr/lib').glob('*-linux-gnu/qt6/qml')
@@ -953,6 +967,124 @@ def remove_rise():
     print('Rise Mode removido.')
 
 
+# --- Ventoy (pacote do AUR ou .tar.gz oficial) ------------------------------
+
+def ventoy_package():
+    """(name, version) of the pacman package, whoever installed it."""
+    if shutil.which('pacman'):
+        for name in VENTOY_PACKAGES:
+            if words := query(['pacman', '-Q', '--', name], optional=True).split():
+                return words[0], words[1].rsplit('-', 1)[0]
+    return None
+
+
+def ventoy_version():
+    try:
+        return (VENTOY / 'ventoy/version').read_text(encoding='utf-8').strip()
+    except (OSError, UnicodeError):
+        return ''
+
+
+def ventoy_running():
+    """Whether a Ventoy window or script is open: it may be writing to a USB drive."""
+    for process in Path('/proc').iterdir():
+        if process.name.isdecimal():
+            try:
+                words = (process / 'cmdline').read_bytes().split(b'\0')[:2]
+            except OSError:
+                continue
+            if any(word.rsplit(b'/', 1)[-1].startswith((b'Ventoy2Disk', b'VentoyGUI', b'VentoyWorker')) for word in words):
+                return True
+    return False
+
+
+def ventoy_closed():
+    if ventoy_running():
+        raise RuntimeError('O Ventoy está aberto. Espere ele terminar, feche a janela e tente de novo.')
+
+
+def published_ventoy():
+    """(version, link, SHA-256) of the newest official release for Linux."""
+    request = urllib.request.Request(VENTOY_RELEASE, headers={'User-Agent': 'CallasOS-Central'})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        release = json.loads(response.read(4 * 1024 * 1024))
+    for item in release.get('assets') or ():
+        name = re.fullmatch(r'ventoy-(\d+(?:\.\d+)+)-linux\.tar\.gz', item.get('name') or '')
+        digest = re.fullmatch(r'sha256:([0-9a-f]{64})', item.get('digest') or '')
+        link = item.get('browser_download_url') or ''
+        if name and digest and link.startswith(VENTOY_FILES):
+            return name[1], link, digest[1]
+    raise RuntimeError('A página oficial do Ventoy mudou. Nada foi alterado.')
+
+
+def install_ventoy(platform):
+    ventoy_closed()
+    if platform.get('family') == 'arch':
+        package = ventoy_package()
+        install_package(package[0] if package else VENTOY_PACKAGES[0], platform)
+        if not (VENTOY_AUR / 'Ventoy2Disk.ini').exists():
+            root('--root-ventoy', 'idioma')
+    else:
+        print('==> Consultando a página oficial do Ventoy', flush=True)
+        version, link, digest = published_ventoy()
+        if version != ventoy_version():
+            with tempfile.TemporaryDirectory(prefix='callas-ventoy-') as scratch:
+                archive = Path(scratch) / 'ventoy.tar.gz'
+                print(f'==> Baixando o Ventoy {version}', flush=True)
+                if download(link, archive, 100 * 1024 * 1024) != digest:
+                    raise RuntimeError('O download do Ventoy veio incompleto ou alterado. Tente de novo.')
+                print('==> Instalando no sistema (pede a senha)', flush=True)
+                root('--root-ventoy', 'instalar', str(archive), digest)
+        write(VENTOY_ENTRY,
+              '[Desktop Entry]\nType=Application\nName=Ventoy\nGenericName=Pendrive de instalação\n'
+              'Comment=Cria pendrives que iniciam várias ISOs\n'
+              f'Exec={VENTOY}/VentoyGUI.x86_64 --gtk3\nIcon={VENTOY}/WebUI/static/img/VentoyLogo.png\n'
+              'Terminal=false\nStartupWMClass=Ventoy2Disk.gtk3\nCategories=System;Utility;\n'
+              'Keywords=ventoy;pendrive;usb;iso;boot;\n')
+        refresh_menu()
+    print('Ventoy instalado. Ele está no menu do sistema e pede a senha ao abrir.')
+
+
+def remove_ventoy():
+    ventoy_closed()
+    if package := ventoy_package():
+        run(['sudo', '-A', '--', 'pacman', '-R', '--noconfirm', package[0]])
+    if VENTOY.exists():
+        root('--root-ventoy', 'remover')
+    VENTOY_ENTRY.unlink(missing_ok=True)
+    refresh_menu()
+    print('Ventoy removido. Os pendrives já preparados continuam funcionando.')
+
+
+def root_ventoy(action, archive='', digest=''):
+    ventoy_closed()
+    os.umask(0o022)
+    if action == 'idioma':
+        settings = VENTOY_AUR / 'Ventoy2Disk.ini'
+        if VENTOY_AUR.is_dir() and not settings.exists():
+            write(settings, VENTOY_LANGUAGE)
+        return
+    if action == 'remover':
+        shutil.rmtree(VENTOY)
+        return
+    with tempfile.TemporaryDirectory(prefix='callas-ventoy-') as scratch:
+        # Checked again on a copy that only root can change.
+        copy, new = Path(scratch) / 'ventoy.tar.gz', Path(scratch) / 'novo'
+        shutil.copyfile(archive, copy)
+        if hashlib.sha256(copy.read_bytes()).hexdigest() != digest:
+            raise RuntimeError('O pacote do Ventoy não confere. Nada foi alterado.')
+        extract(copy, new)
+        source = next((folder for folder in new.iterdir() if (folder / 'VentoyGUI.x86_64').is_file()), None)
+        if source is None or not all((source / name).is_file() for name in (
+                'ventoy/version', 'boot/boot.img', 'tool/x86_64/Ventoy2Disk.gtk3', 'WebUI/static/img/VentoyLogo.png')):
+            raise RuntimeError('O pacote do Ventoy mudou de estrutura. Nada foi alterado.')
+        settings = VENTOY / 'Ventoy2Disk.ini'
+        write(source / settings.name, settings.read_bytes() if settings.is_file() else VENTOY_LANGUAGE)
+        replace_folder(source, VENTOY)
+    if shutil.which('restorecon'):
+        query(['restorecon', '-R', str(VENTOY)], optional=True)
+
+
 # --- Callas Periféricos ----------------------------------------------------
 
 def has_qt(python):
@@ -1256,6 +1388,8 @@ NOTICES = {
             'entra no menu do sistema.',
     'risemode': 'O driver é compilado neste computador e pode levar vários minutos. No Bazzite, a primeira vez baixa '
                 'cerca de 2 GB. A senha é pedida para liberar o display.',
+    'ventoy': 'É a versão oficial do Ventoy (cerca de 20 MB). A senha é pedida para instalar e toda vez que ele abre. '
+              'Atenção: dentro do Ventoy, o botão Instalar apaga tudo o que estiver no pendrive escolhido.',
 }
 
 
@@ -1300,6 +1434,14 @@ def rows(platform):
         add('epic', 'Epic Games Launcher', 'EpicGamesLauncher', 'Loja oficial da Epic Games para Linux, em Preview',
             epic is not None, epic_version(epic[1]) if epic else '', origin='AppImage oficial',
             desktop=str(epic[0]) if epic else '')
+    if x86:
+        package, version = ventoy_package() if family == 'arch' else None, ventoy_version()
+        packaged = package or family == 'arch' and not native and query(['pacman', '-Si', '--', VENTOY_PACKAGES[0]], optional=True)
+        entry = Path('/usr/share/applications/ventoy.desktop') if package else VENTOY_ENTRY
+        add('ventoy', 'Ventoy', 'ventoy', 'Pendrive que inicia várias ISOs: basta copiar os arquivos para ele',
+            package is not None or bool(version), package[1] if package else version,
+            origin='AUR' if family == 'arch' else 'Site oficial', desktop=str(entry) if entry.is_file() else '',
+            needs=['gtk3', 'pkexec', *(['paru'] if family == 'arch' and not packaged else [])])
     # Always a choice of the person. Two drivers would fight for the display, so an old system service hides it.
     if not RISE_SYSTEM_UNIT.is_file() and (rise_connected() or RISE_UNIT.is_file()):
         version = read_json(STATE / 'risemode.json', '')
@@ -1312,7 +1454,8 @@ def rows(platform):
 def installers(platform):
     return {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'discord': install_discord,
             'nvibrant': lambda: install_nvibrant(platform), 'perifericos': lambda: install_peripherals(platform),
-            'epic': install_epic, 'risemode': lambda: install_rise(platform)}
+            'epic': install_epic, 'risemode': lambda: install_rise(platform),
+            'ventoy': lambda: install_ventoy(platform)}
 
 
 def already_current(row, platform):
@@ -1320,7 +1463,9 @@ def already_current(row, platform):
     match row['name']:
         case 'discord':
             return True  # The official build updates itself when it opens.
-        case 'nvibrant':
+        case 'ventoy' if platform.get('family') != 'arch':
+            return bool(row['version']) and published_ventoy()[0] == row['version']
+        case 'nvibrant' | 'ventoy':
             return bool(platform.get('native'))  # Callas OS updates it together with the other packages.
         case 'perifericos':
             return peripherals_current()
@@ -1359,7 +1504,8 @@ def install(key, platform):
 
 def remove(key):
     actions = {'smart-video': remove_video, 'relogio-japones': lambda: clock('--uninstall'), 'discord': remove_discord,
-               'nvibrant': remove_nvibrant, 'perifericos': remove_peripherals, 'epic': remove_epic, 'risemode': remove_rise}
+               'nvibrant': remove_nvibrant, 'perifericos': remove_peripherals, 'epic': remove_epic, 'risemode': remove_rise,
+               'ventoy': remove_ventoy}
     if key not in actions:
         raise ValueError('Item desconhecido.')
     actions[key]()
@@ -1677,6 +1823,10 @@ def main(arguments):
                 root_login(source)
             case ['--root-risemode', ('on' | 'off') as action]:
                 root_risemode(action)
+            case ['--root-ventoy', ('idioma' | 'remover') as action]:
+                root_ventoy(action)
+            case ['--root-ventoy', 'instalar', archive, digest]:
+                root_ventoy('instalar', archive, digest)
             case ['--root-perifericos', ('on' | 'off') as action]:
                 root_peripherals(action)
             case ['--root-callas-os', user]:
