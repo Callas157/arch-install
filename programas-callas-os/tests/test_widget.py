@@ -61,22 +61,20 @@ function desktopById(id){return ds.find(function(d){return d.id===id;});}
 
 
 class WidgetTests(unittest.TestCase):
-    def test_clean_install_prepares_package_once_and_first_login_preserves_retries(self):
+    def test_first_login_left_by_old_installers_preserves_retries(self):
         helper = load()
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
                 'XDG_DATA_HOME':temp+'/data', 'XDG_CONFIG_HOME':temp+'/config', 'XDG_STATE_HOME':temp+'/state'}), \
-                patch.object(helper, 'install_package') as package:
-            helper.prepare_first_login(); helper.prepare_first_login()
+                patch.object(helper, 'install_package'):
             pending=Path(temp)/'state/callas-os/clock-first-login.pending'
             autostart=Path(temp)/'config/autostart/callas-clock.desktop'
-            self.assertTrue(pending.is_file()); self.assertIn('--first-login',autostart.read_text())
+            for path in (pending,autostart): path.parent.mkdir(parents=True); path.write_text('1')
             with patch.object(helper, 'install', side_effect=RuntimeError('Plasma unavailable')):
                 with self.assertRaises(RuntimeError): helper.first_login()
             self.assertTrue(pending.is_file()); self.assertTrue(autostart.is_file())
             with patch.object(helper, 'install') as install:
                 helper.first_login(); helper.first_login(); install.assert_called_once_with()
             self.assertFalse(pending.exists()); self.assertFalse(autostart.exists())
-            helper.prepare_first_login(); self.assertFalse(pending.exists())
 
     def test_verified_stage_contains_payload_and_helper_and_installer_uses_shared_flow(self):
         spec=importlib.util.spec_from_file_location('clock_release',ROOT/'atualizador/callas-release.py')
@@ -84,15 +82,12 @@ class WidgetTests(unittest.TestCase):
         self.assertIn('programas-callas-os/relogio/relogio-moderno.plasmoid',release.FILES)
         self.assertIn('programas-callas-os/atualizador/callas-widget.py',release.FILES)
 
-    def test_only_clean_install_arms_clock_when_running_real_provisioning_block(self):
-        import subprocess
-        source=(ROOT/'atualizador/callas-security.sh').read_text()
-        block=source.split('# CALLAS_CLOCK_CLEAN_BEGIN\n')[1].split('# CALLAS_CLOCK_CLEAN_END')[0]
-        for mode in ('--installation','--config-update','--helpers-only'):
-            code='set -eu\nusuario=fixture\nstage=/verified\npython() { printf "%s\\n" "$*"; }\n'+block
-            result=subprocess.run(['bash','-c',code,'fixture','fixture',mode],text=True,capture_output=True)
-            self.assertEqual(result.returncode,0,result.stderr)
-            self.assertEqual('--prepare-clean fixture' in result.stdout,mode=='--installation')
+    def test_clean_install_adds_neither_clock_nor_digital_vibrance(self):
+        security=(ROOT/'atualizador/callas-security.sh').read_text()
+        self.assertNotIn('--prepare-clean',security); self.assertNotIn('--first-login',security)
+        installer=(ROOT.parent/'instalar-arch.sh').read_text()
+        self.assertNotIn('nvibrant',installer); self.assertNotIn('callas-widget',installer)
+        self.assertNotIn("<<'VIBRANCE'",installer)
 
     def test_update_repairs_only_existing_clock_as_user_without_installing_it(self):
         import subprocess

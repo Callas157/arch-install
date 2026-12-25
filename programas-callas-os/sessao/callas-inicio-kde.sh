@@ -181,12 +181,10 @@ vibrance_ativo = any(
     and bool(campos.get("Exec"))
     for nome, (_, campos) in entradas.items()
 )
-if not vibrance_ativo:
-    script = home / ".local/bin/DigitalVibrance.sh"
-    if script.is_file():
-        planos["vibrance"] = ("digital-vibrance.desktop", desktop("Digital Vibrance", launcher("/usr/bin/bash", script)))
-    else:
-        avisos.append("Digital Vibrance: não localizei a entrada pelo nome. Os scripts do KDE foram preservados.")
+# O instalador até a 3.73 criava este script; hoje o Digital Vibrance é opcional, em Programas.
+script = home / ".local/bin/DigitalVibrance.sh"
+if not vibrance_ativo and script.is_file():
+    planos["vibrance"] = ("digital-vibrance.desktop", desktop("Digital Vibrance", launcher("/usr/bin/bash", script)))
 
 sessao = config / "ksmserverrc"
 login_args = ("--file", str(sessao), "--group", "General", "--key", "loginMode")

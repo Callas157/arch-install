@@ -1625,12 +1625,10 @@ vibrance_ativo = any(
     and bool(campos.get("Exec"))
     for nome, (_, campos) in entradas.items()
 )
-if not vibrance_ativo:
-    script = home / ".local/bin/DigitalVibrance.sh"
-    if script.is_file():
-        planos["vibrance"] = ("digital-vibrance.desktop", desktop("Digital Vibrance", launcher("/usr/bin/bash", script)))
-    else:
-        avisos.append("Digital Vibrance: não localizei a entrada pelo nome. Os scripts do KDE foram preservados.")
+# O instalador até a 3.73 criava este script; hoje o Digital Vibrance é opcional, em Programas.
+script = home / ".local/bin/DigitalVibrance.sh"
+if not vibrance_ativo and script.is_file():
+    planos["vibrance"] = ("digital-vibrance.desktop", desktop("Digital Vibrance", launcher("/usr/bin/bash", script)))
 
 sessao = config / "ksmserverrc"
 login_args = ("--file", str(sessao), "--group", "General", "--key", "loginMode")
@@ -2702,7 +2700,6 @@ instalar_aur() {
 }
 instalar_aur paru-bin || :
 instalar_aur brave-origin-bin || instalar_aur brave-bin || :
-if (( nvidia )); then instalar_aur nvibrant-bin || :; fi
 # O makepkg verifica a assinatura contra validpgpkeys da receita usada.
 instalar_aur spotify || :
 if instalar_aur xone-dkms xone-dongle-firmware; then
@@ -2790,14 +2787,6 @@ if [[ -f /usr/share/applications/brave-origin.desktop || -f /usr/share/applicati
     aviso 'Brave instalado. Os ajustes do navegador ficaram pendentes.'
 fi
 
-if command -v nvibrant >/dev/null; then
-  cat > "$home/.local/bin/DigitalVibrance.sh" <<'VIBRANCE'
-#!/usr/bin/bash
-exec nvibrant 1023 1023 1023 1023 1023 1023
-VIBRANCE
-  chown "$usuario:$usuario" "$home/.local/bin/DigitalVibrance.sh"
-  chmod 0755 "$home/.local/bin/DigitalVibrance.sh"
-fi
 # A sessão precisa reconhecer os aplicativos já instalados antes do primeiro boot.
 como_usuario "$libexec/callas-inicio-kde" --preparar-primeiro-login
 CALLAS_RELEASE_REF=$(< "$CALLAS_RELEASE_DIR/commit")

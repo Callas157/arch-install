@@ -443,11 +443,6 @@ SPOTIFY_HOOK
       /usr/local/libexec/callas-widget --migrate-appearance
   fi
 # CALLAS_CLOCK_APPEARANCE_END
-# CALLAS_CLOCK_CLEAN_BEGIN
-  if [[ ${2:-} == --installation ]]; then
-    python "$stage/callas-widget.py" --prepare-clean "$usuario"
-  fi
-# CALLAS_CLOCK_CLEAN_END
   /usr/local/libexec/callas-game-logs --install-system
   if [[ ${2:-} == --config-update ]]; then
     /usr/local/libexec/put-update --instalar-para "$usuario" --preserve-schedule

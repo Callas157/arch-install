@@ -52,12 +52,16 @@ projeto: não executa instaladores externos nem transações de pacotes. O pacot
 auxiliar e o arquivo de distribuição em `/usr/local/share/callas-os`; não instala
 o plasmoid no perfil nem o adiciona à área de trabalho de máquinas existentes.
 
-Somente `--installation` chama `callas-widget --prepare-clean USUARIO`, preparando
-o pacote pessoal e uma pendência de primeiro login. O autostart pessoal adiciona
-uma instância na atividade atual e se desativa após sucesso. Sem sessão Plasma,
-a pendência é preservada para nova tentativa no próximo login. Uma instância já
+Desde a 3.74.0 a instalação limpa também não adiciona relógio: a pessoa escolhe o
+Relógio Moderno ou o Relógio Japonês em Programas. `--first-login` continua apenas
+para concluir uma pendência deixada por instaladores até a 3.73. Uma instância já
 existente mantém posição, tamanho e aparência. O padrão inicial é o canto superior
 esquerdo da segunda tela (ou da principal quando houver somente uma).
+
+O Digital Vibrance (NVIDIA) segue a mesma regra: o instalador não baixa o nvibrant
+nem cria o script de cores. O cartão aparece com o driver NVIDIA carregado e instala
+o pacote `nvibrant-bin` nos sistemas Arch ou uma cópia pessoal nas outras distribuições.
+O script e o nível ficam em `~/.local/share/callas-nvibrant`, com início automático.
 
 O cartão tem Instalar e Configurar lado a lado. Instalar somente o relógio não
 exige sudo; em seleção mista, pacotes e plasmoid usam processos separados, mantendo

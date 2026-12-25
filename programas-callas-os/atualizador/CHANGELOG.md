@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.74.0 — 2026-12-25
+
+- A instalação limpa não traz mais o Digital Vibrance nem o Relógio Moderno na área de trabalho. Os dois ficam em **Programas** na Central, junto do Relógio Japonês, e só entram se a pessoa escolher. Quem já usa continua com eles.
+
 ## 3.73.0 — 2026-12-25
 
 - Aparência ganhou uma lista para o **ícone do menu**, embaixo de Tela de bloqueio, com a imagem de cada opção: Callas, Callas grafite e, agora, **Bazzite**. Antes a Central só oferecia o ícone do Callas.

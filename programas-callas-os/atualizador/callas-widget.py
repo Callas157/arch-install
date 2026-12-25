@@ -7,7 +7,6 @@ import fcntl
 import json
 import os
 from pathlib import Path, PurePosixPath
-import pwd
 import shutil
 import stat
 import subprocess
@@ -18,10 +17,8 @@ import zipfile
 
 PLUGIN = 'com.github.prayag2.modernclock'
 PAYLOAD = Path('/usr/local/share/callas-os/relogio-moderno.plasmoid')
-HELPER = Path('/usr/local/libexec/callas-widget')
 if Path(__file__).resolve().with_name('portable.json').is_file():
     PAYLOAD = Path(__file__).resolve().with_name(PAYLOAD.name)
-    HELPER = Path(__file__).resolve()
 NAME = 'Relógio Moderno'
 FIRST_CORNER = 'top-left'
 # Geometry of a new clock and the sizes offered in the settings, in pixels.
@@ -468,19 +465,8 @@ def repair_appearance(*, migrate=False):
         print('Relógio Moderno: ajuste de fundo pendente para o próximo login. '+str(error))
 
 
-def prepare_first_login():
-    install_package()
-    pending = state_directory() / 'clock-first-login.pending'
-    if pending.exists(): return
-    if (state_directory() / 'clock-first-login.complete').exists(): return
-    atomic(pending, b'1\n')
-    autostart = user_path('XDG_CONFIG_HOME', '.config') / 'autostart/callas-clock.desktop'
-    atomic(autostart, ('[Desktop Entry]\nType=Application\nName=Relógio Moderno Callas OS\n'
-        'Exec=/usr/local/libexec/callas-widget --first-login\nIcon=clock\n'
-        'OnlyShowIn=KDE;\nX-KDE-autostart-phase=2\n').encode())
-
-
 def first_login():
+    """Finish what installers up to 3.73 prepared; new installations do not add a clock."""
     pending = state_directory() / 'clock-first-login.pending'
     if not pending.exists(): return
     install()
@@ -493,10 +479,9 @@ def main():
     parser = argparse.ArgumentParser(description='Relógios Callas OS')
     parser.add_argument('--clock', choices=('moderno', 'japones'), default='moderno')
     action = parser.add_mutually_exclusive_group(required=True)
-    for flag in ('install','screens','edit','first-login','prepare-first-login','repair-appearance','migrate-appearance'):
+    for flag in ('install','screens','edit','first-login','repair-appearance','migrate-appearance'):
         action.add_argument('--'+flag, action='store_true')
     action.add_argument('--move', nargs=2, metavar=('MONITOR','CANTO'))
-    action.add_argument('--prepare-clean', metavar='USUARIO')
     action.add_argument('--size', metavar='TAMANHO')
     action.add_argument('--uninstall', action='store_true')
     args = parser.parse_args()
@@ -504,15 +489,6 @@ def main():
         if not (args.install or args.screens or args.edit or args.move or args.size or args.uninstall):
             parser.error('Operação exclusiva do Relógio Moderno.')
         globals().update(JAPANESE)
-    if args.prepare_clean:
-        if os.geteuid() != 0: raise ValueError('Preparação da instalação requer root.')
-        account = pwd.getpwnam(args.prepare_clean)
-        if account.pw_uid == 0: raise ValueError('Usuário normal necessário.')
-        subprocess.run(['/usr/bin/runuser','-u',account.pw_name,'--','/usr/bin/env',
-            'HOME='+account.pw_dir,'XDG_DATA_HOME='+account.pw_dir+'/.local/share',
-            'XDG_CONFIG_HOME='+account.pw_dir+'/.config','XDG_STATE_HOME='+account.pw_dir+'/.local/state',
-            str(HELPER),'--prepare-first-login'], check=True)
-        return
     if os.geteuid() == 0: raise ValueError('Execute esta função na sessão do usuário normal.')
     if args.screens:
         print(json.dumps(screens(), ensure_ascii=False)); return
@@ -521,7 +497,6 @@ def main():
         elif args.move: move(*args.move)
         elif args.size: resize(args.size)
         elif args.uninstall: uninstall()
-        elif args.prepare_first_login: prepare_first_login()
         elif args.first_login: first_login()
         elif args.repair_appearance: repair_appearance()
         elif args.migrate_appearance: repair_appearance(migrate=True)
