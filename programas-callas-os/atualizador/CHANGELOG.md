@@ -1,8 +1,15 @@
 # Histórico do Callas OS
 
-## 3.74.0 — 2026-12-25
+## 3.75.0 — 2026-12-25
 
 - A instalação limpa não traz mais o Digital Vibrance nem o Relógio Moderno na área de trabalho. Os dois ficam em **Programas** na Central, junto do Relógio Japonês, e só entram se a pessoa escolher. Quem já usa continua com eles.
+
+## 3.74.0 — 2026-12-25
+
+- Aparência: o quadro de opções ganhou os botões **Aplicar** e **Reverter**, no canto superior direito. Agora dá para trocar só o ícone do menu, o wallpaper, a dock, a tela de bloqueio ou o vidro no Dolphin, sem aplicar o tema inteiro.
+- **Reverter** desfaz a última alteração feita por esse quadro e não mexe nas cores nem nos ícones do tema.
+- O quadro "Mudar junto com o tema" agora se chama **Personalizar**. Aplicar tema continua igual e também usa as opções marcadas.
+- Vale para o Callas OS e para as outras distribuições. No Callas OS, a tela de bloqueio e o vidro no Dolphin já fazem parte do sistema.
 
 ## 3.73.0 — 2026-12-25
 

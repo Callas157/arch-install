@@ -52,9 +52,9 @@ projeto: não executa instaladores externos nem transações de pacotes. O pacot
 auxiliar e o arquivo de distribuição em `/usr/local/share/callas-os`; não instala
 o plasmoid no perfil nem o adiciona à área de trabalho de máquinas existentes.
 
-Desde a 3.74.0 a instalação limpa também não adiciona relógio: a pessoa escolhe o
+Desde a 3.75.0 a instalação limpa também não adiciona relógio: a pessoa escolhe o
 Relógio Moderno ou o Relógio Japonês em Programas. `--first-login` continua apenas
-para concluir uma pendência deixada por instaladores até a 3.73. Uma instância já
+para concluir uma pendência deixada por instaladores até a 3.74. Uma instância já
 existente mantém posição, tamanho e aparência. O padrão inicial é o canto superior
 esquerdo da segunda tela (ou da principal quando houver somente uma).
 

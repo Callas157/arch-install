@@ -466,7 +466,7 @@ def repair_appearance(*, migrate=False):
 
 
 def first_login():
-    """Finish what installers up to 3.73 prepared; new installations do not add a clock."""
+    """Finish what installers up to 3.74 prepared; new installations do not add a clock."""
     pending = state_directory() / 'clock-first-login.pending'
     if not pending.exists(): return
     install()

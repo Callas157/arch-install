@@ -181,7 +181,7 @@ vibrance_ativo = any(
     and bool(campos.get("Exec"))
     for nome, (_, campos) in entradas.items()
 )
-# O instalador até a 3.73 criava este script; hoje o Digital Vibrance é opcional, em Programas.
+# O instalador até a 3.74 criava este script; hoje o Digital Vibrance é opcional, em Programas.
 script = home / ".local/bin/DigitalVibrance.sh"
 if not vibrance_ativo and script.is_file():
     planos["vibrance"] = ("digital-vibrance.desktop", desktop("Digital Vibrance", launcher("/usr/bin/bash", script)))
