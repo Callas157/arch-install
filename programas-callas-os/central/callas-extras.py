@@ -48,6 +48,7 @@ RISE_BINARY = HOME / '.local/bin/risemode-driver'
 RISE_UNIT = UNITS / 'risemode-driver.service'
 RISE_RULE = Path('/etc/udev/rules.d/70-callas-risemode.rules')
 RISE_OLD_RULE = Path('/etc/udev/rules.d/99-risemode.rules')
+RISE_SYSTEM_UNIT = Path('/etc/systemd/system/risemode-driver.service')  # from installers up to 3.66
 RISE_CONTAINER = 'risemode-build'
 PERIPHERALS = DATA / 'callas-perifericos'
 PERIPHERALS_PACKAGE = HERE / 'callas-perifericos.tar.gz'
@@ -881,7 +882,12 @@ def rise_connected():
 
 
 def rise_build(source, platform):
-    if shutil.which('distrobox'):
+    if platform.get('native'):
+        enter = []
+        # The helper keeps kernel and NVIDIA out of the transaction; rustup may already provide cargo.
+        run(['sudo', '-A', '--', '/usr/local/libexec/callas-native', '--install', 'gcc', 'pkgconf', 'hidapi',
+             *([] if shutil.which('cargo') else ['rust'])])
+    elif shutil.which('distrobox'):
         release = re.search(r'(?m)^VERSION_ID="?(\d+)', Path('/etc/os-release').read_text())
         version = release[1] if release and platform.get('family') == 'fedora' else 'latest'
         names = [line.split('|')[1].strip() for line in query(['distrobox', 'list'], optional=True).splitlines()
@@ -1294,7 +1300,8 @@ def rows(platform):
         add('epic', 'Epic Games Launcher', 'EpicGamesLauncher', 'Loja oficial da Epic Games para Linux, em Preview',
             epic is not None, epic_version(epic[1]) if epic else '', origin='AppImage oficial',
             desktop=str(epic[0]) if epic else '')
-    if not native and (rise_connected() or RISE_UNIT.is_file()):
+    # Always a choice of the person. Two drivers would fight for the display, so an old system service hides it.
+    if not RISE_SYSTEM_UNIT.is_file() and (rise_connected() or RISE_UNIT.is_file()):
         version = read_json(STATE / 'risemode.json', '')
         add('risemode', 'Rise Mode Aura Ice', 'risemode', 'Temperatura do processador no display do water cooler',
             RISE_UNIT.is_file() and RISE_BINARY.is_file(), version if isinstance(version, str) else '',

@@ -52,8 +52,22 @@ class CatalogTests(ExtrasCase):
         self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'perifericos'])
         self.assertEqual(self.names(FEDORA, nvidia=True, cooler=True),
                          ['smart-video', 'relogio-japones', 'perifericos', 'nvibrant', 'discord', 'epic', 'risemode'])
-        # Callas OS already configures the cooler by itself.
-        self.assertNotIn('risemode', self.names(dict(ARCH, native=True), cooler=True))
+        # On Callas OS the cooler is a choice too; the service of older installers hides the item.
+        native = dict(ARCH, native=True)
+        self.put('RISE_SYSTEM_UNIT', self.home / 'risemode-driver.service')
+        self.assertIn('risemode', self.names(native, cooler=True))
+        self.assertNotIn('risemode', self.names(native))
+        self.x.RISE_SYSTEM_UNIT.touch()
+        self.assertNotIn('risemode', self.names(native, cooler=True))
+
+    def test_cooler_build_on_callas_os_uses_the_guarded_helper(self):
+        commands = []
+        self.put('run', lambda command, **_: commands.append(command))
+        with patch.object(self.x.shutil, 'which', return_value=None):
+            self.x.rise_build(self.home, dict(ARCH, native=True))
+        self.assertEqual(commands[0], ['sudo', '-A', '--', '/usr/local/libexec/callas-native', '--install',
+                                       'gcc', 'pkgconf', 'hidapi', 'rust'])
+        self.assertEqual(commands[1][:2], ['cargo', 'build'])
 
     def test_unavailable_item_is_refused(self):
         with patch.object(self.x, 'NVIDIA', self.home / 'x'), self.assertRaises(ValueError):

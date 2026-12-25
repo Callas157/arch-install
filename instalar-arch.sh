@@ -154,55 +154,6 @@ if (( ! NVIDIA && ! AMD_GPU && ! INTEL_GPU )); then
   echo "GPU sem perfil específico; usando Mesa (ambiente: ${VM:-nativo})."
 fi
 
-# ---------------- Detecção do water cooler Rise Mode ----------------
-# O driver abaixo é específico do dispositivo USB aa88:8666. Se ele não
-# estiver presente, a instalação segue normalmente sem baixar ou compilar nada.
-RISEMODE=0
-RISEMODE_PACOTES=()
-for usbdev in /sys/bus/usb/devices/*; do
-  [[ -r "$usbdev/idVendor" && -r "$usbdev/idProduct" ]] || continue
-  if [[ "$(<"$usbdev/idVendor")" == "aa88" && "$(<"$usbdev/idProduct")" == "8666" ]]; then
-    RISEMODE=1
-    break
-  fi
-done
-if (( ! RISEMODE )) && command -v lsusb >/dev/null 2>&1 &&
-   lsusb 2>/dev/null | grep -qi 'aa88:8666'; then
-  RISEMODE=1
-fi
-if (( RISEMODE )); then
-  echo "Water cooler Rise Mode aa88:8666 detectado: o driver será instalado automaticamente."
-  RISEMODE_PACOTES=(rustup pkgconf hidapi libusb clang)
-else
-  echo "Water cooler Rise Mode aa88:8666 não detectado: integração será ignorada."
-fi
-
-# Diagnóstico antecipado. A checagem de confiança ocorre antes de formatar.
-python - <<'CALLAS_FIRMWARE_STATUS'
-from pathlib import Path
-
-efivars = Path('/sys/firmware/efi/efivars')
-guid = '8be4df61-93ca-11d2-aa0d-00e098032b8c'
-try:
-    secure, setup = [(efivars / f'{name}-{guid}').read_bytes()[4:]
-                     for name in ('SecureBoot', 'SetupMode')]
-except OSError:
-    secure = setup = b''
-state = {(b'\x01', b'\x00'): 'ativo',
-         (b'\x00', b'\x00'): 'desativado',
-         (b'\x00', b'\x01'): 'modo de configuração'}.get((secure, setup), 'indeterminado')
-tpm = 'não detectado'
-for path in Path('/sys/class/tpm').glob('tpm[0-9]*/tpm_version_major'):
-    try:
-        if path.read_text().strip() == '2':
-            tpm = 'detectado e ativo'
-            break
-    except OSError:
-        tpm = 'indeterminado'
-print(f'Secure Boot: {state}')
-print(f'TPM 2.0: {tpm}')
-CALLAS_FIRMWARE_STATUS
-
 # ---------------- Escolha do disco ----------------
 BOOTPART="$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null || true)"
 BOOTDISK=""
@@ -598,7 +549,7 @@ CALLAS_BASE_PACKAGES=(
   kwallet-pam kwalletmanager
   pipewire pipewire-alsa pipewire-pulse wireplumber
   bluez bluez-utils
-  "${GPU_PACOTES[@]}" "${RISEMODE_PACOTES[@]}" plymouth
+  "${GPU_PACOTES[@]}" plymouth
   noto-fonts noto-fonts-emoji ttf-dejavu ttf-liberation
   flatpak
   zram-generator ufw plasma-firewall rebuild-detector pacman-contrib gpu-screen-recorder-ui
@@ -2468,8 +2419,7 @@ teclado=$4
 hostname=$5
 uuid_raiz=$6
 nvidia=$7
-risemode=$8
-shift 8
+shift 7
 home=/home/$usuario
 libexec=/usr/local/libexec
 avisos=/var/log/callas-instalacao-avisos.log
@@ -2728,51 +2678,6 @@ install -d /boot/grub
 [[ -s /boot/grub/grub.cfg ]]
 
 systemctl --root=/ enable NetworkManager sddm bluetooth fstrim.timer systemd-timesyncd
-
-# Rise Mode Aura Ice Black (USB aa88:8666).
-# Só entra neste bloco quando o dispositivo foi encontrado ainda na ISO.
-if (( risemode )); then
-  echo ">>> Instalando driver do water cooler Rise Mode"
-  risemode_src="$home/.local/src/risemode-driver"
-  rm -rf -- "$risemode_src"
-  install -d -o "$usuario" -g "$usuario" "$home/.local/src"
-
-  if como_usuario rustup default stable &&
-     como_usuario git clone --depth 1 https://github.com/evozniak/risemode-driver.git "$risemode_src" &&
-     como_usuario env PATH="$home/.cargo/bin:/usr/bin:/bin" \
-       bash -c 'cd "$1" && cargo build --release' bash "$risemode_src" &&
-     [[ -x "$risemode_src/target/release/risemode-driver" ]]; then
-
-    install -Dm755 "$risemode_src/target/release/risemode-driver" /usr/local/bin/risemode-driver
-
-    cat > /etc/udev/rules.d/99-risemode.rules <<'RISEMODE_UDEV'
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="aa88", ATTRS{idProduct}=="8666", MODE="0660", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="aa88", ATTRS{idProduct}=="8666", MODE="0660", TAG+="uaccess"
-RISEMODE_UDEV
-
-    cat > /etc/systemd/system/risemode-driver.service <<'RISEMODE_SERVICE'
-[Unit]
-Description=Rise Mode Aura Ice Black - temperatura da CPU no display
-After=multi-user.target systemd-udev-settle.service
-
-[Service]
-Type=simple
-ExecStart=/usr/local/bin/risemode-driver
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-RISEMODE_SERVICE
-
-    systemctl enable risemode-driver.service
-    echo 'Driver Rise Mode preparado; o ajuste de segurança cria conta dedicada antes do primeiro boot.'
-  else
-    aviso 'O water cooler Rise Mode foi detectado, mas o driver não pôde ser compilado. A instalação do Callas OS continuará.'
-    rm -f /usr/local/bin/risemode-driver /etc/udev/rules.d/99-risemode.rules /etc/systemd/system/risemode-driver.service
-    systemctl daemon-reload || :
-  fi
-fi
 CALLAS_INSTALL_PREPARE
 
 cat > /mnt/usr/local/share/callas-os/install-aplicativos.sh <<'CALLAS_INSTALL_APPS'
@@ -2908,7 +2813,7 @@ done
 CALLAS_CONFIG=/usr/local/share/callas-os/install-config.sh
 CALLAS_CONFIG_ARGS=(
   "$USUARIO" "$FUSO" "$LOCALE" "$TECLADO" "$HOSTNAME" "$UUID_RAIZ"
-  "$NVIDIA" "$RISEMODE"
+  "$NVIDIA"
   "${CALLAS_UUIDS_FORMATADOS[@]}")
 arch-chroot /mnt /usr/bin/bash "$CALLAS_CONFIG" preparar "${CALLAS_CONFIG_ARGS[@]}"
 

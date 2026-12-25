@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.67.0 — 2026-12-24
+
+- O instalador não procura nem configura mais o water cooler Rise Mode. A ativação é manual, em **Programas** na Central, quando o cooler está conectado. Quem já usa o driver continua com ele.
+- O início da instalação não mostra mais o estado do Secure Boot e do TPM 2.0. A conferência de segurança antes de formatar o disco continua igual.
+
 ## 3.66.0 — 2026-12-24
 
 - Aparência refeita: prévia grande que acompanha o tema e as opções marcadas, tema atual indicado como Em uso e botão Aplicar sempre à vista.

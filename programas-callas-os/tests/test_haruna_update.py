@@ -11,7 +11,7 @@ class HarunaTests(unittest.TestCase):
         installer = (ROOT.parent / 'instalar-arch.sh').read_text()
         command = installer.split('CALLAS_BASE_PACKAGES=(\n', 1)[1].split('\n)\n', 1)[0]
         command = 'CALLAS_BASE_PACKAGES=(\n' + command + '\n)\nprintf "%s\\n" "${CALLAS_BASE_PACKAGES[@]}"'
-        result = subprocess.run(['bash', '-c', 'set -eu\nUCODE_PACKAGE=intel-ucode\nREDE_PACOTES=() GPU_PACOTES=() RISEMODE_PACOTES=() CALLAS_BOOT_PACKAGES=() gpu_multilib=()\npacstrap() { printf "%s\\n" "$@"; }\n' + command], capture_output=True, text=True)
+        result = subprocess.run(['bash', '-c', 'set -eu\nUCODE_PACKAGE=intel-ucode\nREDE_PACOTES=() GPU_PACOTES=() CALLAS_BOOT_PACKAGES=() gpu_multilib=()\npacstrap() { printf "%s\\n" "$@"; }\n' + command], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('haruna', result.stdout.splitlines())
 

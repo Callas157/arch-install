@@ -97,7 +97,7 @@ flatpak() {
         command = 'CALLAS_BASE_PACKAGES=(\n' + command + '\n)\nprintf "%s\\n" "${CALLAS_BASE_PACKAGES[@]}"'
         code = '''set -eu
 UCODE_PACKAGE=intel-ucode
-REDE_PACOTES=() GPU_PACOTES=() RISEMODE_PACOTES=() CALLAS_BOOT_PACKAGES=() gpu_multilib=()
+REDE_PACOTES=() GPU_PACOTES=() CALLAS_BOOT_PACKAGES=() gpu_multilib=()
 pacstrap() { printf '%s\\n' "$@"; }
 ''' + command
         result = subprocess.run(['bash', '-c', code], capture_output=True, text=True)
