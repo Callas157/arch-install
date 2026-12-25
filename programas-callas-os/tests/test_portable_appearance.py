@@ -52,8 +52,9 @@ class PortableAppearanceTests(unittest.TestCase):
         stage = self.home / 'stage'
         stage.mkdir()
         files = [PROGRAMS / 'temas/glass-art.py', ROOT / 'assets/logo/callas-plasma-icon.png',
-                 ROOT / 'assets/logo/callas-kde-menu.png', ROOT / 'assets/wallpapers/lockscreen/background.jpg',
+                 ROOT / 'assets/wallpapers/lockscreen/background.jpg',
                  ROOT / 'assets' / self.module.DARK_GREETER]
+        files += [ROOT / 'assets/logo' / name for name in self.module.MENU_ICON_FILES.values()]
         files += [ROOT / 'assets' / self.module.source_wallpaper(theme, 'desktop') for theme in self.module.THEMES]
         for file in files:
             shutil.copy(file, stage)
@@ -89,8 +90,18 @@ class PortableAppearanceTests(unittest.TestCase):
         icon = str(self.module.MENU_ICON)
         self.session.apply_portable('black', colors=True, layout=True)
         self.assertFalse(any(icon in call[-1] for call in self.calls))
-        self.session.apply_portable('black', colors=True, menu_icon=True)
-        self.assertTrue(any(icon in call[-1] for call in self.calls))
+        self.assertFalse(any('kickoff' in call[-1] and 'writeConfig' in call[-1] for call in self.calls))
+        for name in self.module.MENU_ICON_FILES:
+            self.calls.clear()
+            self.session.apply_portable('black', colors=True, menu_icon=name)
+            path = self.module.menu_icon_path(name)
+            self.assertTrue(path.is_file())
+            self.assertTrue(any(f'"{path}"' in call[-1] for call in self.calls))
+        self.calls.clear()
+        self.session.restore_portable()
+        restore = next(call[-1] for call in self.calls if 'centralIcons' in call[-1])
+        for name in self.module.MENU_ICON_FILES:
+            self.assertIn(str(self.module.menu_icon_path(name)), restore)
 
     def test_black_theme_is_neutral_and_dark(self):
         self.provision()

@@ -2,7 +2,8 @@
 
 This branch contains the visual layout for the Callas OS installer.
 
-- `logo/`: project icon used by Plasma and boot visuals
+- `logo/`: project icon used by Plasma and boot visuals, and the menu icons offered in the Central.
+  `bazzite-kde-menu.svg` is the Bazzite logo (Universal Blue), under Apache-2.0 in `LICENSE-Bazzite.txt`
 - `grub/`: centered GRUB theme
 - `plymouth/callas/`: boot splash
 - `login/`: KDE/SDDM background assets

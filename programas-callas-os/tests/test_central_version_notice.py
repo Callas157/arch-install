@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -216,6 +217,38 @@ class VersionNoticeTests(unittest.TestCase):
         page = reopened()
         page.loaded('{"kvantum": true, "dolphin_glass": true}')
         self.assertEqual([getattr(page, name).isChecked() for name in names], [False, True, False, False, False])
+
+    def test_menu_icon_list_marks_remembers_and_applies_the_choice(self):
+        saved = portable_gui.choices_file()
+        saved.unlink(missing_ok=True)
+        self.addCleanup(saved.unlink, missing_ok=True)
+        appearance = runpy.run_path(str(ROOT / 'atualizador/callas-appearance.py'))
+        self.assertEqual({name: file for name, (_, file) in portable_gui.MENU_ICONS.items()},
+                         appearance['MENU_ICON_FILES'])
+
+        def opened():
+            window = self.window(portable_gui)
+            window.navigate('appearance')
+            page = window.active_page
+            page.run = Mock()
+            return page
+        page = opened()
+        self.assertEqual([page.icon_list.itemText(index) for index in range(page.icon_list.count())],
+                         ['Callas', 'Callas grafite', 'Bazzite'])
+        self.assertEqual(page.icon_list.currentData(), 'callas')
+        self.assertFalse(page.icon_choice.isChecked())
+        page.icon_list.setCurrentIndex(2)
+        page.icon_list.activated.emit(2)
+        self.assertTrue(page.icon_choice.isChecked())
+        self.assertIn('ícone do menu', page.summary.text())
+        page = opened()
+        self.assertTrue(page.icon_choice.isChecked())
+        self.assertEqual(page.icon_list.currentData(), 'bazzite')
+        page.themes = [{'id': 'blue', 'name': 'Callas Blue', 'desktop': ''}]
+        page.theme_buttons.checkedId = lambda: 0
+        page.apply()
+        command = page.run.call_args.args[0]
+        self.assertEqual(command[command.index('--menu-icon') + 1], 'bazzite')
 
     def test_damaged_or_unwritable_choices_never_stop_the_central(self):
         saved = portable_gui.choices_file()

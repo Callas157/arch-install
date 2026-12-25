@@ -54,7 +54,9 @@ SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glas
 SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
 VISUAL_REVISION = 7
 MENU_ICON = Path('/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png')
-BLACK_MENU_ICON = MENU_ICON.with_name('callas-kde-menu-black.png')
+# The first one is the default. The Central offers them all, with the names in MENU_ICONS there.
+MENU_ICON_FILES = {'callas': 'callas-kde-menu.png', 'graphite': 'callas-kde-menu-black.png',
+                   'bazzite': 'bazzite-kde-menu.svg'}
 LEGACY_MENU_ICON = Path('/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png')
 CENTRAL_ENTRY = 'io.github.Callas157.AtualizadorDoSistema.desktop'
 LOCKER_UI = Path('/usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreenUi.qml')
@@ -188,6 +190,10 @@ if PORTABLE:
 DOLPHIN_MARKER = '# Gerenciado pelo Callas OS Glass\n'
 KVANTUM_STYLES = ('/usr/lib/qt6/plugins', '/usr/lib64/qt6/plugins', '/usr/lib/x86_64-linux-gnu/qt6/plugins',
                   '/usr/lib/aarch64-linux-gnu/qt6/plugins')
+
+
+def menu_icon_path(name):
+    return MENU_ICON.with_name(MENU_ICON_FILES[name])
 
 
 def source_wallpaper(theme, role):
@@ -327,7 +333,7 @@ Exec = /usr/local/libexec/callas-appearance refresh-lock-style
 
 def provision_resources(stage, root):
     resources = root / ASSETS.relative_to('/')
-    for icon in (MENU_ICON, LEGACY_MENU_ICON, BLACK_MENU_ICON):
+    for icon in (*map(menu_icon_path, MENU_ICON_FILES), LEGACY_MENU_ICON):
         atomic(root / icon.relative_to('/'), (stage / icon.name).read_bytes())
     art = runpy.run_path(str(stage / 'glass-art.py'))
     search = art['stock_search_field'](root)
@@ -411,7 +417,8 @@ def write_catalog(resources):
 def provision_portable(stage):
     """Install the same collection for one user, without touching the system."""
     art = runpy.run_path(str(stage / 'glass-art.py'))
-    atomic(MENU_ICON, (stage / MENU_ICON.name).read_bytes())
+    for name in MENU_ICON_FILES.values():
+        atomic(MENU_ICON.with_name(name), (stage / name).read_bytes())
     backgrounds = {source_wallpaper(theme, role) for theme in THEMES for role in ('desktop', 'login', 'lock')}
     for name in sorted(backgrounds):
         atomic(ASSETS / name, (stage / Path(name).name).read_bytes())
@@ -641,7 +648,7 @@ panels().forEach(panel => panel.widgets('org.kde.plasma.kickoff').forEach(menu =
 """
 RESTORE_SCRIPT = """
 const saved = %s;
-const callasIcon = %s;
+const centralIcons = %s;
 panels().forEach(panel => {
     const old = saved.panels.find(item => item.id === panel.id);
     if (!old) return;
@@ -654,7 +661,7 @@ panels().forEach(panel => {
         if (!icon) return;
         menu.currentConfigGroup = ['General'];
         // An icon chosen by hand after the theme stays.
-        if (String(menu.readConfig('icon', '')) !== callasIcon) return;
+        if (!centralIcons.includes(String(menu.readConfig('icon', '')))) return;
         menu.writeConfig('icon', icon.icon);
         menu.reloadConfig();
     });
@@ -725,14 +732,14 @@ class Session:
             state.update(rotation=enabled, rotate_wallpaper=wallpaper_enabled)
             self.write(state)
 
-    def apply(self, theme, *, colors=False, layout=False, desktop=False, menu_icon=False, boot_id=None):
+    def apply(self, theme, *, colors=False, layout=False, desktop=False, menu_icon=None, boot_id=None):
         with self.lock():
             state = self.read()
             if colors and boot_id:
                 state['skip_boot'] = boot_id
             self._apply(theme, state, colors=colors, layout=layout, desktop=desktop)
             if menu_icon:
-                self.run(plasma(MENU_SCRIPT % json.dumps(str(MENU_ICON))))
+                self.run(plasma(MENU_SCRIPT % json.dumps(str(menu_icon_path(menu_icon)))))
 
     def migrate_lock_wallpaper(self):
         with self.lock():
@@ -815,7 +822,7 @@ class Session:
             pass  # The locker also reads the setting on the next login.
 
     def apply_portable(self, theme, *, colors=False, layout=False, desktop=False, lock=False, dolphin=None,
-                       menu_icon=False, boot_id=None):
+                       menu_icon=None, boot_id=None):
         with self.lock():
             state = self.read()
             if 'original' not in state:
@@ -833,7 +840,7 @@ class Session:
                 self.portable_dolphin(glass=state.get('dolphin_glass', kvantum_available()))
             self._apply(theme, state, colors=colors, layout=layout, desktop=desktop)
             if menu_icon:
-                self.run(plasma(MENU_SCRIPT % json.dumps(str(MENU_ICON))))
+                self.run(plasma(MENU_SCRIPT % json.dumps(str(menu_icon_path(menu_icon)))))
             if lock:
                 self.write_lock('org.kde.image', SYSTEM_LOCK.as_uri())
 
@@ -851,7 +858,7 @@ class Session:
                           '--key', 'AccentColor', original['accent']])
             self.run(['plasma-apply-desktoptheme', original['style']])
             self.run(plasma(RESTORE_SCRIPT % (json.dumps(original['plasma']),
-                                               json.dumps(str(MENU_ICON)))))
+                                               json.dumps([str(menu_icon_path(name)) for name in MENU_ICON_FILES]))))
             self.write_lock(original['lock']['plugin'], original['lock']['image'])
             self.portable_dolphin(glass=False)
             decoration = self.config / 'breezerc'
@@ -1139,8 +1146,10 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     apply = commands.add_parser('apply')
     apply.add_argument('theme', choices=THEMES)
-    for option in ('colors', 'layout', 'desktop', 'menu-icon'):
+    for option in ('colors', 'layout', 'desktop'):
         apply.add_argument(f'--{option}', action='store_true')
+    # Without a name it means the Callas icon, as the older Central asks for it.
+    apply.add_argument('--menu-icon', nargs='?', const='callas', choices=MENU_ICON_FILES)
     # A Central antiga pode continuar aberta durante a instalação desta versão.
     apply.add_argument('--lock', action='store_true', help=argparse.SUPPRESS)
     apply.add_argument('--dolphin', choices=('on', 'off'), help=argparse.SUPPRESS)

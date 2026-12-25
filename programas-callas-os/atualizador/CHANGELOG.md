@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.73.0 — 2026-12-25
+
+- Aparência ganhou uma lista para o **ícone do menu**, embaixo de Tela de bloqueio, com a imagem de cada opção: Callas, Callas grafite e, agora, **Bazzite**. Antes a Central só oferecia o ícone do Callas.
+- Escolher um ícone na lista já marca **Ícone do menu**, a prévia mostra como ele fica na dock e a escolha é lembrada. Ele muda quando você clica em Aplicar tema.
+- Vale para o Callas OS e para as outras distribuições. A logo do Bazzite é a oficial do projeto Universal Blue, sob a licença Apache 2.0.
+
 ## 3.72.1 — 2026-12-25
 
 - **Atualizar sistema** não para mais com o aviso de imagem de boot do CachyOS desatualizada. A assinatura do Secure Boot muda a cópia do kernel em `/boot` depois de cada preparação, e a conferência confundia essa assinatura com um kernel antigo. Agora ela compara com o kernel original do pacote.

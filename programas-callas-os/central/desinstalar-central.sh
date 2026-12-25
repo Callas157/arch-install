@@ -79,7 +79,9 @@ main() {
     rm -f -- "$config_home/autostart/callas-appearance.desktop" \
         "$data_home/applications/io.github.Callas157.AtualizadorDoSistema.desktop" \
         "$data_home/icons/hicolor/scalable/apps/callas-update.svg" \
-        "$data_home/icons/hicolor/scalable/apps/callas-kde-menu.png"
+        "$data_home/icons/hicolor/scalable/apps/callas-kde-menu.png" \
+        "$data_home/icons/hicolor/scalable/apps/callas-kde-menu-black.png" \
+        "$data_home/icons/hicolor/scalable/apps/bazzite-kde-menu.svg"
     for theme in blue black crimson emerald sunset violet; do
         rm -rf -- "$data_home/icons/Callas-$theme" "$data_home/plasma/desktoptheme/Callas-$theme" \
             "$data_home/plasma/look-and-feel/org.callasos.glass.$theme"

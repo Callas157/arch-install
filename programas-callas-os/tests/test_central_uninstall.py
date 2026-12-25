@@ -31,6 +31,8 @@ class CentralUninstallTests(unittest.TestCase):
             self.data / 'applications/io.github.Callas157.AtualizadorDoSistema.desktop',
             self.data / 'icons/hicolor/scalable/apps/callas-update.svg',
             self.data / 'icons/hicolor/scalable/apps/callas-kde-menu.png',
+            self.data / 'icons/hicolor/scalable/apps/callas-kde-menu-black.png',
+            self.data / 'icons/hicolor/scalable/apps/bazzite-kde-menu.svg',
             self.data / 'icons/Callas-black/index.theme', self.data / 'color-schemes/Callas-blue.colors',
             self.data / 'plasma/desktoptheme/Callas-violet/colors',
             self.data / 'plasma/look-and-feel/org.callasos.glass.sunset/metadata.json',

@@ -384,7 +384,8 @@ class AppearanceTests(unittest.TestCase):
             shutil.copyfile(ROOT / 'programas-callas-os/temas/sddm' / name, stage / name)
         for name in ('glass-art.py', 'callas-dolphin.py', 'callas-dolphin-style.cpp'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas' / name, stage / name)
-        for name in ('callas-plasma-icon.png', 'callas-kde-menu.png', 'callas-kde-menu-black.png'):
+        for name in ('callas-plasma-icon.png', 'callas-kde-menu.png', 'callas-kde-menu-black.png',
+                     'bazzite-kde-menu.svg'):
             shutil.copyfile(ROOT / 'assets/logo' / name, stage / name)
         root = self.state / 'system'
         desktop = root / 'usr/share/applications/org.kde.dolphin.desktop'

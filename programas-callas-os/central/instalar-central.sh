@@ -92,6 +92,8 @@ theme_files=(
     programas-callas-os/temas/glass-art.py
     assets/logo/callas-plasma-icon.png
     assets/logo/callas-kde-menu.png
+    assets/logo/callas-kde-menu-black.png
+    assets/logo/bazzite-kde-menu.svg
     assets/wallpapers/lockscreen/background.jpg
     assets/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png
     assets/wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg

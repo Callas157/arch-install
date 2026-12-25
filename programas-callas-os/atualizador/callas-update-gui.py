@@ -2585,6 +2585,7 @@ CENTRAL_STYLE = '''
     QScrollArea#homeScroll QScrollBar::add-page:vertical, QScrollArea#homeScroll QScrollBar::sub-page:vertical, QScrollArea#readingArea QScrollBar::add-page:vertical, QScrollArea#readingArea QScrollBar::sub-page:vertical, QListWidget#historyList QScrollBar::add-page:vertical, QListWidget#historyList QScrollBar::sub-page:vertical, QPlainTextEdit#completeText QScrollBar::add-page:vertical, QPlainTextEdit#completeText QScrollBar::sub-page:vertical, QScrollArea#programScroll QScrollBar::add-page:vertical, QScrollArea#programScroll QScrollBar::sub-page:vertical { background: transparent; }
     QComboBox { padding: 7px 10px; border: 1px solid #343c44;
         border-radius: 8px; background: #0a0b0c; min-height: 23px; }
+    QComboBox QAbstractItemView { background: #0a0b0c; color: #f1f6ff; selection-background-color: #17435a; selection-color: #f1f6ff; }
     QComboBox:focus, QLineEdit:focus, QTableWidget:focus { border-color: #57cff4; }
     QTableWidget { background: #0a0b0c; alternate-background-color: #111315;
         border: 1px solid #343c44; border-radius: 8px; selection-background-color: #17435a;
@@ -2617,6 +2618,14 @@ def read_json_file(path, default):
         return default
 
 
+# Icons offered for the KDE menu; a new one also goes in MENU_ICON_FILES of callas-appearance.py.
+MENU_ICONS = {
+    'callas': ('Callas', 'callas-kde-menu.png'),
+    'graphite': ('Callas grafite', 'callas-kde-menu-black.png'),
+    'bazzite': ('Bazzite', 'bazzite-kde-menu.svg'),
+}
+
+
 def choices_file():
     state = os.environ.get('XDG_STATE_HOME', '')
     return (Path(state) if state.startswith('/') else Path.home() / '.local/state') / 'callas-central/choices.json'
@@ -2637,6 +2646,12 @@ def save_choice(name, checked):
     except OSError as error:
         # The option still works in this window, only without being remembered.
         print(f'Não foi possível lembrar a opção: {error}', file=sys.stderr)
+
+
+def menu_icon(name):
+    folder = (Path(__file__).resolve().parents[1] if PORTABLE else Path('/usr/share')) / 'icons/hicolor/scalable/apps'
+    path = folder / MENU_ICONS[name][1]
+    return QIcon(str(path)) if path.is_file() else central_icon()
 
 
 def remember(choice, name, default=False):
@@ -3028,7 +3043,8 @@ class ThemePreview(QWidget):
         self.image = QPixmap()
         self.accent = QColor('#67c7ff')
         self.surface = QColor('#10192d')
-        self.floating = self.callas_menu = self.glass = False
+        self.floating = self.glass = False
+        self.menu_icon = None
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMinimumHeight(88 if login else 210)
 
@@ -3038,8 +3054,8 @@ class ThemePreview(QWidget):
         self.surface = QColor(surface)
         self.update()
 
-    def set_options(self, *, floating, callas_menu, glass):
-        self.floating, self.callas_menu, self.glass = floating, callas_menu, glass
+    def set_options(self, *, floating, menu_icon, glass):
+        self.floating, self.menu_icon, self.glass = floating, menu_icon, glass
         self.update()
 
     def tinted(self, opacity):
@@ -3116,10 +3132,10 @@ class ThemePreview(QWidget):
         painter.drawRoundedRect(panel, 14 if self.floating else 0, 14 if self.floating else 0)
         middle = panel.top() + height / 2
         left = max(panel.left(), 0) + 12
-        if self.callas_menu:
-            central_icon().paint(painter, QRect(int(left), int(middle - 9), 18, 18))
+        if self.menu_icon:
+            self.menu_icon.paint(painter, QRect(int(left), int(middle - 9), 18, 18))
         painter.setPen(Qt.NoPen)
-        if not self.callas_menu:
+        if not self.menu_icon:
             painter.setBrush(QColor('#dbe4ee'))
             for index in range(4):
                 painter.drawRoundedRect(QRectF(left + 2 + index % 2 * 8, middle - 7 + index // 2 * 8, 6, 6), 1.5, 1.5)
@@ -3253,7 +3269,13 @@ class AppearancePage(HelperPage):
         together = group('Mudar junto com o tema', 'Cores e ícones sempre mudam. O resto, só se você marcar.', 3)
         self.wallpapers = QCheckBox('Wallpaper')
         self.layout_choice = QCheckBox('Dock flutuante')
-        self.icon_choice = QCheckBox('Menu iniciar do Callas')
+        self.icon_choice = QCheckBox('Ícone do menu')
+        self.icon_list = QComboBox()
+        self.icon_list.setAccessibleName('Ícone do menu')
+        self.icon_list.setIconSize(QSize(20, 20))
+        for name, (label, _) in MENU_ICONS.items():
+            self.icon_list.addItem(menu_icon(name), label, name)
+        self.icon_list.setCurrentIndex(max(0, self.icon_list.findData(saved_choices().get('menu_icon_name'))))
         self.lock_choice = QCheckBox('Tela de bloqueio')
         self.dolphin_choice = QCheckBox('Vidro no Dolphin')
         automatic = group('Troca automática', 'Um tema novo cada vez que o PC liga.', 2)
@@ -3262,6 +3284,7 @@ class AppearancePage(HelperPage):
         for index, choice in enumerate((self.wallpapers, self.layout_choice, self.icon_choice, self.lock_choice,
                                         self.dolphin_choice)):
             together.addWidget(choice, index // 2, index % 2)
+        together.addWidget(self.icon_list, 2, 1)
         for index, choice in enumerate((self.rotate, self.rotate_wallpaper)):
             automatic.addWidget(choice, index, 0)
         # Rotation is stored by the appearance helper, which also runs at login.
@@ -3271,6 +3294,7 @@ class AppearancePage(HelperPage):
             choice.setObjectName('programCheck')
             remember(choice, name)
             choice.toggled.connect(self.show_choices)
+        self.icon_list.activated.connect(self.choose_icon)
         for choice in (self.rotate, self.rotate_wallpaper):
             choice.setObjectName('programCheck')
         if not PORTABLE:
@@ -3289,18 +3313,27 @@ class AppearancePage(HelperPage):
         self.rotate.toggled.connect(self.save_rotation)
         self.rotate_wallpaper.toggled.connect(self.save_rotation)
         self.rotate_wallpaper.setEnabled(False)
-        self.controls = [*self.theme_buttons.buttons(), self.layout_choice, self.icon_choice, self.wallpapers,
+        self.controls = [*self.theme_buttons.buttons(), self.layout_choice, self.icon_choice, self.icon_list, self.wallpapers,
                          self.apply_button, self.rotate, self.rotate_wallpaper,
                          self.lock_choice, self.restore_button, self.dolphin_choice]
         QTimer.singleShot(0, self, lambda: self.run([APPEARANCE_HELPER, 'status'], self.loaded))
 
+    def choose_icon(self, _):
+        """Picking an icon is also asking to change it."""
+        save_choice('menu_icon_name', self.icon_list.currentData())
+        save_choice('menu_icon', True)
+        self.icon_choice.setChecked(True)
+        self.show_choices()
+
     def show_choices(self, *_):
         """The preview and the text follow what is marked."""
-        self.desktop_preview.set_options(floating=self.layout_choice.isChecked(), callas_menu=self.icon_choice.isChecked(),
+        self.desktop_preview.set_options(floating=self.layout_choice.isChecked(),
+                                         menu_icon=(menu_icon(self.icon_list.currentData())
+                                                    if self.icon_choice.isChecked() else None),
                                          glass=self.dolphin_choice.isChecked())
         parts = ['cores', 'ícones']
         for choice, name in ((self.wallpapers, 'wallpaper'), (self.layout_choice, 'dock'),
-                             (self.icon_choice, 'menu iniciar'), (self.lock_choice, 'tela de bloqueio'),
+                             (self.icon_choice, 'ícone do menu'), (self.lock_choice, 'tela de bloqueio'),
                              (self.dolphin_choice, 'vidro no Dolphin')):
             if choice.isChecked() and (PORTABLE or choice not in (self.lock_choice, self.dolphin_choice)):
                 parts.append(name)
@@ -3366,7 +3399,7 @@ class AppearancePage(HelperPage):
         if self.layout_choice.isChecked():
             desktop.append('--layout')
         if self.icon_choice.isChecked():
-            desktop.append('--menu-icon')
+            desktop += ['--menu-icon', self.icon_list.currentData()]
         if self.wallpapers.isChecked():
             desktop.append('--desktop')
         if PORTABLE:
