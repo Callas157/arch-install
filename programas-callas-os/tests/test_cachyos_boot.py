@@ -93,6 +93,32 @@ class CachyOSBootTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '0000:00:04.0'):
                     boot.validate_iommu()
 
+    def test_local_signature_on_the_boot_copy_does_not_make_cachyos_outdated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            packaged = root / 'vmlinuz'
+            copy, initramfs = root / 'vmlinuz-linux-cachyos', root / 'initramfs-linux-cachyos.img'
+            state = root / 'cachyos-uki'
+            for path in (packaged, copy):
+                path.write_bytes(b'kernel')
+            initramfs.write_bytes(b'modules')
+            with patch.multiple(boot, BOOT=root, CACHYOS_STATE=state, installed_release=lambda _: '7.3-cachyos',
+                                package_kernel=lambda _: packaged):
+                # The state written before sbctl signs the copy, as in 3.71.0 and earlier.
+                state.write_bytes(boot.kernel_stamp(boot.CACHYOS, copy))
+                copy.write_bytes(b'kernel+signature')
+                self.assertTrue(boot.cachyos_current())
+                # The state that those releases wrote when the copy was already signed.
+                state.write_bytes(boot.kernel_stamp(boot.CACHYOS, copy))
+                self.assertTrue(boot.cachyos_current())
+                state.write_bytes(boot.kernel_stamp(boot.CACHYOS))
+                self.assertTrue(boot.cachyos_current())
+                initramfs.write_bytes(b'newer modules')
+                self.assertFalse(boot.cachyos_current())
+                initramfs.write_bytes(b'modules')
+                packaged.write_bytes(b'newer kernel')
+                self.assertFalse(boot.cachyos_current())
+
     def test_kernel_pair_rejects_initramfs_for_a_previous_release(self):
         with patch.multiple(boot, require_protected=lambda path: None, installed_release=lambda kernel: '2-cachyos'):
             with patch.object(boot, 'run', side_effect=['Linux kernel x86 boot executable, version 2-cachyos',

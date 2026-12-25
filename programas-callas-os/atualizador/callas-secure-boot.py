@@ -181,7 +181,7 @@ def build_uki(kernel, candidate, *, signing=True):
     grub.verify_paths(source, BOOT, boot_uuid, titles=(grub.TITLES[KERNELS.index(template)],))
     linux, initrds, cmdline = image_inputs(template, source, grub)
     if kernel == CACHYOS:
-        linux = BOOT / ('vmlinuz-' + CACHYOS)
+        linux = package_kernel(CACHYOS)
         initrds = [BOOT / ('initramfs-' + CACHYOS + '.img') if path == BOOT / 'initramfs-linux.img'
                    else path for path in initrds]
     for path in (linux, *initrds):
@@ -332,13 +332,25 @@ def check_kernel_pair(kernel):
     return release
 
 
-def kernel_stamp(kernel):
+def package_kernel(kernel):
+    """The packaged image. sbctl signs the copy in /boot after every initramfs build."""
+    return Path('/usr/lib/modules') / installed_release(kernel) / 'vmlinuz'
+
+
+def kernel_stamp(kernel, image=None):
     def digest(path):
         with path.open('rb') as stream:
             return hashlib.file_digest(stream, 'sha256').hexdigest()
 
-    return ('\n'.join((installed_release(kernel), *(digest(path) for path in kernel_inputs(kernel))))
+    _, initramfs = kernel_inputs(kernel)
+    return ('\n'.join((installed_release(kernel), digest(image or package_kernel(kernel)), digest(initramfs)))
             + '\n').encode()
+
+
+def cachyos_current():
+    """Releases up to 3.71.0 recorded the copy in /boot, signed or not."""
+    recorded = CACHYOS_STATE.read_bytes()
+    return recorded in (kernel_stamp(CACHYOS), kernel_stamp(CACHYOS, kernel_inputs(CACHYOS)[0]))
 
 
 def verify_cachyos_modules(kernel):
@@ -813,7 +825,7 @@ def select_boot_profile(profile):
             if not entry or not CACHYOS_STATE.is_file():
                 raise ValueError('Prepare o CachyOS padrão antes de selecioná-lo.')
             require_protected(image)
-            if CACHYOS_STATE.read_bytes() != kernel_stamp(CACHYOS):
+            if not cachyos_current():
                 raise ValueError('A imagem CachyOS precisa ser atualizada. Use Reparar ou atualizar CachyOS.')
             if efi_value('SecureBoot') == b'\x01':
                 regular_signature()
@@ -1090,7 +1102,7 @@ def check_profiles():
         require_protected(image)
         check_kernel_pair(CACHYOS)
         verify_cachyos_modules(CACHYOS)
-        if CACHYOS_STATE.read_bytes() != kernel_stamp(CACHYOS):
+        if not cachyos_current():
             raise ValueError('A imagem de boot do CachyOS padrão está desatualizada.')
         if regular_signature():
             run('/usr/bin/sbverify', '--cert', CERT, image)

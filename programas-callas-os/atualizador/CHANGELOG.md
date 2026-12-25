@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.72.1 — 2026-12-25
+
+- **Atualizar sistema** não para mais com o aviso de imagem de boot do CachyOS desatualizada. A assinatura do Secure Boot muda a cópia do kernel em `/boot` depois de cada preparação, e a conferência confundia essa assinatura com um kernel antigo. Agora ela compara com o kernel original do pacote.
+- Quem já está com esse aviso não precisa refazer nada: a conferência nova reconhece a imagem que já está pronta.
+
 ## 3.72.0 — 2026-12-25
 
 - Programas: novo aplicativo **Ventoy**, para criar pendrives que iniciam várias ISOs. No Callas OS, Arch e CachyOS é instalado o pacote do AUR; no Bazzite, no Fedora e nas outras distribuições, a versão oficial para Linux do site do Ventoy, porque não existe Flatpak.
