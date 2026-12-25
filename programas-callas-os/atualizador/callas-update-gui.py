@@ -3251,22 +3251,41 @@ class AppearancePage(HelperPage):
         choices.setSpacing(12)
         self.content.addLayout(choices)
 
-        def group(title, hint, stretch):
+        def group(title, hint, stretch, *buttons):
             card = QFrame(objectName='card')
             layout = QVBoxLayout(card)
             layout.setContentsMargins(16, 10, 16, 10)
             layout.setSpacing(6)
-            layout.addWidget(QLabel(title, objectName='stage'))
+            heading = QHBoxLayout()
+            heading.setSpacing(8)
+            words = QVBoxLayout()
+            words.setSpacing(6)
+            words.addWidget(QLabel(title, objectName='stage'))
             text = QLabel(hint, objectName='programInfo')
             text.setWordWrap(True)
-            layout.addWidget(text)
+            words.addWidget(text)
+            heading.addLayout(words, 1)
+            for button in buttons:
+                heading.addWidget(button, alignment=Qt.AlignTop)
+            layout.addLayout(heading)
             grid = QGridLayout()
             grid.setSpacing(7)
             layout.addLayout(grid)
             layout.addStretch()
             choices.addWidget(card, stretch)
             return grid
-        together = group('Mudar junto com o tema', 'Cores e ícones sempre mudam. O resto, só se você marcar.', 3)
+        self.undo_options = QPushButton('Reverter', objectName='open')
+        self.undo_options.setToolTip('Desfaz a última alteração feita neste quadro.')
+        self.undo_options.clicked.connect(self.revert_options)
+        self.apply_options = QPushButton('Aplicar', objectName='install')
+        self.apply_options.setToolTip('Muda só o que está neste quadro, sem trocar o tema.')
+        self.apply_options.clicked.connect(self.change_options)
+        for button in (self.undo_options, self.apply_options):
+            button.setFixedWidth(88)
+        self.options_before = {}
+        self.glass = False
+        together = group('Personalizar', 'Muda só o marcado, sem trocar o tema.', 3,
+                         self.undo_options, self.apply_options)
         self.wallpapers = QCheckBox('Wallpaper')
         self.layout_choice = QCheckBox('Dock flutuante')
         self.icon_choice = QCheckBox('Ícone do menu')
@@ -3303,6 +3322,8 @@ class AppearancePage(HelperPage):
                 choice.setChecked(True)
                 choice.setEnabled(False)
                 choice.setToolTip('Já faz parte do Callas OS.')
+        else:
+            self.dolphin_choice.setToolTip('Desmarque e aplique para tirar o vidro.')
         self.kvantum = False
         self.theme_buttons.idToggled.connect(lambda index, checked: self.show_preview(index) if checked else None)
         if self.themes:
@@ -3315,7 +3336,8 @@ class AppearancePage(HelperPage):
         self.rotate_wallpaper.setEnabled(False)
         self.controls = [*self.theme_buttons.buttons(), self.layout_choice, self.icon_choice, self.icon_list, self.wallpapers,
                          self.apply_button, self.rotate, self.rotate_wallpaper,
-                         self.lock_choice, self.restore_button, self.dolphin_choice]
+                         self.lock_choice, self.restore_button, self.dolphin_choice,
+                         self.undo_options, self.apply_options]
         QTimer.singleShot(0, self, lambda: self.run([APPEARANCE_HELPER, 'status'], self.loaded))
 
     def choose_icon(self, _):
@@ -3340,6 +3362,76 @@ class AppearancePage(HelperPage):
         if not PORTABLE:
             parts.append('tela de login')
         self.summary.setText('Vai mudar: ' + ', '.join(parts[:-1]) + ' e ' + parts[-1] + '.')
+        marked = [self.wallpapers, self.layout_choice, self.icon_choice, *([self.lock_choice] if PORTABLE else [])]
+        self.apply_options.setEnabled(bool(self.themes) and (
+            any(choice.isChecked() for choice in marked)
+            or PORTABLE and self.dolphin_choice.isChecked() != self.glass))
+        self.undo_options.setEnabled(bool(self.options_before))
+
+    def load_options(self, settings):
+        self.options_before = settings.get('options_before') or {}
+        self.glass = settings.get('dolphin_glass') is True
+        self.kvantum = bool(settings.get('kvantum'))
+        self.restore_button.setVisible(PORTABLE and bool(settings.get('original')))
+        self.show_choices()
+
+    def options_changed(self, message, then=None):
+        """Read the result without touching the theme chosen in the preview."""
+        def refreshed(output):
+            self.load_options(json.loads(output))
+            self.feedback.setText(message)
+            if then:
+                then()
+        self.run([APPEARANCE_HELPER, 'status'], refreshed)
+
+    def change_options(self):
+        index = self.theme_buttons.checkedId()
+        if index < 0 or self.worker is not None:
+            return
+        command = [APPEARANCE_HELPER, 'options', self.themes[index]['id']]
+        if self.layout_choice.isChecked():
+            command.append('--layout')
+        if self.wallpapers.isChecked():
+            command.append('--desktop')
+        if self.icon_choice.isChecked():
+            command += ['--menu-icon', self.icon_list.currentData()]
+        message = 'Alterações aplicadas. O tema continua o mesmo.'
+        install = False
+        if PORTABLE:
+            glass = self.dolphin_choice.isChecked()
+            if self.lock_choice.isChecked():
+                command.append('--lock')
+            command += ['--dolphin', 'on' if glass else 'off']
+            if glass and not self.glass:
+                install = not self.kvantum
+                if self.active_theme not in [theme['id'] for theme in self.themes]:
+                    message += ' O vidro no Dolphin aparece quando um tema da Central estiver em uso.'
+        if not install:
+            self.run(command, lambda _: self.options_changed(message))
+            return
+        text = 'O vidro no Dolphin precisa do Kvantum. Aplicar as opções e instalar esse pacote agora?'
+        if portable_platform().get('immutable'):
+            text += '\n\nNeste sistema, o pacote é acrescentado à imagem e o vidro aparece depois de reiniciar.'
+        self.controller.confirm_action(
+            'Aplicar as opções?', text,
+            lambda: self.run(command, lambda _: self.options_changed(
+                message, lambda: self.controller.start('dolphin-glass'))), 'Aplicar e instalar')
+
+    def revert_options(self):
+        before = self.options_before
+
+        def reverted(_):
+            # The marks follow what came back, or the next Aplicar would redo the change.
+            icons = {Path(menu['icon']).name for panel in before.get('menu_icon', []) for menu in panel['menus']}
+            for name, (_, file) in MENU_ICONS.items():
+                if icons == {file}:
+                    self.icon_list.setCurrentIndex(self.icon_list.findData(name))
+                    save_choice('menu_icon_name', name)
+            if 'dolphin' in before:
+                self.dolphin_choice.setChecked(before['dolphin'])
+                save_choice('dolphin', before['dolphin'])
+            self.options_changed('Última alteração desfeita.')
+        self.run([APPEARANCE_HELPER, 'restore-options'], reverted)
 
     def mark_active(self, name):
         self.active_theme = name
@@ -3358,11 +3450,10 @@ class AppearancePage(HelperPage):
     def loaded(self, output):
         settings = json.loads(output)
         if PORTABLE:
-            self.restore_button.setVisible(bool(settings.get('original')))
-            self.kvantum = bool(settings.get('kvantum'))
             if 'dolphin' not in saved_choices():
                 # Glass that is already on stays on until the person decides.
                 self.dolphin_choice.setChecked(settings.get('dolphin_glass') is True)
+        self.load_options(settings)
         self.rotation_loaded = False
         self.rotate.setChecked(bool(settings.get('rotation')))
         self.rotate_wallpaper.setChecked(bool(settings.get('rotate_wallpaper')))
@@ -3425,7 +3516,7 @@ class AppearancePage(HelperPage):
 
         def sync_login(_):
             self.mark_active(theme['id'])
-            self.run(login, lambda _: self.feedback.setText(feedback),
+            self.run(login, lambda _: self.reload(feedback),
                      root=True, failure_prefix='Área de trabalho atualizada. Tela de login: ')
 
         def apply_both():

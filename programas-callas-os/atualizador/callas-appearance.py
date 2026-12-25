@@ -652,10 +652,13 @@ const centralIcons = %s;
 panels().forEach(panel => {
     const old = saved.panels.find(item => item.id === panel.id);
     if (!old) return;
-    panel.location = old.location;
-    panel.height = old.height;
-    panel.opacity = old.opacity;
-    panel.floating = old.floating;
+    // Only an option of the Central that changed the panel records its shape.
+    if ('height' in old) {
+        panel.location = old.location;
+        panel.height = old.height;
+        panel.opacity = old.opacity;
+        panel.floating = old.floating;
+    }
     panel.widgets('org.kde.plasma.kickoff').forEach(menu => {
         const icon = old.menus.find(item => item.id === menu.id);
         if (!icon) return;
@@ -737,9 +740,93 @@ class Session:
             state = self.read()
             if colors and boot_id:
                 state['skip_boot'] = boot_id
+            self.forget_options(state, layout=layout, desktop=desktop, menu_icon=menu_icon)
             self._apply(theme, state, colors=colors, layout=layout, desktop=desktop)
             if menu_icon:
                 self.run(plasma(MENU_SCRIPT % json.dumps(str(menu_icon_path(menu_icon)))))
+
+    def forget_options(self, state, **changed):
+        """A theme that changes the same things replaces what the options could undo."""
+        before = {part: value for part, value in state.pop('options_before', {}).items() if not changed.get(part)}
+        if before:
+            state['options_before'] = before
+
+    def glass_entry(self):
+        entry = self.data / 'applications/org.kde.dolphin.desktop'
+        return entry.is_file() and entry.read_text(encoding='utf-8').startswith(DOLPHIN_MARKER)
+
+    def apply_options(self, theme, *, layout=False, desktop=False, menu_icon=None, lock=False, dolphin=None):
+        """Change only these options, keeping the theme, and record how to undo it."""
+        if theme not in THEMES:
+            raise ValueError('Tema fora da Glass Collection.')
+        with self.lock():
+            state = self.read()
+            if PORTABLE:
+                self.record_original(state)
+            before = {}
+            # What is already in place is skipped, so applying twice does not lose the way back.
+            if layout or desktop or menu_icon:
+                current = plasma_reply(self.run(plasma(SNAPSHOT_SCRIPT)))
+                panels = current['panels']
+                shaped = [panel for panel in panels if panel['location'] == 'bottom'] or panels
+                if layout and not (shaped and all(
+                        (panel['location'], panel['height'], panel['opacity'], panel['floating'])
+                        == ('bottom', 60, 'translucent', True) for panel in shaped)):
+                    before['layout'] = [{key: panel[key] for key in ('id', 'location', 'height', 'opacity', 'floating')}
+                                        for panel in panels]
+                image = wallpaper(self.assets, theme, 'desktop').as_uri()
+                if desktop and any((item['plugin'], item['image']) != ('org.kde.image', image)
+                                   for item in current['desktops']):
+                    before['desktop'] = current['desktops']
+                if menu_icon and any(menu['icon'] != str(menu_icon_path(menu_icon))
+                                     for panel in panels for menu in panel['menus']):
+                    before['menu_icon'] = [{'id': panel['id'], 'menus': panel['menus']} for panel in panels]
+            if lock:
+                saved = self.lock_state()
+                if saved != {'plugin': 'org.kde.image', 'image': SYSTEM_LOCK.as_uri()}:
+                    before['lock'] = saved
+            if dolphin is not None:
+                glass = state.get('dolphin_glass')
+                glass = self.glass_entry() if glass is None else glass
+                if glass != dolphin:
+                    before['dolphin'] = glass
+            if not before:
+                return
+            state['options_before'] = before
+            self._apply(theme, state, layout='layout' in before, desktop='desktop' in before)
+            self.write(state)
+            if 'menu_icon' in before:
+                self.run(plasma(MENU_SCRIPT % json.dumps(str(menu_icon_path(menu_icon)))))
+            if 'lock' in before:
+                self.write_lock('org.kde.image', SYSTEM_LOCK.as_uri())
+            if 'dolphin' in before:
+                self.switch_glass(state, dolphin)
+
+    def switch_glass(self, state, glass):
+        state['dolphin_glass'] = glass
+        self.portable_dolphin(glass=glass)
+        self.run(['kbuildsycoca6', '--noincremental'])
+        self.write(state)
+
+    def restore_options(self):
+        with self.lock():
+            state = self.read()
+            before = state.get('options_before')
+            if not before:
+                raise ValueError('Não há alteração destas opções para reverter.')
+            panels = {}
+            for panel in before.get('layout', []) + before.get('menu_icon', []):
+                panels.setdefault(panel['id'], {'menus': []}).update(panel)
+            if panels or 'desktop' in before:
+                saved = {'panels': list(panels.values()), 'desktops': before.get('desktop', [])}
+                self.run(plasma(RESTORE_SCRIPT % (json.dumps(saved), json.dumps(
+                    [str(menu_icon_path(name)) for name in MENU_ICON_FILES]))))
+            if 'lock' in before:
+                self.write_lock(before['lock']['plugin'], before['lock']['image'])
+            if 'dolphin' in before:
+                self.switch_glass(state, before['dolphin'])
+            del state['options_before']
+            self.write(state)
 
     def migrate_lock_wallpaper(self):
         with self.lock():
@@ -798,17 +885,20 @@ class Session:
             base += ['--group', group]
         return base
 
-    def snapshot(self):
-        """Record what the first Callas theme replaces, so the user can go back."""
+    def lock_state(self):
         plugin = self.run(['kreadconfig6', *self.lock_key(), '--key', 'WallpaperPlugin',
                            '--default', 'org.kde.image']).rstrip('\n')
         image = self.run(['kreadconfig6', *self.lock_key('Wallpaper', 'org.kde.image', 'General'),
                           '--key', 'Image']).rstrip('\n')
+        return {'plugin': plugin, 'image': image}
+
+    def snapshot(self):
+        """Record what the first Callas theme replaces, so the user can go back."""
         return {'scheme': self.key('kdeglobals', 'General', 'ColorScheme', 'BreezeDark'),
                 'accent': self.key('kdeglobals', 'General', 'AccentColor'),
                 'icons': self.key('kdeglobals', 'Icons', 'Theme', 'breeze-dark'),
                 'style': self.key('plasmarc', 'Theme', 'name', 'default'),
-                'lock': {'plugin': plugin, 'image': image},
+                'lock': self.lock_state(),
                 'plasma': plasma_reply(self.run(plasma(SNAPSHOT_SCRIPT)))}
 
     def write_lock(self, plugin, image):
@@ -821,16 +911,21 @@ class Session:
         except (OSError, subprocess.SubprocessError):
             pass  # The locker also reads the setting on the next login.
 
+    def record_original(self, state):
+        if 'original' not in state:
+            original = self.snapshot()
+            if original['scheme'].startswith('Callas-'):
+                original.update(scheme='BreezeDark', icons='breeze-dark', style='default')
+            state['original'] = original
+            self.write(state)
+
     def apply_portable(self, theme, *, colors=False, layout=False, desktop=False, lock=False, dolphin=None,
                        menu_icon=None, boot_id=None):
         with self.lock():
             state = self.read()
-            if 'original' not in state:
-                original = self.snapshot()
-                if original['scheme'].startswith('Callas-'):
-                    original.update(scheme='BreezeDark', icons='breeze-dark', style='default')
-                state['original'] = original
-                self.write(state)
+            self.record_original(state)
+            self.forget_options(state, layout=layout, desktop=desktop, menu_icon=menu_icon, lock=lock,
+                                dolphin=dolphin is not None)
             if colors and boot_id:
                 state['skip_boot'] = boot_id
             if dolphin is not None:
@@ -872,7 +967,7 @@ class Session:
             self.run(['kbuildsycoca6', '--noincremental'])
             self.autostart(False)
             for name in ('original', 'active', 'rotation', 'rotate_wallpaper', 'planned_boot', 'planned_theme', 'error',
-                         'dolphin_glass'):
+                         'dolphin_glass', 'options_before'):
                 state.pop(name, None)
             self.write(state)
 
@@ -1031,6 +1126,7 @@ class Session:
             if selected not in THEMES:
                 selected = secrets.choice([theme for theme in THEMES if theme != last])
             state.update(planned_boot=boot_id, planned_theme=selected)
+            self.forget_options(state, desktop=state.get('rotate_wallpaper'))
             self.write(state)
             try:
                 self._apply(selected, {**state, 'success_boot': boot_id},
@@ -1128,6 +1224,11 @@ def portable_main(args):
         session.apply_portable(args.theme, colors=args.colors, layout=args.layout, desktop=args.desktop,
                                lock=args.lock, dolphin={'on': True, 'off': False}.get(args.dolphin),
                                menu_icon=args.menu_icon, boot_id=boot_id)
+    elif args.command == 'options':
+        session.apply_options(args.theme, layout=args.layout, desktop=args.desktop, menu_icon=args.menu_icon,
+                              lock=args.lock, dolphin={'on': True, 'off': False}.get(args.dolphin))
+    elif args.command == 'restore-options':
+        session.restore_options()
     elif args.command == 'rotation':
         session.set_rotation(args.enabled == 'on', args.wallpaper == 'on', boot_id=boot_id)
         session.autostart(args.enabled == 'on')
@@ -1153,6 +1254,12 @@ def main():
     # A Central antiga pode continuar aberta durante a instalação desta versão.
     apply.add_argument('--lock', action='store_true', help=argparse.SUPPRESS)
     apply.add_argument('--dolphin', choices=('on', 'off'), help=argparse.SUPPRESS)
+    options = commands.add_parser('options', help='Mudar só estas opções, sem trocar o tema.')
+    options.add_argument('theme', choices=THEMES)
+    for option in ('layout', 'desktop', 'lock'):
+        options.add_argument(f'--{option}', action='store_true')
+    options.add_argument('--menu-icon', choices=MENU_ICON_FILES)
+    options.add_argument('--dolphin', choices=('on', 'off'))
     provision_parser = commands.add_parser('provision')
     provision_parser.add_argument('stage', type=Path)
     provision_parser.add_argument('--clean', action='store_true')
@@ -1168,7 +1275,7 @@ def main():
     activation.add_argument('--activate', action='store_true')
     activation.add_argument('--deactivate', action='store_true')
     for option in ('startup', 'status', 'mark-clean', 'migrate-menu-icon', 'migrate-lock-wallpaper', 'refresh-lock-style',
-                   'restore'):
+                   'restore', 'restore-options'):
         commands.add_parser(option)
     args = parser.parse_args()
     try:
@@ -1200,6 +1307,11 @@ def main():
         if args.command == 'apply':
             session.apply(args.theme, colors=args.colors, layout=args.layout, desktop=args.desktop,
                           menu_icon=args.menu_icon, boot_id=boot_id)
+        elif args.command == 'options':
+            # The lock screen and Dolphin already belong to the installed Callas OS.
+            session.apply_options(args.theme, layout=args.layout, desktop=args.desktop, menu_icon=args.menu_icon)
+        elif args.command == 'restore-options':
+            session.restore_options()
         elif args.command == 'rotation':
             session.set_rotation(args.enabled == 'on', args.wallpaper == 'on', boot_id=boot_id)
         elif args.command == 'startup':

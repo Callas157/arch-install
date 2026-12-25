@@ -85,6 +85,77 @@ class PortableAppearanceTests(unittest.TestCase):
         self.assertNotIn('original', self.session.read())
         self.assertNotIn('ExceptionPattern', (self.config / 'breezerc').read_text())
 
+    def plasma_like(self, before):
+        """Answer as Plasma does after each script, so a second reading sees the first change."""
+        current = json.loads(json.dumps(before))
+
+        def run(argv):
+            self.calls.append(argv)
+            script = argv[-1]
+            if argv[0] == 'kreadconfig6':
+                return KEYS.get(argv[argv.index('--key') + 1], '') + '\n'
+            if 'CALLAS_SNAPSHOT' in script:
+                return repr(('CALLAS_SNAPSHOT:' + json.dumps(current),)) + '\n'
+            for name in self.module.MENU_ICON_FILES:
+                path = str(self.module.menu_icon_path(name))
+                if script.startswith(self.module.MENU_SCRIPT % json.dumps(path)):
+                    current['panels'][0]['menus'][0]['icon'] = path
+            if self.module.LAYOUT_SCRIPT in script:
+                current['panels'][0].update(location='bottom', height=60, opacity='translucent', floating=True)
+            return ''
+        self.session.run = run
+        return current
+
+    def saved_script(self):
+        script = next(call[-1] for call in self.calls if 'const saved' in call[-1])
+        return json.loads(script.partition('const saved = ')[2].partition(';\nconst central')[0])
+
+    def test_options_change_only_what_was_asked_and_can_be_undone(self):
+        self.provision()
+        self.plasma_like(SNAPSHOT)
+        self.session.apply_options('black', menu_icon='graphite')
+        self.assertFalse(any(call[0].startswith('plasma-apply') or call[0] in ('kwriteconfig6', self.module.CHANGE_ICONS)
+                             for call in self.calls))
+        self.assertFalse(any('panel.height = 60' in call[-1] or 'wallpaperPlugin = ' in call[-1] for call in self.calls))
+        self.assertNotIn('active', self.session.read())
+        self.assertEqual(set(self.session.read()['options_before']), {'menu_icon'})
+        self.session.apply_options('black', menu_icon='bazzite')
+        # Repeating the same choice keeps the way back.
+        self.session.apply_options('black', menu_icon='bazzite')
+        self.calls.clear()
+        self.session.restore_options()
+        self.assertEqual(self.saved_script(), {'desktops': [], 'panels': [
+            {'id': 2, 'menus': [{'id': 3, 'icon': str(self.module.menu_icon_path('graphite'))}]}]})
+        self.assertFalse(any(call[0].startswith('plasma-apply') for call in self.calls))
+        self.assertNotIn('options_before', self.session.read())
+        with self.assertRaises(ValueError):
+            self.session.restore_options()
+
+    def test_every_option_is_undone_together(self):
+        self.provision()
+        self.plasma_like(SNAPSHOT)
+        glass = []
+        self.session.portable_dolphin = lambda **options: glass.append(options['glass'])
+        self.session.apply_options('blue', layout=True, desktop=True, menu_icon='callas', lock=True, dolphin=True)
+        self.assertEqual(set(self.session.read()['options_before']),
+                         {'layout', 'desktop', 'menu_icon', 'lock', 'dolphin'})
+        self.assertTrue(self.session.read()['dolphin_glass'])
+        self.calls.clear()
+        self.session.restore_options()
+        self.assertEqual(self.saved_script(), SNAPSHOT)
+        self.assertTrue(any(call[0] == 'kwriteconfig6' and call[-1] == 'file:///old.png' for call in self.calls))
+        self.assertEqual(glass, [True, False])
+        self.assertFalse(self.session.read()['dolphin_glass'])
+
+    def test_a_theme_replaces_only_the_options_it_changes(self):
+        self.provision()
+        self.plasma_like(SNAPSHOT)
+        self.session.apply_options('blue', layout=True, menu_icon='graphite')
+        self.session.apply_portable('crimson', colors=True, layout=True)
+        self.assertEqual(set(self.session.read()['options_before']), {'menu_icon'})
+        self.session.apply_portable('crimson', colors=True, menu_icon='callas')
+        self.assertNotIn('options_before', self.session.read())
+
     def test_menu_icon_changes_only_when_chosen(self):
         self.provision()
         icon = str(self.module.MENU_ICON)

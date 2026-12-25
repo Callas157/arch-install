@@ -250,6 +250,68 @@ class VersionNoticeTests(unittest.TestCase):
         command = page.run.call_args.args[0]
         self.assertEqual(command[command.index('--menu-icon') + 1], 'bazzite')
 
+    def test_options_are_applied_and_undone_without_the_theme(self):
+        catalog = [{'id': 'blue', 'name': 'Callas Blue', 'desktop': ''}]
+        for module in (gui, portable_gui):
+            saved = module.choices_file()
+            saved.unlink(missing_ok=True)
+            self.addCleanup(saved.unlink, missing_ok=True)
+            real = module.read_json_file
+            with patch.object(module, 'read_json_file', lambda path, default: catalog
+                              if path == module.THEME_CATALOG else real(path, default)):
+                window = self.window(module)
+                window.navigate('appearance')
+            page = window.active_page
+            page.run = Mock()
+            page.loaded('{"kvantum": true}')
+            self.assertFalse(page.apply_options.isEnabled())
+            self.assertFalse(page.undo_options.isEnabled())
+            page.icon_list.setCurrentIndex(2)
+            page.icon_list.activated.emit(2)
+            page.apply_options.click()
+            glass = ['--dolphin', 'off'] if module.PORTABLE else []
+            self.assertEqual(page.run.call_args.args[0][1:], ['options', 'blue', '--menu-icon', 'bazzite', *glass])
+            page.run.call_args.args[1]('')
+            self.assertEqual(page.run.call_args.args[0][1:], ['status'])
+            page.run.call_args.args[1](json.dumps({'kvantum': True, 'options_before': {'menu_icon': [
+                {'id': 2, 'menus': [{'id': 3, 'icon': '/icons/callas-kde-menu-black.png'}]}]}}))
+            self.assertIn('O tema continua o mesmo', page.feedback.text())
+            page.undo_options.click()
+            self.assertEqual(page.run.call_args.args[0][1:], ['restore-options'])
+            page.run.call_args.args[1]('')
+            page.run.call_args.args[1]('{"kvantum": true}')
+            self.assertEqual(page.icon_list.currentData(), 'graphite')
+            self.assertEqual(module.saved_choices()['menu_icon_name'], 'graphite')
+            self.assertFalse(page.undo_options.isEnabled())
+
+    def test_options_offer_kvantum_and_can_turn_the_glass_off(self):
+        saved = portable_gui.choices_file()
+        saved.unlink(missing_ok=True)
+        self.addCleanup(saved.unlink, missing_ok=True)
+        catalog = [{'id': 'blue', 'name': 'Callas Blue', 'desktop': ''}]
+        real = portable_gui.read_json_file
+        with patch.object(portable_gui, 'read_json_file', lambda path, default: catalog
+                          if path == portable_gui.THEME_CATALOG else real(path, default)):
+            window = self.window(portable_gui)
+            window.navigate('appearance')
+        page = window.active_page
+        page.run = Mock()
+        page.loaded('{"kvantum": false}')
+        page.dolphin_choice.click()
+        page.apply_options.click()
+        page.run.assert_not_called()
+        window.start = Mock()
+        window.finish_confirmation(True)
+        self.assertEqual(page.run.call_args.args[0][-2:], ['--dolphin', 'on'])
+        page.run.call_args.args[1]('')
+        page.run.call_args.args[1]('{"kvantum": false, "dolphin_glass": true}')
+        window.start.assert_called_once_with('dolphin-glass')
+        self.assertFalse(page.apply_options.isEnabled())
+        page.dolphin_choice.click()
+        self.assertTrue(page.apply_options.isEnabled())
+        page.apply_options.click()
+        self.assertEqual(page.run.call_args.args[0][-2:], ['--dolphin', 'off'])
+
     def test_damaged_or_unwritable_choices_never_stop_the_central(self):
         saved = portable_gui.choices_file()
         saved.parent.mkdir(parents=True, exist_ok=True)
