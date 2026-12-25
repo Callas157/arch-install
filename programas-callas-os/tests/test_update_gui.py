@@ -349,8 +349,16 @@ class UpdaterGuiTests(unittest.TestCase):
             from PySide6 import QtWidgets as W
             choice = sys.argv[2]
             sys.argv = [sys.argv[1], '--askpass']
-            W.QDialog.exec = lambda dialog: (dialog.findChild(W.QLineEdit).setText('senha de teste'),
-                                             W.QDialog.Accepted if choice == 'ok' else W.QDialog.Rejected)[1]
+            def answer(dialog):
+                field = dialog.findChild(W.QLineEdit)
+                field.setText('senha de teste')
+                # The password must never be readable on screen, whatever is clicked.
+                for button in dialog.findChildren(W.QAbstractButton):
+                    assert not button.isCheckable(), button.text()
+                assert field.echoMode() == W.QLineEdit.Password
+                assert 'senha' not in field.displayText()
+                return W.QDialog.Accepted if choice == 'ok' else W.QDialog.Rejected
+            W.QDialog.exec = answer
             try: runpy.run_path(sys.argv[0], run_name='__main__')
             finally: assert 'PySide6.QtNetwork' not in sys.modules
             """)

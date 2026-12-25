@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.67.1 — 2026-12-25
+
+- A janela de senha da Central não tem mais a opção Mostrar senha. O que é digitado aparece sempre como bolinhas.
+- A tela de login dos temas do Callas OS também perdeu o botão de olho que mostrava a senha.
+
 ## 3.67.0 — 2026-12-25
 
 - **Callas Periféricos 1.3.0**: controle de brilho do RGB na aba do teclado FreeWolf F75, com 20 efeitos em cartões, cor e velocidade. O teclado não informa a luz em uso, então o efeito é escolhido uma vez antes do brilho. Também dá para escolher em quanto tempo o RGB apaga sem uso: 2, 5, 8, 10 ou 15 minutos. Em 5, 8 e 10, quem apaga e acende é o programa, que precisa ficar aberto.

@@ -27,20 +27,17 @@ import unicodedata
 def ask_password():
     """Small window used by sudo. It loads nothing of the Central, so it opens at once."""
     import signal
-    from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+    from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
     # Cancelling the operation closes this window too.
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     app = QApplication(sys.argv[:1])
     app.setStyle('Fusion')
     app.setDesktopFileName('io.github.Callas157.AtualizadorDoSistema.desktop')
     app.setStyleSheet(
-        'QDialog { background: #0b0c0e; } QLabel, QCheckBox { color: #c1c9d2; font-size: 14px; }'
+        'QDialog { background: #0b0c0e; } QLabel { color: #c1c9d2; font-size: 14px; }'
         'QLabel#title { color: #f1f6ff; font-size: 19px; font-weight: 680; }'
         'QLineEdit { background: #050506; color: #f1f6ff; border: 1px solid #343c44; border-radius: 8px; padding: 9px; font-size: 15px; }'
         'QLineEdit:focus { border-color: #57cff4; }'
-        'QCheckBox::indicator { width: 13px; height: 13px; border: 1px solid #667482; border-radius: 3px; background: #050506; }'
-        'QCheckBox::indicator:hover, QCheckBox::indicator:focus { border-color: #57cff4; }'
-        'QCheckBox::indicator:checked { background: #57cff4; border-color: #57cff4; }'
         'QPushButton { background: #131a22; color: #f1f6ff; border: 1px solid #343c44; border-radius: 8px; padding: 9px 16px; font-size: 14px; }'
         'QPushButton:hover, QPushButton:focus { border-color: #57cff4; }'
         'QPushButton#primary { background: #57cff4; color: #031419; border-color: #57cff4; font-weight: 650; }')
@@ -58,9 +55,6 @@ def ask_password():
     password.setEchoMode(QLineEdit.Password)
     password.setAccessibleName('Senha de administrador')
     layout.addWidget(password)
-    show = QCheckBox('Mostrar senha')
-    show.toggled.connect(lambda shown: password.setEchoMode(QLineEdit.Normal if shown else QLineEdit.Password))
-    layout.addWidget(show)
     row = QHBoxLayout()
     row.addStretch()
     cancel, accept = QPushButton('Cancelar'), QPushButton('Autorizar', objectName='primary')

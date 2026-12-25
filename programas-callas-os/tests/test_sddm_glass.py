@@ -78,6 +78,11 @@ class SddmGlassTests(unittest.TestCase):
         self.assertIsNotNone(password)
         password.setProperty('text', 'test-password')
         password.forceActiveFocus()
+        # The password must never be readable on screen, whatever is clicked.
+        for item in root.findChildren(QObject):
+            self.assertFalse(item.property('checkable'), item.property('text'))
+        self.assertEqual(len(password.property('displayText')), len('test-password'))
+        self.assertNotIn('test', password.property('displayText'))
         QTest.keyClick(view, Qt.Key_Return)
         self.assertEqual(greeter.requests, [('callas', 'test-password', 1)])
         greeter.loginFailed.emit()
