@@ -439,7 +439,7 @@ def install_dependencies(keys, platform):
         except (OSError, RuntimeError) as error:
             print(error, file=sys.stderr, flush=True)
         if not dependency_present(item['id']):
-            raise RuntimeError(f"Não consegui instalar {item['name']}. Atualize o sistema na aba Atualizações e tente de novo.")
+            raise RuntimeError(f"Não consegui instalar {item['name']}. Atualize o sistema em Estação de trabalho e tente de novo.")
         print(item['name'] + ': instalado.', flush=True)
 
 

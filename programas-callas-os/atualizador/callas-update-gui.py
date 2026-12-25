@@ -100,8 +100,6 @@ PUBLISHED_VERSION = ('https://raw.githubusercontent.com/Callas157/arch-install/m
 PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
 PORTABLE_HELPER = Path(__file__).resolve().with_name('callas-central-portable.py')
 _PORTABLE_PLATFORM = None
-# Other distributions have no Atualizações tab: the system update sits in Estação de trabalho.
-UPDATES_PLACE = 'em Estação de trabalho' if PORTABLE else 'na aba Atualizações'
 DEFAULT_ICONS = Path('/usr/local/share/callas-os/default-app-icons.json')
 MONITORS_HELPER = '/usr/local/libexec/callas-monitores'
 if PORTABLE:
@@ -1365,7 +1363,7 @@ class NativeAppsDialog(QDialog):
             primary.setEnabled(False)
             primary.setToolTip('Funciona sozinho, sem janela para abrir.')
         elif system:
-            primary.setToolTip(f'Vem com o sistema: é atualizado {UPDATES_PLACE} e não pode ser removido.')
+            primary.setToolTip(f'Vem com o sistema: é atualizado em Estação de trabalho e não pode ser removido.')
         primary.clicked.connect(lambda checked=False, item=app: self.launch_or_install(item))
         actions = QHBoxLayout(); actions.setSpacing(6)
         actions.addWidget(primary, 1)
@@ -1433,8 +1431,8 @@ class NativeAppsDialog(QDialog):
             self.change_program(app, 'Atualizar', confirmed=False)
         elif getattr(self, 'controller', None):
             self.ask('Atualizado junto com o sistema',
-                     f'{app["title"]} recebe versões novas quando o sistema é atualizado, {UPDATES_PLACE}. Abrir agora?',
-                     'Abrir', lambda: self.controller.navigate('home' if PORTABLE else 'updates'))
+                     f'{app["title"]} recebe versões novas quando o sistema é atualizado, em Estação de trabalho. Abrir agora?',
+                     'Abrir', lambda: self.controller.navigate('home'))
 
     def update_all(self, confirmed=False):
         """Update every installed program of the list, one source at a time."""
@@ -1449,7 +1447,7 @@ class NativeAppsDialog(QDialog):
                     'Feche os que estiverem abertos. A senha de administrador pode ser pedida.')
             if any(app['source'] == 'claude' for app in chosen):
                 text += '\n\nO Claude não precisa ser fechado: a Central o fecha e abre de novo.'
-            if system: text += f'\n\nEstes são atualizados junto com o sistema, {UPDATES_PLACE}: ' + ', '.join(system) + '.'
+            if system: text += f'\n\nEstes são atualizados junto com o sistema, em Estação de trabalho: ' + ', '.join(system) + '.'
             tasks = claude_tasks() if any(app['source'] == 'claude' for app in chosen) else []
             if tasks: text += f'\n\n{claude_busy_text(tasks)}\n\nSe continuar, isso será interrompido. Tem certeza?'
             self.ask('Atualizar todos os programas?', text, 'Atualizar todos', lambda: self.update_all(True))
@@ -1461,7 +1459,7 @@ class NativeAppsDialog(QDialog):
             ids = [app['id'] for app in chosen if app['source'] not in ('claude', 'codex', 'extra')]
             if ids: steps.append(('aplicativos', ['--update', user, *ids], True, None))
         else:
-            # The same helper of the Atualizações page: backup, protections and logs included.
+            # The same helper of Atualizar sistema: backup, protections and logs included.
             if sources & {'repo', 'aur'}: steps.append(('aplicativos', ['--manual', 'nativos'], True, BACKEND))
             if 'flatpak' in sources: steps.append(('Flatpaks', ['--manual', 'flatpaks'], True, BACKEND))
         if 'extra' in sources: steps.append(('itens da Central', ['--update-all'], False, EXTRAS_HELPER))
@@ -1475,7 +1473,7 @@ class NativeAppsDialog(QDialog):
         def step(index):
             if index == len(steps):
                 message = ('Não foram atualizados: ' + '; '.join(failed) if failed else
-                           'Alguns programas aguardam a atualização do sistema, na aba Atualizações.' if waiting else
+                           'Alguns programas aguardam a atualização do sistema, em Estação de trabalho.' if waiting else
                            'Programas atualizados.')
                 self.show_details(bool(failed) or waiting)
                 self.refresh(message=message)
@@ -2161,28 +2159,6 @@ class IntelDialog(MesaDialog):
     hardware = 'anv'
 
 
-class DisksDialog(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 18, 24, 20)
-        layout.setSpacing(12)
-        page_heading(layout, 'Armazenamento', 'drive-harddisk', 'Discos internos e montagem no boot',
-                     back=back_button(self.reject))
-        form = panel_layout(layout)
-        note = QLabel('Ative a montagem no boot para discos internos novos ou formatados. Use o gerenciador de partições para mudar o formato, depois volte aqui para registrar a montagem.')
-        note.setWordWrap(True)
-        form.addWidget(note)
-        mount = QPushButton('Configurar montagem automática')
-        mount.clicked.connect(lambda: self.controller.start('disks', True))
-        form.addWidget(mount)
-        partitions = QPushButton('Abrir Discos')
-        partitions.setEnabled(Path('/usr/bin/gnome-disks').is_file())
-        partitions.clicked.connect(lambda: QProcess.startDetached('/usr/bin/gnome-disks', []))
-        form.addWidget(partitions)
-        layout.addStretch()
-
-
 class KernelDialog(QDialog):
     EAC_COMPONENTS = (
         'Os componentes incluem linux-cachyos-eac, systemd-boot-cachyos-signed e '
@@ -2459,33 +2435,29 @@ class KernelDialog(QDialog):
                                        'Aplicar')
 
 
+# What only Callas OS has and is rarely needed, behind the Diagnóstico button.
 MAINTENANCE_ACTIONS = (
-    ('Limpeza segura', 'edit-clear', 'clean'),
-    ('Espaço, backups e VMs', 'folder-open', 'report'),
-    ('Verificar pacotes órfãos', 'applications-all', 'orphans'),
-    ('HD500G: verificar e recriar', 'drive-harddisk', 'hd500'),
-    ('Reaplicar modo manual', 'appointment-soon', 'repair'),
-    ('Diagnóstico de jogo', 'view-list-details', 'games'),
-    ('Atualizar Flatpaks', 'system-software-update', 'flatpaks'),
+    ('Espaço, backups e VMs', 'folder-open', 'Mostra o que ocupa o disco', 'report'),
+    ('Pacotes órfãos', 'applications-all', 'Mostra o que ficou sem uso', 'orphans'),
+    ('Reparar Callas OS', 'tools-wizard', 'Confere os arquivos e repõe o que faltar', 'callas'),
+    ('Reaplicar modo manual', 'appointment-soon', 'Nada atualiza sozinho', 'repair'),
 )
 
 
 class MaintenanceDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        layout = QVBoxLayout(self); layout.setContentsMargins(28, 25, 28, 24); layout.setSpacing(16)
-        page_heading(layout, 'Limpeza e manutenção', 'tools-wizard', back=back_button(self.reject))
-        tools = panel_layout(layout)
-        grid = QGridLayout(); tools.addLayout(grid)
-        for i, (title, icon, action) in enumerate(MAINTENANCE_ACTIONS):
-            button = QPushButton(option_icon(icon), title); button.setMinimumHeight(68)
-            button.clicked.connect(lambda checked=False, a=action: self.choose(a))
-            grid.addWidget(button, i // 2, i % 2)
+        layout = QVBoxLayout(self); layout.setContentsMargins(24, 18, 24, 20); layout.setSpacing(12)
+        page_heading(layout, 'Diagnóstico', 'view-list-details', 'Consultas e reparos do Callas OS.',
+                     back=back_button(self.reject))
+        grid = QGridLayout(); grid.setSpacing(8); layout.addLayout(grid)
+        for i, (title, icon, description, action) in enumerate(MAINTENANCE_ACTIONS):
+            tile = ToolTile(title, icon, description, lambda checked=False, a=action: self.choose(a))
+            grid.addWidget(tile, i // 2, i % 2)
         layout.addStretch()
 
     def choose(self, action):
-        host = getattr(self, 'controller', None) or self.parentWidget()
-        self.accept(); host.start(action)
+        self.accept(); self.controller.start(action)
 
 
 CENTRAL_STYLE = '''
@@ -2655,6 +2627,11 @@ def newer_version(published, installed):
     return values[0] > values[1]
 
 
+def unfinished_update():
+    """Callas OS keeps an update that stopped halfway, to be resumed."""
+    return not PORTABLE and read_json_file(OS_RELEASE, {}).get('status') in ('pending', 'incomplete')
+
+
 class UpdateNotice(QWidget):
     """Question centred over the whole window, whatever its size."""
     def __init__(self, parent):
@@ -2739,7 +2716,7 @@ def version_label():
     if not version:
         return 'Versão instalada indisponível'
     status = ' · atualização pendente' if release.get('status') != 'complete' else ''
-    return f'Callas OS {version}{status}'
+    return f'Central Callas OS {version} · Callas OS{status}'
 
 
 def portable_platform():
@@ -2820,7 +2797,7 @@ class HelperPage(QDialog):
         scroll.setWidget(surface)
         outer.addWidget(scroll)
         self.content = QVBoxLayout(surface)
-        self.content.setContentsMargins(26, 20, 26, 20)
+        self.content.setContentsMargins(26, 16, 26, 16)
         self.content.setSpacing(12)
         page_heading(self.content, title, icon, description,
                      back=back_button(self.reject) if show_back else None)
@@ -2873,7 +2850,7 @@ class HelperPage(QDialog):
 
 
 
-class PortableDisksPage(HelperPage):
+class DisksPage(HelperPage):
     """Mount a second disk at every boot, for games and files."""
     def __init__(self, parent=None):
         super().__init__('Armazenamento', parent, icon='drive-harddisk',
@@ -2889,11 +2866,24 @@ class PortableDisksPage(HelperPage):
         self.content.addWidget(card)
         self.list = QVBoxLayout(); self.content.addLayout(self.list)
         note = QLabel('Um disco montado a cada início fica sempre no mesmo lugar, pronto para as bibliotecas da Steam, da Epic '
-                      'e de outros jogos. Nada é formatado nem apagado.', objectName='subtitle')
+                      'e de outros jogos. Montar não formata nem apaga nada.', objectName='subtitle')
         note.setWordWrap(True); self.content.addWidget(note)
+        actions = QHBoxLayout()
+        if not PORTABLE:
+            # Callas OS mounts every data disk at once, through its own helper.
+            mount = QPushButton('Montar os discos a cada início', objectName='install')
+            mount.clicked.connect(lambda: self.controller.start('disks', True))
+            actions.addWidget(mount)
         tools = QPushButton('Formatar ou particionar no programa de discos')
         tools.clicked.connect(lambda: self.controller.launch_command(('gnome-disks', 'partitionmanager')))
-        self.content.addWidget(tools, alignment=Qt.AlignLeft)
+        actions.addWidget(tools)
+        if not PORTABLE:
+            repair = QPushButton('HD500G: apagar e recriar')
+            repair.setToolTip('Verifica e recria o disco de 500 GB. Apaga tudo o que há nele.')
+            repair.clicked.connect(lambda: self.controller.start('hd500'))
+            actions.addWidget(repair)
+        actions.addStretch()
+        self.content.addLayout(actions)
         self.content.addStretch()
         QTimer.singleShot(0, self.refresh)
 
@@ -2904,6 +2894,7 @@ class PortableDisksPage(HelperPage):
             disks = json.loads(output)
             for disk in disks: self.add_disk(disk)
             self.feedback.setText(message or ('' if disks else
+                'Nenhum outro disco interno com formato do Linux (ext4, Btrfs ou XFS).' if not PORTABLE else
                 'Nenhum outro disco interno com formato do Linux (ext4, Btrfs ou XFS). '
                 'Discos do Windows (NTFS) precisam ser formatados antes, e formatar apaga tudo o que há neles.'))
         self.run((EXTRAS_HELPER, '--disks'), loaded)
@@ -2940,14 +2931,14 @@ class PortableDisksPage(HelperPage):
         info = QLabel(f"{where}\n{disk['model']} · {disk['size'] / 1e9:.0f} GB · {disk['fstype']}", objectName='subtitle')
         info.setTextFormat(Qt.PlainText); info.setWordWrap(True); box.addWidget(info)
         row = QHBoxLayout()
-        if not disk['automatic']:
+        if PORTABLE and not disk['automatic']:
             name = QLineEdit(re.sub(r'[^A-Za-z0-9_-]', '', disk['label']).lstrip('-_')[:32] or 'HD')
             name.setAccessibleName('Nome da pasta do disco'); name.setMaximumWidth(220)
             row.addWidget(QLabel('Nome da pasta')); row.addWidget(name)
             button = QPushButton('Montar a cada início', objectName='install')
             button.clicked.connect(lambda: self.change('--mount', disk, name.text().strip()))
             self.controls += [name, button]; row.addWidget(button)
-        elif disk['managed']:
+        elif PORTABLE and disk['managed']:
             button = QPushButton('Parar de montar sozinho')
             button.clicked.connect(lambda: self.change('--unmount', disk))
             self.controls.append(button); row.addWidget(button)
@@ -3226,7 +3217,7 @@ class AppearancePage(HelperPage):
             return grid
         together = group('Mudar junto com o tema', 'Cores e ícones sempre mudam. O resto, só se você marcar.', 3)
         self.wallpapers = QCheckBox('Wallpaper')
-        self.layout_choice = QCheckBox('Dock flutuante' if PORTABLE else 'Layout do painel')
+        self.layout_choice = QCheckBox('Dock flutuante')
         self.icon_choice = QCheckBox('Menu iniciar do Callas')
         self.lock_choice = QCheckBox('Tela de bloqueio')
         self.dolphin_choice = QCheckBox('Vidro no Dolphin')
@@ -3247,9 +3238,12 @@ class AppearancePage(HelperPage):
             choice.toggled.connect(self.show_choices)
         for choice in (self.rotate, self.rotate_wallpaper):
             choice.setObjectName('programCheck')
-        # The installed Callas OS already themes these two by itself.
-        self.lock_choice.setVisible(PORTABLE)
-        self.dolphin_choice.setVisible(PORTABLE)
+        if not PORTABLE:
+            # The installed Callas OS always themes these two by itself.
+            for choice in (self.lock_choice, self.dolphin_choice):
+                choice.setChecked(True)
+                choice.setEnabled(False)
+                choice.setToolTip('Já faz parte do Callas OS.')
         self.kvantum = False
         self.theme_buttons.idToggled.connect(lambda index, checked: self.show_preview(index) if checked else None)
         if self.themes:
@@ -3268,9 +3262,9 @@ class AppearancePage(HelperPage):
     def show_choices(self, *_):
         """The preview and the text follow what is marked."""
         self.desktop_preview.set_options(floating=self.layout_choice.isChecked(), callas_menu=self.icon_choice.isChecked(),
-                                         glass=not PORTABLE or self.dolphin_choice.isChecked())
+                                         glass=self.dolphin_choice.isChecked())
         parts = ['cores', 'ícones']
-        for choice, name in ((self.wallpapers, 'wallpaper'), (self.layout_choice, 'dock' if PORTABLE else 'painel'),
+        for choice, name in ((self.wallpapers, 'wallpaper'), (self.layout_choice, 'dock'),
                              (self.icon_choice, 'menu iniciar'), (self.lock_choice, 'tela de bloqueio'),
                              (self.dolphin_choice, 'vidro no Dolphin')):
             if choice.isChecked() and (PORTABLE or choice not in (self.lock_choice, self.dolphin_choice)):
@@ -3897,7 +3891,7 @@ class Window(QWidget):
         self.setPalette(central_palette())
         self.setWindowTitle('Central Callas OS')
         self.setWindowIcon(central_icon())
-        self.resize(900, 770 if PORTABLE else 850)
+        self.resize(900, 770)
         self.setMinimumSize(690, 620)
         if QApplication.instance().styleSheet() != CENTRAL_STYLE:
             self.setStyleSheet(CENTRAL_STYLE)
@@ -3940,8 +3934,7 @@ class Window(QWidget):
         for title, icon, category in (
                 ('Estação de trabalho', 'go-home', 'home'),
                 ('Aparência', 'preferences-desktop-theme', 'appearance'),
-                ('Programas', 'applications-all', 'apps'),
-                *(() if PORTABLE else (('Atualizações', 'system-software-update', 'updates'),))):
+                ('Programas', 'applications-all', 'apps')):
             button = self.button(title, icon, lambda checked=False, key=category: self.navigate(key))
             button.setObjectName('navItem')
             button.setCheckable(True)
@@ -3956,12 +3949,12 @@ class Window(QWidget):
         self.history_button.setAccessibleName('Histórico')
         self.history_button.setToolTip('O que a Central já fez e os logs')
         navigation.addWidget(self.history_button)
-        # On Callas OS the Atualizações tab already brings the new Central.
         self.published = None
         self.update_button = QPushButton('Procurar atualização', objectName='quiet')
-        self.update_button.setToolTip('Atualiza só a Central. O sistema e os programas não mudam.')
+        self.update_button.setToolTip(
+            'Atualiza só a Central. O sistema e os programas não mudam.' if PORTABLE else
+            'Atualiza a Central, os temas e as configurações do Callas OS. O kernel e o driver NVIDIA não mudam.')
         self.update_button.clicked.connect(self.request_update)
-        self.update_button.setVisible(PORTABLE)
         navigation.addWidget(self.update_button)
         self.home_page = QWidget(); self.pages.addWidget(self.home_page)
         self.confirm_page = QWidget(); self.pages.addWidget(self.confirm_page)
@@ -4061,24 +4054,6 @@ class Window(QWidget):
         layout.addWidget(self.workstation)
         self.prepare_readings()
 
-        self.updates_panel = QFrame(objectName='card')
-        updates = QVBoxLayout(self.updates_panel)
-        updates.setContentsMargins(16, 12, 16, 12)
-        updates.setSpacing(10)
-        if not PORTABLE:
-            self.add_update_option(
-                updates, 'Sistema', 'system-software-update',
-                'Arch Linux por inteiro: aplicativos, drivers e kernel (antigo Atualizar geral).',
-                'Atualizar sistema', 'sistema', primary=True)
-            divider = QFrame(objectName='updateDivider')
-            divider.setFixedHeight(1)
-            updates.addWidget(divider)
-            self.add_update_option(
-                updates, 'Callas OS Update', 'system-upgrade',
-                'Baixa do GitHub as novidades do Callas OS: Central, temas e configurações. '
-                'Preserva o kernel e o driver NVIDIA.',
-                'Atualizar Callas OS', 'callas')
-        layout.addWidget(self.updates_panel, alignment=Qt.AlignTop)
         self.show_category('home')
 
         layout.addStretch()
@@ -4164,49 +4139,40 @@ class Window(QWidget):
         super().mousePressEvent(event)
 
     def workstation_tools(self):
-        """Groups of the first tab, with only what works in this system."""
+        """The same screen in every distribution. What only Callas OS has goes in one extra row."""
         def run(action):
             def slot(_checked=False):
                 self.start(action)
             slot.action = action
             return slot
-        if PORTABLE:
-            return (
-                ('Sistema', (
-                    ('Atualizar sistema', 'system-upgrade', 'Baixa a versão nova da distribuição', run('sistema')),
-                    ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
-                    ('Diagnóstico', 'view-list-details', 'Kernel, drivers, TPM e Secure Boot', run('report')))),
-                ('Aplicativos', (
-                    ('Atualizar Flatpaks', 'system-software-update', 'Só os aplicativos Flatpak', run('flatpaks')),
-                    ('Desinstalar aplicativos', 'edit-delete', 'Remove e mostra o que sobrou',
-                     lambda _checked=False: self.uninstall_apps()),
-                    ('Abrir ao ligar o PC', 'system-reboot', 'Escolha o que inicia sozinho',
-                     lambda _checked=False: self.launch_system_settings('kcm_autostart')))),
-                ('Computador', (
-                    ('Monitores', 'video-display', 'Escolha a tela principal', lambda _checked=False: self.monitors()),
-                    ('Armazenamento', 'drive-harddisk', 'Espaço livre e discos extras',
-                     lambda _checked=False: self.open_page(PortableDisksPage)),
-                    ('Configurações do KDE', 'computer', 'Som, rede, tela e atalhos',
-                     lambda _checked=False: self.launch_system_settings()))))
+        kernel = game = driver = ()
+        if not PORTABLE:
+            kernel = (('Kernel Linux', 'system-software-update', 'Escolha o kernel e o Secure Boot',
+                       lambda _checked=False: self.kernel()),)
+            game = (('Diagnóstico de jogo', 'view-list-details', 'Junta os registros do último jogo', run('games')),)
+            driver = (self.graphics_entry(),)
         return (
             ('Sistema', (
+                ('Atualizar sistema', 'system-upgrade', 'Baixa a versão nova da distribuição', run('sistema')),
                 ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
-                ('Kernel Linux', 'system-software-update', 'Escolha o kernel e o Secure Boot',
-                 lambda _checked=False: self.kernel()),
-                ('Espaço, backups e VMs', 'folder-open', 'Mostra o que ocupa o disco', run('report')),
-                ('Reaplicar modo manual', 'appointment-soon', 'Nada atualiza sozinho', run('repair')))),
-            ('Aplicativos e jogos', (
+                ('Diagnóstico', 'view-list-details', 'Kernel, drivers, TPM e Secure Boot', run('report')) if PORTABLE else
+                ('Diagnóstico', 'view-list-details', 'Espaço, backups e reparos',
+                 lambda _checked=False: self.maintenance()),
+                *kernel)),
+            ('Aplicativos', (
                 ('Atualizar Flatpaks', 'system-software-update', 'Só os aplicativos Flatpak', run('flatpaks')),
                 ('Desinstalar aplicativos', 'edit-delete', 'Remove e mostra o que sobrou',
                  lambda _checked=False: self.uninstall_apps()),
-                ('Pacotes órfãos', 'applications-all', 'Mostra o que ficou sem uso', run('orphans')),
-                ('Diagnóstico de jogo', 'view-list-details', 'Junta os registros do último jogo', run('games')))),
+                ('Abrir ao ligar o PC', 'system-reboot', 'Escolha o que inicia sozinho',
+                 lambda _checked=False: self.launch_system_settings('kcm_autostart')),
+                *game)),
             ('Computador', (
                 ('Monitores', 'video-display', 'Escolha a tela principal', lambda _checked=False: self.monitors()),
-                *self.graphics_entries(),
-                ('Armazenamento', 'drive-harddisk', 'Discos montados a cada início',
-                 lambda _checked=False: self.open_page(DisksDialog)),
-                ('HD500G', 'drive-harddisk', 'Verifica e recria o disco. Apaga tudo', run('hd500')))))
+                ('Armazenamento', 'drive-harddisk', 'Espaço livre e discos extras',
+                 lambda _checked=False: self.open_page(DisksPage)),
+                ('Configurações do KDE', 'computer', 'Som, rede, tela e atalhos',
+                 lambda _checked=False: self.launch_system_settings()),
+                *driver)))
 
     def prepare_readings(self):
         """Fill what is instant now and ask the slower programs without holding the window."""
@@ -4356,41 +4322,13 @@ class Window(QWidget):
         percent, heat = self.graphics_reading
         self.meters['graphics'].show_reading(f'{percent}%', '' if heat is None else f'{heat} °C', name, percent)
 
-    def add_update_option(self, layout, title, icon, description, label, action, *, primary=False):
-        row = QHBoxLayout()
-        row.setSpacing(12)
-        glyph = QLabel(objectName='headingIcon')
-        glyph.setPixmap(option_icon(icon).pixmap(24, 24))
-        glyph.setFixedSize(42, 42)
-        glyph.setAlignment(Qt.AlignCenter)
-        row.addWidget(glyph)
-
-        text = QVBoxLayout()
-        text.setSpacing(3)
-        text.addWidget(QLabel(title, objectName='stage'))
-        scope = QLabel(description, objectName='subtitle')
-        scope.setWordWrap(True)
-        text.addWidget(scope)
-        row.addLayout(text, 1)
-
-        button = QPushButton(label)
-        button.setMinimumWidth(158)
-        if primary:
-            button.setObjectName('primary')
-        button.clicked.connect(lambda: self.start(action))
-        row.addWidget(button)
-        layout.addLayout(row)
-        self.buttons.append(button)
-
     def show_category(self, category):
         self.category = category
         self.navigation[category].setChecked(True)
         self.home_title.setText({'home': 'Estação de trabalho', 'apps': 'Programas',
-                                 'appearance': 'Aparência', 'updates': 'Atualizações'}[category])
-        self.home_heading.setText(f'{version_label()} · Atualizações manuais' if category == 'updates'
-                                  else version_label())
+                                 'appearance': 'Aparência'}[category])
+        self.home_heading.setText(version_label())
         self.workstation.setVisible(category == 'home')
-        self.updates_panel.setVisible(category == 'updates')
 
     def navigate(self, category, *, from_history=False):
         self.close_activity()
@@ -4614,7 +4552,7 @@ class Window(QWidget):
             query.deleteLater()
             self.update_button.setEnabled(self.process is None)
             # Without internet, the Central opens normally and asks another time.
-            if code == 0 and newer_version(published, installed_version()):
+            if code == 0 and (newer_version(published, installed_version()) or unfinished_update()):
                 self.show_published(published)
                 self.offer_update(published)
             elif self.version_asked and not self.notice.isVisible():
@@ -4633,7 +4571,8 @@ class Window(QWidget):
         self.titlebar.raise_()
 
     def offer_update(self, published):
-        if self.notice.isVisible() or not newer_version(published, installed_version()):
+        unfinished = unfinished_update()
+        if self.notice.isVisible() or not (newer_version(published, installed_version()) or unfinished):
             return
         if self.operation_busy() or self.pending_confirmation:
             QTimer.singleShot(3000, self, lambda: self.offer_update(published))
@@ -4642,7 +4581,10 @@ class Window(QWidget):
         text += ('Atualizar agora? Só a Central é atualizada; seu sistema e seus programas não mudam.' if PORTABLE else
                  'Atualizar agora? O Callas OS Update atualiza a Central e as configurações, '
                  'sem trocar o kernel nem o driver NVIDIA.')
-        self.show_notice('Nova versão disponível', text, (
+        if unfinished:
+            text = ('A última atualização da Central não terminou. Continuar agora? Ela segue de onde parou, '
+                    'sem trocar o kernel nem o driver NVIDIA.')
+        self.show_notice('Atualização pendente' if unfinished else 'Nova versão disponível', text, (
             ('Sim, atualizar', lambda: self.start('central' if PORTABLE else 'callas')),
             ('Mais tarde', lambda: QTimer.singleShot(3600 * 1000, self, self.check_version)),
             ('Não', lambda: None)))
@@ -4742,10 +4684,7 @@ class Window(QWidget):
         page = self.active_page
         self.pages.setCurrentWidget(self.home_page); self.active_page = None
         self.navigation[self.category].setChecked(True)
-        if self.category == 'home':
-            self.home_heading.setText(version_label())
-        elif self.category == 'updates':
-            self.home_heading.setText(f'{version_label()} · Atualizações manuais')
+        self.home_heading.setText(version_label())
         self.monitor_dialog = None
         if page is not None and page is not self.programs_page:
             self.pages.removeWidget(page); page.deleteLater()
@@ -4817,15 +4756,21 @@ class Window(QWidget):
 
     def uninstall_apps(self): self.open_page(UninstallDialog)
 
-    def graphics_entries(self):
+    def graphics_entry(self):
+        """One button for any computer; with two brands of video card, it asks which."""
         pages = {'AMD': AmdDialog, 'Intel': IntelDialog, 'NVIDIA': NvidiaDialog}
         vendors = graphics_vendors()
-        if not vendors:
-            return [('Driver gráfico', 'video-display', 'Componentes para jogos',
-                     lambda _checked=False: self.open_page(MesaDialog))]
-        return [(f'Driver {vendor}', 'video-display', 'Versão e componentes para jogos',
-                 lambda _checked=False, page=pages[vendor]: self.open_page(page))
-                for vendor in vendors]
+
+        def opened(_checked=False):
+            if len(vendors) > 1:
+                self.show_notice('Qual placa de vídeo?', 'Este computador tem mais de uma.', (
+                    *((vendor, lambda page=pages[vendor]: self.open_page(page)) for vendor in vendors),
+                    ('Cancelar', lambda: None)))
+            else:
+                self.open_page(pages[vendors[0]] if vendors else MesaDialog)
+        return (f'Driver {vendors[0]}' if len(vendors) == 1 else 'Driver de vídeo', 'video-display',
+                'Versão e componentes para jogos', opened)
+
     def kernel(self): self.open_page(KernelDialog)
 
     def codex(self, confirmed=False):
@@ -4856,9 +4801,8 @@ class Window(QWidget):
         if self.page_busy() or self.pending_confirmation or self.wait_for_operation(): return
         self.return_home()
         if self.category == 'apps':
-            place = 'home' if PORTABLE else 'updates'
-            self.show_category(place)
-            self.remember_tab(place)
+            self.show_category('home')
+            self.remember_tab('home')
         command = action_command(action)
         if not Path(command[0]).is_file():
             self.tell('Função indisponível', 'O auxiliar desta função não está instalado: ' + command[0]); return
@@ -4998,8 +4942,8 @@ class Window(QWidget):
             self.record_operation(code)
             return
         migration_status = read_json_file(OS_RELEASE, {}).get('status') if self.action == 'callas' else None
-        if self.action == 'callas' and self.category == 'updates':
-            self.home_heading.setText(f'{version_label()} · Atualizações manuais')
+        if self.action == 'callas':
+            self.home_heading.setText(version_label())
         if self.action == 'callas' and (code == 2 or (
                 code == 0 and migration_status in ('pending', 'incomplete', 'incompatible-boot'))):
             self.reboot_pending = False
@@ -5015,8 +4959,9 @@ class Window(QWidget):
             self.status.setText('Codex instalado. Abra pelo menu KDE ou pelo botão Codex.' if self.action == 'codex' else
                                 'HD500G: testes e preparação concluídos. Leia os detalhes antes de usar o disco.' if self.action == 'hd500' else
                                 'A função terminou. Você já pode escolher outra opção.')
-            if self.action == 'central':
+            if self.action in ('central', 'callas'):
                 self.show_published(None)
+            if self.action == 'central':
                 self.status.setText('Central atualizada. Reabra o aplicativo para usar a nova versão.')
                 self.offer_relaunch()
             try: after = package_state()

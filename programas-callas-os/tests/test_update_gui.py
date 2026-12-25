@@ -67,15 +67,15 @@ class UpdaterGuiTests(unittest.TestCase):
             self.assertEqual(gui.graphics_vendors(root), ('AMD', 'Intel'))
 
     def test_graphics_buttons_open_each_detected_vendor_page(self):
-        with patch.object(gui, 'graphics_vendors', return_value=('AMD', 'Intel', 'NVIDIA')), patch.object(
-            gui.Window, 'open_page',
-        ) as open_page:
-            window = gui.Window()
-            for vendor, page in (('AMD', gui.AmdDialog), ('Intel', gui.IntelDialog), ('NVIDIA', gui.NvidiaDialog)):
+        for vendor, page in (('AMD', gui.AmdDialog), ('Intel', gui.IntelDialog), ('NVIDIA', gui.NvidiaDialog)):
+            with patch.object(gui, 'graphics_vendors', return_value=(vendor,)), patch.object(
+                gui.Window, 'open_page',
+            ) as open_page:
+                window = gui.Window()
                 button = next(button for button in window.buttons if button.text() == f'Driver {vendor}')
                 button.click()
                 self.assertIs(open_page.call_args.args[0], page)
-            window.close()
+                window.close()
 
     def test_single_shared_vulkan_manifest_is_enough_for_multilib(self):
         manifest = '/usr/share/vulkan/icd.d/radeon_icd.json'
@@ -534,7 +534,6 @@ class UpdaterGuiTests(unittest.TestCase):
                     release.write_text(f'{{"version":"3.34.1","target":"3.34.2","status":"{state}"}}')
                     with patch.object(gui, 'OS_RELEASE', release):
                         window = gui.Window()
-                        window.navigate('updates')
                         master, slave = gui.pty.openpty()
                         os.close(slave)
                         window.master = master

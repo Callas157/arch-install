@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.70.0 — 2026-12-25
+
+- A Central do Callas OS tem agora a mesma aparência e a mesma organização da Central do Bazzite e das outras distribuições: mesmas abas, mesmos botões nos mesmos lugares e mesmo tamanho de janela. Só a última linha da Estação de trabalho é própria do Callas OS: Kernel Linux, Diagnóstico de jogo e o driver de vídeo.
+- A aba Atualizações saiu do Callas OS. **Atualizar sistema** fica em Estação de trabalho, e **Procurar atualização**, no topo, traz a Central nova. Ao abrir, a Central avisa quando há versão nova ou quando uma atualização não terminou.
+- **Diagnóstico** reúne Espaço, backups e VMs, Pacotes órfãos, Reaplicar modo manual e **Reparar Callas OS**, que executa de novo o Callas OS Update. O HD500G passou para Armazenamento.
+- Armazenamento mostra o espaço livre de cada disco também no Callas OS.
+- Aparência mostra as mesmas opções em todas as distribuições. Tela de bloqueio e Vidro no Dolphin já fazem parte do Callas OS e aparecem sempre marcadas.
+
 ## 3.69.0 — 2026-12-25
 
 - O instalador não procura nem configura mais o water cooler Rise Mode. A ativação é manual, em **Programas** na Central, quando o cooler está conectado. Quem já usa o driver continua com ele.

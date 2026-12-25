@@ -137,7 +137,7 @@ class VersionNoticeTests(unittest.TestCase):
     def test_button_keeps_the_new_version_after_no_and_answers_when_asked(self):
         window = self.window(portable_gui)
         self.assertTrue(window.update_button.isVisible())
-        self.assertFalse(self.window(gui).update_button.isVisible())
+        self.assertTrue(self.window(gui).update_button.isVisible())
         with tempfile.TemporaryDirectory() as temporary:
             fake = Path(temporary) / 'curl'
             original = portable_gui.QProcess.start
@@ -158,6 +158,20 @@ class VersionNoticeTests(unittest.TestCase):
         self.assertEqual(window.update_button.text(), 'Atualizar para 3.51.0')
         window.update_button.click()
         self.assertTrue(window.notice.isVisible())
+
+    def test_callas_os_resumes_an_update_that_stopped_halfway(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            release = Path(temporary) / 'release.json'
+            with patch.object(gui, 'OS_RELEASE', release):
+                window = self.window()
+                window.start = Mock()
+                for status, offered in (('complete', False), ('incompatible-boot', False), ('incomplete', True)):
+                    release.write_text(json.dumps({'version': '3.50.0', 'status': status}))
+                    window.offer_update('3.50.0')
+                    self.assertEqual(window.notice.isVisible(), offered, status)
+                self.assertEqual(window.notice.title.text(), 'Atualização pendente')
+                window.notice.buttons[0].click()
+                window.start.assert_called_once_with('callas')
 
     def test_portable_update_needs_no_password_and_offers_to_reopen(self):
         window = self.window(portable_gui)

@@ -37,29 +37,18 @@ class NavigationTests(unittest.TestCase):
         window.show()
         APP.processEvents()
         tabs = window.navigation
-        self.assertEqual(list(tabs), ['home', 'appearance', 'apps', 'updates'])
-        self.assertLess(tabs['home'].geometry().x(), tabs['updates'].geometry().x())
-        self.assertLessEqual(tabs['updates'].geometry().right(), tabs['updates'].parentWidget().width())
+        self.assertEqual(list(tabs), ['home', 'appearance', 'apps'])
+        self.assertLessEqual(tabs['apps'].geometry().right(), tabs['apps'].parentWidget().width())
         self.assertTrue(window.hardware_panel.isVisible())
         self.assertTrue(window.tools_panel.isVisible())
         self.assertLess(window.hardware_panel.geometry().bottom(), window.tools_panel.geometry().top())
         self.assertEqual(window.home_scroll.horizontalScrollBar().maximum(), 0)
-        self.assertFalse(window.update_button.isVisible())
-        tabs['updates'].click()
-        self.assertFalse(window.hardware_panel.isVisible())
-        self.assertFalse(window.tools_panel.isVisible())
-        self.assertTrue(window.updates_panel.isVisible())
-        self.assertEqual({button.text() for button in window.updates_panel.findChildren(gui.QPushButton)},
-                         {'Atualizar sistema', 'Atualizar Callas OS'})
-        tabs['home'].click()
-        self.assertTrue(window.hardware_panel.isVisible())
-        self.assertTrue(window.tools_panel.isVisible())
+        self.assertTrue(window.update_button.isVisible())
 
     def test_other_distributions_have_three_tabs_and_keep_the_system_update(self):
         with patch.object(gui, 'PORTABLE', True), patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}):
             window = gui.Window(); window.show()
             self.assertEqual(list(window.navigation), ['home', 'appearance', 'apps'])
-            self.assertFalse(window.updates_panel.isVisible())
             button = next(b for b in window.tools_panel.findChildren(gui.QPushButton) if b.text() == 'Atualizar sistema')
             with patch.object(window, 'start') as start:
                 button.click(); start.assert_called_once_with('sistema')
@@ -81,21 +70,50 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual(len(titles), len(set(titles)))
                 self.assertEqual(titles, [tile.text() for tile in window.tools_panel.findChildren(gui.ToolTile)])
                 self.assertTrue(all(tool[2] and callable(tool[3]) for _heading, tools in groups for tool in tools))
-                if portable:
-                    self.assertEqual([len(tools) for _heading, tools in groups], [3, 3, 3])
-                else:
-                    # Everything the previous screen offered on Callas OS is still here.
-                    with patch.object(window, 'start') as start:
-                        for _heading, tools in groups:
-                            for title, _icon, _text, slot in tools:
-                                if title in ('Limpeza segura', 'Pacotes órfãos', 'Espaço, backups e VMs', 'HD500G',
-                                             'Reaplicar modo manual', 'Diagnóstico de jogo', 'Atualizar Flatpaks'):
-                                    slot(False)
-                    self.assertEqual({call.args[0] for call in start.call_args_list},
-                                     {action for _title, _icon, action in gui.MAINTENANCE_ACTIONS})
-                    self.assertLessEqual({'Driver NVIDIA', 'Driver AMD', 'Kernel Linux', 'Monitores', 'Armazenamento'},
-                                         set(titles))
-                self.assertFalse([title for title in titles if 'Volante' in title])
+                self.assertEqual([len(tools) for _heading, tools in groups], [3, 3, 3] if portable else [4, 4, 4])
+
+    def test_every_distribution_shows_the_same_screen(self):
+        """A change of interface has to reach both modes. Only the last row belongs to Callas OS."""
+        def screen(portable):
+            with patch.object(gui, 'PORTABLE', portable), \
+                    patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
+                    patch.object(gui, 'graphics_vendors', return_value=['NVIDIA']):
+                window = gui.Window(); window.show(); APP.processEvents()
+                bar = [(b.text(), b.isVisible(), b.geometry()) for b in window.navigation_row.parentWidget().findChildren(gui.QPushButton)]
+                groups = [(heading, [tool[:2] for tool in tools][:3]) for heading, tools in window.workstation_tools()]
+                places = [tile.mapTo(window, tile.rect().topLeft()) for tile in window.tools_panel.findChildren(gui.ToolTile)]
+                look = gui.AppearancePage(window)
+                choices = [box.text() for box in look.findChildren(gui.QCheckBox) if not box.isHidden()]
+                extra = [tool[0] for _heading, tools in window.workstation_tools() for tool in tools[3:]]
+                return (window.size(), bar, groups, choices), places, extra
+        native, native_places, native_extra = screen(False)
+        other, other_places, other_extra = screen(True)
+        self.assertEqual(native, other)
+        self.assertEqual([place for index, place in enumerate(native_places) if index % 4 < 3], other_places)
+        self.assertEqual((native_extra, other_extra), (['Kernel Linux', 'Diagnóstico de jogo', 'Driver NVIDIA'], []))
+
+    def test_what_left_the_first_screen_of_callas_os_is_still_reachable(self):
+        window = gui.Window()
+        for title, action in (('Espaço, backups e VMs', 'report'), ('Pacotes órfãos', 'orphans'),
+                              ('Reparar Callas OS', 'callas'), ('Reaplicar modo manual', 'repair')):
+            window.maintenance()
+            with patch.object(window, 'start') as start:
+                next(t for t in window.active_page.findChildren(gui.ToolTile) if t.text() == title).click()
+            start.assert_called_once_with(action)
+        with patch.object(gui.QTimer, 'singleShot'), patch.object(window, 'start') as start:
+            window.open_page(gui.DisksPage)
+            for button in window.active_page.findChildren(gui.QPushButton):
+                if button.text() in ('Montar os discos a cada início', 'HD500G: apagar e recriar'): button.click()
+        self.assertEqual([call.args for call in start.call_args_list], [('disks', True), ('hd500',)])
+
+    def test_two_video_cards_share_one_button(self):
+        with patch.object(gui, 'graphics_vendors', return_value=('AMD', 'NVIDIA')):
+            window = gui.Window(); window.show()
+        with patch.object(window, 'open_page') as opened:
+            next(t for t in window.tools_panel.findChildren(gui.ToolTile) if t.text() == 'Driver de vídeo').click()
+            self.assertEqual([b.text() for b in window.notice.buttons], ['AMD', 'NVIDIA', 'Cancelar'])
+            window.notice.buttons[1].click()
+        opened.assert_called_once_with(gui.NvidiaDialog)
 
     def test_columns_of_the_workstation_leave_no_hole(self):
         for vendors in ((), ('NVIDIA',)):
@@ -261,21 +279,6 @@ class NavigationTests(unittest.TestCase):
             for button in (*window.navigation.values(), window.history_button):
                 self.assertGreaterEqual(button.width(), button.sizeHint().width(), (width, button.text()))
 
-    def test_update_options_stay_compact_when_window_grows(self):
-        window = gui.Window()
-        window.show()
-        window.navigate('updates')
-        for width, height in ((690, 620), (1590, 830)):
-            window.resize(width, height)
-            APP.processEvents()
-            panel = window.updates_panel
-            self.assertLess(panel.height(), 210)
-            self.assertEqual(len(panel.findChildren(gui.QPushButton)), 2)
-        with patch.object(window, 'start') as start:
-            for button, action in zip(panel.findChildren(gui.QPushButton), ('sistema', 'callas')):
-                button.click()
-                start.assert_called_with(action)
-
     def test_submenus_share_one_window_and_back_returns_home(self):
         window = gui.Window(); window.show()
         with patch.object(gui.QDialog, 'exec'), patch.object(gui.QTimer, 'singleShot'), patch.object(gui.MonitorDialog, 'detect'):
@@ -369,15 +372,15 @@ class NavigationTests(unittest.TestCase):
         window.show()
         window.navigation['apps'].click()
         catalog = window.active_page
-        window.navigation['updates'].click()
-        QTest.mouseClick(window.navigation['updates'], gui.Qt.BackButton)
+        window.navigation['appearance'].click()
+        QTest.mouseClick(window.navigation['appearance'], gui.Qt.BackButton)
         self.assertIs(window.active_page, catalog)
         QTest.mouseClick(catalog.search, gui.Qt.BackButton)
         self.assertEqual(window.category, 'home')
         QTest.mouseClick(window.navigation['home'], gui.Qt.ForwardButton)
         self.assertIs(window.active_page, catalog)
         QTest.mouseClick(catalog.search, gui.Qt.ForwardButton)
-        self.assertEqual(window.category, 'updates')
+        self.assertIsInstance(window.active_page, gui.AppearancePage)
 
     def test_mouse_back_leaves_the_settings_of_a_program_first(self):
         window = gui.Window(); window.show()
@@ -468,16 +471,16 @@ class NavigationTests(unittest.TestCase):
     def test_maintenance_and_native_update_return_to_main_progress(self):
         window = gui.Window()
         with patch.object(window, 'start') as start:
-            window.maintenance(); window.active_page.choose('clean')
+            window.maintenance(); window.active_page.choose('report')
             self.assertIs(window.pages.currentWidget(), window.home_page)
-            start.assert_called_once_with('clean')
+            start.assert_called_once_with('report')
             start.reset_mock(); window.native_apps(); page = window.active_page
             page.apps = [dict(id='native:steam', name='steam', title='Steam', icon='', description='', source='native',
                               version='1', installed=True, updatable=False)]
             page.render_cards(); page.update_program(page.apps[0])
             self.assertIn('junto com o sistema', window.notice.title.text())
             window.notice.buttons[0].click()
-            self.assertEqual(window.category, 'updates')
+            self.assertEqual(window.category, 'home')
             start.assert_not_called()
 
     def test_enter_on_the_uninstall_question_cancels(self):

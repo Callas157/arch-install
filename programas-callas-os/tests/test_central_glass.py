@@ -151,7 +151,9 @@ class CentralGlassTests(unittest.TestCase):
             # Everything is in sight at the size the Central opens with.
             self.assertLess(choice.mapTo(window, QPoint(0, choice.height())).y(), window.height())
         self.assertTrue(page.apply_button.isVisible())
-        self.assertFalse(page.dolphin_choice.isVisible())
+        for choice in (page.lock_choice, page.dolphin_choice):  # Always on in Callas OS.
+            self.assertTrue(choice.isVisible() and choice.isChecked())
+            self.assertFalse(choice.isEnabled())
         self.assertFalse(page.layout_choice.isChecked())
         self.assertFalse(page.wallpapers.isChecked())
         self.assertFalse(page.rotate.isChecked())
