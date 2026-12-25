@@ -180,13 +180,14 @@ class Barra(SemRoda, QSlider):
 class Deslizante(QWidget):
     """Controle deslizante com o valor ao lado; `mudou` só dispara por ação da pessoa."""
     mudou = Signal(int)
+    classe = Barra
 
     def __init__(self, minimo, maximo, formato=str, passo=1):
         super().__init__()
         self.formato, self.passo = formato, passo
         fileira = QHBoxLayout(self)
         fileira.setContentsMargins(0, 0, 0, 0)
-        self.barra = Barra(Qt.Horizontal)
+        self.barra = self.classe(Qt.Horizontal)
         self.barra.setRange(minimo // passo, maximo // passo)
         self.valor = QLabel()
         self.valor.setMinimumWidth(80)

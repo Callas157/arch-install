@@ -198,6 +198,91 @@ class TecladoTests(Pasta):
             aparelho.passo()
             self.assertEqual(consultar.call_count, 2)  # ligado: segue uma vez por minuto
 
+    def test_luz_segue_o_formato_do_fabricante_e_recusa_valor_fora_da_faixa(self):
+        pacote = teclado.pacote_luz(6, 4, 2, 5)
+        self.assertEqual((len(pacote), pacote[:12].hex()), (65, '00aa55cc3307060402000500'))
+        self.assertEqual(set(pacote[11:]), {0})
+        for ruim in ((20, 4, 2, 0), (6, 5, 2, 0), (6, 4, 5, 0), (6, 4, 2, 8), (6, -1, 2, 0)):
+            with self.subTest(ruim=ruim), self.assertRaises(ValueError):
+                teclado.pacote_luz(*ruim)
+
+    def test_repouso_usa_so_as_opcoes_que_o_teclado_conhece(self):
+        self.assertEqual({m: teclado.pacote_repouso(m)[:7].hex()[-4:] for m in teclado.REPOUSO},
+                         {2: '0c01', 5: '0c02', 8: '0c02', 10: '0c02', 15: '0c02'})
+        self.assertEqual(len(teclado.pacote_repouso(2)), 65)
+        for ruim in (0, 1, 30, None):
+            with self.subTest(ruim=ruim), self.assertRaises(ValueError):
+                teclado.pacote_repouso(ruim)
+        aparelho = self.criar(teclado.Teclado)
+        with patch.object(aparelho, 'enviar') as enviar:
+            with self.assertRaisesRegex(OSError, 'primeiro um efeito'):
+                aparelho.definir_repouso(5)
+            enviar.assert_not_called()
+            aparelho.definir_repouso(15)
+        self.assertEqual(aparelho.repouso(), 15)
+
+    def test_app_apaga_no_tempo_escolhido_e_acende_na_primeira_tecla(self):
+        aparelho, luz = self.criar(teclado.Teclado), {'efeito': 6, 'brilho': 3, 'velocidade': 2, 'cor': 0}
+        relogio, contador, enviados = [1000.0], [50], []
+
+        def passar(segundos, por_segundo=0):
+            for _ in range(segundos):
+                relogio[0] += 1
+                contador[0] += por_segundo + (relogio[0] % 5 == 0)  # o aviso do próprio teclado, a cada 5 s
+                aparelho.descansar(relogio[0])
+        with patch.object(teclado.time, 'monotonic', lambda: relogio[0]), \
+                patch.object(teclado, 'localizar', lambda vid, pid, interface: '/dev/r' if pid == teclado.RECEPTOR else None), \
+                patch.object(teclado, 'trafego', lambda caminho: contador[0]), patch.object(aparelho, 'enviar', enviados.append):
+            aparelho.leitura = estado.Leitura(nivel=80, ligado=True, receptor=True)
+            aparelho.definir_luz(luz)
+            aparelho.definir_repouso(5)
+            enviados.clear()
+            passar(290)
+            passar(2, 2)  # uma tecla antes do fim recomeça a contagem
+            passar(290)
+            self.assertEqual(enviados, [])
+            passar(20)
+            apagada = teclado.pacote_luz(**{**luz, 'brilho': 0})
+            self.assertEqual(enviados, [apagada])
+            passar(600)
+            self.assertEqual(enviados, [apagada])  # parado, continua apagado e não repete
+            passar(1, 2)
+            self.assertEqual(enviados, [apagada, teclado.pacote_luz(**luz)])
+            self.assertEqual(aparelho.luz(), luz)
+            passar(310)
+            self.assertEqual(enviados[2:], [apagada])
+            aparelho.fim.set()
+            aparelho.desconectar()  # fechar o app devolve a luz
+            self.assertEqual(enviados[3:], [teclado.pacote_luz(**luz)])
+            enviados.clear()
+            aparelho.definir_repouso(15)
+            enviados.clear()
+            passar(1200)
+            self.assertEqual(enviados, [])  # 2 e 15 são do próprio teclado
+
+    def test_luz_vai_uma_vez_so_pela_ligacao_que_respondeu(self):
+        aparelho, enviados, luz = self.criar(teclado.Teclado), [], {'efeito': 6, 'brilho': 3, 'velocidade': 2, 'cor': 0}
+
+        class Porta:
+            def __init__(self, caminho):
+                self.caminho = caminho
+
+            def escrever(self, dados):
+                enviados.append((self.caminho, dados))
+
+            def fechar(self):
+                pass
+        with patch.object(teclado, 'localizar', lambda vid, pid, interface: '/dev/c' if pid == teclado.CABO else '/dev/r'), \
+                patch.object(teclado, 'Hidraw', Porta), patch.object(aparelho, 'consultar') as consultar:
+            consultar.side_effect = lambda caminho: None
+            with self.assertRaisesRegex(OSError, 'nada foi alterado'):
+                aparelho.definir_luz(luz)
+            self.assertEqual((enviados, aparelho.luz()), ([], None))
+            consultar.side_effect = lambda caminho: 80 if caminho == '/dev/c' else None
+            aparelho.definir_luz(luz)
+        self.assertEqual(enviados, [('/dev/c', teclado.pacote_luz(**luz))])
+        self.assertEqual(aparelho.luz(), luz)
+
 
 class FoneTests(Pasta):
     def test_voltage(self):
@@ -489,6 +574,73 @@ class InterfaceTests(unittest.TestCase):
         self.assertIs(self.central.janela.pilha.currentWidget(), self.central.janela.paginas['teclado'])
         self.central.janela.close()
         self.assertFalse(self.central.janela.isVisible())
+
+    def test_brilho_do_teclado_so_envia_depois_de_escolher_o_efeito(self):
+        aparelho = self.central.aparelhos['teclado']
+        with patch.object(aparelho, 'definir_luz') as definir, \
+                patch.object(self.central, 'pedir', lambda dono, tarefa, resposta: resposta(tarefa(), '')):
+            self.central.abrir('teclado')
+            pagina = self.central.janela.paginas['teclado']
+            self.leitura('teclado', nivel=90, ligado=False)
+            self.assertFalse(pagina.luzes.isEnabled())
+            self.leitura('teclado', nivel=90)
+            self.assertEqual((pagina.cartoes[6].isEnabled(), pagina.brilho.isEnabled()), (True, False))
+            pagina.enviar()
+            self.assertFalse(pagina.relogio.isActive())
+            definir.assert_not_called()  # abrir a página e ligar o teclado não mudam a luz
+            pagina.cartoes[teclado.FIXO].click()
+            self.assertEqual((pagina.brilho.isEnabled(), pagina.velocidade.isHidden(), pagina.cor.isHidden()), (True, True, False))
+            pagina.cor.botoes[2].click()
+            for valor in (3, 2, 1):
+                pagina.brilho.barra.setValue(valor)
+            self.assertTrue(pagina.relogio.isActive())
+            pagina.relogio.timeout.emit()
+            definir.assert_called_once_with({'efeito': 6, 'brilho': 1, 'velocidade': 2, 'cor': 2})
+            with patch.object(aparelho, 'definir_repouso') as repouso:
+                self.leitura('teclado', nivel=89)
+                repouso.assert_not_called()
+                pagina.repouso.botoes[5].click()
+                repouso.assert_called_once_with(5)
+                self.assertIsNone(pagina.repouso.ler())  # o aparelho não guardou, então não fica marcado
+        self.central.janela.close()
+
+    def test_barra_do_teclado_com_o_mouse(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        self.central.abrir('teclado')
+        pagina = self.central.janela.paginas['teclado']
+        self.leitura('teclado', nivel=90)
+        with patch.object(pagina, 'pedir'):
+            pagina.cartoes[0].click()
+            self.qt.processEvents()
+            barra = pagina.brilho.barra
+            for fracao, valor in ((0.02, 0), (0.25, 1), (0.5, 2), (0.75, 3), (0.98, 4)):
+                QTest.mouseClick(barra, Qt.LeftButton, Qt.NoModifier, QPoint(round(barra.width() * fracao), barra.height() // 2))
+                self.assertEqual(barra.value(), valor)
+            meio = barra.height() // 2
+            QTest.mousePress(barra, Qt.LeftButton, Qt.NoModifier, QPoint(barra.width() - 12, meio))
+            QTest.mouseMove(barra, QPoint(barra.width() // 2, meio))
+            self.assertEqual(barra.value(), 2)  # arrasta a partir do ponto clicado
+            QTest.mouseRelease(barra, Qt.LeftButton, Qt.NoModifier, QPoint(barra.width() // 2, meio))
+        pagina.relogio.stop()
+        self.central.janela.close()
+
+    def test_pagina_do_teclado_se_ajusta_ao_tamanho_da_janela(self):
+        from PySide6.QtWidgets import QScrollArea
+        from callas_perifericos import pagina_teclado
+        self.assertEqual(sorted(codigo for codigo, *_ in pagina_teclado.EFEITOS), list(range(teclado.EFEITOS)))
+        self.central.abrir('teclado')
+        janela, pagina = self.central.janela, self.central.janela.paginas['teclado']
+        grade, corpo = pagina.cartoes[6].parentWidget(), pagina.coluna.parentWidget()
+        for largura, colunas in ((720, 2), (940, 4), (2560, 5), (720, 2)):
+            with self.subTest(largura=largura):
+                janela.resize(largura, 700)
+                for _ in range(4):
+                    self.qt.processEvents()
+                self.assertEqual(grade.colunas, colunas)
+                self.assertLessEqual(corpo.width(), pagina_teclado.LARGURA)
+                self.assertEqual(pagina.findChild(QScrollArea).horizontalScrollBar().maximum(), 0)
+        janela.close()
 
     def test_alerta_aos_10_por_cento_uma_vez_por_descarga(self):
         with patch.object(self.app.alerta, 'avisar') as avisar:
