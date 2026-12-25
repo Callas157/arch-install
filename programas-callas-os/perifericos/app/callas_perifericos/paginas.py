@@ -1,4 +1,4 @@
-"""Seções da janela: Baterias, Fone, Teclado, Controle, Geral e Sobre. O mouse tem arquivo próprio."""
+"""Seções da janela: Baterias, Fone, Controle, Geral e Sobre. O mouse e o teclado têm arquivos próprios."""
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QScrollArea, QVBoxLayout, QWidget
@@ -269,18 +269,6 @@ class PaginaFone(Pagina):
         tarefas, self.pendentes = list(self.pendentes.values()), {}
         for tarefa in tarefas:
             self.pedir(tarefa, lambda *_: None)
-
-
-class PaginaTeclado(Pagina):
-    chave, titulo = 'teclado', 'FreeWolf F75'
-
-    def montar(self):
-        coluna = cartao(self.coluna, 'Bateria')
-        coluna.addWidget(texto('Em 2,4 GHz, a carga é lida a cada minuto. Com o cabo ligado e a chave do teclado em USB, '
-                               'ele aparece como carregando.'))
-        macros = cartao(self.coluna, 'Macros e luzes')
-        macros.addWidget(texto('Ainda não disponíveis neste aplicativo. O FreeWolf F75 usa um protocolo que não foi publicado. '
-                               'As funções das teclas Fn continuam funcionando no próprio teclado.'))
 
 
 class PaginaControle(Pagina):

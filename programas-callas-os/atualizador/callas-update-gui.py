@@ -27,20 +27,17 @@ import unicodedata
 def ask_password():
     """Small window used by sudo. It loads nothing of the Central, so it opens at once."""
     import signal
-    from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+    from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
     # Cancelling the operation closes this window too.
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     app = QApplication(sys.argv[:1])
     app.setStyle('Fusion')
     app.setDesktopFileName('io.github.Callas157.AtualizadorDoSistema.desktop')
     app.setStyleSheet(
-        'QDialog { background: #0b0c0e; } QLabel, QCheckBox { color: #c1c9d2; font-size: 14px; }'
+        'QDialog { background: #0b0c0e; } QLabel { color: #c1c9d2; font-size: 14px; }'
         'QLabel#title { color: #f1f6ff; font-size: 19px; font-weight: 680; }'
         'QLineEdit { background: #050506; color: #f1f6ff; border: 1px solid #343c44; border-radius: 8px; padding: 9px; font-size: 15px; }'
         'QLineEdit:focus { border-color: #57cff4; }'
-        'QCheckBox::indicator { width: 13px; height: 13px; border: 1px solid #667482; border-radius: 3px; background: #050506; }'
-        'QCheckBox::indicator:hover, QCheckBox::indicator:focus { border-color: #57cff4; }'
-        'QCheckBox::indicator:checked { background: #57cff4; border-color: #57cff4; }'
         'QPushButton { background: #131a22; color: #f1f6ff; border: 1px solid #343c44; border-radius: 8px; padding: 9px 16px; font-size: 14px; }'
         'QPushButton:hover, QPushButton:focus { border-color: #57cff4; }'
         'QPushButton#primary { background: #57cff4; color: #031419; border-color: #57cff4; font-weight: 650; }')
@@ -58,9 +55,6 @@ def ask_password():
     password.setEchoMode(QLineEdit.Password)
     password.setAccessibleName('Senha de administrador')
     layout.addWidget(password)
-    show = QCheckBox('Mostrar senha')
-    show.toggled.connect(lambda shown: password.setEchoMode(QLineEdit.Normal if shown else QLineEdit.Password))
-    layout.addWidget(show)
     row = QHBoxLayout()
     row.addStretch()
     cancel, accept = QPushButton('Cancelar'), QPushButton('Autorizar', objectName='primary')
@@ -165,6 +159,43 @@ def claude_program():
                 description='Chat e Claude Code no aplicativo oficial da Anthropic', installed=personal or package,
                 version=version, managed=not package or Path('/usr/bin/apt-get').is_file(),
                 desktop=str(folder / 'abrir' if personal else CLAUDE_PACKAGE) if personal or package else '')
+
+
+def claude_tasks():
+    """Titles of the conversations the Claude application is working on right now.
+
+    Claude Code keeps one small file per open conversation with its state. Only the
+    state and the title are used, never the messages.
+    """
+    def read(path):
+        try: data = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError): return {}
+        return data if isinstance(data, dict) else {}
+
+    settings = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
+    folder = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'Claude/claude-code-sessions'
+    tasks = []
+    for path in sorted(settings.glob('sessions/*.json')):
+        data = read(path)
+        # Claude in a terminal is another program: the update does not close it.
+        if data.get('entrypoint') != 'claude-desktop' or data.get('status') in (None, '', 'idle'): continue
+        try:
+            # A file left behind by a crash may carry the number of an unrelated process.
+            started = Path(f"/proc/{int(data['pid'])}/stat").read_text().rpartition(')')[2].split()[19]
+        except (OSError, ValueError, KeyError, TypeError, IndexError): continue
+        if str(data.get('procStart') or started) != started: continue
+        host = str(data.get('hostSessionId') or '')
+        found = next(folder.glob(f'*/*/{host}.json'), None) if re.fullmatch(r'[\w-]+', host) else None
+        title = read(found).get('title') if found else ''
+        tasks.append(' '.join(str(title or 'Conversa sem título').split())[:80])
+    return tasks
+
+
+def claude_busy_text(tasks):
+    shown = [f'• {title}' for title in tasks[:5]]
+    if len(tasks) > 5: shown.append(f'• e mais {len(tasks) - 5}')
+    return ('O Claude está com uma tarefa em andamento em:\n' if len(tasks) == 1 else
+            'O Claude está com tarefas em andamento em:\n') + '\n'.join(shown)
 
 
 def helper_command(helper, *arguments):
@@ -320,6 +351,23 @@ def package_state():
 
 def reboot_needed(before, after, marker=False):
     return marker or (before is not None and after is not None and before != after)
+
+def reboot_reason(before, after):
+    """Why the restart is offered on Callas OS, in words a person understands."""
+    if before is None or after is None:
+        return 'Reinicie quando puder, para que tudo o que mudou passe a valer.'
+    changed = [name for name in CRITICAL if before.get(name) != after.get(name)]
+    if changed:
+        return 'O reinício é necessário para usar as versões novas de: ' + ', '.join(changed) + '.'
+    return ('Kernel e drivers não mudaram. O reinício só faz valer o que é lido ao ligar o computador, '
+            'e pode ficar para depois.')
+
+def program_stamp():
+    """Identify the installed Central, to know whether an update replaced the one that is open."""
+    try:
+        return hashlib.sha256(Path(__file__).resolve().read_bytes()).digest()
+    except OSError:
+        return None
 
 def progress_state(text):
     """Only use real percentages; activities without totals remain animated."""
@@ -1399,7 +1447,11 @@ class NativeAppsDialog(QDialog):
             system = [app['title'] for app in apps if app['source'] == 'native' and app not in chosen]
             text = ('Os programas instalados desta lista serão atualizados, um de cada vez. '
                     'Feche os que estiverem abertos. A senha de administrador pode ser pedida.')
+            if any(app['source'] == 'claude' for app in chosen):
+                text += '\n\nO Claude não precisa ser fechado: a Central o fecha e abre de novo.'
             if system: text += f'\n\nEstes são atualizados junto com o sistema, {UPDATES_PLACE}: ' + ', '.join(system) + '.'
+            tasks = claude_tasks() if any(app['source'] == 'claude' for app in chosen) else []
+            if tasks: text += f'\n\n{claude_busy_text(tasks)}\n\nSe continuar, isso será interrompido. Tem certeza?'
             self.ask('Atualizar todos os programas?', text, 'Atualizar todos', lambda: self.update_all(True))
             return
         user = pwd.getpwuid(os.getuid()).pw_name
@@ -1505,6 +1557,9 @@ class NativeAppsDialog(QDialog):
         if not confirmed:
             text = (app['notice']
                     if app['source'] == 'extra' else
+                    'Se o Claude estiver aberto, a Central o fecha, instala a atualização e abre de novo. '
+                    'O que ele estiver fazendo nesse momento é interrompido.'
+                    if action == 'Atualizar' and app['source'] == 'claude' else
                     'Feche o programa antes de atualizar.'
                     if action == 'Atualizar' else
                     f'O download tem cerca de 190 MB e vem direto da Anthropic. '
@@ -1512,6 +1567,13 @@ class NativeAppsDialog(QDialog):
                     'A senha de administrador pode ser pedida para preparar o sistema.'
                     if app['source'] == 'claude' else
                     'O ditado baixa um modelo de voz de aproximadamente 1,5 GB.')
+            tasks = claude_tasks() if app['source'] == 'claude' and action == 'Atualizar' else []
+            if tasks:
+                self.ask('O Claude está trabalhando', f'{claude_busy_text(tasks)}\n\n'
+                         'Para atualizar, a Central fecha o Claude e abre de novo. O que está em andamento será '
+                         'interrompido. Tem certeza que deseja atualizar?', 'Atualizar mesmo assim',
+                         lambda: self.change_program(app, action, confirmed=True))
+                return
             self.ask(title + '?', text, action, lambda: self.change_program(app, action, confirmed=True))
             return
         self.begin(('Atualizando ' if action == 'Atualizar' else 'Instalando ') + app['title'] + '…')
@@ -2395,142 +2457,6 @@ class KernelDialog(QDialog):
         }[profile]
         self.controller.confirm_action(title, text, lambda: self.controller.start('boot-profile:' + profile, True),
                                        'Aplicar')
-
-
-class G920Dialog(QDialog):
-    """Monitor evdev: entradas do volante, pedais e câmbio, sem mudar drivers."""
-
-    GEARS = ('1ª', '2ª', '3ª', '4ª', '5ª', '6ª', 'Ré')
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.devices = []
-        self.notifiers = []
-        self.waiting = None
-        self.seen = {}
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 25, 28, 24)
-        layout.setSpacing(12)
-        page_heading(layout, 'Logitech G920', 'input-gaming', 'Diagnóstico do volante, pedais e câmbio',
-                     back=back_button(self.reject))
-        tests = panel_layout(layout)
-        self.status = QLabel('Procurando volante USB...')
-        self.status.setWordWrap(True)
-        tests.addWidget(self.status)
-        guide = QLabel(
-            'O Driving Force Shifter liga na base do G920; não aparece como USB separado. '
-            'Deixe o câmbio em neutro, clique em uma marcha e então engate-a. '
-            'Volte ao neutro antes da próxima. O teste apenas lê sinais; '
-            'não altera drivers, Steam ou configurações do volante.')
-        guide.setWordWrap(True)
-        tests.addWidget(guide)
-        grid = QGridLayout()
-        self.gear_buttons = {}
-        for index, gear in enumerate(self.GEARS):
-            button = QPushButton('Testar ' + gear)
-            button.clicked.connect(lambda _=False, g=gear: self.arm(g))
-            grid.addWidget(button, index // 4, index % 4)
-            self.gear_buttons[gear] = button
-        tests.addLayout(grid)
-        self.result = QLabel('Selecione uma marcha para começar.')
-        self.result.setWordWrap(True)
-        tests.addWidget(self.result)
-        self.axis_status = QLabel('Volante e pedais: aguardando movimento...')
-        self.axis_status.setWordWrap(True)
-        tests.addWidget(self.axis_status)
-        self.readout = QPlainTextEdit()
-        self.readout.setReadOnly(True)
-        self.readout.setMaximumBlockCount(80)
-        self.readout.setPlaceholderText('Entradas dos botões do G920 aparecem aqui.')
-        layout.addWidget(self.readout)
-        footer = QHBoxLayout()
-        retry = QPushButton('Procurar novamente')
-        retry.clicked.connect(self.discover)
-        footer.addWidget(retry)
-        footer.addStretch()
-        layout.addLayout(footer)
-        self.finished.connect(lambda *_: self.close_devices())
-        self.discover()
-
-    def close_devices(self):
-        for notifier in self.notifiers:
-            notifier.setEnabled(False)
-            notifier.deleteLater()
-        self.notifiers.clear()
-        for device in self.devices:
-            device.close()
-        self.devices.clear()
-
-    def discover(self):
-        self.close_devices()
-        try:
-            from evdev import InputDevice, list_devices, ecodes
-        except ImportError:
-            self.status.setText(
-                'Falta python-evdev. Execute Callas OS Update para preparar o diagnóstico.')
-            return
-        blocked = False
-        for path in list_devices():
-            try:
-                device = InputDevice(path)
-            except PermissionError:
-                blocked = True
-                continue
-            except OSError:
-                continue
-            if (device.info.vendor, device.info.product) != (0x046d, 0xc262):
-                device.close()
-                continue
-            try:
-                capabilities = device.capabilities()
-                if ecodes.EV_KEY not in capabilities and ecodes.EV_ABS not in capabilities:
-                    device.close()
-                    continue
-                notifier = QSocketNotifier(device.fd, QSocketNotifier.Read, self)
-                notifier.activated.connect(lambda *_args, d=device: self.read_device(d))
-                self.devices.append(device)
-                self.notifiers.append(notifier)
-            except OSError:
-                device.close()
-        if self.devices:
-            self.status.setText(
-                'G920 detectado em modo HID (046d:c262). Teste as marchas e mova os pedais.')
-        elif blocked:
-            self.status.setText(
-                'Sem acesso a algum dispositivo de entrada. Execute Callas OS Update '
-                'na sessão KDE e reconecte o USB para aplicar as permissões.')
-        else:
-            self.status.setText(
-                'G920 não encontrado em modo HID (046d:c262). Confira fonte e USB '
-                'e reconecte o volante. O câmbio não tem USB independente.')
-
-    def arm(self, gear):
-        self.waiting = gear
-        self.result.setText(
-            f'{gear}: esperando botão do G920. Coloque em neutro e engate {gear}.')
-
-    def read_device(self, device):
-        try:
-            events = list(device.read())
-        except (OSError, ValueError):
-            self.discover()
-            return
-        from evdev import ecodes
-        for event in events:
-            if event.type == ecodes.EV_KEY and event.value == 1:
-                self.readout.appendPlainText(f'Botão G920: {event.code} pressionado')
-                if self.waiting:
-                    gear = self.waiting
-                    self.waiting = None
-                    self.seen[gear] = event.code
-                    self.gear_buttons[gear].setText(f'{gear} ✓ (botão {event.code})')
-                    self.result.setText(
-                        f'{gear}: Linux recebeu botão {event.code}. '
-                        f'{len(self.seen)}/7 posições registradas. '
-                        'Confirme que o sinal veio do câmbio, não de botão do volante.')
-            elif event.type == ecodes.EV_ABS:
-                self.axis_status.setText(
-                    f'Volante/pedais: eixo {event.code} = {event.value}')
 
 
 MAINTENANCE_ACTIONS = (
@@ -3826,6 +3752,7 @@ class OperationView(QWidget):
         self.restart_later = QPushButton('Mais tarde')
         restart.addWidget(self.restart_now)
         restart.addWidget(self.restart_later)
+        restart.addWidget(QLabel('Salve seus arquivos antes: o computador reinicia na hora.', objectName='subtitle'))
         restart.addStretch()
         self.restart_panel.hide()
         layout.addWidget(self.restart_panel)
@@ -3962,6 +3889,7 @@ class Window(QWidget):
         self.before = None
         self.action = None
         self.pending = ''
+        self.program = program_stamp()
         self.reboot_pending = False
         self.setWindowFlag(Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -4265,16 +4193,14 @@ class Window(QWidget):
                 ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
                 ('Kernel Linux', 'system-software-update', 'Escolha o kernel e o Secure Boot',
                  lambda _checked=False: self.kernel()),
-                ('Pacotes órfãos', 'applications-all', 'Mostra o que ficou sem uso', run('orphans')),
                 ('Espaço, backups e VMs', 'folder-open', 'Mostra o que ocupa o disco', run('report')),
                 ('Reaplicar modo manual', 'appointment-soon', 'Nada atualiza sozinho', run('repair')))),
             ('Aplicativos e jogos', (
                 ('Atualizar Flatpaks', 'system-software-update', 'Só os aplicativos Flatpak', run('flatpaks')),
                 ('Desinstalar aplicativos', 'edit-delete', 'Remove e mostra o que sobrou',
                  lambda _checked=False: self.uninstall_apps()),
-                ('Diagnóstico de jogo', 'view-list-details', 'Junta os registros do último jogo', run('games')),
-                ('Volante G920 e câmbio', 'input-gaming', 'Teste os pedais e as marchas',
-                 lambda _checked=False: self.g920()))),
+                ('Pacotes órfãos', 'applications-all', 'Mostra o que ficou sem uso', run('orphans')),
+                ('Diagnóstico de jogo', 'view-list-details', 'Junta os registros do último jogo', run('games')))),
             ('Computador', (
                 ('Monitores', 'video-display', 'Escolha a tela principal', lambda _checked=False: self.monitors()),
                 *self.graphics_entries(),
@@ -4721,6 +4647,10 @@ class Window(QWidget):
             ('Mais tarde', lambda: QTimer.singleShot(3600 * 1000, self, self.check_version)),
             ('Não', lambda: None)))
 
+    def program_changed(self):
+        installed = program_stamp()
+        return installed is not None and installed != self.program
+
     def offer_relaunch(self):
         self.show_notice('Central atualizada', 'Reabra a Central para usar a nova versão.', (
             ('Reabrir agora', self.reopen), ('Depois', lambda: None)))
@@ -4884,7 +4814,6 @@ class Window(QWidget):
     def launch_system_settings(self, module=None):
         return self.launch_command(('systemsettings', 'systemsettings6'), [module] if module else [])
 
-    def g920(self): self.open_page(G920Dialog)
 
     def uninstall_apps(self): self.open_page(UninstallDialog)
 
@@ -5136,15 +5065,20 @@ class Window(QWidget):
                     'CALLAS_REBOOT_REQUIRED=1' in self.details.toPlainText().splitlines()
                     or reboot_needed(self.before, after, Path('/run/reboot-required').exists())))
                 self.reboot_pending = (portable_reboot if PORTABLE else
-                    self.action in ('sistema', 'callas') or
+                    self.action == 'sistema' or
                     reboot_needed(self.before, after, Path('/run/reboot-required').exists()))
                 self.restart_panel.setVisible(self.reboot_pending)
                 if PORTABLE and self.reboot_pending:
                     self.status.setText('Atualização preparada. Reinicie para iniciar pela nova versão do sistema.')
                 elif PORTABLE:
                     self.status.setText('Atualização concluída. O sistema não solicitou reinicialização.')
+                elif self.action == 'callas' and not self.reboot_pending:
+                    # Apps and settings only: at most the Central itself has to open again.
+                    self.status.setText('Atualização concluída. Não é preciso reiniciar o computador.')
+                    if self.program_changed():
+                        self.offer_relaunch()
                 elif self.action in ('sistema', 'callas'):
-                    self.status.setText('Atualização concluída. Você pode reiniciar agora ou deixar para mais tarde.')
+                    self.status.setText('Atualização concluída. ' + reboot_reason(self.before, after))
                 elif after is None or self.before is None:
                     self.status.setText('Concluído. Não foi possível verificar automaticamente a necessidade de reinício.')
         elif code == 2 and self.action in ('nativos', 'flatpaks'):
@@ -5188,10 +5122,9 @@ class Window(QWidget):
         self.restart_panel.hide()
         self.status.setText('Reinício adiado. Você pode reiniciar depois pelo menu do KDE.')
 
-    def restart(self, confirmed=False):
+    def restart(self):
+        """The button is already the confirmation: the warning is beside it."""
         if not self.reboot_pending or self.process is not None: return
-        if not confirmed:
-            self.confirm_action('Reiniciar agora', 'Salvou seus arquivos? Reiniciar o computador agora?', lambda: self.restart(True), 'Reiniciar'); return
         result = subprocess.run(['/usr/bin/systemctl', 'reboot'], capture_output=True, text=True)
         if result.returncode: self.status.setText('Não foi possível reiniciar: ' + result.stderr)
 

@@ -12,6 +12,7 @@
     "gwenview": {"flatpak": "org.kde.gwenview", "native": {"arch": "gwenview", "fedora": "gwenview", "debian": "gwenview", "opensuse": "gwenview"}},
     "haruna": {"flatpak": "org.kde.haruna", "native": {"arch": "haruna", "fedora": "haruna", "debian": "haruna", "opensuse": "haruna"}},
     "okular": {"flatpak": "org.kde.okular", "native": {"arch": "okular", "fedora": "okular", "debian": "okular", "opensuse": "okular"}},
+    "oversteer": {"flatpak": "io.github.berarma.Oversteer", "native": {"arch": "oversteer"}},
     "qbittorrent": {"flatpak": "org.qbittorrent.qBittorrent", "native": {"arch": "qbittorrent", "fedora": "qbittorrent", "debian": "qbittorrent", "opensuse": "qbittorrent"}},
     "shotcut": {"flatpak": "org.shotcut.Shotcut", "native": {"arch": "shotcut", "fedora": "shotcut", "debian": "shotcut", "opensuse": "shotcut"}},
     "solaar": {"flatpak": "io.github.pwr_solaar.solaar", "native": {"arch": "solaar", "fedora": "solaar", "debian": "solaar", "opensuse": "solaar"}},

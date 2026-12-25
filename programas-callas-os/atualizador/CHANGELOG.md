@@ -1,9 +1,42 @@
 # Histórico do Callas OS
 
-## 3.67.0 — 2026-12-24
+## 3.69.0 — 2026-12-25
 
 - O instalador não procura nem configura mais o water cooler Rise Mode. A ativação é manual, em **Programas** na Central, quando o cooler está conectado. Quem já usa o driver continua com ele.
 - O início da instalação não mostra mais o estado do Secure Boot e do TPM 2.0. A conferência de segurança antes de formatar o disco continua igual.
+
+## 3.68.2 — 2026-12-25
+
+- Estação de trabalho reorganizada no Callas OS: as três colunas têm a mesma altura, sem o espaço vazio que ficou no lugar do quadro do volante. Pacotes órfãos passou para Aplicativos e jogos.
+
+## 3.68.1 — 2026-12-25
+
+- Atualizar a Central pelo Callas OS Update não pede mais para reiniciar o computador. Se a Central mudou, ela oferece Reabrir agora e volta na versão nova. O reinício só aparece se kernel, driver ou outro componente essencial tiver mudado.
+
+## 3.68.0 — 2026-12-25
+
+- Programas: novo aplicativo **Oversteer**, para configurar volantes, pedais e câmbios. No Callas OS, Arch e CachyOS é instalado o pacote nativo (AUR); no Bazzite, no Fedora e nas outras distribuições, a versão Flatpak do Flathub.
+- Estação de trabalho: removido o quadro Volante G920 e câmbio, com os botões de testar marchas. O suporte do sistema ao volante continua igual.
+- Reiniciar agora reinicia direto, sem abrir uma segunda confirmação. O aviso para salvar os arquivos fica ao lado do botão.
+- Depois de atualizar no Callas OS, a Central explica por que sugere reiniciar e diz quando kernel e drivers não mudaram.
+
+## 3.67.3 — 2026-12-25
+
+- Programas: atualizar o Claude Code com ele aberto não termina mais em erro. Depois de baixar e conferir a versão nova, a Central fecha o aplicativo, inclusive o ícone na bandeja, instala e abre de novo. Se a instalação falhar, a versão anterior volta e é reaberta. Se ele estava fechado, continua fechado.
+- Se o Claude Code estiver com uma tarefa em andamento em qualquer conversa, a Central mostra quais são e pergunta se você quer mesmo atualizar.
+
+## 3.67.2 — 2026-12-25
+
+- A tela de login dos temas voltou a ser como era antes da 3.67.1. A remoção da opção Mostrar senha vale só para a janela de senha da Central.
+
+## 3.67.1 — 2026-12-25
+
+- A janela de senha da Central não tem mais a opção Mostrar senha. O que é digitado aparece sempre como bolinhas.
+- A tela de login dos temas do Callas OS também perdeu o botão de olho que mostrava a senha.
+
+## 3.67.0 — 2026-12-25
+
+- **Callas Periféricos 1.3.0**: controle de brilho do RGB na aba do teclado FreeWolf F75, com 20 efeitos em cartões, cor e velocidade. O teclado não informa a luz em uso, então o efeito é escolhido uma vez antes do brilho. Também dá para escolher em quanto tempo o RGB apaga sem uso: 2, 5, 8, 10 ou 15 minutos. Em 5, 8 e 10, quem apaga e acende é o programa, que precisa ficar aberto.
 
 ## 3.66.0 — 2026-12-24
 

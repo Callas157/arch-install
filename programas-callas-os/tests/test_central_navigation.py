@@ -93,8 +93,16 @@ class NavigationTests(unittest.TestCase):
                                     slot(False)
                     self.assertEqual({call.args[0] for call in start.call_args_list},
                                      {action for _title, _icon, action in gui.MAINTENANCE_ACTIONS})
-                    self.assertLessEqual({'Driver NVIDIA', 'Driver AMD', 'Kernel Linux', 'Monitores', 'Armazenamento',
-                                          'Volante G920 e câmbio'}, set(titles))
+                    self.assertLessEqual({'Driver NVIDIA', 'Driver AMD', 'Kernel Linux', 'Monitores', 'Armazenamento'},
+                                         set(titles))
+                self.assertFalse([title for title in titles if 'Volante' in title])
+
+    def test_columns_of_the_workstation_leave_no_hole(self):
+        for vendors in ((), ('NVIDIA',)):
+            with patch.object(gui, 'graphics_vendors', return_value=vendors):
+                window = gui.Window()
+                self.assertEqual([len(tools) for _heading, tools in window.workstation_tools()], [4, 4, 4])
+                window.close(); window.deleteLater()
 
     def test_banner_keeps_its_height_and_hides_facts_that_do_not_fit(self):
         window = gui.Window(); window.show()

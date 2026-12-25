@@ -161,6 +161,13 @@
       "description": "Leitor de PDFs e documentos"
     },
     {
+      "source": "aur",
+      "name": "oversteer",
+      "title": "Oversteer",
+      "icon": "io.github.berarma.Oversteer",
+      "description": "Configura volantes, pedais e câmbios, como os da Logitech"
+    },
+    {
       "source": "repo",
       "name": "qbittorrent",
       "title": "qBittorrent",

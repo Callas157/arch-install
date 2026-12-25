@@ -15,7 +15,8 @@ from .controle import Controle
 from .fone import Fone
 from .mouse import Mouse
 from .pagina_mouse import PaginaMouse
-from .paginas import PaginaBaterias, PaginaControle, PaginaFone, PaginaGeral, PaginaSobre, PaginaTeclado
+from .pagina_teclado import PaginaTeclado
+from .paginas import PaginaBaterias, PaginaControle, PaginaFone, PaginaGeral, PaginaSobre
 from .teclado import Teclado
 from .visual import AZUL, CINZA, ESTILO, bandeja, icone, logo, texto
 

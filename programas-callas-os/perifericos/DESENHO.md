@@ -18,7 +18,16 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
 - Fone: luzes, equalizador, retorno do microfone e desligamento automático.
 - Mouse: botões, macros, DPI, sensor, luz e taxa de resposta.
 - Controle: nível da bateria (o driver só informa quatro níveis) e brilho do botão Xbox.
-- Teclado: bateria e cabo. Macros ficam para uma segunda etapa: o protocolo não é público.
+- Teclado: bateria, cabo e brilho do RGB. Macros ficam para uma segunda etapa: o protocolo não é público.
+- Luz do teclado: comando `07` (efeito, brilho 0 a 4, velocidade 0 a 4, direção, cor 0 a 7). O brilho não tem comando próprio, e
+  o F75 não informa a luz em uso (bytes 7 a 63 da resposta `0e` vêm zerados). Por isso a pessoa escolhe o efeito antes, e nada é
+  enviado ao abrir a página nem ao ligar o teclado. Fontes: F75-Suite-Free-Wolf (mesmo F75, a partir do programa oficial),
+  ajazz-linux (comando `07` conferido em outro modelo com o mesmo receptor) e evofox-ronin-linux.
+- Tempo até o RGB apagar: 2, 5, 8, 10 ou 15 minutos. O teclado (comando `0c`) só conhece 2, 15, 30 e nunca. Em 5, 8 e 10 ele fica
+  em 15 e o app apaga antes, com o brilho no nível zero, que no F75 desliga os LEDs, e devolve a mesma luz na primeira tecla. O uso
+  é percebido pelo contador de pacotes USB do sistema, sem ler as teclas. Se o app fechar, a luz é devolvida antes.
+- O brilho foi confirmado pelo Callas no F75 em 2026-12-25; o nível mais baixo apaga. A troca por Fn não é vista pelo app: ao
+  reacender, volta a última luz escolhida nele. Falta confirmar no aparelho o comando `0c` e os tempos.
 
 ## Regras
 
