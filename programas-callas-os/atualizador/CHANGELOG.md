@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.67.2 — 2026-12-25
+
+- A tela de login dos temas voltou a ser como era antes da 3.67.1. A remoção da opção Mostrar senha vale só para a janela de senha da Central.
+
 ## 3.67.1 — 2026-12-25
 
 - A janela de senha da Central não tem mais a opção Mostrar senha. O que é digitado aparece sempre como bolinhas.

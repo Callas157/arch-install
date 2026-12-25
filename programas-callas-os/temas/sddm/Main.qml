@@ -45,6 +45,7 @@ Item {
             return
         authenticating = true
         message.text = ""
+        showPassword.checked = false
         sddm.login(loginName, password.text, sessions.currentIndex)
     }
 
@@ -93,6 +94,7 @@ Item {
         }
     }
 
+    readonly property string eye: "M2 12 Q12 0 22 12 Q12 24 2 12 Z M9 12 A3 3 0 1 0 15 12 A3 3 0 1 0 9 12"
     readonly property string lock: "M5 10 H19 V21 H5 Z M8 10 V7 A4 4 0 0 1 16 7 V10 M12 14 V17"
     readonly property string arrow: "M7 9 L12 14 L17 9"
     readonly property string enter: "M13 4 H20 V20 H13 M3 12 H15 M11 8 L15 12 L11 16"
@@ -332,15 +334,28 @@ Item {
                     objectName: "loginPassword"
                     anchors.fill: parent
                     leftPadding: 49 * root.unit
-                    rightPadding: 17 * root.unit
+                    rightPadding: 53 * root.unit
                     placeholderText: "Senha"
                     Accessible.name: "Senha"
-                    echoMode: TextInput.Password
+                    echoMode: showPassword.checked ? TextInput.Normal : TextInput.Password
                     enabled: !root.authenticating
                     focus: true
                     font.pixelSize: 22 * root.unit
                     background: null
                     onAccepted: root.authenticate()
+                }
+                GlyphButton {
+                    id: showPassword
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.rightMargin: 4 * root.unit
+                    width: 42 * root.unit
+                    height: 40 * root.unit
+                    glyphSize: 22 * root.unit
+                    text: checked ? "Ocultar senha" : "Mostrar senha"
+                    symbol: checked ? root.eye + " M3 3 L21 21" : root.eye
+                    checkable: true
+                    enabled: !root.authenticating
                 }
             }
 
