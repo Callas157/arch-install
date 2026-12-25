@@ -184,7 +184,7 @@ Nada atualiza sozinho pela Central: você escolhe a hora. Steam e Discord mantê
 | --- | --- |
 | **Atualizar sistema** | Atualiza Arch, AUR e Flatpaks e confere se o sistema vai iniciar bem |
 | **Atualizar Callas OS** | Traz as novidades do projeto, sem mexer em kernel e NVIDIA |
-| **Programas → Atualizar aplicativos nativos** | Atualiza só os aplicativos |
+| **Programas → Atualizar todos** | Atualiza só os aplicativos |
 
 Nas outras distribuições, use **Estação de trabalho → Manutenção → Atualizar sistema**.
 
