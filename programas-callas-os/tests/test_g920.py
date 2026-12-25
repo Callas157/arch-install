@@ -88,21 +88,13 @@ udevadm() { printf '%s\\n' "$*" >> "$TEST_ROOT/reloads"; }
         self.assertIn('/etc/udev/rules.d/70-callas-g920.rules', state)
 
 
-    def test_shifter_diagnostic_and_shared_installation(self):
-        import ast
+    def test_oversteer_replaces_the_gear_test_and_driver_support_stays(self):
         import json
         gui = (UP / 'callas-update-gui.py').read_text()
-        tree = ast.parse(gui)
-        dialog = next(node for node in tree.body
-                      if isinstance(node, ast.ClassDef) and node.name == 'G920Dialog')
-        methods = {node.name for node in dialog.body if isinstance(node, ast.FunctionDef)}
-        self.assertTrue({'discover', 'arm', 'read_device', 'close_devices'} <= methods)
-        self.assertIn('self.open_page(G920Dialog)', gui)
-        self.assertIn("('Volante G920 e câmbio', 'input-gaming',", gui)
-        self.assertIn('device.info.vendor, device.info.product', gui)
-        self.assertIn('(0x046d, 0xc262)', gui)
-        self.assertIn('ecodes.EV_KEY and event.value == 1', gui)
-        self.assertIn('ecodes.EV_ABS', gui)
+        # The gear test screen left the Central in 3.68.0; Oversteer, in Programas, took its place.
+        self.assertNotIn('G920', gui)
+        defaults = json.loads((UP / 'callas-apps.json').read_text())['defaults']
+        self.assertEqual([app['source'] for app in defaults if app['name'] == 'oversteer'], ['aur'])
         items = json.loads((UP / 'callas-apps.json').read_text())['applications']
         self.assertIn({'name': 'python-evdev', 'source': 'repo',
                        'state': 'present', 'phase': 'security'}, items)

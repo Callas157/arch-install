@@ -93,8 +93,9 @@ class NavigationTests(unittest.TestCase):
                                     slot(False)
                     self.assertEqual({call.args[0] for call in start.call_args_list},
                                      {action for _title, _icon, action in gui.MAINTENANCE_ACTIONS})
-                    self.assertLessEqual({'Driver NVIDIA', 'Driver AMD', 'Kernel Linux', 'Monitores', 'Armazenamento',
-                                          'Volante G920 e câmbio'}, set(titles))
+                    self.assertLessEqual({'Driver NVIDIA', 'Driver AMD', 'Kernel Linux', 'Monitores', 'Armazenamento'},
+                                         set(titles))
+                self.assertFalse([title for title in titles if 'Volante' in title])
 
     def test_banner_keeps_its_height_and_hides_facts_that_do_not_fit(self):
         window = gui.Window(); window.show()

@@ -36,6 +36,10 @@ class SourceTests(unittest.TestCase):
 
     def test_aur_is_used_only_with_a_helper_and_keeps_its_updates(self):
         self.assertEqual(choose('spotify', ARCH, aur=True), ('aur', 'spotify', False))
+        # Oversteer: AUR on Arch, Flathub on Bazzite and Fedora.
+        self.assertEqual(choose('oversteer', ARCH, aur=True), ('aur', 'oversteer', False))
+        for system in (BAZZITE, FEDORA):
+            self.assertEqual(choose('oversteer', system), ('flatpak', 'io.github.berarma.Oversteer', False))
         self.assertEqual(choose('epic-games-launcher-bin', ARCH, repository={'epic-games-launcher-bin'}, aur=True),
                          ('native', 'epic-games-launcher-bin', False))
         self.assertEqual(choose('spotify', ARCH, native={'spotify': '1'}, foreign=['spotify'], aur=True),

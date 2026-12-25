@@ -352,6 +352,16 @@ def package_state():
 def reboot_needed(before, after, marker=False):
     return marker or (before is not None and after is not None and before != after)
 
+def reboot_reason(before, after):
+    """Why the restart is offered on Callas OS, in words a person understands."""
+    if before is None or after is None:
+        return 'Reinicie quando puder, para que tudo o que mudou passe a valer.'
+    changed = [name for name in CRITICAL if before.get(name) != after.get(name)]
+    if changed:
+        return 'O reinício é necessário para usar as versões novas de: ' + ', '.join(changed) + '.'
+    return ('Kernel e drivers não mudaram. O reinício só faz valer o que é lido ao ligar o computador, '
+            'e pode ficar para depois.')
+
 def progress_state(text):
     """Only use real percentages; activities without totals remain animated."""
     lower = text.casefold()
@@ -2442,142 +2452,6 @@ class KernelDialog(QDialog):
                                        'Aplicar')
 
 
-class G920Dialog(QDialog):
-    """Monitor evdev: entradas do volante, pedais e câmbio, sem mudar drivers."""
-
-    GEARS = ('1ª', '2ª', '3ª', '4ª', '5ª', '6ª', 'Ré')
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.devices = []
-        self.notifiers = []
-        self.waiting = None
-        self.seen = {}
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 25, 28, 24)
-        layout.setSpacing(12)
-        page_heading(layout, 'Logitech G920', 'input-gaming', 'Diagnóstico do volante, pedais e câmbio',
-                     back=back_button(self.reject))
-        tests = panel_layout(layout)
-        self.status = QLabel('Procurando volante USB...')
-        self.status.setWordWrap(True)
-        tests.addWidget(self.status)
-        guide = QLabel(
-            'O Driving Force Shifter liga na base do G920; não aparece como USB separado. '
-            'Deixe o câmbio em neutro, clique em uma marcha e então engate-a. '
-            'Volte ao neutro antes da próxima. O teste apenas lê sinais; '
-            'não altera drivers, Steam ou configurações do volante.')
-        guide.setWordWrap(True)
-        tests.addWidget(guide)
-        grid = QGridLayout()
-        self.gear_buttons = {}
-        for index, gear in enumerate(self.GEARS):
-            button = QPushButton('Testar ' + gear)
-            button.clicked.connect(lambda _=False, g=gear: self.arm(g))
-            grid.addWidget(button, index // 4, index % 4)
-            self.gear_buttons[gear] = button
-        tests.addLayout(grid)
-        self.result = QLabel('Selecione uma marcha para começar.')
-        self.result.setWordWrap(True)
-        tests.addWidget(self.result)
-        self.axis_status = QLabel('Volante e pedais: aguardando movimento...')
-        self.axis_status.setWordWrap(True)
-        tests.addWidget(self.axis_status)
-        self.readout = QPlainTextEdit()
-        self.readout.setReadOnly(True)
-        self.readout.setMaximumBlockCount(80)
-        self.readout.setPlaceholderText('Entradas dos botões do G920 aparecem aqui.')
-        layout.addWidget(self.readout)
-        footer = QHBoxLayout()
-        retry = QPushButton('Procurar novamente')
-        retry.clicked.connect(self.discover)
-        footer.addWidget(retry)
-        footer.addStretch()
-        layout.addLayout(footer)
-        self.finished.connect(lambda *_: self.close_devices())
-        self.discover()
-
-    def close_devices(self):
-        for notifier in self.notifiers:
-            notifier.setEnabled(False)
-            notifier.deleteLater()
-        self.notifiers.clear()
-        for device in self.devices:
-            device.close()
-        self.devices.clear()
-
-    def discover(self):
-        self.close_devices()
-        try:
-            from evdev import InputDevice, list_devices, ecodes
-        except ImportError:
-            self.status.setText(
-                'Falta python-evdev. Execute Callas OS Update para preparar o diagnóstico.')
-            return
-        blocked = False
-        for path in list_devices():
-            try:
-                device = InputDevice(path)
-            except PermissionError:
-                blocked = True
-                continue
-            except OSError:
-                continue
-            if (device.info.vendor, device.info.product) != (0x046d, 0xc262):
-                device.close()
-                continue
-            try:
-                capabilities = device.capabilities()
-                if ecodes.EV_KEY not in capabilities and ecodes.EV_ABS not in capabilities:
-                    device.close()
-                    continue
-                notifier = QSocketNotifier(device.fd, QSocketNotifier.Read, self)
-                notifier.activated.connect(lambda *_args, d=device: self.read_device(d))
-                self.devices.append(device)
-                self.notifiers.append(notifier)
-            except OSError:
-                device.close()
-        if self.devices:
-            self.status.setText(
-                'G920 detectado em modo HID (046d:c262). Teste as marchas e mova os pedais.')
-        elif blocked:
-            self.status.setText(
-                'Sem acesso a algum dispositivo de entrada. Execute Callas OS Update '
-                'na sessão KDE e reconecte o USB para aplicar as permissões.')
-        else:
-            self.status.setText(
-                'G920 não encontrado em modo HID (046d:c262). Confira fonte e USB '
-                'e reconecte o volante. O câmbio não tem USB independente.')
-
-    def arm(self, gear):
-        self.waiting = gear
-        self.result.setText(
-            f'{gear}: esperando botão do G920. Coloque em neutro e engate {gear}.')
-
-    def read_device(self, device):
-        try:
-            events = list(device.read())
-        except (OSError, ValueError):
-            self.discover()
-            return
-        from evdev import ecodes
-        for event in events:
-            if event.type == ecodes.EV_KEY and event.value == 1:
-                self.readout.appendPlainText(f'Botão G920: {event.code} pressionado')
-                if self.waiting:
-                    gear = self.waiting
-                    self.waiting = None
-                    self.seen[gear] = event.code
-                    self.gear_buttons[gear].setText(f'{gear} ✓ (botão {event.code})')
-                    self.result.setText(
-                        f'{gear}: Linux recebeu botão {event.code}. '
-                        f'{len(self.seen)}/7 posições registradas. '
-                        'Confirme que o sinal veio do câmbio, não de botão do volante.')
-            elif event.type == ecodes.EV_ABS:
-                self.axis_status.setText(
-                    f'Volante/pedais: eixo {event.code} = {event.value}')
-
-
 MAINTENANCE_ACTIONS = (
     ('Limpeza segura', 'edit-clear', 'clean'),
     ('Espaço, backups e VMs', 'folder-open', 'report'),
@@ -3871,6 +3745,7 @@ class OperationView(QWidget):
         self.restart_later = QPushButton('Mais tarde')
         restart.addWidget(self.restart_now)
         restart.addWidget(self.restart_later)
+        restart.addWidget(QLabel('Salve seus arquivos antes: o computador reinicia na hora.', objectName='subtitle'))
         restart.addStretch()
         self.restart_panel.hide()
         layout.addWidget(self.restart_panel)
@@ -4317,9 +4192,7 @@ class Window(QWidget):
                 ('Atualizar Flatpaks', 'system-software-update', 'Só os aplicativos Flatpak', run('flatpaks')),
                 ('Desinstalar aplicativos', 'edit-delete', 'Remove e mostra o que sobrou',
                  lambda _checked=False: self.uninstall_apps()),
-                ('Diagnóstico de jogo', 'view-list-details', 'Junta os registros do último jogo', run('games')),
-                ('Volante G920 e câmbio', 'input-gaming', 'Teste os pedais e as marchas',
-                 lambda _checked=False: self.g920()))),
+                ('Diagnóstico de jogo', 'view-list-details', 'Junta os registros do último jogo', run('games')))),
             ('Computador', (
                 ('Monitores', 'video-display', 'Escolha a tela principal', lambda _checked=False: self.monitors()),
                 *self.graphics_entries(),
@@ -4929,7 +4802,6 @@ class Window(QWidget):
     def launch_system_settings(self, module=None):
         return self.launch_command(('systemsettings', 'systemsettings6'), [module] if module else [])
 
-    def g920(self): self.open_page(G920Dialog)
 
     def uninstall_apps(self): self.open_page(UninstallDialog)
 
@@ -5189,7 +5061,7 @@ class Window(QWidget):
                 elif PORTABLE:
                     self.status.setText('Atualização concluída. O sistema não solicitou reinicialização.')
                 elif self.action in ('sistema', 'callas'):
-                    self.status.setText('Atualização concluída. Você pode reiniciar agora ou deixar para mais tarde.')
+                    self.status.setText('Atualização concluída. ' + reboot_reason(self.before, after))
                 elif after is None or self.before is None:
                     self.status.setText('Concluído. Não foi possível verificar automaticamente a necessidade de reinício.')
         elif code == 2 and self.action in ('nativos', 'flatpaks'):
@@ -5233,10 +5105,9 @@ class Window(QWidget):
         self.restart_panel.hide()
         self.status.setText('Reinício adiado. Você pode reiniciar depois pelo menu do KDE.')
 
-    def restart(self, confirmed=False):
+    def restart(self):
+        """The button is already the confirmation: the warning is beside it."""
         if not self.reboot_pending or self.process is not None: return
-        if not confirmed:
-            self.confirm_action('Reiniciar agora', 'Salvou seus arquivos? Reiniciar o computador agora?', lambda: self.restart(True), 'Reiniciar'); return
         result = subprocess.run(['/usr/bin/systemctl', 'reboot'], capture_output=True, text=True)
         if result.returncode: self.status.setText('Não foi possível reiniciar: ' + result.stderr)
 

@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 3.68.0 — 2026-12-25
+
+- Programas: novo aplicativo **Oversteer**, para configurar volantes, pedais e câmbios. No Callas OS, Arch e CachyOS é instalado o pacote nativo (AUR); no Bazzite, no Fedora e nas outras distribuições, a versão Flatpak do Flathub.
+- Estação de trabalho: removido o quadro Volante G920 e câmbio, com os botões de testar marchas. O suporte do sistema ao volante continua igual.
+- Reiniciar agora reinicia direto, sem abrir uma segunda confirmação. O aviso para salvar os arquivos fica ao lado do botão.
+- Depois de atualizar no Callas OS, a Central explica por que sugere reiniciar e diz quando kernel e drivers não mudaram.
+
 ## 3.67.3 — 2026-12-25
 
 - Programas: atualizar o Claude Code com ele aberto não termina mais em erro. Depois de baixar e conferir a versão nova, a Central fecha o aplicativo, inclusive o ícone na bandeja, instala e abre de novo. Se a instalação falhar, a versão anterior volta e é reaberta. Se ele estava fechado, continua fechado.

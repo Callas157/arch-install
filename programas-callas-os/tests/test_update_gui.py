@@ -433,12 +433,24 @@ class UpdaterGuiTests(unittest.TestCase):
                             from PySide6.QtWidgets import QPushButton
                             buttons = window.restart_panel.findChildren(QPushButton)
                             self.assertEqual([button.text() for button in buttons], ['Reiniciar agora', 'Mais tarde'])
+                            self.assertIn('Kernel e drivers não mudaram', window.status.text())
                             buttons[1].click()
                             self.assertTrue(window.restart_panel.isHidden())
                             reboot.assert_not_called()
+                            # One click restarts: no second question.
+                            reboot.return_value.returncode = 0
+                            buttons[0].click()
+                            reboot.assert_called_once_with(['/usr/bin/systemctl', 'reboot'], capture_output=True, text=True)
+                            self.assertIsNone(window.pending_confirmation)
                     window.close(); window.deleteLater()
         from PySide6.QtCore import QCoreApplication, QEvent
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_restart_reason_names_what_changed(self):
+        self.assertIn('linux, mesa', gui.reboot_reason({'linux': '1', 'mesa': '1', 'systemd': '1'},
+                                                       {'linux': '2', 'mesa': '2', 'systemd': '1'}))
+        self.assertIn('não mudaram', gui.reboot_reason({'linux': '1'}, {'linux': '1'}))
+        self.assertNotIn('não mudaram', gui.reboot_reason(None, {'linux': '1'}))
 
     def test_cachyos_install_offers_restart_only_after_scheduling_boot(self):
         for output, scheduled in (('Componentes instalados. Cadastre o certificado.', False),
