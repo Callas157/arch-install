@@ -194,26 +194,58 @@ def cleanup_command(platform):
         raise ValueError('Gerenciador de pacotes não suportado.') from exc
 
 
+def space(mebibytes):
+    if mebibytes < 1:
+        return 'nada para remover'
+    return 'cerca de ' + (f'{mebibytes / 1024:.1f} GiB'.replace('.', ',') if mebibytes >= 1024 else f'{mebibytes:.0f} MiB')
+
+
+def flatpak_references(*command):
+    """Names listed by a read-only Flatpak command."""
+    result = subprocess.run(['flatpak', *command], capture_output=True, text=True, check=False,
+                            env={**os.environ, 'LC_ALL': 'C.UTF-8'})
+    return {line.strip().removeprefix('runtime/') for line in result.stdout.splitlines() if line.count('/') >= 2}
+
+
 def clean_system(platform):
     """Remove only what is downloaded again when needed: package cache and runtimes without any app."""
     place = '/var' if platform.get('immutable') else '/'
-    before = shutil.disk_usage(place).free
+
+    def free():
+        os.sync()
+        return shutil.disk_usage(place).free / 1024**2
+    start = free()
     print('==> Limpando o cache de pacotes', flush=True)
     pending = []
     if execute([['sudo', '-A', '--', *cleanup_command(platform)]]):
         pending.append('o cache de pacotes')
+    middle = free()
+    cleaned = ['Pacotes baixados e temporários do sistema: ' + space(middle - start)]
+    kept = ['Seus arquivos, aplicativos e configurações']
     if shutil.which('flatpak'):
         print('==> Removendo componentes Flatpak que nenhum aplicativo usa', flush=True)
-        if execute([['flatpak', 'uninstall', '--unused', '--noninteractive', '--assumeyes']]):
+        listing = ('list', '--runtime', '--columns=ref')
+        before = flatpak_references(*listing)
+        # The program itself lists in English what it keeps, which reads like a removal.
+        result = subprocess.run(['flatpak', 'uninstall', '--unused', '--noninteractive', '--assumeyes'],
+                                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
+        if result.returncode:
+            print(result.stdout + result.stderr, flush=True)
             pending.append('os componentes Flatpak')
-    os.sync()
-    freed = (shutil.disk_usage(place).free - before) / 1024**2
-    size = f'{freed / 1024:.1f} GiB'.replace('.', ',') if freed >= 1024 else f'{freed:.0f} MiB'
-    result = f'Espaço liberado: cerca de {size}.' if freed >= 1 else 'Não havia o que remover: o sistema já estava limpo.'
+        removed = sorted(name.split('/')[0] for name in before - flatpak_references(*listing))
+        cleaned.append('Componentes Flatpak sem uso: ' + (
+            f'{len(removed)} ({", ".join(removed)}), {space(free() - middle)}' if removed else 'nenhum'))
+        pinned = flatpak_references('pin') | flatpak_references('pin', '--user')
+        if pinned:
+            kept.append(f'{len(pinned)} componentes Flatpak protegidos, como driver de vídeo e recursos de jogos')
+    freed = free() - start
+    print('\nO que foi limpo:', *('• ' + line for line in cleaned), '\nO que foi mantido:',
+          *('• ' + line for line in kept), sep='\n', flush=True)
     if pending:
         print('Não foi possível limpar ' + ' e '.join(pending) + '.', file=sys.stderr, flush=True)
         return 1
-    print(f'Limpeza segura concluída. {result} Seus arquivos e aplicativos não foram alterados.', flush=True)
+    result = f'Espaço liberado: {space(freed)}.' if freed >= 1 else 'Não havia o que remover: o sistema já estava limpo.'
+    print(f'\nLimpeza segura concluída. {result}', flush=True)
     return 0
 
 

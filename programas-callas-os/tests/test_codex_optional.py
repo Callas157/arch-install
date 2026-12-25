@@ -12,9 +12,13 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+# Never read or change the choices saved by the person running the tests.
+STATE = tempfile.TemporaryDirectory()
+os.environ['XDG_STATE_HOME'] = STATE.name
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('codex_central', ROOT/'atualizador/callas-update-gui.py')
 gui = importlib.util.module_from_spec(spec); spec.loader.exec_module(gui)
+gui.logs_folder = lambda: Path(STATE.name) / 'logs'  # Not the Documents of this person.
 from PySide6.QtWidgets import QApplication
 APP = QApplication.instance() or QApplication([])
 

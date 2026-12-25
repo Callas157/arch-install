@@ -13,19 +13,46 @@ def load(name):
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module); return module
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+# Never read or change the choices saved by the person running the tests.
+STATE = tempfile.TemporaryDirectory()
+os.environ['XDG_STATE_HOME'] = STATE.name
 gui = load('callas-update-gui')
 installer = load('callas-update-gui-install')
+gui.logs_folder = lambda: Path(STATE.name) / 'logs'  # Not the Documents of this person.
 from PySide6.QtWidgets import QApplication
 APP = QApplication.instance() or QApplication([])
 
 class UpdaterGuiTests(unittest.TestCase):
-    def test_hardware_summary_uses_writable_storage_on_atomic_systems(self):
-        free = {'/': 0, '/var': 457 * 1024**3}
-        for atomic, label, value in ((True, 'Espaço livre em /var', '457 GiB'), (False, 'Espaço livre em /', '0 GiB')):
-            with self.subTest(atomic=atomic), patch.object(
-                gui.Path, 'exists', return_value=atomic,
-            ), patch.object(gui.shutil, 'disk_usage', side_effect=lambda path: Mock(free=free[path])):
-                self.assertEqual(dict(gui.hardware_summary()).get(label), value)
+    def test_storage_reading_uses_the_writable_place_on_atomic_systems(self):
+        for atomic, place in ((True, '/var'), (False, '/')):
+            with self.subTest(atomic=atomic), patch.object(gui.Path, 'exists', return_value=atomic):
+                self.assertEqual(gui.storage_place(), place)
+
+    def test_computer_readings_come_from_what_linux_reports(self):
+        for model, name in (('AMD Ryzen 7 5700X 8-Core Processor', 'Ryzen 7 5700X'),
+                            ('Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz', 'Core i7-9700K'),
+                            ('12th Gen Intel(R) Core(TM) i5-12400F', 'Core i5-12400F'),
+                            ('AMD Ryzen 5 5600G with Radeon Graphics', 'Ryzen 5 5600G')):
+            self.assertEqual(gui.processor_name(f'model name\t: {model}\n'), name)
+        self.assertEqual(gui.processor_name(''), 'Processador')
+        self.assertEqual(gui.processor_ticks('cpu  10 0 10 70 10 0 0 0 0 0\ncpu0 1'), (20, 100))
+        listing = ('07:00.0 "VGA compatible controller" "NVIDIA Corporation" "GA106 [GeForce RTX 3060 Lite Hash Rate]" -ra1\n'
+                   '08:00.0 "VGA compatible controller" "AMD" "Navi 23 [Radeon RX 6600/6600 XT/6600M]" -rc7\n')
+        self.assertEqual(gui.graphics_name(listing, '0000:07:00.0', 'NVIDIA'), 'GeForce RTX 3060')
+        self.assertEqual(gui.graphics_name(listing, '0000:08:00.0', 'AMD'), 'Radeon RX 6600/6600 XT/6600M')
+        self.assertEqual(gui.graphics_name('', '0000:08:00.0', 'AMD'), 'AMD')
+        for release, label in (('7.3.9-ogc1.1.fc45.x86_64', '7.3.9'), ('7.4.2-arch1-1', '7.4.2'),
+                               ('7.1.30-1-lts', '7.1.30 LTS'), ('7.4.2-2-cachyos', '7.4.2 CachyOS')):
+            self.assertEqual(gui.kernel_label(release), label)
+
+    def test_a_computer_without_sensors_or_known_card_still_opens(self):
+        with patch.object(gui, 'graphics_card', return_value=(None, None)), \
+                patch.object(gui, 'processor_temperature', return_value=None), \
+                patch.object(gui.shutil, 'which', return_value=None):
+            window = gui.Window()
+        self.assertEqual(window.meters['graphics'].value.text(), 'Básico')
+        self.assertNotIn('NVIDIA', window.fact_widgets)
+        window.deleteLater()
 
     def test_graphics_vendor_detection_uses_pci_class_and_handles_hybrid(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -310,7 +337,8 @@ class UpdaterGuiTests(unittest.TestCase):
              patch.object(gui.subprocess, 'Popen', side_effect=safe_process):
             window.start('nativos')
         self.assertFalse(window.bar.isHidden())
-        self.assertFalse(window.details_button.isHidden())
+        # No button of its own in the first tab, so its page opens.
+        self.assertIs(window.pages.currentWidget(), window.activity_page)
         deadline = time.monotonic() + 5
         sent = False
         while window.process is not None and time.monotonic() < deadline:
@@ -424,7 +452,7 @@ class UpdaterGuiTests(unittest.TestCase):
                         self.assertIn('pendente', window.home_heading.text())
                         self.assertFalse(window.reboot_pending)
                         self.assertTrue(window.restart_panel.isHidden())
-                        self.assertFalse(window.details.isHidden())
+                        self.assertIs(window.pages.currentWidget(), window.activity_page)
                         window.close()
                         window.deleteLater()
 

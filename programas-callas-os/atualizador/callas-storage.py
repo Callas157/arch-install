@@ -106,6 +106,12 @@ class LimitedWriter:
         return self.stream.write(data)
     def __getattr__(self, attr): return getattr(self.stream, attr)
 
+def listing(fd):
+    """Current names of an open folder; Btrfs hides files created after it was opened."""
+    fresh = os.open('.', os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+    try: return os.listdir(fresh)
+    finally: os.close(fresh)
+
 class Backups:
     def __init__(self, user, documents=None, limit=None, keep=None):
         configured_limit, configured_keep = policy()
@@ -177,7 +183,7 @@ class Backups:
     def entries(self):
         entries = []
         for category, fd in self.directories.items():
-            for name in os.listdir(fd):
+            for name in listing(fd):
                 if not ARCHIVE.fullmatch(name): continue
                 info = os.stat(name, dir_fd=fd, follow_symlinks=False)
                 if stat.S_ISREG(info.st_mode) and info.st_uid == ROOT_UID:
@@ -186,7 +192,7 @@ class Backups:
 
     def rotate(self):
         for fd in self.directories.values():
-            for name in os.listdir(fd):
+            for name in listing(fd):
                 if not re.fullmatch(r'\.partial-[a-f0-9]{32}', name): continue
                 info = os.stat(name, dir_fd=fd, follow_symlinks=False)
                 if stat.S_ISREG(info.st_mode) and info.st_uid == ROOT_UID and info.st_mtime < time.time() - 86400:
@@ -263,7 +269,7 @@ class Backups:
                             for name in os.listdir(folder):
                                 info = os.stat(name, dir_fd=folder, follow_symlinks=False)
                                 if not ARCHIVE.fullmatch(name) or not stat.S_ISREG(info.st_mode) or info.st_uid != ROOT_UID: continue
-                                if name in os.listdir(destination):
+                                if name in listing(destination):
                                     print('Aviso: nome duplicado; cópia antiga preservada: ' + name); continue
                                 os.chmod(name, 0o600, dir_fd=folder, follow_symlinks=False)
                                 os.rename(name, name, src_dir_fd=folder, dst_dir_fd=destination)

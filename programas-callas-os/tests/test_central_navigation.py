@@ -3,13 +3,18 @@ import gc
 import importlib.util
 import os
 from pathlib import Path
+import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+# Never read or change the choices saved by the person running the tests.
+STATE = tempfile.TemporaryDirectory()
+os.environ['XDG_STATE_HOME'] = STATE.name
 UP = Path(__file__).resolve().parents[1] / 'atualizador'
 spec = importlib.util.spec_from_file_location('central_navigation', UP / 'callas-update-gui.py')
 gui = importlib.util.module_from_spec(spec); spec.loader.exec_module(gui)
+gui.logs_folder = lambda: Path(STATE.name) / 'logs'  # Not the Documents of this person.
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtTest import QTest
 APP = gui.QApplication.instance() or gui.QApplication([])
@@ -35,24 +40,26 @@ class NavigationTests(unittest.TestCase):
         self.assertLess(tabs['home'].geometry().x(), tabs['updates'].geometry().x())
         self.assertLessEqual(tabs['updates'].geometry().right(), tabs['updates'].parentWidget().width())
         self.assertTrue(window.hardware_panel.isVisible())
-        self.assertTrue(window.maintenance_panel.isVisible())
-        self.assertLess(window.hardware_panel.geometry().right(), window.maintenance_panel.geometry().left())
+        self.assertTrue(window.tools_panel.isVisible())
+        self.assertLess(window.hardware_panel.geometry().bottom(), window.tools_panel.geometry().top())
+        self.assertEqual(window.home_scroll.horizontalScrollBar().maximum(), 0)
+        self.assertFalse(window.update_button.isVisible())
         tabs['updates'].click()
         self.assertFalse(window.hardware_panel.isVisible())
-        self.assertFalse(window.maintenance_panel.isVisible())
+        self.assertFalse(window.tools_panel.isVisible())
         self.assertTrue(window.updates_panel.isVisible())
         self.assertEqual({button.text() for button in window.updates_panel.findChildren(gui.QPushButton)},
                          {'Atualizar sistema', 'Atualizar Callas OS'})
         tabs['home'].click()
         self.assertTrue(window.hardware_panel.isVisible())
-        self.assertTrue(window.maintenance_panel.isVisible())
+        self.assertTrue(window.tools_panel.isVisible())
 
     def test_other_distributions_have_three_tabs_and_keep_the_system_update(self):
         with patch.object(gui, 'PORTABLE', True), patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}):
             window = gui.Window(); window.show()
             self.assertEqual(list(window.navigation), ['home', 'appearance', 'apps'])
             self.assertFalse(window.updates_panel.isVisible())
-            button = next(b for b in window.maintenance_panel.findChildren(gui.QPushButton) if b.text() == 'Atualizar sistema')
+            button = next(b for b in window.tools_panel.findChildren(gui.QPushButton) if b.text() == 'Atualizar sistema')
             with patch.object(window, 'start') as start:
                 button.click(); start.assert_called_once_with('sistema')
             # Starting an operation from Programas shows its progress on the first tab.
@@ -61,6 +68,135 @@ class NavigationTests(unittest.TestCase):
                 window.start('central')
             self.assertEqual(window.category, 'home')
             self.assertIs(window.pages.currentWidget(), window.home_page)
+
+    def test_every_tool_opens_something_and_keeps_its_explanation(self):
+        for portable in (False, True):
+            with self.subTest(portable=portable), patch.object(gui, 'PORTABLE', portable), \
+                    patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
+                    patch.object(gui, 'graphics_vendors', return_value=['NVIDIA', 'AMD']):
+                window = gui.Window()
+                groups = window.workstation_tools()
+                titles = [tool[0] for _heading, tools in groups for tool in tools]
+                self.assertEqual(len(titles), len(set(titles)))
+                self.assertEqual(titles, [tile.text() for tile in window.tools_panel.findChildren(gui.ToolTile)])
+                self.assertTrue(all(tool[2] and callable(tool[3]) for _heading, tools in groups for tool in tools))
+                if portable:
+                    self.assertEqual([len(tools) for _heading, tools in groups], [3, 3, 3])
+                else:
+                    # Everything the previous screen offered on Callas OS is still here.
+                    with patch.object(window, 'start') as start:
+                        for _heading, tools in groups:
+                            for title, _icon, _text, slot in tools:
+                                if title in ('Limpeza segura', 'Pacotes órfãos', 'Espaço, backups e VMs', 'HD500G',
+                                             'Reaplicar modo manual', 'Diagnóstico de jogo', 'Atualizar Flatpaks'):
+                                    slot(False)
+                    self.assertEqual({call.args[0] for call in start.call_args_list},
+                                     {action for _title, _icon, action in gui.MAINTENANCE_ACTIONS})
+                    self.assertLessEqual({'Driver NVIDIA', 'Driver AMD', 'Kernel Linux', 'Monitores', 'Armazenamento',
+                                          'Volante G920 e câmbio'}, set(titles))
+
+    def test_banner_keeps_its_height_and_hides_facts_that_do_not_fit(self):
+        window = gui.Window(); window.show()
+        for name in window.fact_order:
+            window.set_fact(name, '620.85.02')
+        heights, shown = set(), []
+        for width in (690, 900, 1500):
+            window.resize(width, 770); APP.processEvents()
+            heights.add(window.banner.height())
+            shown.append(sum(box.isVisible() for box, _label in window.fact_widgets.values()))
+        self.assertEqual(len(heights), 1)
+        self.assertLess(shown[0], shown[-1])
+        self.assertEqual(shown[-1], len(window.fact_order))
+
+    def finish(self, window, code, output=''):
+        """End an operation as the timer would, without running anything."""
+        master, slave = gui.pty.openpty(); os.close(slave)
+        window.master = master; os.set_blocking(master, False)
+        window.notifier = gui.QSocketNotifier(master, gui.QSocketNotifier.Read, window)
+        window.process = Mock(returncode=code)
+        window.process.poll.return_value = code
+        window.live_title = gui.OPERATIONS[window.action][0]
+        window.details.setPlainText(output)
+        with patch.object(gui, 'package_state', return_value={}):
+            window.poll()
+
+    def test_progress_and_result_stay_in_the_button_that_was_clicked(self):
+        with patch.object(gui, 'PORTABLE', True), patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
+                patch.object(gui, 'write_log', return_value=True) as log:
+            window = gui.Window(); window.show()
+            tile = window.tiles['clean']
+            window.action = 'clean'
+            window.process = Mock(); window.process.poll.return_value = None
+            window.stage.setText('Limpando o cache de pacotes')
+            window.details.setPlainText('==> Limpando o cache de pacotes')
+            window.poll()
+            self.assertEqual((tile.state, tile.message), ('running', 'Limpando o cache de pacotes'))
+            tile.click()
+            self.assertIs(window.pages.currentWidget(), window.activity_page)
+            window.navigation['home'].click()
+            self.assertIs(window.pages.currentWidget(), window.home_page)
+            self.finish(window, 0, 'O que foi limpo:\n• Pacotes\nLimpeza segura concluída. Espaço liberado: cerca de 1,1 GiB.')
+            self.assertEqual((tile.state, tile.message), ('done', 'Espaço liberado: cerca de 1,1 GiB'))
+            self.assertIs(window.pages.currentWidget(), window.home_page)
+            text, category = log.call_args.args
+            self.assertEqual(category, 'Manutenção')
+            self.assertIn('Operação: Limpeza segura\nResultado: concluída\nResumo: Espaço liberado', text)
+            window.notice.hide()
+            window.action = 'flatpaks'
+            self.finish(window, 1, 'error: sem internet')
+            self.assertEqual(window.tiles['flatpaks'].state, 'failed')
+            # A failure opens its reason by itself.
+            self.assertIs(window.pages.currentWidget(), window.activity_page)
+            self.assertIn('sem internet', window.live.reading.text())
+            window.close_activity()
+
+    def test_history_reads_new_and_old_logs_without_program_output(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            for name, text in (('Manutenção/a.log', 'Encerrado em: x\nCentral Callas OS 3 · Bazzite\nOperação: Diagnóstico\n'
+                                'Resultado: concluída\nResumo: Tudo certo\n\nKernel: 7\nTPM: 2\nSecure Boot: <sim>\n'),
+                               ('Aplicativos/b.log', 'Encerrado em: x\nCallas OS | 3\nDesinstalar: Spotify | flatpak:x\nCódigo: 1\nfalhou\n'),
+                               ('AUR/c.log', 'texto antigo\n')):
+                (folder / name).parent.mkdir(exist_ok=True); (folder / name).write_text(text)
+                os.utime(folder / name, (1000 - ord(name[-5]), 1000 - ord(name[-5])))
+            (folder / 'AUR/link.log').symlink_to('/etc/passwd')
+            with patch.object(gui, 'logs_folder', return_value=folder):
+                window = gui.Window(); window.show()
+                window.show_activity()
+            titles = [window.history_list.item(row).text().split('\n')[0] for row in range(window.history_list.count())]
+            self.assertEqual(titles, ['Diagnóstico', 'Desinstalar Spotify', 'AUR'])
+            self.assertIn('Tudo certo', window.record.status.text())
+            self.assertIn('&lt;sim&gt;', window.record.reading.text())
+            window.history_list.setCurrentRow(1)
+            self.assertIn('Não concluído', window.record.status.text())
+            self.assertIn('falhou', window.record.reading.text())
+            self.assertNotIn('Código', window.record.reading.text())
+            window.close_activity()
+            self.assertIs(window.pages.currentWidget(), window.home_page)
+            self.assertTrue(window.navigation['home'].isChecked())
+
+    def test_history_opens_from_any_tab_and_returns_to_it(self):
+        with tempfile.TemporaryDirectory() as empty, patch.object(gui, 'logs_folder', return_value=Path(empty)):
+            window = gui.Window(); window.show()
+            window.navigate('apps')
+            page = window.pages.currentWidget()
+            window.history_button.click()
+            self.assertEqual(window.record.stage.text(), 'Nada por aqui ainda')
+            self.assertTrue(window.leave_subpage())
+            self.assertIs(window.pages.currentWidget(), page)
+            window.history_button.click()
+            window.navigation['apps'].click()
+            self.assertIs(window.pages.currentWidget(), page)
+
+    def test_window_buttons_have_the_same_size_and_tabs_are_never_cut(self):
+        window = gui.Window(); window.resize(690, 620); window.show(); APP.processEvents()
+        controls = window.titlebar.findChildren(gui.WindowControl)
+        self.assertEqual([control.kind for control in controls], ['minimize', 'maximize', 'close'])
+        self.assertEqual(len({(control.width(), control.height()) for control in controls}), 1)
+        for width in (690, 829, 830, 1500):
+            window.resize(width, 700); APP.processEvents()
+            for button in (*window.navigation.values(), window.history_button):
+                self.assertGreaterEqual(button.width(), button.sizeHint().width(), (width, button.text()))
 
     def test_update_options_stay_compact_when_window_grows(self):
         window = gui.Window()
@@ -76,19 +212,6 @@ class NavigationTests(unittest.TestCase):
             for button, action in zip(panel.findChildren(gui.QPushButton), ('sistema', 'callas')):
                 button.click()
                 start.assert_called_with(action)
-
-    def test_idle_activity_stays_compact_and_copy_follows_details(self):
-        window = gui.Window()
-        window.show()
-        window.navigate('updates')
-        APP.processEvents()
-        self.assertLess(window.stage.parentWidget().height(), 90)
-        self.assertTrue(window.details_button.isHidden())
-        window.set_details_visible(True)
-        self.assertTrue(window.details_button.isVisible())
-        self.assertTrue(window.copy_button.isVisible())
-        window.set_details_visible(False)
-        self.assertTrue(window.copy_button.isHidden())
 
     def test_submenus_share_one_window_and_back_returns_home(self):
         window = gui.Window(); window.show()

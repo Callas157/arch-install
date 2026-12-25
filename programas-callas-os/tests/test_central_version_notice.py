@@ -134,6 +134,31 @@ class VersionNoticeTests(unittest.TestCase):
                 self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
                 self.assertEqual(window.notice.isVisible(), visible)
 
+    def test_button_keeps_the_new_version_after_no_and_answers_when_asked(self):
+        window = self.window(portable_gui)
+        self.assertTrue(window.update_button.isVisible())
+        self.assertFalse(self.window(gui).update_button.isVisible())
+        with tempfile.TemporaryDirectory() as temporary:
+            fake = Path(temporary) / 'curl'
+            original = portable_gui.QProcess.start
+
+            def ask(script):
+                fake.write_text('#!/bin/sh\n' + script); fake.chmod(0o755)
+                with patch.object(portable_gui.QProcess, 'start', lambda process, program, arguments: original(
+                        process, str(fake) if program == 'curl' else program, arguments)):
+                    window.update_button.click()
+                self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
+                return window.notice.title.text()
+            self.assertEqual(ask('exit 6\n'), 'Não consegui verificar')
+            window.notice.buttons[0].click()
+            self.assertEqual(ask('echo 3.50.0\n'), 'Central atualizada')
+            window.notice.buttons[0].click()
+            self.assertEqual(ask('echo 3.51.0\n'), 'Nova versão disponível')
+        window.notice.buttons[2].click()
+        self.assertEqual(window.update_button.text(), 'Atualizar para 3.51.0')
+        window.update_button.click()
+        self.assertTrue(window.notice.isVisible())
+
     def test_portable_update_needs_no_password_and_offers_to_reopen(self):
         window = self.window(portable_gui)
         command = portable_gui.action_command('central')

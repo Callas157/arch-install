@@ -123,6 +123,7 @@ def vm_report(user):
                 print(f'{used:.1f} MiB usados | {state} | {path}')
 
 def clean(user):
+    before = shutil.disk_usage('/').free
     with open('/run/put-update.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         with storage().Backups(user) as backups:
@@ -136,7 +137,10 @@ def clean(user):
         run(['/usr/local/libexec/callas-logs', '--prune-root'])
         storage().as_user(user, ['/usr/local/libexec/callas-logs', '--prune'])
         storage().as_user(user, ['/usr/local/libexec/callas-kernel-policy', '--kernel-cache-clear'])
-        print('Limpeza segura concluída. Órfãos, VMs, ISOs, navegador e caches de shaders não foram removidos.')
+        freed = (shutil.disk_usage('/').free - before) / 1024**2
+        size = f'{freed / 1024:.1f} GiB'.replace('.', ',') if freed >= 1024 else f'{freed:.0f} MiB'
+        result = f'Espaço liberado: cerca de {size}.' if freed >= 1 else 'Não havia o que remover: o sistema já estava limpo.'
+        print(f'Limpeza segura concluída. {result} Órfãos, VMs, ISOs, navegador e caches de shaders não foram removidos.')
 
 def prune_builds():
     if not BUILD_ROOT.is_dir() or BUILD_ROOT.is_symlink(): return

@@ -52,25 +52,44 @@ class PlatformDetectionTests(unittest.TestCase):
 class CleanTests(unittest.TestCase):
     PLATFORM = {'family': 'fedora', 'manager': 'rpm-ostree', 'immutable': True}
 
-    def clean(self, free, codes=(0, 0)):
+    def clean(self, free, code=0, flatpak=0, left=('org.a.Platform/x86_64/1',)):
         output = io.StringIO()
-        with patch.object(portable, 'execute', side_effect=codes) as execute, \
-                patch.object(portable.shutil, 'which', return_value='/usr/bin/flatpak'), \
-                patch.object(portable.shutil, 'disk_usage', side_effect=[Mock(free=value) for value in free]), \
-                patch.object(portable.os, 'sync'), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            code = portable.clean_system(self.PLATFORM)
-        return code, output.getvalue(), [call.args[0][0] for call in execute.call_args_list]
+        commands = []
+        lists = [{'org.a.Platform/x86_64/1', 'org.old.Platform/x86_64/1'}, set(left)]
 
-    def test_says_how_much_was_freed_and_never_removes_applications(self):
-        code, output, commands = self.clean((0, 1536 * 1024**2))
+        def references(*command):
+            return {'org.gl.nvidia/x86_64/1.4'} if command[0] == 'pin' else lists.pop(0)
+
+        def run(command, **options):
+            commands.append(command)
+            return Mock(returncode=flatpak, stdout='pinned and won\'t be removed', stderr='')
+        with patch.object(portable, 'execute', side_effect=lambda batch: commands.extend(batch) or code), \
+                patch.object(portable, 'flatpak_references', side_effect=references), \
+                patch.object(portable.subprocess, 'run', side_effect=run), \
+                patch.object(portable.shutil, 'which', return_value='/usr/bin/flatpak'), \
+                patch.object(portable.shutil, 'disk_usage', side_effect=[Mock(free=value * 1024**2) for value in free]), \
+                patch.object(portable.os, 'sync'), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            result = portable.clean_system(self.PLATFORM)
+        return result, output.getvalue(), commands
+
+    def test_says_what_was_cleaned_and_what_stayed(self):
+        code, output, commands = self.clean((0, 1024, 1536, 1536))
         self.assertEqual(code, 0)
+        self.assertIn('Pacotes baixados e temporários do sistema: cerca de 1,0 GiB', output)
+        self.assertIn('Componentes Flatpak sem uso: 1 (org.old.Platform), cerca de 512 MiB', output)
+        self.assertIn('1 componentes Flatpak protegidos', output)
         self.assertIn('Limpeza segura concluída. Espaço liberado: cerca de 1,5 GiB.', output)
+        # The English list of what stays once looked like a list of removals.
+        self.assertNotIn('pinned', output)
         self.assertEqual(commands, [['sudo', '-A', '--', 'rpm-ostree', 'cleanup', '--base', '--repomd'],
                                     ['flatpak', 'uninstall', '--unused', '--noninteractive', '--assumeyes']])
 
     def test_nothing_to_remove_and_failure_are_different(self):
-        self.assertIn('já estava limpo', self.clean((10, 10))[1])
-        code, output, commands = self.clean((10, 10), (1, 0))
+        both = ('org.a.Platform/x86_64/1', 'org.old.Platform/x86_64/1')
+        output = self.clean((10, 10, 10, 10), left=both)[1]
+        self.assertIn('já estava limpo', output)
+        self.assertIn('Componentes Flatpak sem uso: nenhum', output)
+        code, output, commands = self.clean((10, 10, 10, 10), code=1, left=both)
         self.assertEqual((code, len(commands)), (1, 2))
         self.assertIn('Não foi possível limpar o cache de pacotes', output)
         self.assertNotIn('concluída', output)

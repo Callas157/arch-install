@@ -13,6 +13,9 @@ import time
 
 CATEGORIES = ('Callas OS Update', 'Sistema e Pacman', 'Kernel Linux', 'Driver NVIDIA',
               'Aplicativos', 'AUR', 'Seguranca e Firewall', 'Instalacao', 'Manutencao', 'Janelas', 'Jogos')
+# Beside the Central of other distributions, only the folders in use are created.
+PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
+if PORTABLE: CATEGORIES = ('Sistema', 'Aplicativos', 'Manutenção', 'Central')
 MAX_FILE = 2 * 1024**2
 MAX_TOTAL = 128 * 1024**2
 MAX_AGE = 30 * 86400
@@ -44,7 +47,7 @@ def prepare():
                 while dest.exists(): dest = base / (dest.name + '-' + str(time.time_ns()))
                 shutil.move(str(old), str(dest))
     base.mkdir(mode=0o700, exist_ok=True)
-    for category in CATEGORIES:
+    for category in () if PORTABLE else CATEGORIES:
         (base / category).mkdir(mode=0o700, exist_ok=True)
     return base
 
@@ -111,6 +114,7 @@ def write_log(category, data, origin=None):
     if os.geteuid() == 0 or category not in CATEGORIES:
         raise ValueError('Categoria ou usuário inválido')
     base = prepare()
+    (base / category).mkdir(mode=0o700, exist_ok=True)
     if origin is not None:
         if not re.fullmatch(r'[A-Za-z0-9_.-]{1,160}', origin): raise ValueError('Origem inválida')
         filename = origin if origin.endswith('.log') else origin + '.log'

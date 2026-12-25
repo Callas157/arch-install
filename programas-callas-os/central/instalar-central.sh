@@ -71,6 +71,7 @@ programs=(
     atualizador/callas-appearance.py
     atualizador/callas-widget.py
     atualizador/callas-uninstall.py
+    atualizador/callas-logs.py
     temas/callas-dolphin.py
     central/callas-central-portable.py
     central/callas-portable-apps.py

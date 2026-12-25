@@ -1,5 +1,15 @@
 # Histórico do Callas OS
 
+## 3.65.0 — 2026-12-24
+
+- Estação de trabalho refeita: kernel, driver de vídeo, Plasma e sessão no topo, medidores de processador, memória, placa de vídeo e armazenamento, e ferramentas em três grupos.
+- A barra de atividade saiu da parte de baixo. O andamento e o resultado aparecem no próprio botão clicado.
+- Página Histórico, com data, resultado e detalhes de cada operação em texto normal, e o botão que abre a pasta de logs. Ela abre sozinha quando algo falha, pede resposta ou precisa reiniciar.
+- Em outras distribuições, as operações também são salvas em Documentos, e o botão Procurar atualização fica no topo.
+- Limpeza segura explica em português o que foi limpo e o que foi mantido.
+- Minimizar, maximizar e fechar redesenhados no mesmo tamanho.
+- Corrigido no Callas OS: em btrfs, uma cópia de segurança nova podia substituir outra de mesmo nome.
+
 ## 3.64.0 — 2026-12-24
 
 - **Callas Periféricos 1.2.0**: ícone novo na bandeja, branco e chapado como os outros ao lado do relógio: uma bateria com botões de controle. No KDE, ele fica ao lado do ícone de internet, separado dos ícones de Discord, Steam e outros programas. O ícone colorido continua no menu do sistema e na janela.
