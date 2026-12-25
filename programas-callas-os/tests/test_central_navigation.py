@@ -97,6 +97,13 @@ class NavigationTests(unittest.TestCase):
                                          set(titles))
                 self.assertFalse([title for title in titles if 'Volante' in title])
 
+    def test_columns_of_the_workstation_leave_no_hole(self):
+        for vendors in ((), ('NVIDIA',)):
+            with patch.object(gui, 'graphics_vendors', return_value=vendors):
+                window = gui.Window()
+                self.assertEqual([len(tools) for _heading, tools in window.workstation_tools()], [4, 4, 4])
+                window.close(); window.deleteLater()
+
     def test_banner_keeps_its_height_and_hides_facts_that_do_not_fit(self):
         window = gui.Window(); window.show()
         for name in window.fact_order:

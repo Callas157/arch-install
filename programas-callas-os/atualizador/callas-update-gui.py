@@ -4193,13 +4193,13 @@ class Window(QWidget):
                 ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
                 ('Kernel Linux', 'system-software-update', 'Escolha o kernel e o Secure Boot',
                  lambda _checked=False: self.kernel()),
-                ('Pacotes órfãos', 'applications-all', 'Mostra o que ficou sem uso', run('orphans')),
                 ('Espaço, backups e VMs', 'folder-open', 'Mostra o que ocupa o disco', run('report')),
                 ('Reaplicar modo manual', 'appointment-soon', 'Nada atualiza sozinho', run('repair')))),
             ('Aplicativos e jogos', (
                 ('Atualizar Flatpaks', 'system-software-update', 'Só os aplicativos Flatpak', run('flatpaks')),
                 ('Desinstalar aplicativos', 'edit-delete', 'Remove e mostra o que sobrou',
                  lambda _checked=False: self.uninstall_apps()),
+                ('Pacotes órfãos', 'applications-all', 'Mostra o que ficou sem uso', run('orphans')),
                 ('Diagnóstico de jogo', 'view-list-details', 'Junta os registros do último jogo', run('games')))),
             ('Computador', (
                 ('Monitores', 'video-display', 'Escolha a tela principal', lambda _checked=False: self.monitors()),

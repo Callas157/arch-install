@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.68.2 — 2026-12-25
+
+- Estação de trabalho reorganizada no Callas OS: as três colunas têm a mesma altura, sem o espaço vazio que ficou no lugar do quadro do volante. Pacotes órfãos passou para Aplicativos e jogos.
+
 ## 3.68.1 — 2026-12-25
 
 - Atualizar a Central pelo Callas OS Update não pede mais para reiniciar o computador. Se a Central mudou, ela oferece Reabrir agora e volta na versão nova. O reinício só aparece se kernel, driver ou outro componente essencial tiver mudado.
