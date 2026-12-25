@@ -164,13 +164,20 @@ Keywords=Callas;Plasma;Fedora;CachyOS;Bazzite;Flatpak;
 StartupNotify=true
 StartupWMClass=io.github.Callas157.AtualizadorDoSistema
 DESKTOP
-cat > "$tmp/callas-update.svg" <<'SVG'
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><rect x="3" y="3" width="58" height="58" rx="16" fill="#08090b" stroke="#2b3e4c"/><path d="M46 22a17 17 0 0 0-27-2l-4 5m0-10v10h10m-7 17a17 17 0 0 0 27 2l4-5m0 10V39H39" fill="none" stroke="#57cff4" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-SVG
+python3 - "$tmp/stage" > "$tmp/callas-update.svg" <<'PYTHON'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('art', sys.argv[1] + '/glass-art.py')
+art = importlib.util.module_from_spec(spec); spec.loader.exec_module(art)
+sys.stdout.buffer.write(art.central())
+PYTHON
 install -m 0644 "$tmp/io.github.Callas157.AtualizadorDoSistema.desktop" "$applications/io.github.Callas157.AtualizadorDoSistema.desktop"
 install -m 0644 "$tmp/callas-update.svg" "$icons/callas-update.svg"
 if command -v update-desktop-database >/dev/null; then update-desktop-database "$applications" || true; fi
 if command -v kbuildsycoca6 >/dev/null; then kbuildsycoca6 >/dev/null 2>&1 || true; fi
+# O Plasma guarda os ícones na memória; este aviso faz a barra e o menu lerem o novo.
+if command -v gdbus >/dev/null; then
+    gdbus emit --session --object-path /KIconLoader --signal org.kde.KIconLoader.iconChanged 0 >/dev/null 2>&1 || true
+fi
 register_version "$version"
 printf 'Central Callas OS %s instalada para %s. Abra-a pelo menu do KDE Plasma.\n' "$version" "$distribution"
 printf 'Instalação por usuário: %s\n' "$app"

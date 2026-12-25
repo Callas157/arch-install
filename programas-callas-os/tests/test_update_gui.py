@@ -245,6 +245,11 @@ class UpdaterGuiTests(unittest.TestCase):
             self.assertIn(str(target), (home / 'Documentos/Callas OS/atualizador-do-sistema.sh').read_text())
             self.assertEqual((target.parent / 'callas-update-askpass').stat().st_mode & 0o777, 0o755)
 
+    def test_every_copy_of_the_central_icon_is_the_same(self):
+        spec = importlib.util.spec_from_file_location('glass_art', ROOT / 'temas/glass-art.py')
+        art = importlib.util.module_from_spec(spec); spec.loader.exec_module(art)
+        self.assertEqual(load('callas-update-gui-install').ICON.encode(), art.central())
+
     def test_redeploy_keeps_the_current_central_icon(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

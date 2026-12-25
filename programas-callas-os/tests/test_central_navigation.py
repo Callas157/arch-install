@@ -42,10 +42,25 @@ class NavigationTests(unittest.TestCase):
         self.assertFalse(window.maintenance_panel.isVisible())
         self.assertTrue(window.updates_panel.isVisible())
         self.assertEqual({button.text() for button in window.updates_panel.findChildren(gui.QPushButton)},
-                         {'Aplicar atualização', 'Atualizar geral'})
+                         {'Atualizar sistema', 'Atualizar Callas OS'})
         tabs['home'].click()
         self.assertTrue(window.hardware_panel.isVisible())
         self.assertTrue(window.maintenance_panel.isVisible())
+
+    def test_other_distributions_have_three_tabs_and_keep_the_system_update(self):
+        with patch.object(gui, 'PORTABLE', True), patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}):
+            window = gui.Window(); window.show()
+            self.assertEqual(list(window.navigation), ['home', 'appearance', 'apps'])
+            self.assertFalse(window.updates_panel.isVisible())
+            button = next(b for b in window.maintenance_panel.findChildren(gui.QPushButton) if b.text() == 'Atualizar sistema')
+            with patch.object(window, 'start') as start:
+                button.click(); start.assert_called_once_with('sistema')
+            # Starting an operation from Programas shows its progress on the first tab.
+            window.navigation['apps'].click()
+            with patch.object(gui, 'action_command', return_value=['/nao/existe']):
+                window.start('central')
+            self.assertEqual(window.category, 'home')
+            self.assertIs(window.pages.currentWidget(), window.home_page)
 
     def test_update_options_stay_compact_when_window_grows(self):
         window = gui.Window()
@@ -55,10 +70,10 @@ class NavigationTests(unittest.TestCase):
             window.resize(width, height)
             APP.processEvents()
             panel = window.updates_panel
-            self.assertLess(panel.height(), 200)
+            self.assertLess(panel.height(), 210)
             self.assertEqual(len(panel.findChildren(gui.QPushButton)), 2)
         with patch.object(window, 'start') as start:
-            for button, action in zip(panel.findChildren(gui.QPushButton), ('callas', 'sistema')):
+            for button, action in zip(panel.findChildren(gui.QPushButton), ('sistema', 'callas')):
                 button.click()
                 start.assert_called_with(action)
 

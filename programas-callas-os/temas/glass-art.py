@@ -99,10 +99,21 @@ def folder(accent, highlight, glyph, rim=None):
 
 
 def central():
+    """Shield of the brand drawn as a C, around its crystal."""
     return svg(
-        '<rect x="3" y="3" width="58" height="58" rx="16" fill="#08090b" stroke="#2b3e4c"/>'
-        '<path d="M46 22a17 17 0 0 0-27-2l-4 5m0-10v10h10m-7 17a17 17 0 0 0 27 2l4-5m0 10V39H39" '
-        'fill="none" stroke="#57cff4" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>', 64)
+        '<defs><linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="10" y1="6" x2="50" y2="60"><stop '
+        'offset="0" stop-color="#7df0ff"/><stop offset=".45" stop-color="#3f9dff"/><stop offset="1" '
+        'stop-color="#8a4dff"/></linearGradient><linearGradient id="core" gradientUnits="userSpaceOnUse" '
+        'x1="32" y1="2" x2="32" y2="62"><stop offset="0" stop-color="#101d38"/><stop offset="1" '
+        'stop-color="#070a16"/></linearGradient></defs>'
+        '<path d="M32 2 58 10V31C58 46 47 56.500 32 62 17 56.500 6 46 6 31V10Z" fill="url(#core)"/>'
+        '<path d="M58 10 32 2 6 10V31C6 46 17 56.500 32 62 43 58 51.700 51.300 55.700 42.500L46.500 '
+        '38.500C43.800 44.500 39.200 48.900 32 52 21.500 47.500 15.500 40.500 15.500 31V17L32 12 48.500 '
+        '17V24L58 20Z" fill="url(#rim)"/>'
+        '<path d="M33 18.5V31.5H24Z" fill="#d5fbff"/>'
+        '<path d="M33 18.5V31.5H42Z" fill="#62c9ff"/>'
+        '<path d="M33 44.5V31.5H24Z" fill="#4b8dff"/>'
+        '<path d="M33 44.5V31.5H42Z" fill="#7a45f0"/>', 64)
 
 
 def install(stage, share, theme, palette, *, panel, menu, write, search=None,

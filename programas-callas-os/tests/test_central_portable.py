@@ -1,5 +1,7 @@
 """Distribution-specific command selection for the standalone KDE Central."""
+import contextlib
 import importlib.util
+import io
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -47,6 +49,33 @@ class PlatformDetectionTests(unittest.TestCase):
         self.assertFalse(portable.is_plasma({'XDG_CURRENT_DESKTOP': 'GNOME'}))
 
 
+class CleanTests(unittest.TestCase):
+    PLATFORM = {'family': 'fedora', 'manager': 'rpm-ostree', 'immutable': True}
+
+    def clean(self, free, codes=(0, 0)):
+        output = io.StringIO()
+        with patch.object(portable, 'execute', side_effect=codes) as execute, \
+                patch.object(portable.shutil, 'which', return_value='/usr/bin/flatpak'), \
+                patch.object(portable.shutil, 'disk_usage', side_effect=[Mock(free=value) for value in free]), \
+                patch.object(portable.os, 'sync'), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = portable.clean_system(self.PLATFORM)
+        return code, output.getvalue(), [call.args[0][0] for call in execute.call_args_list]
+
+    def test_says_how_much_was_freed_and_never_removes_applications(self):
+        code, output, commands = self.clean((0, 1536 * 1024**2))
+        self.assertEqual(code, 0)
+        self.assertIn('Limpeza segura concluída. Espaço liberado: cerca de 1,5 GiB.', output)
+        self.assertEqual(commands, [['sudo', '-A', '--', 'rpm-ostree', 'cleanup', '--base', '--repomd'],
+                                    ['flatpak', 'uninstall', '--unused', '--noninteractive', '--assumeyes']])
+
+    def test_nothing_to_remove_and_failure_are_different(self):
+        self.assertIn('já estava limpo', self.clean((10, 10))[1])
+        code, output, commands = self.clean((10, 10), (1, 0))
+        self.assertEqual((code, len(commands)), (1, 2))
+        self.assertIn('Não foi possível limpar o cache de pacotes', output)
+        self.assertNotIn('concluída', output)
+
+
 class PackageCommandTests(unittest.TestCase):
     @staticmethod
     def update_commands_for_test(platform):
@@ -85,7 +114,7 @@ class PackageCommandTests(unittest.TestCase):
         expected = {
             'pacman': ['pacman', '-Sc', '--noconfirm'],
             'dnf': ['dnf', 'clean', 'packages'],
-            'rpm-ostree': ['rpm-ostree', 'cleanup', '--repomd'],
+            'rpm-ostree': ['rpm-ostree', 'cleanup', '--base', '--repomd'],
             'apt': ['apt-get', 'clean'],
             'zypper': ['zypper', 'clean', '--all'],
         }

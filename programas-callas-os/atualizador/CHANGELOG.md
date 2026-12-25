@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.63.0 — 2026-12-24
+
+- **Ícone novo da Central**: o escudo do Callas OS em forma de C, com o cristal no centro.
+- A aba **Atualizações** existe só no Callas OS, com duas opções: **Atualizar sistema** (antigo Atualizar geral) e **Atualizar Callas OS** (Callas OS Update). Nas outras distribuições, a Central tem três abas, e **Atualizar sistema** fica em **Estação de trabalho → Manutenção**.
+- **Limpeza segura** avisa em um pop-up quando termina. Fora do Callas OS, ela também remove componentes Flatpak que nenhum aplicativo usa e mostra quanto espaço liberou. Antes, no Bazzite, ela limpava só um cache pequeno e não dizia nada.
+
 ## 3.62.0 — 2026-12-24
 
 - A aba **Programas** foi redesenhada: cartões menores, quatro por linha no tamanho inicial da janela, que se reorganizam quando ela muda de tamanho.

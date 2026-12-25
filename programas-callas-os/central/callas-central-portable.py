@@ -184,7 +184,7 @@ def cleanup_command(platform):
     commands = {
         'pacman': ['pacman', '-Sc', '--noconfirm'],
         'dnf': ['dnf', 'clean', 'packages'],
-        'rpm-ostree': ['rpm-ostree', 'cleanup', '--repomd'],
+        'rpm-ostree': ['rpm-ostree', 'cleanup', '--base', '--repomd'],
         'apt': ['apt-get', 'clean'],
         'zypper': ['zypper', 'clean', '--all'],
     }
@@ -192,6 +192,29 @@ def cleanup_command(platform):
         return commands[platform['manager']]
     except KeyError as exc:
         raise ValueError('Gerenciador de pacotes não suportado.') from exc
+
+
+def clean_system(platform):
+    """Remove only what is downloaded again when needed: package cache and runtimes without any app."""
+    place = '/var' if platform.get('immutable') else '/'
+    before = shutil.disk_usage(place).free
+    print('==> Limpando o cache de pacotes', flush=True)
+    pending = []
+    if execute([['sudo', '-A', '--', *cleanup_command(platform)]]):
+        pending.append('o cache de pacotes')
+    if shutil.which('flatpak'):
+        print('==> Removendo componentes Flatpak que nenhum aplicativo usa', flush=True)
+        if execute([['flatpak', 'uninstall', '--unused', '--noninteractive', '--assumeyes']]):
+            pending.append('os componentes Flatpak')
+    os.sync()
+    freed = (shutil.disk_usage(place).free - before) / 1024**2
+    size = f'{freed / 1024:.1f} GiB'.replace('.', ',') if freed >= 1024 else f'{freed:.0f} MiB'
+    result = f'Espaço liberado: cerca de {size}.' if freed >= 1 else 'Não havia o que remover: o sistema já estava limpo.'
+    if pending:
+        print('Não foi possível limpar ' + ' e '.join(pending) + '.', file=sys.stderr, flush=True)
+        return 1
+    print(f'Limpeza segura concluída. {result} Seus arquivos e aplicativos não foram alterados.', flush=True)
+    return 0
 
 
 def system_report(platform, runner=subprocess.run):
@@ -290,7 +313,7 @@ def main(argv=None):
             print(system_report(host_platform()))
             return 0
         if args.clean:
-            return execute([cleanup_command(platform)])
+            return clean_system(platform)
         if args.update:
             code = execute(update_commands(platform))
             if code == 0 and reboot_staged(platform):

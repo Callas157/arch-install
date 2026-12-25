@@ -46,6 +46,8 @@ PUBLISHED_VERSION = ('https://raw.githubusercontent.com/Callas157/arch-install/m
 PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
 PORTABLE_HELPER = Path(__file__).resolve().with_name('callas-central-portable.py')
 _PORTABLE_PLATFORM = None
+# Other distributions have no Atualizações tab: the system update sits in Manutenção.
+UPDATES_PLACE = 'em Estação de trabalho' if PORTABLE else 'na aba Atualizações'
 DEFAULT_ICONS = Path('/usr/local/share/callas-os/default-app-icons.json')
 MONITORS_HELPER = '/usr/local/libexec/callas-monitores'
 if PORTABLE:
@@ -1138,7 +1140,7 @@ class NativeAppsDialog(QDialog):
             primary.setEnabled(False)
             primary.setToolTip('Funciona sozinho, sem janela para abrir.')
         elif system:
-            primary.setToolTip('Vem com o sistema: é atualizado na aba Atualizações e não pode ser removido.')
+            primary.setToolTip(f'Vem com o sistema: é atualizado {UPDATES_PLACE} e não pode ser removido.')
         primary.clicked.connect(lambda checked=False, item=app: self.launch_or_install(item))
         actions = QHBoxLayout(); actions.setSpacing(6)
         actions.addWidget(primary, 1)
@@ -1202,8 +1204,8 @@ class NativeAppsDialog(QDialog):
             self.change_program(app, 'Atualizar', confirmed=False)
         elif getattr(self, 'controller', None):
             self.ask('Atualizado junto com o sistema',
-                     f'{app["title"]} recebe versões novas quando o sistema é atualizado. Abrir a aba Atualizações?',
-                     'Abrir Atualizações', lambda: self.controller.navigate('updates'))
+                     f'{app["title"]} recebe versões novas quando o sistema é atualizado, {UPDATES_PLACE}. Abrir agora?',
+                     'Abrir', lambda: self.controller.navigate('home' if PORTABLE else 'updates'))
 
     def update_all(self, confirmed=False):
         """Update every installed program of the list, one source at a time."""
@@ -1216,7 +1218,7 @@ class NativeAppsDialog(QDialog):
             system = [app['title'] for app in apps if app['source'] == 'native' and app not in chosen]
             text = ('Os programas instalados desta lista serão atualizados, um de cada vez. '
                     'Feche os que estiverem abertos. A senha de administrador pode ser pedida.')
-            if system: text += '\n\nFicam para a aba Atualizações, junto com o sistema: ' + ', '.join(system) + '.'
+            if system: text += f'\n\nEstes são atualizados junto com o sistema, {UPDATES_PLACE}: ' + ', '.join(system) + '.'
             self.ask('Atualizar todos os programas?', text, 'Atualizar todos', lambda: self.update_all(True))
             return
         user = pwd.getpwuid(os.getuid()).pw_name
@@ -1943,7 +1945,7 @@ class KernelDialog(QDialog):
         'cachyos-eac-signing-key, além dos módulos compatíveis que o computador precisar. '
         'O perfil para Fortnite e outros jogos com EAC exige a CA do CachyOS na UEFI, '
         'Secure Boot, TPM 2.0 e IOMMU. Em NVIDIA Open DKMS, a instalação pode atualizar '
-        'a pilha NVIDIA para a versão exigida pelo módulo assinado. Atualizar geral '
+        'a pilha NVIDIA para a versão exigida pelo módulo assinado. Atualizar sistema '
         'mantém os componentes do perfil sincronizados.'
     )
 
@@ -2079,7 +2081,7 @@ class KernelDialog(QDialog):
                                 f"Secure Boot: {state.get('secure_boot', '—')}  ·  TPM 2.0: {state.get('tpm2', '—')}")
             self.lts.setText(f"Arch Linux LTS · recuperação  ·  {state.get('lts') or 'pacote ausente'}")
             version = state.get('cachyos')
-            self.cachyos_status.setText(f'Kernel padrão {version} instalado. Mantido por Atualizar geral.' if version
+            self.cachyos_status.setText(f'Kernel padrão {version} instalado. Mantido por Atualizar sistema.' if version
                                         else 'Não instalado. A Central usa o repositório oficial assinado do CachyOS.')
             setup = ('Componentes EAC instalados.' if state.get('eac_packages')
                      else 'Componentes EAC opcionais.')
@@ -2207,7 +2209,7 @@ class KernelDialog(QDialog):
             'eac-once': ('Testar CachyOS EAC', 'Selecionar a entrada assinada do CachyOS para o próximo boot?'),
             'eac-default': ('Usar CachyOS EAC como principal',
                             'Priorizar a entrada assinada do CachyOS EAC na UEFI? '
-                            'Atualizar geral manterá essa preferência e atualizará o kernel e seus componentes.'),
+                            'Atualizar sistema manterá essa preferência e atualizará o kernel e seus componentes.'),
         }[profile]
         self.controller.confirm_action(title, text, lambda: self.controller.start('boot-profile:' + profile, True),
                                        'Aplicar')
@@ -3134,7 +3136,7 @@ class Window(QWidget):
                 ('Estação de trabalho', 'go-home', 'home'),
                 ('Aparência', 'preferences-desktop-theme', 'appearance'),
                 ('Programas', 'applications-all', 'apps'),
-                ('Atualizações', 'system-software-update', 'updates')):
+                *(() if PORTABLE else (('Atualizações', 'system-software-update', 'updates'),))):
             button = self.button(title, icon, lambda checked=False, key=category: self.navigate(key))
             button.setObjectName('navItem')
             button.setCheckable(True)
@@ -3219,12 +3221,13 @@ class Window(QWidget):
              ('Abrir arquivos', 'folder-open', 'files'),
              ('Limpeza segura', 'edit-clear', 'clean'),
              ('Diagnóstico do sistema', 'view-list-details', 'report'),
-             ('Atualizar Flatpaks', 'system-software-update', 'flatpaks'))
+             ('Atualizar Flatpaks', 'system-software-update', 'flatpaks'),
+             ('Atualizar sistema', 'system-upgrade', 'sistema'))
             if PORTABLE else MAINTENANCE_ACTIONS)
         for title, icon, action in maintenance_actions:
             self.add_workstation_action(
                 maintenance, title, icon,
-                (lambda checked=False, key=action: self.start(key)) if action in ('flatpaks', 'clean', 'report')
+                (lambda checked=False, key=action: self.start(key)) if action in ('flatpaks', 'clean', 'report', 'sistema')
                 else (lambda checked=False, key=action: self.launch_desktop_action(key)))
         hardware.addStretch()
         maintenance.addStretch()
@@ -3234,28 +3237,19 @@ class Window(QWidget):
         updates = QVBoxLayout(self.updates_panel)
         updates.setContentsMargins(16, 12, 16, 12)
         updates.setSpacing(10)
-        if PORTABLE:
+        if not PORTABLE:
             self.add_update_option(
                 updates, 'Sistema', 'system-software-update',
-                'Atualiza pelo gerenciador da distribuição. No Bazzite e em outros sistemas atômicos, a nova imagem entra após reiniciar.',
+                'Arch Linux por inteiro: aplicativos, drivers e kernel (antigo Atualizar geral).',
                 'Atualizar sistema', 'sistema', primary=True)
-            divider = QFrame(objectName='updateDivider'); divider.setFixedHeight(1); updates.addWidget(divider)
-            self.add_update_option(
-                updates, 'Aplicativos Flatpak', 'system-software-update',
-                'Atualiza aplicativos Flatpak sem executar uma atualização do sistema.',
-                'Atualizar Flatpaks', 'flatpaks')
-        else:
-            self.add_update_option(
-                updates, 'Callas OS Update', 'system-upgrade',
-                'Aplica mudanças do Callas OS em aplicativos e configurações. Preserva o kernel e o driver NVIDIA.',
-                'Aplicar atualização', 'callas', primary=True)
             divider = QFrame(objectName='updateDivider')
             divider.setFixedHeight(1)
             updates.addWidget(divider)
             self.add_update_option(
-                updates, 'Sistema Arch', 'system-software-update',
-                'Atualiza o Arch e os aplicativos. Pode incluir uma nova versão do kernel e dos headers.',
-                'Atualizar geral', 'sistema')
+                updates, 'Callas OS Update', 'system-upgrade',
+                'Baixa do GitHub as novidades do Callas OS: Central, temas e configurações. '
+                'Preserva o kernel e o driver NVIDIA.',
+                'Atualizar Callas OS', 'callas')
         layout.addWidget(self.updates_panel, alignment=Qt.AlignTop)
         self.show_category('home')
 
@@ -3729,8 +3723,9 @@ class Window(QWidget):
         if self.operation_busy() or self.pending_confirmation: return
         self.return_home()
         if self.category == 'apps':
-            self.show_category('updates')
-            self.remember_tab('updates')
+            place = 'home' if PORTABLE else 'updates'
+            self.show_category(place)
+            self.remember_tab(place)
         command = action_command(action)
         if not Path(command[0]).is_file():
             self.stage.setText('Função indisponível'); self.status.setText('O auxiliar desta função não está instalado: ' + command[0]); return
@@ -3747,7 +3742,7 @@ class Window(QWidget):
             return
         if not confirmed and action in ('sistema', 'repair'):
             title, text = ((('Atualizar sistema', 'Executar a atualização pelo gerenciador nativo desta distribuição? Ela pode incluir kernel e drivers; no Bazzite e em sistemas atômicos, a nova imagem será aplicada após reiniciar.')
-                            if PORTABLE else ('Atualizar geral', 'Atualizar o sistema e os aplicativos? Esta função inclui kernel, com as proteções existentes do Callas OS.'))
+                            if PORTABLE else ('Atualizar sistema', 'Atualizar o sistema e os aplicativos? Esta função inclui kernel, com as proteções existentes do Callas OS.'))
                 if action == 'sistema' else ('Atualizações manuais', 'Desativar os agendamentos de atualização e manter somente os botões manuais da Central?'))
             self.confirm_action(title, text, lambda: self.start(action, True)); return
         self.action = action
@@ -3761,6 +3756,8 @@ class Window(QWidget):
         self.status.setText('Aguardando autorização. Depois, acompanhe as etapas abaixo.')
         self.bar.setRange(0, 0)
         self.bar.show()
+        # In a small window the progress would start below the visible part.
+        QTimer.singleShot(0, self.bar, lambda: self.reveal_details(self.bar))
         env = os.environ.copy()
         env['SUDO_ASKPASS'] = str(Path(__file__).resolve().with_name('callas-update-askpass'))
         env['PYTHONUNBUFFERED'] = '1'
@@ -3768,7 +3765,7 @@ class Window(QWidget):
         env.pop('CALLAS_KERNEL_UPDATE_CONTEXT', None)
         master, slave = pty.openpty()
         try:
-            unprivileged = action == 'codex' or (PORTABLE and action in ('flatpaks', 'report', 'central'))
+            unprivileged = action == 'codex' or (PORTABLE and action in ('flatpaks', 'report', 'central', 'clean'))
             argv = command if unprivileged else ['/usr/bin/sudo', '-A', '--', *command]
             self.process = subprocess.Popen(argv,
                 stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True, close_fds=True)
@@ -3864,6 +3861,12 @@ class Window(QWidget):
             if self.action == 'secure-boot-prepare':
                 self.status.setText('Entradas assinadas prontas. Confira nos detalhes se o firmware já confia no certificado.')
                 self.set_details_visible(True)
+            if self.action == 'clean':
+                lines = [line for line in self.details.toPlainText().splitlines()
+                         if line.startswith('Limpeza segura concluída')]
+                text = lines[-1].partition('. ')[2] if lines else ''
+                self.status.setText(text or 'O cache e as sobras antigas foram removidos.')
+                self.show_notice('Limpeza segura concluída', self.status.text(), (('Entendi', lambda: None),))
             if self.action == 'disks':
                 self.status.setText('Consulte os detalhes para ver os volumes montados e os que precisam de atenção.')
             if self.action.startswith(('nvidia:', 'nvidia-repair:')):
@@ -3909,7 +3912,7 @@ class Window(QWidget):
                     self.status.setText('Concluído. Não foi possível verificar automaticamente a necessidade de reinício.')
         elif code == 2 and self.action in ('nativos', 'flatpaks'):
             self.bar.setValue(0); self.stage.setText('Algumas atualizações ficaram pendentes')
-            self.status.setText('Consulte os detalhes. Aplicativos podem aguardar a função Atualizar geral.')
+            self.status.setText('Consulte os detalhes. Aplicativos podem aguardar a função Atualizar sistema.')
             self.set_details_visible(True)
         else:
             self.bar.setValue(0); self.stage.setText('A operação não foi concluída')
