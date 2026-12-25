@@ -280,7 +280,39 @@ def system_report(platform, runner=subprocess.run):
     return '\n'.join(lines)
 
 
-def execute(commands, runner=subprocess.run):
+def run_child(command, **options):
+    """Like subprocess.run, but a cancelled program has time to stop by itself."""
+    options.pop('check', None)
+    with subprocess.Popen(command, **options) as process:
+        try:
+            process.wait()
+        except KeyboardInterrupt:
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                try:
+                    process.terminate()
+                except PermissionError:
+                    pass
+            raise
+    return process
+
+
+def stop_update(platform):
+    """On atomic systems the work goes on in a service after its caller stops; stop it there."""
+    if os.geteuid() or not (platform or {}).get('immutable'):
+        return
+    commands = [['rpm-ostree', 'cancel']]
+    if platform.get('id', '').startswith('bazzite'):
+        commands.insert(0, ['systemctl', 'stop', 'uupd-manual.service'])
+    for command in commands:
+        try:
+            subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=60, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def execute(commands, runner=run_child):
     for command in commands:
         if shutil.which(command[0]) is None:
             raise RuntimeError(f'Comando necessário não instalado: {command[0]}')
@@ -326,6 +358,7 @@ def main(argv=None):
     action.add_argument('--update-central', action='store_true')
     action.add_argument('--report', action='store_true')
     args = parser.parse_args(argv)
+    platform = None
     try:
         require_plasma() if args.check_plasma else None
         platform = host_platform() if not args.check_plasma and not args.flatpak_update else None
@@ -360,6 +393,11 @@ def main(argv=None):
             return execute([package_command(platform, 'install', args.install)])
         if args.remove:
             return execute([package_command(platform, 'remove', args.remove)])
+    except KeyboardInterrupt:
+        if args.update or args.install_dolphin_glass:
+            stop_update(platform)
+        print('Operação cancelada.', flush=True)
+        return 130
     except (ValueError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         return 2

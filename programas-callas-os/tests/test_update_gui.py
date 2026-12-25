@@ -310,6 +310,55 @@ class UpdaterGuiTests(unittest.TestCase):
             self.assertIn('HDMI-A-1', args[3])
         dialog.close()
 
+    def test_monitor_result_stays_visible_and_can_be_undone(self):
+        with patch.object(gui.MonitorDialog, 'detect'):
+            dialog = gui.MonitorDialog()
+        first = '[{"name":"DP-1","priority":1,"pos":{"x":1920}},{"name":"HDMI-1","priority":2,"pos":{"x":0}}]'
+        dialog.detected(0, first, '')
+        # Same order as on the desk.
+        self.assertEqual([dialog.choices.itemAt(i).widget().name for i in range(2)], ['HDMI-1', 'DP-1'])
+        dialog.controller = Mock()
+        after = first.replace('"priority":1', '"priority":3').replace('"priority":2', '"priority":1')
+        answers = {'--set-primary': (0, '', ''), '--list-json': (0, after, '')}
+        with patch.object(dialog, 'execute', side_effect=lambda args, callback: callback(*answers[args[0]])) as execute:
+            dialog.select('HDMI-1', True)
+            self.assertIn('Pronto: HDMI-1', dialog.message.text())
+            self.assertFalse(dialog.undo.isHidden())
+            dialog.resize(890, 660); dialog.show(); APP.processEvents()
+            tile = dialog.choices.itemAt(0).widget()
+            self.assertLessEqual(tile.mapTo(dialog, tile.rect().bottomLeft()).y(),
+                                 dialog.message.mapTo(dialog, dialog.message.rect().topLeft()).y())
+            dialog.undo.click()
+            self.assertEqual([call.args[0][1] for call in execute.call_args_list if call.args[0][0] == '--set-primary'],
+                             ['HDMI-1', 'DP-1'])
+        dialog.close()
+
+    def test_monitor_name_comes_from_the_screen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'card1-DP-3'; folder.mkdir()
+            block = b'\0\0\0\xfc\0' + b'LG ULTRA\n'.ljust(13)
+            (folder / 'edid').write_bytes(bytes(54) + block + bytes(56))
+            self.assertEqual(gui.monitor_model('DP-3', Path(tmp)), 'LG ULTRA')
+            self.assertEqual(gui.monitor_model('DP-1', Path(tmp)), '')
+
+    def test_password_window_answers_sudo_without_loading_the_central(self):
+        import textwrap
+        source = ROOT / 'atualizador/callas-update-gui.py'
+        code = textwrap.dedent("""
+            import runpy, sys
+            from PySide6 import QtWidgets as W
+            choice = sys.argv[2]
+            sys.argv = [sys.argv[1], '--askpass']
+            W.QDialog.exec = lambda dialog: (dialog.findChild(W.QLineEdit).setText('senha de teste'),
+                                             W.QDialog.Accepted if choice == 'ok' else W.QDialog.Rejected)[1]
+            try: runpy.run_path(sys.argv[0], run_name='__main__')
+            finally: assert 'PySide6.QtNetwork' not in sys.modules
+            """)
+        for choice, status, printed in (('ok', 0, 'senha de teste\n'), ('no', 1, '')):
+            result = subprocess.run([gui.sys.executable, '-c', code, str(source), choice], capture_output=True, text=True,
+                                    env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'})
+            self.assertEqual((result.returncode, result.stdout), (status, printed), result.stderr)
+
     def test_monitor_empty_and_error_are_visible(self):
         with patch.object(gui.MonitorDialog, 'detect'):
             dialog = gui.MonitorDialog()

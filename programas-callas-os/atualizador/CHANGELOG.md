@@ -1,5 +1,15 @@
 # Histórico do Callas OS
 
+## 3.66.0 — 2026-12-24
+
+- Aparência refeita: prévia grande que acompanha o tema e as opções marcadas, tema atual indicado como Em uso e botão Aplicar sempre à vista.
+- Operações que podem parar com segurança têm botão de cancelar. Em sistemas que trocam os arquivos em uso, como o Arch, a atualização do sistema não oferece essa opção.
+- Aparência, Programas e as outras páginas continuam disponíveis enquanto uma operação roda. Só uma instalação ou atualização acontece de cada vez.
+- Barra de andamento fluida e janela de senha mais leve, com a aparência da Central.
+- Monitores mostra as telas na ordem da mesa, com o nome de cada uma, e permite voltar como estava. Corrigida a confirmação que sumia logo depois de aplicar.
+- Em outras distribuições, Armazenamento mostra o espaço livre de cada disco, e Abrir ao ligar o PC substitui Abrir arquivos.
+- O teste da página Aparência passou a ser executado.
+
 ## 3.65.0 — 2026-12-24
 
 - Estação de trabalho refeita: kernel, driver de vídeo, Plasma e sessão no topo, medidores de processador, memória, placa de vídeo e armazenamento, e ferramentas em três grupos.

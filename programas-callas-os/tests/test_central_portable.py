@@ -95,6 +95,26 @@ class CleanTests(unittest.TestCase):
         self.assertNotIn('concluída', output)
 
 
+class CancelTests(unittest.TestCase):
+    def test_cancelling_the_system_update_stops_the_service_that_does_the_work(self):
+        bazzite = {'id': 'bazzite', 'manager': 'rpm-ostree', 'immutable': True}
+        output = io.StringIO()
+        with patch.object(portable, 'host_platform', return_value=bazzite), \
+                patch.object(portable, 'execute', side_effect=KeyboardInterrupt), \
+                patch.object(portable.os, 'geteuid', return_value=0), \
+                patch.object(portable.subprocess, 'run') as run, contextlib.redirect_stdout(output):
+            self.assertEqual(portable.main(['--update']), 130)
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [['systemctl', 'stop', 'uupd-manual.service'], ['rpm-ostree', 'cancel']])
+        self.assertIn('Operação cancelada', output.getvalue())
+
+    def test_cancelling_never_touches_the_system_elsewhere(self):
+        for platform, root in (({'id': 'arch', 'immutable': False}, 0), ({'id': 'bazzite', 'immutable': True}, 1000)):
+            with patch.object(portable.os, 'geteuid', return_value=root), patch.object(portable.subprocess, 'run') as run:
+                portable.stop_update(platform)
+                run.assert_not_called()
+
+
 class PackageCommandTests(unittest.TestCase):
     @staticmethod
     def update_commands_for_test(platform):

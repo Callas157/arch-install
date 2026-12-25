@@ -4,6 +4,7 @@ import importlib.util
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -149,6 +150,60 @@ class NavigationTests(unittest.TestCase):
             self.assertIs(window.pages.currentWidget(), window.activity_page)
             self.assertIn('sem internet', window.live.reading.text())
             window.close_activity()
+
+    def test_a_running_operation_leaves_the_rest_free_and_can_be_cancelled(self):
+        with patch.object(gui, 'PORTABLE', True), patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
+                patch.object(gui, 'write_log', return_value=True) as log, patch.object(gui, 'package_state', return_value={}):
+            window = gui.Window(); window.show()
+            script = ('import time\ntry:\n print("==> Baixando", flush=True); time.sleep(30)\n'
+                      'except KeyboardInterrupt:\n print("parou", flush=True); raise SystemExit(130)')
+            with patch.object(gui, 'action_command', return_value=[gui.sys.executable, '-c', script]):
+                window.tiles['flatpaks'].click()
+            process = window.process
+            self.addCleanup(lambda: process.poll() is None and process.kill())
+            self.assertFalse(window.tiles['clean'].isEnabled())
+            self.assertTrue(all(tile.isEnabled() for tile in window.findChildren(gui.ToolTile) if tile.opens_page))
+            tile = window.tiles['flatpaks']
+            self.assertTrue(tile.cancel.isVisible())
+            self.assertTrue(window.navigate('appearance'))
+            self.assertTrue(window.navigate('apps'))
+            window.programs_page.install_ids(['x'])
+            self.assertTrue(window.notice.isVisible())
+            window.notice.hide()
+            self.assertTrue(window.navigate('home'))
+            deadline = time.monotonic() + 10
+            while 'Baixando' not in window.details.toPlainText() and time.monotonic() < deadline:
+                APP.processEvents(); time.sleep(.01)
+            tile.cancel.click()
+            while window.process is not None and time.monotonic() < deadline:
+                APP.processEvents(); time.sleep(.01)
+            self.assertIsNone(window.process)
+            self.assertEqual((window.live_state, tile.state), ('cancelled', 'cancelled'))
+            self.assertIn('parou', window.details.toPlainText())
+            self.assertNotIn('^C', window.details.toPlainText())
+            self.assertIn('Resultado: cancelada', log.call_args.args[0])
+            self.assertIs(window.pages.currentWidget(), window.home_page)
+            self.assertFalse(tile.motion.isActive())
+
+    def test_only_what_is_safe_to_interrupt_offers_cancel(self):
+        for portable, immutable, expected in ((True, True, {'sistema', 'flatpaks', 'clean', 'report'}),
+                                              (True, False, {'flatpaks', 'clean', 'report'}),
+                                              (False, False, {'flatpaks', 'report'})):
+            with patch.object(gui, 'PORTABLE', portable), \
+                    patch.object(gui, 'portable_platform', return_value={'immutable': immutable}):
+                actions = ('sistema', 'flatpaks', 'clean', 'report', 'callas', 'kernel:x', 'hd500', 'repair', 'central')
+                self.assertEqual({action for action in actions if gui.can_cancel(action)}, expected)
+
+    def test_failure_in_another_tab_is_told_without_leaving_it(self):
+        window = gui.Window(); window.show()
+        window.navigate('apps')
+        page = window.pages.currentWidget()
+        window.action = 'flatpaks'
+        self.finish(window, 1, 'error: sem internet')
+        self.assertIs(window.pages.currentWidget(), page)
+        self.assertEqual(window.notice.buttons[0].text(), 'Ver detalhes')
+        window.notice.buttons[0].click()
+        self.assertIs(window.pages.currentWidget(), window.activity_page)
 
     def test_history_reads_new_and_old_logs_without_program_output(self):
         with tempfile.TemporaryDirectory() as temporary:

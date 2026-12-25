@@ -35,6 +35,8 @@ class CentralGlassTests(unittest.TestCase):
             window.navigate('appearance')
         page = window.active_page
         page.run = Mock()
+        # Nothing extra changes until it is marked.
+        page.wallpapers.setChecked(True)
         window.confirm_action = Mock()
         with patch.object(gui, 'GLASS_SDDM', Mock(is_file=Mock(return_value=True))):
             page.apply_button.click()
@@ -133,21 +135,22 @@ class CentralGlassTests(unittest.TestCase):
                     self.assertEqual(page.palette().color(QPalette.Window).name(), '#050506')
                     self.assertIs(window.pages.currentWidget(), page)
 
-    def test_appearance_choices_start_unchecked_above_the_apply_button(self):
+    def test_appearance_choices_start_unchecked_and_fit_with_the_apply_button(self):
         window = gui.Window()
         self.addCleanup(window.deleteLater)
         window.navigate('appearance')
         page = window.active_page
         self.assertIsInstance(page, gui.AppearancePage)
-        window.resize(1600, 1000)
+        window.resize(900, 770)
         window.show()
         APP.processEvents()
         self.assertFalse(page.icon_choice.isChecked())
         choices = (page.wallpapers, page.layout_choice, page.icon_choice, page.rotate, page.rotate_wallpaper)
         for choice in choices:
             self.assertTrue(choice.isVisible())
-            self.assertGreater(page.apply_button.mapToGlobal(QPoint(0, 0)).y(), choice.mapToGlobal(QPoint(0, 0)).y())
-            self.assertEqual(page.apply_button.mapToGlobal(QPoint(0, 0)).x(), choice.mapToGlobal(QPoint(0, 0)).x())
+            # Everything is in sight at the size the Central opens with.
+            self.assertLess(choice.mapTo(window, QPoint(0, choice.height())).y(), window.height())
+        self.assertTrue(page.apply_button.isVisible())
         self.assertFalse(page.dolphin_choice.isVisible())
         self.assertFalse(page.layout_choice.isChecked())
         self.assertFalse(page.wallpapers.isChecked())
@@ -155,3 +158,7 @@ class CentralGlassTests(unittest.TestCase):
         self.assertFalse(page.rotate_wallpaper.isEnabled())
         page.rotate.setCheckState(Qt.Checked)
         self.assertTrue(page.rotate_wallpaper.isEnabled())
+
+
+if __name__ == '__main__':
+    unittest.main()
