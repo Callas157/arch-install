@@ -161,6 +161,43 @@ def claude_program():
                 desktop=str(folder / 'abrir' if personal else CLAUDE_PACKAGE) if personal or package else '')
 
 
+def claude_tasks():
+    """Titles of the conversations the Claude application is working on right now.
+
+    Claude Code keeps one small file per open conversation with its state. Only the
+    state and the title are used, never the messages.
+    """
+    def read(path):
+        try: data = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError): return {}
+        return data if isinstance(data, dict) else {}
+
+    settings = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
+    folder = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'Claude/claude-code-sessions'
+    tasks = []
+    for path in sorted(settings.glob('sessions/*.json')):
+        data = read(path)
+        # Claude in a terminal is another program: the update does not close it.
+        if data.get('entrypoint') != 'claude-desktop' or data.get('status') in (None, '', 'idle'): continue
+        try:
+            # A file left behind by a crash may carry the number of an unrelated process.
+            started = Path(f"/proc/{int(data['pid'])}/stat").read_text().rpartition(')')[2].split()[19]
+        except (OSError, ValueError, KeyError, TypeError, IndexError): continue
+        if str(data.get('procStart') or started) != started: continue
+        host = str(data.get('hostSessionId') or '')
+        found = next(folder.glob(f'*/*/{host}.json'), None) if re.fullmatch(r'[\w-]+', host) else None
+        title = read(found).get('title') if found else ''
+        tasks.append(' '.join(str(title or 'Conversa sem título').split())[:80])
+    return tasks
+
+
+def claude_busy_text(tasks):
+    shown = [f'• {title}' for title in tasks[:5]]
+    if len(tasks) > 5: shown.append(f'• e mais {len(tasks) - 5}')
+    return ('O Claude está com uma tarefa em andamento em:\n' if len(tasks) == 1 else
+            'O Claude está com tarefas em andamento em:\n') + '\n'.join(shown)
+
+
 def helper_command(helper, *arguments):
     """Portable helpers need the isolated Python that ships PySide6."""
     command = [str(helper), *map(str, arguments)]
@@ -1393,7 +1430,11 @@ class NativeAppsDialog(QDialog):
             system = [app['title'] for app in apps if app['source'] == 'native' and app not in chosen]
             text = ('Os programas instalados desta lista serão atualizados, um de cada vez. '
                     'Feche os que estiverem abertos. A senha de administrador pode ser pedida.')
+            if any(app['source'] == 'claude' for app in chosen):
+                text += '\n\nO Claude não precisa ser fechado: a Central o fecha e abre de novo.'
             if system: text += f'\n\nEstes são atualizados junto com o sistema, {UPDATES_PLACE}: ' + ', '.join(system) + '.'
+            tasks = claude_tasks() if any(app['source'] == 'claude' for app in chosen) else []
+            if tasks: text += f'\n\n{claude_busy_text(tasks)}\n\nSe continuar, isso será interrompido. Tem certeza?'
             self.ask('Atualizar todos os programas?', text, 'Atualizar todos', lambda: self.update_all(True))
             return
         user = pwd.getpwuid(os.getuid()).pw_name
@@ -1499,6 +1540,9 @@ class NativeAppsDialog(QDialog):
         if not confirmed:
             text = (app['notice']
                     if app['source'] == 'extra' else
+                    'Se o Claude estiver aberto, a Central o fecha, instala a atualização e abre de novo. '
+                    'O que ele estiver fazendo nesse momento é interrompido.'
+                    if action == 'Atualizar' and app['source'] == 'claude' else
                     'Feche o programa antes de atualizar.'
                     if action == 'Atualizar' else
                     f'O download tem cerca de 190 MB e vem direto da Anthropic. '
@@ -1506,6 +1550,13 @@ class NativeAppsDialog(QDialog):
                     'A senha de administrador pode ser pedida para preparar o sistema.'
                     if app['source'] == 'claude' else
                     'O ditado baixa um modelo de voz de aproximadamente 1,5 GB.')
+            tasks = claude_tasks() if app['source'] == 'claude' and action == 'Atualizar' else []
+            if tasks:
+                self.ask('O Claude está trabalhando', f'{claude_busy_text(tasks)}\n\n'
+                         'Para atualizar, a Central fecha o Claude e abre de novo. O que está em andamento será '
+                         'interrompido. Tem certeza que deseja atualizar?', 'Atualizar mesmo assim',
+                         lambda: self.change_program(app, action, confirmed=True))
+                return
             self.ask(title + '?', text, action, lambda: self.change_program(app, action, confirmed=True))
             return
         self.begin(('Atualizando ' if action == 'Atualizar' else 'Instalando ') + app['title'] + '…')

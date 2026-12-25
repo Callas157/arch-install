@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.67.3 — 2026-12-25
+
+- Programas: atualizar o Claude Code com ele aberto não termina mais em erro. Depois de baixar e conferir a versão nova, a Central fecha o aplicativo, inclusive o ícone na bandeja, instala e abre de novo. Se a instalação falhar, a versão anterior volta e é reaberta. Se ele estava fechado, continua fechado.
+- Se o Claude Code estiver com uma tarefa em andamento em qualquer conversa, a Central mostra quais são e pergunta se você quer mesmo atualizar.
+
 ## 3.67.2 — 2026-12-25
 
 - A tela de login dos temas voltou a ser como era antes da 3.67.1. A remoção da opção Mostrar senha vale só para a janela de senha da Central.

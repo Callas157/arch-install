@@ -3,10 +3,13 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'claude/instalar-claude.sh'
 OFFICIAL_KEY = '31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE'
@@ -52,6 +55,8 @@ class ClaudeInstallTests(unittest.TestCase):
         self.stub('sudo', 'echo "$@" >> "$HOME/sudo.log"')
         self.stub('unshare', 'exit 0')
         self.stub('xdg-mime', 'echo "$@" >> "$HOME/mime.log"')
+        self.stub('systemd-run', 'exit 1')
+        self.addCleanup(self.close_everything)
         self.publish('1.9.0')
 
     def stub(self, name, body):
@@ -59,7 +64,7 @@ class ClaudeInstallTests(unittest.TestCase):
         path.write_text(f'#!/bin/sh\n{body}\n')
         path.chmod(0o755)
 
-    def publish(self, *versions, compression='xz', valid_until='Fri, 01 Jan 2100 00:00:00 UTC'):
+    def publish(self, *versions, program='yes', compression='xz', valid_until='Fri, 01 Jan 2100 00:00:00 UTC'):
         shutil.rmtree(self.repo, ignore_errors=True)
         stable = self.repo / 'apt/stable'
         binary = stable / 'dists/stable/main/binary-amd64'
@@ -70,7 +75,8 @@ class ClaudeInstallTests(unittest.TestCase):
             shutil.rmtree(tree, ignore_errors=True)
             package = tree / 'usr/lib/claude-desktop'
             (package / 'resources').mkdir(parents=True)
-            shutil.copy2('/bin/sleep', package / 'claude-desktop')
+            # A real program that stays open without arguments, like the application.
+            shutil.copy2(shutil.which(program), package / 'claude-desktop')
             (package / 'resources/app.asar').write_bytes(
                 b'\0\1{"name":"x","desktopName": "com.exemplo.Claude.desktop"}\xff')
             for size in ('48x48', '256x256', '128x128'):
@@ -101,14 +107,37 @@ class ClaudeInstallTests(unittest.TestCase):
         self.gpg('--detach-sign', '--output', str(stable / 'dists/stable/Release.gpg'), str(release))
         (self.repo / 'key.asc').write_bytes(self.gpg('--armor', '--export').stdout)
 
-    def run_script(self, *args, key=None):
-        text = SCRIPT.read_text()
+    def running(self, folder=None):
+        """Processes of the fake application only: its folder is inside the temporary home."""
+        folder = str(folder or self.app.parent) + '/'
+        found = []
+        for exe in Path('/proc').glob('[0-9]*/exe'):
+            try:
+                if os.readlink(exe).startswith(folder): found.append(int(exe.parent.name))
+            except OSError:
+                pass
+        return found
+
+    def close_everything(self):
+        for pid in self.running(self.root):
+            try: os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+
+    def open_app(self, *args, program=None, **options):
+        process = subprocess.Popen([str(program or self.app), *args], stdout=subprocess.DEVNULL, **options)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        time.sleep(.2)
+        return process
+
+    def run_script(self, *args, key=None, edit=lambda text: text, wrap=('bash', '-s', '--')):
+        text = edit(SCRIPT.read_text())
         self.assertIn(OFFICIAL_KEY, text)
         text = text.replace("BASE='https://downloads.claude.ai/claude-desktop'", f"BASE='file://{self.repo}'")
         text = text.replace(OFFICIAL_KEY, key or self.fingerprint)
         text = text.replace('((EUID != 0))', 'true').replace('$(uname -m)', 'x86_64')
         env = {'HOME': str(self.home), 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'LANG': 'C.UTF-8'}
-        return subprocess.run(['bash', '-s', '--', *args], input=text, text=True,
+        return subprocess.run([*wrap, *args], input=text, text=True,
                               capture_output=True, env=env, timeout=60)
 
     def assert_refused(self, result, message):
@@ -147,14 +176,11 @@ class ClaudeInstallTests(unittest.TestCase):
     def test_same_version_repairs_shortcut_while_application_is_open(self):
         self.assertEqual(self.run_script().returncode, 0)
         self.desktop.write_text(self.desktop.read_text().replace('Icon=/', 'Icon=quebrado/'))
-        process = subprocess.Popen([str(self.app), '60'])
-        try:
-            result = self.run_script()
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('Icon=/', self.desktop.read_text())
-        finally:
-            process.kill()
-            process.wait()
+        process = self.open_app()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Icon=/', self.desktop.read_text())
+        self.assertIsNone(process.poll())
 
     def test_renamed_official_icon_is_still_used(self):
         self.assertEqual(self.run_script().returncode, 0)
@@ -167,19 +193,115 @@ class ClaudeInstallTests(unittest.TestCase):
         self.assertIn(f'Icon={icons}/256x256/apps/outro nome.png\n', self.desktop.read_text())
         self.assertIn('Ícone: ', result.stdout)
 
-    def test_running_application_is_preserved(self):
+    def test_removal_preserves_running_application(self):
         self.assertEqual(self.run_script().returncode, 0)
-        process = subprocess.Popen([str(self.app), '60'])
-        try:
-            self.publish('2.0.0')
-            for args in ((), ('--remover',)):
-                result = self.run_script(*args)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn('está aberto', result.stderr)
-                self.assertTrue(self.app.exists())
-        finally:
-            process.kill()
-            process.wait()
+        process = self.open_app()
+        result = self.run_script('--remover')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('está aberto', result.stderr)
+        self.assertTrue(self.app.exists())
+        self.assertIsNone(process.poll())
+
+    def test_update_closes_and_reopens_the_running_application(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        main, child = self.open_app(), self.open_app('--', '--type=renderer')
+        # Same name in other folders: the terminal version and someone else's copy.
+        other = self.root / 'outro/claude-desktop'
+        other.parent.mkdir()
+        shutil.copy2(self.app, other)
+        stranger = self.open_app(program=other)
+        self.publish('2.0.0')
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(result.stdout.index('Baixando'), result.stdout.index('Fechando o Claude'))
+        self.assertIn('Claude 2.0.0 instalado e aberto novamente', result.stdout.splitlines()[-1])
+        self.assertEqual(main.wait(1), -signal.SIGTERM)
+        self.assertIsNotNone(child.wait(1))
+        self.assertIsNone(stranger.poll())
+        self.assertEqual(len(self.running()), 1)
+        self.assertEqual(list((self.data / 'callas-claude').glob('.novo.*')), [])
+
+    def test_update_does_not_open_a_closed_application(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.publish('2.0.0')
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('Fechando', result.stdout)
+        self.assertEqual(self.running(), [])
+
+    def test_application_that_ignores_the_request_is_forced_to_close(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        process = self.open_app(preexec_fn=lambda: signal.signal(signal.SIGTERM, signal.SIG_IGN))
+        self.publish('2.0.0')
+        result = self.run_script(edit=lambda text: text.replace('ESPERA=30', 'ESPERA=1'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(process.wait(1), -signal.SIGKILL)
+        self.assertEqual(len(self.running()), 1)
+
+    def test_failure_after_closing_reopens_the_previous_version(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.publish('2.0.0')
+        # The new version cannot be moved into place; everything else works.
+        self.stub('mv', 'case "$*" in *usr/lib/claude-desktop*) exit 1;; esac\nexec /usr/bin/mv "$@"')
+        process = self.open_app()
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Não foi possível gravar', result.stderr.splitlines()[-1])
+        self.assertIsNotNone(process.wait(1))
+        self.assertEqual(len(self.running()), 1)
+        self.assertEqual((self.data / 'callas-claude/versao').read_text(), '1.9.0\n')
+        self.assertTrue((self.data / 'callas-claude/icones/256x256/apps/claude-desktop.png').is_file())
+
+    def test_interruption_while_replacing_restores_the_previous_version(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        self.publish('2.0.0')
+        self.stub('mv', 'case "$*" in *usr/lib/claude-desktop*) kill -TERM $PPID; exit 1;; esac\nexec /usr/bin/mv "$@"')
+        self.open_app()
+        self.assertNotEqual(self.run_script().returncode, 0)
+        self.assertTrue(self.app.exists())
+        self.assertEqual(len(self.running()), 1)
+
+    def test_download_failure_does_not_close_the_application(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        process = self.open_app()
+        self.publish('2.0.0')
+        deb = next((self.repo / 'apt/stable/pool').iterdir())
+        deb.write_bytes(deb.read_bytes() + b'x')
+        self.assertNotEqual(self.run_script().returncode, 0)
+        self.assertIsNone(process.poll())
+
+    def test_command_started_inside_claude_does_not_close_itself(self):
+        self.publish('1.9.0', program='bash')
+        self.assertEqual(self.run_script().returncode, 0)
+        self.publish('2.0.0')
+        result = self.run_script(wrap=(str(self.app), '-c', 'bash -s; exit $?'))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('de dentro do Claude', result.stderr)
+        self.assertNotIn('Baixando', result.stdout)
+        self.assertEqual((self.data / 'callas-claude/versao').read_text(), '1.9.0\n')
+
+    def test_home_reached_through_a_link_like_on_atomic_systems(self):
+        real = self.root / 'var'
+        self.home.rename(real)
+        self.home.symlink_to(real)
+        self.assertEqual(self.run_script().returncode, 0)
+        process = self.open_app()
+        self.publish('2.0.0')
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(process.wait(1))
+        self.assertEqual(len(self.running(self.app.parent.resolve())), 1)
+
+    def test_reopened_application_gets_its_own_scope(self):
+        """Closing the Central must not take the application along."""
+        self.assertEqual(self.run_script().returncode, 0)
+        self.open_app()
+        self.publish('2.0.0')
+        self.stub('systemd-run', 'echo "$*" >> "$HOME/scope.log"\nwhile [ "$1" != -- ]; do shift; done; shift\nexec "$@"')
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--scope --quiet --collect --unit=app-com.exemplo.Claude-', (self.home / 'scope.log').read_text())
+        self.assertEqual(len(self.running()), 1)
 
     def test_removal_keeps_conversations_and_other_shortcuts(self):
         self.assertEqual(self.run_script().returncode, 0)
@@ -283,6 +405,26 @@ class ClaudeInstallTests(unittest.TestCase):
         self.assertIn('removido', self.run_as('apt', '--remover').stdout)
         self.assertFalse((self.home / 'apt').exists())
         self.assertNotEqual(self.run_as('apt', '--remover').returncode, 0)
+
+    def test_debian_closes_and_reopens_around_apt(self):
+        package = self.root / 'pacote-apt'
+        package.mkdir()
+        shutil.copy2(shutil.which('yes'), package / 'claude-desktop')
+        self.stub('dpkg-query', 'case "$*" in *claude-desktop*) echo "installed 1.0.0";; *) printf installed;; esac')
+        original = SCRIPT.read_text()
+        for code in (0, 1):
+            with self.subTest(apt=code):
+                process = self.open_app(program=package / 'claude-desktop')
+                self.stub('sudo', f'case "$*" in *claude.deb) kill -0 {process.pid} 2>/dev/null && '
+                                  f'grep -q "State:.*[RS]" /proc/{process.pid}/status && exit 9; exit {code};; esac')
+                with patch.object(self, 'isolate', lambda manager: original.replace(
+                        "gerenciador() {", "gerenciador() { echo apt; return", 1).replace(
+                        '/usr/lib/claude-desktop', str(package))):
+                    result = self.run_as('apt')
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIsNotNone(process.wait(1))
+                self.assertEqual(len(self.running(package)), 1)
+                self.close_everything()
 
     def test_opensuse_and_atomic_systems(self):
         self.stub('rpm', 'exit 1')

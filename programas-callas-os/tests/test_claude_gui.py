@@ -1,4 +1,5 @@
 """Claude Code como primeiro item de Programas."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -17,7 +18,8 @@ class ClaudeGuiTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.data = Path(temporary.name)
-        for patcher in (patch.dict(os.environ, XDG_DATA_HOME=str(self.data)),
+        for patcher in (patch.dict(os.environ, XDG_DATA_HOME=str(self.data), CLAUDE_CONFIG_DIR=str(self.data / 'claude'),
+                                   XDG_CONFIG_HOME=str(self.data / 'config')),
                         patch.object(gui, 'CLAUDE_PACKAGE', self.data / 'pacote'),
                         patch.object(gui, 'DEFAULT_ICONS', ROOT.parent / 'assets/central-callas-os/default-app-icons.json'),
                         patch.object(gui, 'CLAUDE_SCRIPT', ROOT / 'claude/instalar-claude.sh')):
@@ -68,8 +70,49 @@ class ClaudeGuiTests(unittest.TestCase):
         with patch.object(gui.subprocess, 'Popen') as process:
             dialog.launch_or_install(app)
             self.assertEqual(process.call_args.args[0], [str(launcher)])
-        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.Yes), \
+        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.Yes) as ask, \
                 patch.object(dialog, 'run_helper') as run:
+            dialog.update_program(app)
+            self.assertIn('fecha, instala a atualização e abre de novo', ask.call_args.args[2])
+            self.assertNotIn('Feche o programa', ask.call_args.args[2])
+            self.assertEqual(run.call_args.args[0], [str(gui.CLAUDE_SCRIPT)])
+
+    def conversation(self, name, title, status='busy', entrypoint='claude-desktop', pid=None, start=None):
+        pid = pid or os.getpid()
+        if start is None: start = Path(f'/proc/{pid}/stat').read_text().rpartition(')')[2].split()[19]
+        for path, data in ((self.data / f'claude/sessions/{name}.json',
+                            dict(pid=pid, procStart=start, status=status, entrypoint=entrypoint, hostSessionId='local_' + name)),
+                           (self.data / f'config/Claude/claude-code-sessions/a/b/local_{name}.json', dict(title=title))):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data))
+
+    def test_only_live_tasks_of_the_application_count(self):
+        self.assertEqual(gui.claude_tasks(), [])
+        self.conversation('1', 'Parada', status='idle')
+        self.conversation('2', 'No terminal', entrypoint='cli')
+        self.conversation('3', 'Processo reciclado', start='1')
+        self.conversation('4', 'Encerrada', pid=2 ** 22 + 1, start='1')
+        (self.data / 'claude/sessions/5.json').write_text('{quebrado')
+        (self.data / 'claude/sessions/6.json').write_text('[]')
+        self.assertEqual(gui.claude_tasks(), [])
+        self.conversation('7', 'Arrumar o relógio')
+        self.conversation('8', '', status='waiting')
+        self.assertEqual(gui.claude_tasks(), ['Arrumar o relógio', 'Conversa sem título'])
+
+    def test_update_asks_before_interrupting_a_task(self):
+        self.personal()
+        self.conversation('1', 'Arrumar o relógio')
+        dialog = self.dialog()
+        app = dialog.card_widgets[0][0]
+        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.No) as ask, \
+                patch.object(dialog, 'run_helper') as run:
+            dialog.update_program(app)
+            self.assertIn('Arrumar o relógio', ask.call_args.args[2])
+            self.assertIn('Tem certeza que deseja atualizar?', ask.call_args.args[2])
+            dialog.update_all()
+            self.assertIn('Arrumar o relógio', ask.call_args.args[2])
+            run.assert_not_called()
+            ask.return_value = gui.QMessageBox.Yes
             dialog.update_program(app)
             self.assertEqual(run.call_args.args[0], [str(gui.CLAUDE_SCRIPT)])
 

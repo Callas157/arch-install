@@ -11,13 +11,21 @@ BASE='https://downloads.claude.ai/claude-desktop'
 CHAVE='31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE'
 MARCA='X-Callas-Claude=true'
 
+# Segundos para o aplicativo encerrar sozinho antes de ser forçado.
+ESPERA=30
+
 tmp=''
 novo=''
+reabrir=''
 
 falhar() { printf 'Erro: %s\n' "$*" >&2; exit 1; }
 etapa() { printf '==> %s\n' "$*"; }
 
+# Também roda quando algo falha ou é interrompido: devolve a versão anterior e
+# reabre o aplicativo que a atualização tinha fechado.
 limpar() {
+    if [[ -n $novo && -d $novo/anterior && ! -e $app ]]; then mv -- "$novo/anterior" "$app" || true; fi
+    if [[ -n $reabrir ]]; then abrir_claude || true; fi
     [[ -z $tmp ]] || rm -rf -- "$tmp"
     [[ -z $novo ]] || rm -rf -- "$novo"
 }
@@ -45,12 +53,107 @@ baixar() { curl -fsSL --retry 3 --connect-timeout 20 "$1" -o "$2"; }
 
 sha256() { sha256sum "$1" | cut -d' ' -f1; }
 
-claude_aberto() {
-    local exe
-    for exe in /proc/[0-9]*/exe; do
-        [[ $(readlink "$exe" 2>/dev/null || true) != "$app/"* ]] || return 0
+# Só conta o que roda a partir da pasta do aplicativo. O Claude do terminal, a
+# Central e outros programas com nome parecido ficam de fora.
+processos_claude() {
+    local pasta pid destino
+    pasta=$(readlink -f -- "$app") || return 0
+    # Processos de outros usuários não podem ser lidos e são ignorados.
+    while IFS=$'\t' read -r pid destino; do
+        [[ $destino != "$pasta/"* ]] || echo "${pid#/proc/}"
+    done < <(find /proc/[0-9]*/exe -maxdepth 0 -printf '%h\t%l\n' 2>/dev/null || true)
+}
+
+claude_aberto() { [[ -n $(processos_claude) ]]; }
+
+# Se o comando nasceu dentro do Claude, fechar o aplicativo o encerraria no meio.
+exigir_fora_do_claude() {
+    local pid=$$ abertos
+    abertos=" $(processos_claude | tr '\n' ' ')"
+    while [[ $pid =~ ^[0-9]+$ ]] && ((pid > 1)); do
+        [[ $abertos != *" $pid "* ]] ||
+            falhar 'Esta atualização foi iniciada de dentro do Claude e fecharia junto com ele. Abra a Central pelo menu de aplicativos e tente de novo.'
+        pid=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$pid/status" 2>/dev/null || true)
     done
+}
+
+# Espera os processos informados (ou todos os do Claude) saírem.
+esperar_fim() {
+    local limite=$((SECONDS + $1)) pid abertos vivo
+    shift
+    while :; do
+        abertos=" $(processos_claude | tr '\n' ' ')"
+        [[ $abertos != ' ' ]] || return 0
+        vivo=''
+        (($#)) || vivo=1
+        for pid in "$@"; do [[ $abertos != *" $pid "* ]] || vivo=1; done
+        [[ -n $vivo ]] || return 0
+        ((SECONDS < limite)) || return 1
+        sleep 0.3
+    done
+}
+
+# Pede ao processo principal que saia, como em Sair no ícone da bandeja, e só
+# força o que continuar aberto.
+fechar_claude() {
+    local pid pai
+    local -a todos principais=()
+    mapfile -t todos < <(processos_claude)
+    ((${#todos[@]})) || return 0
+    etapa 'Fechando o Claude'
+    reabrir=1
+    for pid in "${todos[@]}"; do
+        # Os auxiliares são encerrados pelo próprio aplicativo ao sair.
+        pai=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$pid/status" 2>/dev/null || true)
+        [[ " ${todos[*]} " != *" $pai "* ]] || continue
+        tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -q '^--type=' || principais+=("$pid")
+    done
+    if ((${#principais[@]})); then
+        kill -s TERM "${principais[@]}" 2>/dev/null || true
+        esperar_fim "$ESPERA" "${principais[@]}" || true
+    fi
+    if esperar_fim 5; then return 0; fi
+    mapfile -t todos < <(processos_claude)
+    kill -s KILL "${todos[@]}" 2>/dev/null || true
+    if esperar_fim 5; then return 0; fi
+    falhar 'O Claude não fechou. Nada foi alterado; reinicie o computador e tente de novo.'
+}
+
+# Abre em um escopo próprio, como o menu do KDE faz, para não fechar com a Central.
+abrir_claude() {
+    local id i programa="$raiz/abrir"
+    local -a comando=()
+    reabrir=''
+    [[ -z $pelo_apt ]] || programa="$app/claude-desktop"
+    if systemd-run --user --scope --quiet --collect -- true >/dev/null 2>&1; then
+        id=$(grep -lxF "$MARCA" "$applications"/*.desktop 2>/dev/null | sed -n '1s/.*\/\(.*\)\.desktop$/\1/p' || true)
+        id=${id:-com.anthropic.Claude}
+        comando=(systemd-run --user --scope --quiet --collect "--unit=app-${id//-/\\x2d}-$$.scope" --)
+    fi
+    etapa 'Abrindo o Claude novamente'
+    # Estas duas variáveis são da Central e não devem chegar ao aplicativo.
+    env -u SUDO_ASKPASS -u PYTHONUNBUFFERED setsid "${comando[@]}" "$programa" </dev/null >/dev/null 2>&1 &
+    for ((i = 0; i < 30; i++)); do
+        if claude_aberto; then
+            # Confere se continua aberto, e não só se começou.
+            sleep 2
+            if claude_aberto; then return 0; fi
+            break
+        fi
+        sleep 0.3
+    done
+    printf 'O Claude não abriu sozinho. Abra-o pelo menu de aplicativos.\n'
     return 1
+}
+
+concluir() {
+    if [[ -z $reabrir ]]; then
+        printf 'Claude %s instalado. Abra-o pelo menu de aplicativos e entre na sua conta.\n' "$versao"
+    elif abrir_claude; then
+        printf 'Claude %s instalado e aberto novamente.\n' "$versao"
+    else
+        printf 'Claude %s instalado, mas ele não abriu sozinho. Abra-o pelo menu de aplicativos.\n' "$versao"
+    fi
 }
 
 exigir_fechado() {
@@ -195,6 +298,7 @@ baixar_pacote() {
     IFS=$'\t' read -r versao arquivo esperado < <(tail -n 1 "$tmp/versoes") || falhar 'Nenhuma versão do Claude foi encontrada.'
 
     [[ $(versao_instalada) != "$versao" ]] || return 0
+    exigir_fora_do_claude
     etapa "Baixando o Claude $versao"
     local progresso=--progress-bar
     [[ -t 2 ]] || progresso=-sS
@@ -303,7 +407,7 @@ main() {
     icons="$data_home/icons/hicolor"
     sistema=$(gerenciador)
     # Uma instalação anterior na pasta do usuário continua sendo atualizada nela.
-    [[ $sistema != apt || -d $app ]] || pelo_apt=1
+    if [[ $sistema == apt && ! -d $app ]]; then pelo_apt=1; app=/usr/lib/claude-desktop; fi
 
     case "${1:-}" in
         '') ;;
@@ -334,10 +438,11 @@ main() {
     baixar_pacote
     if [[ -n $pelo_apt ]]; then
         if [[ -f $novo/claude.deb ]]; then
+            fechar_claude
             etapa 'Instalando'
             elevar env DEBIAN_FRONTEND=noninteractive apt-get install -y "$novo/claude.deb" || falhar 'O APT não instalou o Claude.'
         fi
-        printf 'Claude %s instalado. Abra-o pelo menu de aplicativos e entre na sua conta.\n' "$versao"
+        concluir
         return
     fi
     if [[ -f $novo/claude.deb ]]; then
@@ -347,19 +452,19 @@ main() {
         local origem="$novo/pacote/usr/lib/claude-desktop"
         [[ -x $origem/claude-desktop && -f $origem/resources/app.asar ]] || falhar 'O pacote oficial mudou de estrutura.'
         conferir_bibliotecas "$origem"
-        exigir_fechado
-        rm -rf -- "$raiz/icones"
-        [[ ! -d $novo/pacote/usr/share/icons/hicolor ]] || mv -- "$novo/pacote/usr/share/icons/hicolor" "$raiz/icones"
+        fechar_claude
         [[ ! -d $app ]] || mv -- "$app" "$novo/anterior"
         if ! mv -- "$origem" "$app"; then
             [[ ! -d $novo/anterior ]] || mv -- "$novo/anterior" "$app"
             falhar 'Não foi possível gravar o aplicativo.'
         fi
         printf '%s\n' "$versao" > "$raiz/versao"
+        rm -rf -- "$raiz/icones"
+        [[ ! -d $novo/pacote/usr/share/icons/hicolor ]] || mv -- "$novo/pacote/usr/share/icons/hicolor" "$raiz/icones"
     fi
     criar_atalhos
     printf 'Ícone: %s\n' "$(sed -n 's/^Icon=//p' "$applications"/*.desktop | grep -F "$raiz/" | sed -n 1p)"
-    printf 'Claude %s instalado. Abra-o pelo menu de aplicativos e entre na sua conta.\n' "$versao"
+    concluir
 }
 
 main "$@"
