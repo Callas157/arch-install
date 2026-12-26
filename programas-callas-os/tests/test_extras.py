@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -332,6 +333,22 @@ class VentoyTests(ExtrasCase):
                 self.x.install_ventoy(ARCH)
             package.assert_called_once_with(expected, ARCH)
         self.assertEqual(set(self.elevated), {('--root-ventoy', 'idioma')})
+
+    def test_query_limit_of_github_uses_the_release_page(self):
+        page, code = '', 403
+
+        def answer(request, timeout):
+            if request.full_url == self.x.VENTOY_RELEASE:
+                raise urllib.error.HTTPError(request.full_url, code, 'rate limit exceeded', {}, None)
+            return io.BytesIO(page.encode())
+        with patch.object(self.x.urllib.request, 'urlopen', answer):
+            page = f'<p>{"b" * 64}  ventoy-1.1.18-livecd.iso<br>\n{"a" * 64}  ventoy-1.1.18-linux.tar.gz</p>'
+            self.assertEqual(self.x.published_ventoy(), (
+                '1.1.18', self.x.VENTOY_FILES + 'v1.1.18/ventoy-1.1.18-linux.tar.gz', 'a' * 64))
+            page = f'{"b" * 64}  ventoy-1.1.18-livecd.iso ventoy-1.1.18-linux.tar.gz'  # Never the sum of another file.
+            with self.assertRaisesRegex(RuntimeError, 'limitou'): self.x.published_ventoy()
+            code = 500
+            with self.assertRaises(urllib.error.HTTPError): self.x.published_ventoy()
 
     def test_open_ventoy_is_never_replaced_or_removed(self):
         self.put('ventoy_running', lambda: True)

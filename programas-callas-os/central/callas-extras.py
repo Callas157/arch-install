@@ -21,6 +21,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
@@ -51,6 +52,7 @@ RISE_OLD_RULE = Path('/etc/udev/rules.d/99-risemode.rules')
 RISE_SYSTEM_UNIT = Path('/etc/systemd/system/risemode-driver.service')  # from installers up to 3.66
 RISE_CONTAINER = 'risemode-build'
 VENTOY_RELEASE = 'https://api.github.com/repos/ventoy/Ventoy/releases/latest'
+VENTOY_PAGE = 'https://github.com/ventoy/Ventoy/releases/latest'
 VENTOY_FILES = 'https://github.com/ventoy/Ventoy/releases/download/'
 VENTOY = Path('/opt/callas-ventoy')  # it runs as root, so nobody else can write there
 VENTOY_AUR = Path('/opt/ventoy')
@@ -1005,9 +1007,23 @@ def ventoy_closed():
 
 def published_ventoy():
     """(version, link, SHA-256) of the newest official release for Linux."""
-    request = urllib.request.Request(VENTOY_RELEASE, headers={'User-Agent': 'CallasOS-Central'})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        release = json.loads(response.read(4 * 1024 * 1024))
+    def read(url):
+        request = urllib.request.Request(url, headers={'User-Agent': 'CallasOS-Central'})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.read(4 * 1024 * 1024)
+    try:
+        release = json.loads(read(VENTOY_RELEASE))
+    except urllib.error.HTTPError as error:
+        if error.code not in (403, 429):
+            raise
+        # The API answers 60 queries per hour for a whole house. The release page has no such limit,
+        # and its notes list the same SHA-256.
+        found = re.search(r'\b([0-9a-f]{64})(?:\s|&nbsp;|<[^<>]*>)+ventoy-(\d+(?:\.\d+)+)-linux\.tar\.gz',
+                          read(VENTOY_PAGE).decode('utf-8', 'replace'))
+        if not found:
+            raise RuntimeError('O GitHub limitou as consultas da sua internet. Nada foi alterado. '
+                               'Tente de novo em até uma hora.') from error
+        return found[2], f'{VENTOY_FILES}v{found[2]}/ventoy-{found[2]}-linux.tar.gz', found[1]
     for item in release.get('assets') or ():
         name = re.fullmatch(r'ventoy-(\d+(?:\.\d+)+)-linux\.tar\.gz', item.get('name') or '')
         digest = re.fullmatch(r'sha256:([0-9a-f]{64})', item.get('digest') or '')

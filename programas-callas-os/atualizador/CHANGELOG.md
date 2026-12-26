@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.76.2 — 2026-12-26
+
+- Instalar ou atualizar o **Ventoy** pela Central também não para mais quando o limite de consultas do GitHub acaba: ela lê a versão e a verificação de segurança na página oficial do Ventoy.
+
 ## 3.76.1 — 2026-12-26
 
 - Atualizar a Central não falha mais com o aviso "rate limit exceeded". O GitHub só aceita 60 consultas por hora de cada internet no endereço que a Central usava; agora ela descobre a versão por outro caminho oficial, sem esse limite.
