@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.90.1 — 2026-12-26
+
+- **Steam e Discord não abrem mais sozinhos antes do seu primeiro clique**: na instalação limpa, cada um só passa a iniciar com o sistema depois que você abrir aquele programa pela primeira vez. Reiniciar o PC não libera nada, quantas vezes for.
+- A causa: a regra antiga só segurava o primeiro boot. No segundo, os dois abriam mesmo sem ninguém ter clicado, e o Discord sem conta conectada pode abrir junto o navegador para fazer login.
+- Quem já usa a Steam e o Discord continua com os dois iniciando com o sistema.
+
 ## 3.90.0 — 2026-12-26
 
 - **A Central reabre sozinha depois de atualizar**: clicou para atualizar, ela atualiza, fecha e abre já na versão nova. A pergunta Reabrir agora ou Depois não aparece mais.

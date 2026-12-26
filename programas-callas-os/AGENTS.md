@@ -130,7 +130,7 @@ redefinir a janela do Discord.
   cenários foram efetivamente verificados; não feche Discord, chamadas ou a sessão
   do usuário apenas para declarar um teste de boot concluído.
 
-Steam e Discord não devem iniciar automaticamente durante todo o primeiro boot após a instalação limpa. O usuário pode abri-los manualmente pelo menu KDE a qualquer momento. Sair/entrar na sessão ou repetir uma chamada de autostart não libera o bloqueio; somente uma reinicialização real, identificada pela mudança do boot ID. A partir dela, ambos iniciam normalmente com o sistema em todos os boots seguintes. A opção 5 distribui essa configuração sem rearmar o bloqueio em máquinas já instaladas. Preserve as demais inicializações automáticas.
+Por pedido explícito do usuário em 2026-12-26, Steam, Discord e navegadores **só podem abrir sozinhos depois que a pessoa abrir cada um pela primeira vez**. Vale por aplicativo: abrir a Steam não libera o Discord. Reiniciar o PC, quantas vezes for, ou sair e entrar na sessão nunca libera nada. Depois do primeiro uso, Steam e Discord iniciam com o sistema normalmente. `sessao/callas-autostart.py` reconhece o primeiro uso pelos arquivos que o próprio aplicativo cria no perfil; não crie esses arquivos na instalação nem no Update. Preserve as demais inicializações automáticas.
 
 ## Versionamento público do Callas OS
 

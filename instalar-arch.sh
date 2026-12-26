@@ -1584,14 +1584,7 @@ if (( EUID == 0 )); then
     exit 1
 fi
 
-# Only the clean installer arms autostart suppression until the next reboot. Repairs and
-# existing-system migrations never create/reset these markers.
-case ${1:-} in
-    '') export CALLAS_PREPARE_FIRST_LOGIN=0 ;;
-    --preparar-primeiro-login) export CALLAS_PREPARE_FIRST_LOGIN=1 ;;
-    *) printf 'Argumento inválido.\n' >&2; exit 1 ;;
-esac
-(( $# <= 1 )) || exit 1
+(( $# == 0 )) || { printf 'Argumento inválido.\n' >&2; exit 1; }
 
 for programa in kwriteconfig6 kreadconfig6 python3; do
     if ! command -v "$programa" >/dev/null; then
@@ -1788,23 +1781,13 @@ for nome, conteudo in planos.values():
     if nome is not None:
         gravar(auto / nome, conteudo)
 
-if os.environ.get("CALLAS_PREPARE_FIRST_LOGIN") == "1":
-    state = Path(os.environ.get("XDG_STATE_HOME", str(home / ".local/state")))
-    if not state.is_absolute(): raise SystemExit("XDG_STATE_HOME precisa ser absoluto")
-    state = state / "callas-os"
-    state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for app in ("steam", "discord"):
-        if app in planos:
-            marker = state / ("first-login-" + app + ".pending")
-            marker.touch(mode=0o600, exist_ok=True)
-    print("Primeiro boot: Steam e Discord só abrem pelo menu; autostart normal após reiniciar o sistema.")
-
 if any(backup.iterdir()):
     print(f"Backup das configurações: {backup}")
 else:
     backup.rmdir()
 for aviso in avisos:
     print(f"Aviso: {aviso}")
+print("Steam e Discord só iniciam com o sistema depois de abertos uma vez pelo menu.")
 print("Sessão vazia configurada para o próximo login no KDE.")
 PY
 CALLAS_KDE_START
@@ -2922,7 +2905,7 @@ if [[ -f /usr/share/applications/brave-origin.desktop || -f /usr/share/applicati
 fi
 
 # A sessão precisa reconhecer os aplicativos já instalados antes do primeiro boot.
-como_usuario "$libexec/callas-inicio-kde" --preparar-primeiro-login
+como_usuario "$libexec/callas-inicio-kde"
 CALLAS_RELEASE_REF=$(< "$CALLAS_RELEASE_DIR/commit")
 "$libexec/callas-version" --complete "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
 rm -rf -- "$CALLAS_RELEASE_DIR"
