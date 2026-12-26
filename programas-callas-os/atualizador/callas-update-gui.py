@@ -97,6 +97,7 @@ GLASS_SDDM_AFTER_LEGACY = GLASS_SDDM.with_name('99-callas-os-glass.conf')
 OS_RELEASE = Path('/etc/callas-os/release.json')
 PUBLISHED_VERSION = ('https://raw.githubusercontent.com/Callas157/arch-install/main/'
                      'programas-callas-os/atualizador/VERSION')
+VERSION_INTERVAL = 5 * 60 * 1000  # GitHub keeps the same answer for 5 minutes; asking more often shows nothing new.
 PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
 PORTABLE_HELPER = Path(__file__).resolve().with_name('callas-central-portable.py')
 _PORTABLE_PLATFORM = None
@@ -4338,6 +4339,9 @@ class Window(QWidget):
             'Atualiza a Central, os temas e as configurações do Callas OS. O kernel e o driver NVIDIA não mudam.')
         self.update_button.clicked.connect(self.request_update)
         navigation.addWidget(self.update_button)
+        # Open or minimized, the button finds a new version by itself.
+        self.version_timer = QTimer(self); self.version_timer.setInterval(VERSION_INTERVAL)
+        self.version_timer.timeout.connect(self.watch_version); self.version_timer.start()
         self.home_page = QWidget(); self.pages.addWidget(self.home_page)
         self.confirm_page = QWidget(); self.pages.addWidget(self.confirm_page)
         self.build_activity()
@@ -4902,7 +4906,7 @@ class Window(QWidget):
         self.navigation_row.setSpacing(8 if wide else 3)
         self.history_button.setText(('Em andamento' if self.process is not None else 'Histórico') if wide else '')
         self.update_button.setText('Atualizar' if not wide else
-                                   f'Atualizar para {self.published}' if self.published else 'Procurar atualização')
+                                   f'Nova versão {self.published}' if self.published else 'Procurar atualização')
 
     def request_update(self):
         if self.published:
@@ -4918,12 +4922,21 @@ class Window(QWidget):
         self.update_button.style().unpolish(self.update_button)
         self.update_button.style().polish(self.update_button)
 
-    def check_version(self, asked=False):
-        """Ask GitHub, without blocking the window, whether a newer Central exists."""
-        self.version_asked = asked or (self.version_query is not None and self.version_asked)
-        if self.version_query is not None:
+    def watch_version(self):
+        if self.process is None:
+            self.check_version(quiet=True)
+
+    def check_version(self, asked=False, quiet=False):
+        """Ask GitHub, without blocking the window, whether a newer Central exists.
+
+        A quiet check only changes the button: no question appears over what the person is doing."""
+        running = self.version_query is not None
+        self.version_asked = asked or (running and self.version_asked)
+        self.version_quiet = quiet and (not running or self.version_quiet)
+        if not quiet:
+            self.update_button.setEnabled(False)
+        if running:
             return
-        self.update_button.setEnabled(False)
         query = self.version_query = QProcess(self)
 
         def finish(code):
@@ -4935,9 +4948,14 @@ class Window(QWidget):
             self.update_button.setEnabled(self.process is None)
             # Without internet, the Central opens normally and asks another time.
             if code == 0 and (newer_version(published, installed_version()) or unfinished_update()):
-                self.show_published(published)
-                self.offer_update(published)
-            elif self.version_asked and not self.notice.isVisible():
+                if published != self.published:
+                    self.show_published(published)
+                if not self.version_quiet:
+                    self.offer_update(published)
+                return
+            if code == 0 and self.published:
+                self.show_published(None)
+            if self.version_asked and not self.notice.isVisible():
                 self.show_notice(*(('Central atualizada', f'A versão {installed_version()} é a mais nova.') if code == 0 else
                                    ('Não consegui verificar', 'Confira a internet e tente de novo.')),
                                  (('Entendi', lambda: None),))

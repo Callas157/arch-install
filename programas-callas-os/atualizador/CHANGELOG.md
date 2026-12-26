@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.78.0 — 2026-12-26
+
+- Com a Central aberta, mesmo minimizada, o botão do topo percebe sozinho quando sai uma versão nova: ele acende e mostra **Nova versão** com o número. Antes, isso só acontecia ao abrir a Central ou ao clicar em Procurar atualização.
+- Clicar nele abre a pergunta de sempre, com a versão nova e a sua. Nenhum aviso aparece por cima do que você está fazendo.
+- Vale para o Callas OS e para as outras distribuições.
+
 ## 3.77.0 — 2026-12-26
 
 - **Encaixe automático**: em **Monitores e janelas → Janelas**, ligue uma vez e as janelas abertas de cada monitor dividem a tela sozinhas. Abriu, fechou, minimizou ou saiu do maximizado, todas se ajustam. Arrastar uma para cima de outra troca as duas de lugar, e puxar a borda ajusta a vizinha. Jogos e telas cheias ficam de fora.

@@ -156,9 +156,51 @@ class VersionNoticeTests(unittest.TestCase):
             window.notice.buttons[0].click()
             self.assertEqual(ask('echo 3.51.0\n'), 'Nova versão disponível')
         window.notice.buttons[2].click()
-        self.assertEqual(window.update_button.text(), 'Atualizar para 3.51.0')
+        self.assertEqual(window.update_button.text(), 'Nova versão 3.51.0')
         window.update_button.click()
         self.assertTrue(window.notice.isVisible())
+
+    def test_open_or_minimized_central_lights_the_button_without_a_question(self):
+        for module in (gui, portable_gui):
+            for minimized in (False, True):
+                window = self.window(module)
+                self.assertTrue(window.version_timer.isActive())
+                self.assertEqual(window.version_timer.interval(), module.VERSION_INTERVAL)
+                if minimized:
+                    window.showMinimized()
+                with tempfile.TemporaryDirectory() as temporary:
+                    fake = Path(temporary) / 'curl'
+                    original = module.QProcess.start
+
+                    def tick(script, click=False):
+                        fake.write_text('#!/bin/sh\n' + script); fake.chmod(0o755)
+                        with patch.object(module.QProcess, 'start', lambda process, program, arguments: original(
+                                process, str(fake) if program == 'curl' else program, arguments)):
+                            window.version_timer.timeout.emit()
+                        self.assertTrue(window.update_button.isEnabled())
+                        if click:
+                            window.request_update()
+                        self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
+                        self.assertTrue(window.update_button.isEnabled())
+                        return window.update_button.text(), window.update_button.objectName()
+                    idle, lit = ('Procurar atualização', 'quiet'), ('Nova versão 3.51.0', 'primary')
+                    self.assertEqual(tick('echo 3.50.0\n'), idle)
+                    self.assertEqual(tick('echo 3.51.0\n'), lit)
+                    self.assertEqual(tick('exit 6\n'), lit)  # A moment without internet forgets nothing.
+                    self.assertEqual(tick('echo 3.52.0\n'), ('Nova versão 3.52.0', 'primary'))
+                    self.assertFalse(window.notice.isVisibleTo(window))
+                    window.request_update()
+                    self.assertIn('Versão nova: 3.52.0\nSua versão: 3.50.0', window.notice.text.text())
+                    window.notice.buttons[2].click()
+                    self.assertEqual(tick('echo 3.50.0\n'), idle)
+                    # A click during the quiet check gets its answer.
+                    self.assertEqual(tick('sleep 0.2; echo 3.51.0\n', click=True), lit)
+                    self.assertTrue(window.notice.isVisibleTo(window))
+                window.process = Mock()
+                with patch.object(window, 'check_version') as check:
+                    window.version_timer.timeout.emit()
+                check.assert_not_called()
+                window.process = None
 
     def test_callas_os_resumes_an_update_that_stopped_halfway(self):
         with tempfile.TemporaryDirectory() as temporary:
