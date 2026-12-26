@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.82.2 — 2026-12-26
+
+- **Instalador sem o limite de consultas do GitHub**: a instalação não usa mais as consultas que o GitHub limita a 60 por hora para cada internet. Antes, instalar várias vezes seguidas, ou dividir a internet com outros aparelhos, podia parar a instalação no começo.
+- A conferência ficou mais forte: além de conferir cada arquivo, o instalador agora recalcula a lista de arquivos e confirma que ela pertence exatamente à versão escolhida. Se algo não bater, ele para antes de mexer no disco.
+- O comando de instalação continua o mesmo.
+
 ## 3.82.1 — 2026-12-26
 
 - **Prévia de vidro ao arrastar uma janela**: o espaço onde ela vai ficar aparece transparente, com a cor do tema e uma borda fina, em vez de um bloco quase preto. Vale nos seis temas Glass, no encaixe automático e nas bordas da tela.

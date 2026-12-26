@@ -24,10 +24,14 @@ command -v python >/dev/null || { echo 'Python ausente na ISO oficial.' >&2; exi
 CALLAS_ASSET_REF="${CALLAS_ASSET_REF:-main}"
 if [[ $CALLAS_ASSET_REF == main ]]; then
   CALLAS_ASSET_REF=$(python - <<'CALLAS_REF'
-import json, urllib.request
-req=urllib.request.Request('https://api.github.com/repos/Callas157/arch-install/git/ref/heads/main', headers={'User-Agent':'CallasOS-Installer'})
+import re, sys, urllib.request
+# Mesmo endereço usado pelo git; não conta no limite de 60 consultas por hora da API.
+req=urllib.request.Request('https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack', headers={'User-Agent':'CallasOS-Installer'})
 with urllib.request.urlopen(req, timeout=60) as response:
-    print(json.load(response)['object']['sha'])
+    found=re.search(rb'(?m)^[0-9a-f]{4}([0-9a-f]{40}) refs/heads/main$', response.read(4 * 1024 * 1024))
+if not found:
+    sys.exit('Não consegui descobrir a versão atual do Callas OS no GitHub.')
+print(found[1].decode())
 CALLAS_REF
   )
 fi
@@ -377,10 +381,11 @@ import tempfile
 from pathlib import Path
 import sys
 import urllib.request
+import zlib
 
 stage = Path(sys.argv[1])
 ref = sys.argv[2]
-api = 'https://api.github.com/repos/Callas157/arch-install'
+repository = 'https://github.com/Callas157/arch-install.git'
 raw = 'https://raw.githubusercontent.com/Callas157/arch-install'
 
 class RejectRedirect(urllib.request.HTTPRedirectHandler):
@@ -389,9 +394,12 @@ class RejectRedirect(urllib.request.HTTPRedirectHandler):
 
 opener = urllib.request.build_opener(RejectRedirect)
 
-def download(url):
+def download(url, body=None):
     limit = 4 * 1024 * 1024
-    request = urllib.request.Request(url, headers={'User-Agent': 'CallasOS-Installer'})
+    headers = {'User-Agent': 'CallasOS-Installer'}
+    if body is not None:
+        headers['Content-Type'] = 'application/x-git-upload-pack-request'
+    request = urllib.request.Request(url, data=body, headers=headers)
     with opener.open(request, timeout=60) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -421,9 +429,135 @@ if keyring.exists() or keyring.is_symlink():
     if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != signed['instalar-arch.sh']:
         raise RuntimeError('Execute a cópia local do instalador correspondente ao manifesto assinado.')
 
-tree = json.loads(download(f'{api}/git/trees/{ref}?recursive=1'))
-if tree.get('truncated'):
-    raise RuntimeError('Árvore de arquivos incompleta; instalação interrompida.')
+def apply_delta(base, delta):
+    position = 0
+
+    def size():
+        nonlocal position
+        value = shift = 0
+        while True:
+            byte = delta[position]
+            position += 1
+            value |= (byte & 0x7f) << shift
+            shift += 7
+            if not byte & 0x80:
+                return value
+
+    expected_base, expected = size(), size()
+    result = bytearray()
+    while position < len(delta):
+        opcode = delta[position]
+        position += 1
+        if opcode & 0x80:
+            fields = []
+            for bits in (range(4), range(4, 7)):
+                value = 0
+                for index, bit in enumerate(bits):
+                    if opcode & 1 << bit:
+                        value |= delta[position] << 8 * index
+                        position += 1
+                fields.append(value)
+            offset, length = fields[0], fields[1] or 0x10000
+            result += base[offset:offset + length]
+        else:
+            result += delta[position:position + opcode]
+            position += opcode
+    if len(base) != expected_base or len(result) != expected:
+        raise RuntimeError('Lista de arquivos do GitHub corrompida.')
+    return bytes(result)
+
+def commit_objects():
+    # Pede ao GitHub, pelo protocolo do git, só o commit e suas pastas, sem o
+    # conteúdo dos arquivos. A ISO não traz o git e a API tem limite por hora.
+    def line(text):
+        return b'%04x' % (len(text) + 4) + text
+
+    body = (line(f'want {ref} no-progress filter agent=CallasOS-Installer\n'.encode())
+            + line(b'deepen 1\n') + line(b'filter blob:none\n') + b'0000' + line(b'done\n'))
+    data = download(repository + '/git-upload-pack', body)
+    position = 0
+    while data[position:position + 4] != b'PACK':
+        length = int(data[position:position + 4], 16)
+        if data[position + 4:position + 8] == b'ERR ':
+            raise RuntimeError('O GitHub recusou a lista de arquivos do commit.')
+        position += max(length, 4)
+    count = int.from_bytes(data[position + 8:position + 12], 'big')
+    position += 12
+    kinds = {1: b'commit', 2: b'tree', 3: b'blob', 4: b'tag'}
+    objects, pending = {}, []
+
+    def keep(kind, content):
+        name = hashlib.sha1(kind + b' ' + str(len(content)).encode() + b'\0' + content).hexdigest()
+        objects[name] = kind, content
+
+    for _ in range(count):
+        byte = data[position]
+        position += 1
+        kind, length, shift = byte >> 4 & 7, byte & 15, 4
+        while byte & 0x80:
+            byte = data[position]
+            position += 1
+            length |= (byte & 0x7f) << shift
+            shift += 7
+        base = None
+        if kind == 7:
+            base = data[position:position + 20].hex()
+            position += 20
+        elif kind not in kinds:
+            raise RuntimeError('Lista de arquivos do GitHub em formato desconhecido.')
+        stream = zlib.decompressobj()
+        content = stream.decompress(data[position:], length + 1)
+        if len(content) != length or not stream.eof:
+            raise RuntimeError('Lista de arquivos do GitHub corrompida.')
+        position = len(data) - len(stream.unused_data)
+        if base is None:
+            keep(kinds[kind], content)
+        else:
+            pending.append((base, content))
+    while pending:
+        waiting = [item for item in pending if item[0] not in objects]
+        if len(waiting) == len(pending):
+            raise RuntimeError('Lista de arquivos do GitHub incompleta.')
+        for base, content in pending:
+            if base in objects:
+                keep(objects[base][0], apply_delta(objects[base][1], content))
+        pending = waiting
+    return objects
+
+def commit_tree():
+    # Cada objeto é guardado pelo hash calculado aqui. Partindo do commit
+    # escolhido, a lista inteira fica presa a ele: nada alterado é encontrado.
+    objects = commit_objects()
+
+    def content(name, kind):
+        found = objects.get(name)
+        if found is None or found[0] != kind:
+            raise RuntimeError('A lista de arquivos não corresponde ao commit; instalação interrompida.')
+        return found[1]
+
+    entries = []
+
+    def walk(name, prefix):
+        data, position = content(name, b'tree'), 0
+        while position < len(data):
+            end = data.index(b'\0', position)
+            mode, path = data[position:end].split(b' ', 1)
+            sha = data[end + 1:end + 21].hex()
+            position = end + 21
+            path = prefix + path.decode()
+            if mode == b'40000':
+                walk(sha, path + '/')
+            else:
+                entries.append({'path': path, 'mode': mode.decode(), 'sha': sha,
+                                'type': 'commit' if mode == b'160000' else 'blob'})
+
+    header = content(ref, b'commit').split(b'\n', 1)[0]
+    if not header.startswith(b'tree '):
+        raise RuntimeError('Commit inválido; instalação interrompida.')
+    walk(header[5:].decode(), '')
+    return {'tree': entries}
+
+tree = commit_tree()
 
 blobs = {}
 for item in tree['tree']:

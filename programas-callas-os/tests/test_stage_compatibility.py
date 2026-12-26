@@ -128,8 +128,6 @@ def request(url):
                        .split('\nCALLAS_STORAGE_STAGE\n', 1)[0] + '\nCALLAS_STORAGE_STAGE\n')
             transport = r'''def download(url):
     import os
-    if '/git/trees/' in url:
-        return Path(os.environ['FIXTURE_TREE']).read_bytes()
     relative = url.split('/' + ref + '/', 1)[1]
     with open(os.environ['FIXTURE_REQUESTS'], 'a') as stream:
         stream.write(Path(relative).name + '\n')
@@ -139,9 +137,11 @@ def request(url):
     return data
 
 '''
-            begin = prepare.index('def download(url):')
+            begin = prepare.index('def download(')
             end = prepare.index('keyring = Path(', begin)
             prepare = prepare[:begin] + transport + prepare[end:]
+            self.assertEqual(prepare.count('tree = commit_tree()'), 1)  # Covered by test_installer_commit_tree.
+            prepare = prepare.replace('tree = commit_tree()', "tree = json.loads(Path(os.environ['FIXTURE_TREE']).read_text())")
             copy = installer.split('# ---------------- Arquivos integrados ----------------\n', 1)[1]
             copy = copy.split('# O Breeze usa este arquivo', 1)[0]
             code = ('set -Eeuo pipefail\nNVIDIA=0\nCALLAS_SECURITY_TMP=$(mktemp -d)\n'
