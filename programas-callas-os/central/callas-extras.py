@@ -1521,10 +1521,7 @@ def outputs():
 MONITOR_OPTIONS = ('painel', 'overlays', 'janelas', 'login')
 OVERLAY_RULES = (('monprincipal-overlay', 'gameoverlayui', 'Overlay da Steam no monitor principal'),
                  ('monprincipal-gsr', 'gpu-screen-recorder', 'GPU Screen Recorder no monitor principal'))
-WINDOW_RULES = (('lembrar-brave', 'brave', 2, 'Lembrar janela do Brave', ''),
-                ('lembrar-spotify', 'spotify', 2, 'Lembrar janela do Spotify', ''),
-                ('lembrar-discord', 'discord', 2, 'Lembrar janela do Discord', ''),
-                ('lembrar-steam', 'steam', 1, 'Lembrar janela principal da Steam', 'Steam'))
+WINDOW_KEYS = ('brave', 'brave-browser', 'brave-origin', 'brave-origin-browser', 'spotify', 'discord', 'steam')
 
 
 def move_desktop(monitor):
@@ -1549,32 +1546,7 @@ print("CALLAS_OK:"+moved);})();''' % json.dumps(
     print('Painéis e ícones da área de trabalho: ' + monitor)
 
 
-def window_geometry(term, title):
-    """Largest normal window of a program, as KWin reports it."""
-    def call(path, method, argument):
-        return query(['gdbus', 'call', '--session', '--dest', 'org.kde.KWin', '--object-path', path,
-                      '--method', method, argument], optional=True)
-    best = None
-    for identifier in sorted(set(re.findall(r'\{[0-9a-fA-F-]{36}\}', call('/WindowsRunner', 'org.kde.krunner1.Match', term)))):
-        info = call('/KWin', 'org.kde.KWin.getWindowInfo', identifier)
-
-        def field(name):
-            match = re.search(rf"'{name}': <([^>]*)>", info)
-            return match[1].strip("'").split(' ')[-1] if match and name != 'caption' else match[1].strip("'") if match else ''
-        try:
-            if (term not in field('resourceClass').lower() or title and field('caption') != title
-                    or field('type') not in ('0', '')):
-                continue
-            size = [round(float(field(name))) for name in ('x', 'y', 'width', 'height')]
-        except ValueError:
-            continue
-        maximized = all(field(name) not in ('0', '') for name in ('maximizeHorizontal', 'maximizeVertical'))
-        if best is None or size[2] * size[3] > best[0][2] * best[0][3]:
-            best = size, maximized
-    return best
-
-
-def kwin_rules(overlays, windows):
+def kwin_rules():
     path = CONFIG / 'kwinrulesrc'
     if path.is_file():
         write(STATE / 'kwinrulesrc-anterior', path.read_bytes(), 0o600)
@@ -1589,25 +1561,9 @@ def kwin_rules(overlays, windows):
             order = [item for item in value.split(',') if item]
             break
     rules = []
-    if overlays:
-        for group, window, title in OVERLAY_RULES:
-            rules.append((group, dict(Description=title, wmclass=window, wmclasscomplete='false', wmclassmatch=2,
-                                      screen=0, screenrule=3)))
-    if windows:
-        for group, window, match, description, title in WINDOW_RULES:
-            values = dict(Description=description, wmclass=window, wmclasscomplete='false', wmclassmatch=match,
-                          positionrule=4, sizerule=4, maximizehorizrule=4, maximizevertrule=4)
-            if title:
-                values.update(title=title, titlematch=1)
-            found = window_geometry(window, title)
-            if found:
-                (x, y, width, height), maximized = found
-                values.update(position=f'{x},{y}', maximizehoriz=str(maximized).lower(),
-                              maximizevert=str(maximized).lower())
-                if not maximized:
-                    values['size'] = f'{width},{height}'
-            print(description + (': posição gravada' if found else ': fechado, vale a partir da próxima abertura'))
-            rules.append((group, values))
+    for group, window, title in OVERLAY_RULES:
+        rules.append((group, dict(Description=title, wmclass=window, wmclasscomplete='false', wmclassmatch=2,
+                                  screen=0, screenrule=3)))
     for group, values in rules:
         for key, value in values.items():
             put(group, key, value)
@@ -1625,6 +1581,14 @@ def run_quiet(argv):
     query(argv)
 
 
+def save_windows():
+    """Same places of the Janelas page; one that the person already saved stays as it is."""
+    try:
+        print(query([sys.executable, str(HERE / 'callas-lugares.py'), '--guardar-novos', *WINDOW_KEYS]).strip())
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f'O lugar das janelas não foi guardado: {error}')
+
+
 def apply_monitor(monitor, options):
     unknown = set(options) - set(MONITOR_OPTIONS)
     if unknown:
@@ -1634,8 +1598,10 @@ def apply_monitor(monitor, options):
         query(['xrandr', '--output', monitor, '--primary'], optional=True)
     if 'painel' in options:
         move_desktop(monitor)
-    if 'overlays' in options or 'janelas' in options:
-        kwin_rules('overlays' in options, 'janelas' in options)
+    if 'overlays' in options:
+        kwin_rules()
+    if 'janelas' in options:
+        save_windows()
     if 'login' in options:
         if login_account() is None:
             print('Tela de login: este sistema não usa a configuração de monitores do KDE, então ela não foi alterada.')

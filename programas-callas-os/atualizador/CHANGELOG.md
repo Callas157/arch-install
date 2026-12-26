@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.76.0 — 2026-12-26
+
+- Estação de trabalho ganhou **Janelas**. Deixe os programas onde você gosta e clique em Guardar: cada um volta a abrir na mesma tela, posição e tamanho, também depois de reiniciar o PC.
+- Corrigido o Discord que abria passando um pouco para a outra tela. Ele abre com um tamanho próprio, diferente do lembrado pelo KDE; agora a Central recoloca a janela no lugar assim que ela aparece. É preciso guardar o lugar dele uma vez.
+- **Dividir a tela**: metades, um lado maior, três colunas ou quatro partes, com um programa em cada parte. A divisão pode valer só agora ou toda vez que os programas abrirem, e também pode encaixar a janela que você arrastar.
+- A opção de janelas em Monitores passa a guardar os lugares nessa mesma página e não troca um lugar já escolhido.
+- Vale para o Callas OS e para as outras distribuições.
+
 ## 3.75.0 — 2026-12-25
 
 - A instalação limpa não traz mais o Digital Vibrance nem o Relógio Moderno na área de trabalho. Os dois ficam em **Programas** na Central, junto do Relógio Japonês, e só entram se a pessoa escolher. Quem já usa continua com eles.

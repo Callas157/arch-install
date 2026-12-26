@@ -119,6 +119,10 @@ redefinir a janela do Discord.
   publicar. Não resete perfis, login, dados, atalhos ou as janelas de outros apps
   para contornar o problema. Preserve a política do primeiro boot e o atualizador
   interno do Discord.
+- Desde a 3.76.0, um lugar guardado em **Central → Janelas** (`janelas/callas-lugares.py`) vale
+  sobre a memória automática: `callas-discord.py` sai de cena enquanto o Discord estiver nessa
+  lista. O lugar só muda quando a pessoa guarda de novo; nunca o aprenda sozinho.
+  Teste isolado: `python tests/probes/lugares_native.py`.
 - Testes simulados não comprovam restauração após reiniciar o PC. Registre quais
   cenários foram efetivamente verificados; não feche Discord, chamadas ou a sessão
   do usuário apenas para declarar um teste de boot concluído.

@@ -457,8 +457,8 @@ class MonitorTests(ExtrasCase):
             if argv[0] == 'kwriteconfig6':
                 written[argv[4], argv[6]] = argv[7]
             return ''
-        with patch.object(self.x, 'query', query), patch.object(self.x, 'window_geometry', return_value=None):
-            self.x.kwin_rules(True, False)
+        with patch.object(self.x, 'query', query):
+            self.x.kwin_rules()
         self.assertEqual(written['General', 'Order'], 'minha-regra,monprincipal-overlay,monprincipal-gsr')
         self.assertEqual(written['monprincipal-overlay', 'screenrule'], '3')
 

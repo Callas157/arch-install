@@ -211,9 +211,19 @@ def watch_discord():
                 receiver.remove_from_connection();del receiver;del owner;session.close()
 
 
+def chosen_in_central():
+    """The person gave Discord a place in the Janelas page; two owners of one window would fight."""
+    path=Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')/'callas-central/janelas.json'
+    try:return 'discord' in json.loads(path.read_text())['apps']
+    except (OSError,ValueError,KeyError,TypeError):return False
+
+
 def run_watch():
     failures = 0
     while True:
+        if chosen_in_central():
+            print('O lugar do Discord foi escolhido na Central.')
+            return
         try:
             watch_discord()
         except Exception as error:

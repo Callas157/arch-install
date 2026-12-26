@@ -76,6 +76,9 @@ main() {
         rm -f -- "$config_home/systemd/user/callas-video-sync.path" "$config_home/systemd/user/callas-video-sync.service"
         systemctl --user daemon-reload >/dev/null 2>&1 || true
     fi
+    if [[ -f $app/callas-lugares.py && -x $app/venv/bin/python ]]; then
+        "$app/venv/bin/python" "$app/callas-lugares.py" --remover || printf 'Aviso: os lugares das janelas não foram removidos.\n' >&2
+    fi
     rm -f -- "$config_home/autostart/callas-appearance.desktop" \
         "$data_home/applications/io.github.Callas157.AtualizadorDoSistema.desktop" \
         "$data_home/icons/hicolor/scalable/apps/callas-update.svg" \
