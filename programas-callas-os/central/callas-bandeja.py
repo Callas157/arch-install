@@ -1,0 +1,632 @@
+#!/usr/bin/env python3
+"""Tray icon of the Central while its window is closed.
+
+It uses only the Python standard library and speaks D-Bus by itself: loading Qt just to
+keep an icon would cost about ten times more memory, all day, on a computer with little RAM.
+"""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+GUI = HERE / 'callas-update-gui.py'
+HOME = Path.home()
+CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config')
+STATE = Path(os.environ.get('XDG_STATE_HOME') or HOME / '.local/state') / 'callas-central'
+DATA = Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share')
+RUNTIME = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+SETTINGS = STATE / 'configuracoes.json'
+AUTOSTART = CONFIG / 'autostart/io.github.Callas157.Central.Bandeja.desktop'
+LOCK = RUNTIME / 'callas-bandeja.lock'
+PORTABLE = HERE / 'portable.json'
+RELEASE = Path('/etc/callas-os/release.json')
+# The same questions and the same pace of the open window: the exact commit, then its version.
+REFS = 'https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack'
+PUBLISHED = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/programas-callas-os/atualizador/VERSION'
+INTERVAL = 60
+ICON, ICON_NEW = 'callas-central-bandeja', 'callas-central-bandeja-nova'
+ITEM, MENU = '/StatusNotifierItem', '/MenuBar'
+WATCHER = 'org.kde.StatusNotifierWatcher'
+
+
+# Choices of the person, also read and written by the Configurações page.
+
+def atomic(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f'{path.name}.{os.getpid()}.new')
+    try:
+        temporary.write_text(text, encoding='utf-8')
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def read_json(path):
+    try:
+        value = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def background():
+    return read_json(SETTINGS).get('segundo_plano') is True
+
+
+def starts_with_system():
+    """The file is what KDE follows, so removing it in the KDE settings also counts here."""
+    try:
+        text = AUTOSTART.read_text(encoding='utf-8')
+    except (OSError, UnicodeError):
+        return False
+    return background() and not re.search(r'(?mi)^Hidden\s*=\s*true\s*$', text)
+
+
+def quoted(value):
+    """One argument of Exec=, as the Desktop Entry specification asks."""
+    value = re.sub(r'(["`$\\])', r'\\\1', str(value)).replace('%', '%%')
+    return '"' + value.replace('\\', '\\\\') + '"'
+
+
+def command():
+    return [sys.executable, '-I', '-S', str(Path(__file__).resolve())]
+
+
+def set_background(enabled):
+    atomic(SETTINGS, json.dumps({**read_json(SETTINGS), 'segundo_plano': bool(enabled)}) + '\n')
+    if not enabled:
+        AUTOSTART.unlink(missing_ok=True)
+
+
+def set_start_with_system(enabled):
+    if not enabled:
+        AUTOSTART.unlink(missing_ok=True)
+        return
+    set_background(True)
+    program = ' '.join(quoted(part) if '/' in part else part for part in command())
+    atomic(AUTOSTART, '[Desktop Entry]\nType=Application\nName=Central Callas OS\n'
+           'Comment=Ícone da Central ao lado do relógio\n'
+           f'Exec={program}\nIcon=callas-update\nTerminal=false\nOnlyShowIn=KDE;\nX-KDE-autostart-phase=2\n')
+
+
+# One icon per person: the lock says who has it.
+
+def take_lock():
+    lock = open(LOCK, 'a+', encoding='ascii')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return None
+    return lock
+
+
+def signal_running(number):
+    """Reach the running icon. A process id is only trusted while its owner holds the lock."""
+    lock = take_lock()
+    if lock is not None:
+        lock.close()
+        return False
+    try:
+        os.kill(int(LOCK.read_text(encoding='ascii')), number)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def stop():
+    if not signal_running(signal.SIGTERM):
+        return
+    for _ in range(40):
+        lock = take_lock()
+        if lock is not None:
+            lock.close()
+            return
+        time.sleep(.05)
+
+
+def installed():
+    release = read_json(PORTABLE) if PORTABLE.is_file() else read_json(RELEASE)
+    return release.get('version'), not PORTABLE.is_file() and release.get('status') in ('pending', 'incomplete')
+
+
+def newer(published, current):
+    values = []
+    for text in (published, current):
+        if not isinstance(text, str) or not re.fullmatch(r'\d{1,6}\.\d{1,6}\.\d{1,6}', text, re.ASCII):
+            return False
+        values.append(tuple(map(int, text.split('.'))))
+    return values[0] > values[1]
+
+
+# The shield of the Central in one colour. Plasma paints it with the colour of the panel,
+# so it is white on a dark panel and dark on a light one.
+
+def drawing(new=False):
+    dot = '<circle class="ColorScheme-Highlight" fill="currentColor" cx="55" cy="54" r="11"/>' if new else ''
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="-4 -4 72 72">'
+            '<defs><style type="text/css" id="current-color-scheme">.ColorScheme-Text{color:#fcfcfc;}'
+            '.ColorScheme-Highlight{color:#57cff4;}</style></defs>'
+            '<g class="ColorScheme-Text" fill="currentColor">'
+            '<path d="M58 10 32 2 6 10V31C6 46 17 56.500 32 62 43 58 51.700 51.300 55.700 42.500L46.500 '
+            '38.500C43.800 44.500 39.200 48.900 32 52 21.500 47.500 15.500 40.500 15.500 31V17L32 12 48.500 '
+            '17V24L58 20Z"/>'
+            '<path d="M32.500 18.500 42 31.500 32.500 44.500 23 31.500Z"/></g>' + dot + '</svg>\n')
+
+
+def write_icons():
+    changed = False
+    for name, new in ((ICON, False), (ICON_NEW, True)):
+        path = DATA / 'icons/hicolor/scalable/status' / f'{name}.svg'
+        try:
+            same = path.read_text(encoding='utf-8') == drawing(new)
+        except (OSError, UnicodeError):
+            same = False
+        if not same:
+            atomic(path, drawing(new))
+            changed = True
+    return changed
+
+
+def remove():
+    """Used when the Central is uninstalled."""
+    stop()
+    for path in (AUTOSTART, SETTINGS, *(DATA / 'icons/hicolor/scalable/status' / f'{name}.svg'
+                                        for name in (ICON, ICON_NEW))):
+        path.unlink(missing_ok=True)
+
+
+# D-Bus messages. A variant is the pair (signature, value).
+
+ALIGN = {'y': 1, 'g': 1, 'v': 1, 'n': 2, 'q': 2, 'b': 4, 'i': 4, 'u': 4, 's': 4, 'o': 4, 'a': 4, 'h': 4,
+         'x': 8, 't': 8, 'd': 8, '(': 8, '{': 8}
+NUMBERS = {'y': 'B', 'n': 'h', 'q': 'H', 'b': 'I', 'i': 'i', 'u': 'I', 'x': 'q', 't': 'Q', 'd': 'd', 'h': 'I'}
+
+
+def split_signature(signature):
+    parts, start, depth = [], 0, 0
+    for index, char in enumerate(signature):
+        depth += (char in '({') - (char in ')}')
+        if depth == 0 and char != 'a':
+            parts.append(signature[start:index + 1])
+            start = index + 1
+    return parts
+
+
+def pad(out, size):
+    out.extend(bytes(-len(out) % size))
+
+
+def write_value(out, kind, value):
+    char = kind[0]
+    pad(out, ALIGN[char])
+    if char in NUMBERS:
+        out += struct.pack('<' + NUMBERS[char], value)
+    elif char in 'so':
+        data = value.encode()
+        out += struct.pack('<I', len(data)) + data + b'\0'
+    elif char == 'g':
+        out += bytes((len(value),)) + value.encode() + b'\0'
+    elif char == 'v':
+        write_value(out, 'g', value[0])
+        write_value(out, *value)
+    elif char == 'a':
+        place = len(out)
+        out += bytes(4)
+        pad(out, ALIGN[kind[1]])
+        start = len(out)
+        for item in value.items() if isinstance(value, dict) else value:
+            write_value(out, kind[1:], item)
+        struct.pack_into('<I', out, place, len(out) - start)
+    else:
+        for part, item in zip(split_signature(kind[1:-1]), value, strict=True):
+            write_value(out, part, item)
+
+
+def read_value(data, place, kind, order):
+    """Return the value and the place after it."""
+    char = kind[0]
+    place += -place % ALIGN[char]
+    if char in NUMBERS:
+        size = struct.calcsize(NUMBERS[char])
+        value = struct.unpack_from(order + NUMBERS[char], data, place)[0]
+        return (bool(value) if char == 'b' else value), place + size
+    if char in 'so':
+        size = struct.unpack_from(order + 'I', data, place)[0]
+        return data[place + 4:place + 4 + size].decode(errors='replace'), place + 5 + size
+    if char == 'g':
+        size = data[place]
+        return data[place + 1:place + 1 + size].decode('ascii'), place + 2 + size
+    if char == 'v':
+        inner, place = read_value(data, place, 'g', order)
+        value, place = read_value(data, place, inner, order)
+        return (inner, value), place
+    if char == 'a':
+        size = struct.unpack_from(order + 'I', data, place)[0]
+        place += 4
+        place += -place % ALIGN[kind[1]]
+        end, items = place + size, []
+        while place < end:
+            item, place = read_value(data, place, kind[1:], order)
+            items.append(item)
+        return (dict(items) if kind[1] == '{' else items), end
+    items = []
+    for part in split_signature(kind[1:-1]):
+        item, place = read_value(data, place, part, order)
+        items.append(item)
+    return tuple(items), place
+
+
+FIELDS = {1: 'path', 2: 'interface', 3: 'member', 4: 'error', 5: 'reply', 6: 'destination', 7: 'sender', 8: 'signature'}
+FIELD_TYPES = {'path': 'o', 'reply': 'u', 'signature': 'g'}
+
+
+class Bus:
+    """The few things of D-Bus that an icon needs."""
+    def __init__(self):
+        self.serial, self.buffer = 0, bytearray()
+        self.link = self.connect()
+        self.link.settimeout(10)
+        self.link.sendall(b'\0AUTH EXTERNAL ' + str(os.getuid()).encode().hex().encode() + b'\r\n')
+        answer = b''
+        while not answer.endswith(b'\r\n'):
+            piece = self.link.recv(1024)
+            if not piece:
+                raise ConnectionError('D-Bus fechou a conexão')
+            answer += piece
+        if not answer.startswith(b'OK '):
+            raise ConnectionError('D-Bus recusou a conexão')
+        self.link.sendall(b'BEGIN\r\n')
+        self.ask('Hello')
+
+    @staticmethod
+    def connect():
+        addresses = os.environ.get('DBUS_SESSION_BUS_ADDRESS') or f'unix:path={RUNTIME}/bus'
+        failure = ConnectionError('D-Bus não encontrado')
+        for address in addresses.split(';'):
+            kind, _, options = address.partition(':')
+            values = dict(item.partition('=')[::2] for item in options.split(','))
+            values = {key: re.sub('%([0-9a-fA-F]{2})', lambda code: chr(int(code[1], 16)), text)
+                      for key, text in values.items()}
+            target = values.get('path') or ('\0' + values['abstract'] if 'abstract' in values else '')
+            if kind != 'unix' or not target:
+                continue
+            link = socket.socket(socket.AF_UNIX)
+            try:
+                link.connect(target)
+                return link
+            except OSError as error:
+                link.close()
+                failure = error
+        raise failure
+
+    def send(self, kind, signature='', values=(), flags=0, **fields):
+        self.serial += 1
+        body = bytearray()
+        for part, value in zip(split_signature(signature), values, strict=True):
+            write_value(body, part, value)
+        if signature:
+            fields['signature'] = signature
+        codes = {name: code for code, name in FIELDS.items()}
+        out = bytearray(struct.pack('<cBBBII', b'l', kind, flags, 1, len(body), self.serial))
+        write_value(out, 'a(yv)', [(codes[name], (FIELD_TYPES.get(name, 's'), value)) for name, value in fields.items()])
+        pad(out, 8)
+        self.link.sendall(out + body)
+        return self.serial
+
+    def ask(self, member, signature='', values=()):
+        """Ask the bus itself for something; the answer is not needed."""
+        self.send(1, signature, values, flags=1, path='/org/freedesktop/DBus', interface='org.freedesktop.DBus',
+                  member=member, destination='org.freedesktop.DBus')
+
+    def signal(self, path, interface, member, signature='', values=()):
+        self.send(4, signature, values, path=path, interface=interface, member=member)
+
+    def reply(self, message, signature='', values=()):
+        if not message['flags'] & 1:
+            self.send(2, signature, values, flags=1, reply=message['serial'], destination=message['sender'])
+
+    def refuse(self, message):
+        if not message['flags'] & 1:
+            self.send(3, 's', ('Não disponível',), flags=1, reply=message['serial'], destination=message['sender'],
+                      error='org.freedesktop.DBus.Error.UnknownMethod')
+
+    def receive(self):
+        """Read what arrived and return the complete messages."""
+        piece = self.link.recv(65536)
+        if not piece:
+            raise ConnectionError('A sessão terminou')
+        self.buffer += piece
+        messages = []
+        while len(self.buffer) >= 16:
+            order = '<' if self.buffer[0:1] == b'l' else '>'
+            size, serial, fields = struct.unpack_from(order + 'III', self.buffer, 4)
+            start = 16 + fields + -fields % 8
+            if len(self.buffer) < start + size:
+                break
+            data = bytes(self.buffer[:start + size])
+            del self.buffer[:start + size]
+            message = dict.fromkeys(FIELDS.values(), '')
+            for code, (_, value) in read_value(data, 12, 'a(yv)', order)[0]:
+                if code in FIELDS:
+                    message[FIELDS[code]] = value
+            body, place, values = data[start:], 0, []
+            for part in split_signature(message['signature']):
+                value, place = read_value(body, place, part, order)
+                values.append(value)
+            message.update(kind=data[1], flags=data[2], serial=serial, body=values)
+            messages.append(message)
+        return messages
+
+
+def tell_window(message, token=''):
+    """Reach the open window by its own socket; False when the Central is closed."""
+    folder = os.environ.get('TMPDIR') or '/tmp'
+    with socket.socket(socket.AF_UNIX) as link:
+        link.settimeout(2)
+        try:
+            link.connect(os.path.join(folder, f'callas-update-gui-{os.getuid()}'))
+            link.sendall(f'{message}\n{token}'.encode())
+        except OSError:
+            return False
+    return True
+
+
+class Tray:
+    def __init__(self, bus):
+        self.bus = bus
+        self.published = self.token = ''
+        self.revision = 1
+        self.children = []
+        self.query = None
+        self.commit = self.asked = None  # Commit of the version already known, and the one being read now.
+        self.next_check = time.monotonic() + 20
+        self.stamp = self.file_stamp()
+        self.running = True
+
+    @staticmethod
+    def file_stamp():
+        try:
+            info = os.stat(__file__)
+        except OSError:
+            return None
+        return info.st_mtime_ns, info.st_size, info.st_ino
+
+    # What the icon shows
+
+    def new_version(self):
+        current, unfinished = installed()
+        return self.published if self.published and (unfinished or newer(self.published, current)) else ''
+
+    def item(self):
+        new = self.new_version()
+        text = f'Nova versão {new} disponível' if new else 'Clique para abrir'
+        empty = ('a(iiay)', [])
+        return {
+            'Category': ('s', 'ApplicationStatus'), 'Id': ('s', 'callas-central'), 'Title': ('s', 'Central Callas OS'),
+            'Status': ('s', 'Active'), 'WindowId': ('i', 0), 'IconThemePath': ('s', ''),
+            'IconName': ('s', ICON_NEW if new else ICON), 'IconPixmap': empty,
+            'OverlayIconName': ('s', ''), 'OverlayIconPixmap': empty,
+            'AttentionIconName': ('s', ''), 'AttentionIconPixmap': empty, 'AttentionMovieName': ('s', ''),
+            'ToolTip': ('(sa(iiay)ss)', ('', [], 'Central Callas OS', text)),
+            'ItemIsMenu': ('b', False), 'Menu': ('o', MENU),
+        }
+
+    def entries(self):
+        new = self.new_version()
+        return {1: ('Abrir a Central', 'activate'),
+                **({2: (f'Atualizar para a versão {new}', 'update')} if new else {}),
+                3: ('Configurações', 'settings'), 4: ('', None), 5: ('Sair', 'quit')}
+
+    def properties(self, number):
+        if number == 0:
+            return {'children-display': ('s', 'submenu')}
+        label, action = self.entries().get(number, ('', None))
+        # An underline would be read as a keyboard mark.
+        return {'label': ('s', label.replace('_', '__'))} if action else {'type': ('s', 'separator')}
+
+    def refresh(self):
+        self.revision += 1
+        for member in ('NewIcon', 'NewToolTip'):
+            self.bus.signal(ITEM, 'org.kde.StatusNotifierItem', member)
+        self.bus.signal(MENU, 'com.canonical.dbusmenu', 'LayoutUpdated', 'ui', (self.revision, 0))
+
+    def register(self):
+        self.bus.send(1, 's', (self.name,), flags=1, path='/StatusNotifierWatcher', interface=WATCHER,
+                      member='RegisterStatusNotifierItem', destination=WATCHER)
+
+    # What a click does
+
+    def act(self, action):
+        token, self.token = self.token, ''
+        if action == 'quit':
+            tell_window('quit')
+            self.running = False
+        elif not tell_window(action, token):
+            environment = {key: value for key, value in os.environ.items()
+                           if key not in ('XDG_ACTIVATION_TOKEN', 'DESKTOP_STARTUP_ID')}
+            if token:
+                environment['XDG_ACTIVATION_TOKEN'] = token
+            option = {'settings': ['--configuracoes']}.get(action, [])
+            self.children.append(subprocess.Popen(
+                [sys.executable, str(GUI), *option], env=environment, start_new_session=True,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+    def event(self, number, kind):
+        action = self.entries().get(number, ('', None))[1]
+        if kind == 'clicked' and action:
+            self.act(action)
+
+    def handle(self, message):
+        body, member, bus = message['body'], message['member'], self.bus
+        if message['kind'] == 4:
+            # The panel restarted, or appeared after this icon at login.
+            if (member == 'NameOwnerChanged' and message['sender'] == 'org.freedesktop.DBus'
+                    and body[0] == WATCHER and body[2]):
+                self.register()
+            return
+        if message['kind'] != 1:
+            return
+        interface, path = message['interface'], message['path']
+        if interface == 'org.freedesktop.DBus.Properties' and member in ('Get', 'GetAll') and body:
+            values = self.item() if path == ITEM else {
+                'Version': ('u', 3), 'TextDirection': ('s', 'ltr'), 'Status': ('s', 'normal'),
+                'IconThemePath': ('as', [])} if path == MENU else {}
+            if member == 'GetAll':
+                bus.reply(message, 'a{sv}', (values,))
+            elif len(body) > 1 and body[1] in values:
+                bus.reply(message, 'v', (values[body[1]],))
+            else:
+                bus.refuse(message)
+        elif interface == 'org.freedesktop.DBus.Peer' and member == 'Ping':
+            bus.reply(message)
+        elif path == ITEM and member in ('Activate', 'SecondaryActivate', 'ContextMenu', 'Scroll'):
+            bus.reply(message)
+            if member == 'Activate':
+                self.act('activate')
+        elif path == ITEM and member == 'ProvideXdgActivationToken':
+            self.token = body[0]
+            bus.reply(message)
+        elif path == MENU and member == 'GetLayout':
+            parent, depth = body[0], body[1]
+            children = [('(ia{sv}av)', (number, self.properties(number), []))
+                        for number in self.entries()] if parent == 0 and depth else []
+            bus.reply(message, 'u(ia{sv}av)', (self.revision, (parent, self.properties(parent), children)))
+        elif path == MENU and member == 'GetGroupProperties':
+            numbers = [number for number in body[0] or (0, *self.entries()) if number == 0 or number in self.entries()]
+            bus.reply(message, 'a(ia{sv})', ([(number, self.properties(number)) for number in numbers],))
+        elif path == MENU and member == 'GetProperty' and body[1] in self.properties(body[0]):
+            bus.reply(message, 'v', (self.properties(body[0])[body[1]],))
+        elif path == MENU and member == 'Event':
+            bus.reply(message)
+            self.event(body[0], body[1])
+        elif path == MENU and member == 'EventGroup':
+            bus.reply(message, 'ai', ([],))
+            for number, kind, *_ in body[0]:
+                self.event(number, kind)
+        elif path == MENU and member == 'AboutToShow':
+            bus.reply(message, 'b', (False,))
+        elif path == MENU and member == 'AboutToShowGroup':
+            bus.reply(message, 'aiai', ([], []))
+        else:
+            bus.refuse(message)
+
+    # New version, without a window
+
+    def check(self):
+        self.next_check = time.monotonic() + INTERVAL
+        if self.query is None:
+            self.asked = None
+            self.ask(REFS, 1024 * 1024)
+
+    def ask(self, address, limit):
+        try:
+            self.query = subprocess.Popen(
+                ['curl', '-fsSL', '--proto', '=https', '--max-time', '15', '--max-filesize', str(limit), address],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            self.query = None
+
+    def finish_children(self):
+        self.children = [child for child in self.children if child.poll() is None]
+        if self.query is not None and self.query.poll() is not None:
+            query, self.query = self.query, None
+            with query.stdout:
+                answer = query.stdout.read()
+            if query.returncode == 0:
+                self.answered(answer.decode(errors='replace'))
+
+    def answered(self, text):
+        if self.asked is None:
+            commit = re.search(r'(?m)^[0-9a-f]{4}([0-9a-f]{40}) refs/heads/main$', text)
+            if commit and commit[1] != self.commit:
+                self.asked = commit[1]
+                self.ask(PUBLISHED.format(self.asked), 1024)
+            return
+        before = self.new_version()
+        self.commit, self.published = self.asked, text.strip()
+        if self.new_version() != before:
+            self.refresh()
+
+    def renew(self):
+        """The Central opened, perhaps after an update: follow the new file and look again."""
+        if self.file_stamp() != self.stamp:
+            # Ignored signals stay ignored through exec, so a second notice cannot end the new process.
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+            os.execv(sys.executable, command())
+        self.refresh()
+        self.check()
+
+    def run(self):
+        self.name = f'org.kde.StatusNotifierItem-{os.getpid()}-1'
+        bus = self.bus
+        bus.ask('RequestName', 'su', (self.name, 4))
+        bus.ask('AddMatch', 's', ("type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',"
+                                  f"arg0='{WATCHER}'",))
+        if write_icons():
+            bus.signal('/KIconLoader', 'org.kde.KIconLoader', 'iconChanged', 'i', (0,))
+        self.register()
+        wake, waker = socket.socketpair()
+        for end in (wake, waker):
+            end.setblocking(False)
+        signal.set_wakeup_fd(waker.fileno(), warn_on_full_buffer=False)
+        notices = []
+        for number in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT, signal.SIGCHLD):
+            signal.signal(number, lambda received, _frame: notices.append(received))
+        while self.running:
+            waiting = max(0, self.next_check - time.monotonic())
+            ready = select.select([bus.link, wake], [], [], waiting)[0]
+            if wake in ready:
+                wake.recv(512)
+            while notices:
+                number = notices.pop(0)
+                if number in (signal.SIGTERM, signal.SIGINT):
+                    return
+                if number == signal.SIGHUP:
+                    self.renew()
+            self.finish_children()
+            if bus.link in ready:
+                for message in bus.receive():
+                    self.handle(message)
+            if time.monotonic() >= self.next_check:
+                self.check()
+
+
+def main(arguments):
+    if arguments == ['--remover']:
+        remove()
+        return 0
+    if arguments == ['--parar']:
+        stop()
+        return 0
+    if os.geteuid() == 0 or not background():
+        return 0
+    # Until the icon is ready, a notice from the window must not end it.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    lock = take_lock()
+    if lock is None:
+        signal_running(signal.SIGHUP)
+        return 0
+    lock.truncate(0)
+    lock.write(str(os.getpid()))
+    lock.flush()
+    if not background():
+        return 0  # Turned off while this one was starting.
+    try:
+        Tray(Bus()).run()
+    except (ConnectionError, TimeoutError, FileNotFoundError):
+        return 0  # The session ended.
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

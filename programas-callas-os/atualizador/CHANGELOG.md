@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 3.80.0 — 2026-12-26
+
+- **Configurações da Central**: um botão de engrenagem no canto inferior direito, nas três abas, abre as opções da própria Central. A pesquisa também leva até elas.
+- **Continuar em segundo plano**: ao fechar a janela, o escudo da Central fica ao lado do relógio, em uma cor só, branco em painel escuro e escuro em painel claro. Um clique abre a Central; o botão direito mostra Abrir, Configurações e Sair. Vem desligado.
+- **Iniciar junto com o sistema**: o ícone aparece ao ligar o computador, sem abrir a janela. Vem desligado.
+- Quando sai uma versão nova, o escudo ganha um ponto azul e o menu mostra a atualização, mesmo com a janela fechada.
+- Menos memória: em segundo plano a janela sai da memória e fica só o ícone. A janela aberta também passou a usar menos, a partir da segunda vez que abre depois de atualizar.
+- Vale para o Callas OS e para as outras distribuições.
+
 ## 3.79.1 — 2026-12-26
 
 - Com a Central aberta ou minimizada, o botão do topo agora procura versão nova a cada 1 minuto, em vez de 5.

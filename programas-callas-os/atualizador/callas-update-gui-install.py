@@ -66,7 +66,7 @@ def deploy(source, prefix):
     folder = prefix / 'lib/callas-update'
     gui = folder / 'callas-update-gui.py'
     atomic(gui, Path(source).read_bytes(), 0o755)
-    for name, mode in (('instalar-claude.sh', 0o755), ('callas-extras.py', 0o755), ('callas-lugares.py', 0o755), ('smart-video-pt_BR.po', 0o644),
+    for name, mode in (('instalar-claude.sh', 0o755), ('callas-extras.py', 0o755), ('callas-lugares.py', 0o755), ('callas-bandeja.py', 0o755), ('smart-video-pt_BR.po', 0o644),
                        ('callas-perifericos.tar.gz', 0o644)):
         extra = Path(source).with_name(name)
         if extra.is_file(): atomic(folder / name, extra.read_bytes(), mode)

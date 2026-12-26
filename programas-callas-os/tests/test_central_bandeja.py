@@ -1,0 +1,321 @@
+"""Settings of the Central and its icon beside the clock, on a private D-Bus."""
+import configparser
+import importlib.util
+import os
+from pathlib import Path
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+ROOT = Path(__file__).resolve().parents[1]
+STATE = tempfile.TemporaryDirectory()
+os.environ['XDG_STATE_HOME'] = STATE.name
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+gui = load('settings_gui', ROOT / 'atualizador/callas-update-gui.py')
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+APP = gui.QApplication.instance() or gui.QApplication([])
+
+
+class Folder(unittest.TestCase):
+    """The helper with every path inside a temporary folder."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix='central bandeja ')
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.app = self.root / 'app'
+        self.app.mkdir()
+        shutil.copy(ROOT / 'central/callas-bandeja.py', self.app)
+        (self.app / 'portable.json').write_text('{"version": "3.80.0"}')
+        self.environment = {**os.environ, 'HOME': str(self.root), 'XDG_CONFIG_HOME': str(self.root / 'config'),
+                            'XDG_STATE_HOME': str(self.root / 'state'), 'XDG_DATA_HOME': str(self.root / 'data'),
+                            'XDG_RUNTIME_DIR': str(self.root), 'TMPDIR': str(self.root)}
+        with patch.dict(os.environ, self.environment):
+            self.tray = load('tray_under_test', self.app / 'callas-bandeja.py')
+
+
+class ChoiceTests(Folder):
+    def test_everything_starts_off_and_starting_with_the_system_needs_the_icon(self):
+        tray = self.tray
+        self.assertFalse(tray.background() or tray.starts_with_system())
+        tray.set_start_with_system(True)
+        self.assertTrue(tray.background() and tray.starts_with_system())
+        entry = configparser.ConfigParser(interpolation=None)
+        entry.read(tray.AUTOSTART, encoding='utf-8')
+        command = shlex.split(entry['Desktop Entry']['Exec'])
+        self.assertEqual(command, tray.command())
+        tray.set_start_with_system(False)
+        self.assertTrue(tray.background())
+        self.assertFalse(tray.starts_with_system())
+        tray.set_start_with_system(True)
+        tray.set_background(False)
+        self.assertFalse(tray.AUTOSTART.exists() or tray.background() or tray.starts_with_system())
+
+    def test_what_kde_turned_off_is_shown_as_off(self):
+        self.tray.set_start_with_system(True)
+        with self.tray.AUTOSTART.open('a') as entry:
+            entry.write('Hidden=true\n')
+        self.assertFalse(self.tray.starts_with_system())
+        self.assertTrue(self.tray.background())
+
+    def test_damaged_settings_are_off(self):
+        for text in ('', '[]', '{"segundo_plano": "sim"}', '{'):
+            self.tray.atomic(self.tray.SETTINGS, text)
+            self.assertFalse(self.tray.background())
+
+    def test_messages_survive_the_round_trip(self):
+        tray = self.tray
+        for kind, value in (('s', 'ação'), ('a{sv}', {'a': ('i', -3), 'b': ('as', ['x', ''])}), ('ai', []), ('o', '/a'),
+                            ('(sa(iiay)ss)', ('', [(1, 2, [3, 4])], 'x', 'y')), ('a(ia{sv})', [(1, {}), (2, {'k': ('b', True)})]),
+                            ('v', ('(ia{sv}av)', (1, {'l': ('s', 'x')}, [('u', 7)])))):
+            data = bytearray(b'\0')  # An odd start proves the alignment.
+            tray.write_value(data, kind, value)
+            self.assertEqual(tray.read_value(bytes(data), 1, kind, '<'), (value, len(data)))
+
+
+@unittest.skipUnless(shutil.which('dbus-daemon') and os.geteuid(), 'Precisa do dbus-daemon e de um usuário comum')
+class IconTests(Folder):
+    def setUp(self):
+        super().setUp()
+        self.address = f'unix:path={self.root}/bus'.replace(' ', '%20')
+        daemon = subprocess.Popen(['dbus-daemon', '--session', '--nofork', '--nosyslog', '--address=' + self.address],
+                                  stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (daemon.kill(), daemon.wait()))
+        self.environment['DBUS_SESSION_BUS_ADDRESS'] = self.address
+        # The published version comes from a false curl; the Central is a script that only says it was opened.
+        programs = self.root / 'bin'
+        programs.mkdir()
+        self.published = self.root / 'published'
+        self.publish('3.80.0')
+        (programs / 'curl').write_text(
+            f'#!/bin/sh\nfor address; do :; done\ncase $address in\n*info/refs*) cat "{self.published}.refs" ;;\n'
+            f'*"$(cat "{self.published}.commit")"*) cat "{self.published}" ;;\n*) exit 22 ;;\nesac\n')
+        (programs / 'curl').chmod(0o755)
+        self.environment['PATH'] = f'{programs}:{os.environ["PATH"]}'
+        (self.app / 'callas-update-gui.py').write_text(
+            f'import os, sys\nopen({str(self.root / "opened")!r}, "a").write('
+            'repr((sys.argv[1:], os.environ.get("XDG_ACTIVATION_TOKEN"))) + "\\n")\n')
+        self.until(lambda: (self.root / 'bus').exists())
+        with patch.dict(os.environ, self.environment):
+            self.client = self.tray.Bus()
+        self.addCleanup(self.client.link.close)
+        self.queue = []
+        self.client.ask('RequestName', 'su', (self.tray.WATCHER, 4))
+
+    def publish(self, version):
+        commit = version.strip().replace('.', '').rjust(40, 'a')
+        self.published.write_text(version)
+        Path(f'{self.published}.commit').write_text(commit)
+        Path(f'{self.published}.refs').write_text(f'001e# service=git-upload-pack\n'
+            f'0000015b{commit} HEAD\0multi_ack\n003d{commit} refs/heads/main\n0000')
+
+    def until(self, ready, seconds=8):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            result = ready()
+            if result:
+                return result
+            time.sleep(.02)
+        self.fail('Tempo esgotado')
+
+    def message(self, wanted):
+        def look():
+            for index, message in enumerate(self.queue):
+                if wanted(message):
+                    return self.queue.pop(index)
+            self.client.link.settimeout(.2)
+            try:
+                self.queue += self.client.receive()
+            except TimeoutError:
+                pass
+        return self.until(look)
+
+    def call(self, path, interface, member, signature='', values=()):
+        serial = self.client.send(1, signature, values, path=path, interface=interface, member=member, destination=self.name)
+        answer = self.message(lambda message: message['reply'] == serial)
+        self.assertEqual(answer['kind'], 2, answer)
+        return answer['body']
+
+    def start(self):
+        with patch.dict(os.environ, self.environment):
+            self.tray.set_background(True)
+        process = subprocess.Popen(self.tray.command(), env=self.environment)
+        self.addCleanup(lambda: (process.kill(), process.wait()))
+        self.name = self.message(lambda message: message['member'] == 'RegisterStatusNotifierItem')['body'][0]
+        return process
+
+    def item(self):
+        return self.call(self.tray.ITEM, 'org.freedesktop.DBus.Properties', 'GetAll', 's', ('org.kde.StatusNotifierItem',))[0]
+
+    def labels(self):
+        layout = self.call(self.tray.MENU, 'com.canonical.dbusmenu', 'GetLayout', 'iias', (0, -1, []))[1]
+        return {child[1][1]['label'][1]: child[1][0] for child in layout[2] if 'label' in child[1][1]}
+
+    def choose(self, label):
+        self.call(self.tray.MENU, 'com.canonical.dbusmenu', 'Event', 'isvu', (self.labels()[label], 'clicked', ('s', ''), 0))
+
+    def opened(self):
+        path = self.root / 'opened'
+        return path.read_text().splitlines() if path.exists() else []
+
+    def test_nothing_runs_while_it_is_off(self):
+        self.assertEqual(subprocess.run(self.tray.command(), env=self.environment, timeout=5).returncode, 0)
+        self.assertFalse(self.tray.LOCK.exists())
+
+    def test_click_and_menu_open_the_central(self):
+        self.start()
+        self.assertEqual(self.item()['IconName'], ('s', self.tray.ICON))
+        self.assertTrue((self.root / f'data/icons/hicolor/scalable/status/{self.tray.ICON}.svg').is_file())
+        self.call(self.tray.ITEM, 'org.kde.StatusNotifierItem', 'ProvideXdgActivationToken', 's', ('permit',))
+        self.call(self.tray.ITEM, 'org.kde.StatusNotifierItem', 'Activate', 'ii', (0, 0))
+        self.until(lambda: self.opened() == ["([], 'permit')"])
+        self.assertEqual(list(self.labels()), ['Abrir a Central', 'Configurações', 'Sair'])
+        self.choose('Configurações')
+        self.until(lambda: self.opened()[1:] == ["(['--configuracoes'], None)"])
+
+    def test_open_window_is_reused(self):
+        self.start()
+        with socket.socket(socket.AF_UNIX) as window:
+            window.bind(str(self.root / f'callas-update-gui-{os.getuid()}'))
+            window.listen()
+            window.settimeout(5)
+            for label, message in (('Abrir a Central', b'activate\n'), ('Configurações', b'settings\n'), ('Sair', b'quit\n')):
+                self.choose(label)
+                with window.accept()[0] as link:
+                    self.assertEqual(link.recv(100), message)
+        self.assertFalse(self.opened())
+
+    def test_new_version_marks_the_icon_until_it_is_installed(self):
+        process = self.start()
+        self.publish('3.81.0\n')
+        subprocess.run(self.tray.command(), env=self.environment, timeout=5)  # What opening the Central does.
+        self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON_NEW))
+        self.assertIn('Atualizar para a versão 3.81.0', self.labels())
+        (self.app / 'portable.json').write_text('{"version": "3.81.0"}')
+        subprocess.run(self.tray.command(), env=self.environment, timeout=5)
+        self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON))
+        self.assertIsNone(process.poll())
+
+    def test_a_new_file_takes_over_and_the_panel_can_restart(self):
+        process = self.start()
+        with (self.app / 'callas-bandeja.py').open('a') as program:
+            program.write('\n# nova\n')
+        subprocess.run(self.tray.command(), env=self.environment, timeout=5)
+        self.message(lambda message: message['member'] == 'RegisterStatusNotifierItem')
+        self.client.ask('ReleaseName', 's', (self.tray.WATCHER,))
+        self.client.ask('RequestName', 'su', (self.tray.WATCHER, 4))
+        self.message(lambda message: message['member'] == 'RegisterStatusNotifierItem')
+        self.assertIsNone(process.poll())
+        self.assertEqual(self.tray.LOCK.read_text(), str(process.pid))
+
+    def test_quit_uninstall_and_end_of_session(self):
+        process = self.start()
+        self.choose('Sair')
+        self.assertEqual(process.wait(5), 0)
+        process = self.start()
+        subprocess.run([*self.tray.command(), '--remover'], env=self.environment, check=True, timeout=5)
+        self.assertEqual(process.wait(5), 0)
+        self.assertFalse(self.tray.SETTINGS.exists() or list((self.root / 'data').rglob('*.svg')))
+
+    def test_little_memory(self):
+        process = self.start()
+        self.item()
+        used = next(line for line in Path(f'/proc/{process.pid}/smaps_rollup').read_text().splitlines()
+                    if line.startswith('Private_Dirty'))
+        self.assertLess(int(used.split()[1]), 16 * 1024)
+
+
+class SettingsPageTests(Folder):
+    def window(self):
+        for change in (patch.object(gui, 'load_tray', return_value=self.tray), patch.object(gui, 'start_tray'),
+                       patch.object(self.tray, 'stop'), patch.object(gui.NativeAppsDialog, 'refresh'),
+                       patch.object(gui.AppearancePage, 'run')):
+            change.start()
+            self.addCleanup(change.stop)
+        window = gui.Window()
+        self.addCleanup(window.deleteLater)
+        window.show()
+        APP.processEvents()
+        return window
+
+    def test_button_floats_in_the_corner_of_the_three_tabs_only(self):
+        window = self.window()
+        for size in ((690, 620), (900, 770), (1900, 1000)):
+            window.resize(*size)
+            for tab in ('home', 'appearance', 'apps'):
+                window.navigate(tab)
+                APP.processEvents()
+                self.assertTrue(window.gear.isVisible())
+                gap = window.frame.rect().bottomRight() - window.gear.geometry().bottomRight()
+                self.assertTrue(15 < gap.x() < 45 and 10 < gap.y() < 45, (tab, gap))
+        window.show_activity()
+        self.assertFalse(window.gear.isVisible())
+        window.close_activity()
+        self.assertTrue(window.gear.isVisible())
+
+    def test_going_back_returns_to_the_tab_it_came_from(self):
+        window = self.window()
+        for tab in ('home', 'appearance', 'apps'):
+            window.navigate(tab)
+            QTest.mouseClick(window.gear, Qt.LeftButton)
+            self.assertIsInstance(window.active_page, gui.SettingsPage)
+            self.assertFalse(window.gear.isVisible())
+            self.assertTrue(window.leave_subpage())
+            self.assertTrue(window.navigation[tab].isChecked())
+            self.assertTrue(window.gear.isVisible())
+
+    def test_choices_are_saved_at_the_click(self):
+        window = self.window()
+        window.settings()
+        page = window.active_page
+        self.assertFalse(page.background.isChecked() or page.startup.isChecked())
+        QTest.mouseClick(page.startup, Qt.LeftButton)
+        self.assertTrue(page.background.isChecked() and page.startup.isChecked() and self.tray.starts_with_system())
+        gui.start_tray.assert_called_once()
+        QTest.mouseClick(page.background, Qt.LeftButton)
+        self.assertFalse(page.background.isChecked() or page.startup.isChecked() or self.tray.AUTOSTART.exists())
+        self.tray.stop.assert_called_once()
+
+    def test_failure_to_save_is_said_and_the_switch_tells_the_truth(self):
+        window = self.window()
+        window.settings()
+        page = window.active_page
+        with patch.object(self.tray, 'set_background', side_effect=PermissionError(13, 'Sem permissão')):
+            QTest.mouseClick(page.background, Qt.LeftButton)
+        self.assertIn('Sem permissão', page.feedback.text())
+        self.assertFalse(page.background.isChecked())
+
+
+class CompiledCopyTests(Folder):
+    def test_opening_reuses_the_compiled_copy_and_keeps_the_options(self):
+        script = self.app / 'callas-update-gui.py'
+        shutil.copy(ROOT / 'atualizador/callas-update-gui.py', script)
+        source = script.read_text(encoding='utf-8')
+        start = source.index("if __name__ == '__main__':")
+        script.write_text(source[:start] + "if __name__ == '__main__': print(sys.argv, sys.path[0], sys.pycache_prefix)\n",
+                          encoding='utf-8')
+        self.environment['XDG_CACHE_HOME'] = str(self.root / 'cache')
+        for _ in range(2):
+            answer = subprocess.run([sys.executable, str(script), '--monitors'], env=self.environment, cwd=self.root,
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(answer.stdout.strip(), f"{[str(script), '--monitors']} {self.app} None", answer.stderr)
+        self.assertEqual(len(list((self.root / 'cache/callas-central').rglob('*.pyc'))), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

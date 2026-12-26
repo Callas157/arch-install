@@ -78,6 +78,7 @@ programs=(
     central/callas-portable-apps.py
     central/callas-extras.py
     janelas/callas-lugares.py
+    central/callas-bandeja.py
     claude/instalar-claude.sh
 )
 resources=(

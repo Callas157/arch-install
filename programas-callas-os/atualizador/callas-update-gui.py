@@ -8,10 +8,10 @@ import errno
 import fcntl
 import hashlib
 import html
+import importlib.util
 import io
-import tarfile
 import tempfile
-import urllib.request
+import urllib
 import json
 import os
 from pathlib import Path
@@ -74,6 +74,25 @@ def ask_password():
 
 if __name__ == '__main__' and sys.argv[1:] == ['--askpass']:
     sys.exit(ask_password())
+
+# Python never keeps the compiled form of the file it is told to run, and compiling this one leaves
+# about 16 MB in use until the window closes. Loaded as a module, the compiled copy is reused.
+LOAD_COMPILED = '; '.join((
+    'import sys', 'sys.argv.pop(0)', "sys.path[0] = sys.argv[0].rpartition('/')[0]",
+    'from importlib import util', "spec = util.spec_from_file_location('__main__', sys.argv[0])",
+    # The copy goes to the person's cache; the libraries keep using the ones they came with.
+    'sys.pycache_prefix = sys.argv.pop(1)', "code = spec.loader.get_code('__main__')", 'sys.pycache_prefix = None',
+    'exec(code, vars(util.module_from_spec(spec)))'))
+
+
+def compiled_folder():
+    cache = os.environ.get('XDG_CACHE_HOME', '')
+    return (Path(cache) if os.path.isabs(cache) else Path.home() / '.cache') / 'callas-central'
+
+
+if __name__ == '__main__' and __spec__ is None:
+    os.execv(sys.executable, [sys.executable, '-c', LOAD_COMPILED, os.path.abspath(__file__),
+                              str(compiled_folder()), *sys.argv[1:]])
 
 from shiboken6 import isValid
 from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QProcess, QProcessEnvironment
@@ -148,6 +167,23 @@ CLAUDE_PACKAGE = Path('/usr/lib/claude-desktop/claude-desktop')
 # Optional extras: Smart Video, clock, Digital Vibrance, official Discord and Rise Mode.
 EXTRAS_HELPER = Path(__file__).resolve().with_name('callas-extras.py')
 WINDOWS_HELPER = Path(__file__).resolve().with_name('callas-lugares.py')
+TRAY_HELPER = Path(__file__).resolve().with_name('callas-bandeja.py')
+
+
+def load_tray():
+    """Choices about the icon beside the clock; None when the file did not come with this version."""
+    if not TRAY_HELPER.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location('callas_bandeja', TRAY_HELPER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def start_tray(tray):
+    """Show the icon; one that is already there follows the installed version instead."""
+    command = tray.command()
+    QProcess.startDetached(command[0], command[1:])
 
 
 def claude_program():
@@ -244,6 +280,7 @@ def apply_codex_overlay(staging):
     for relative, expected in CODEX_OVERLAY.items():
         url = ('https://raw.githubusercontent.com/Callas157/arch-install/' +
                CODEX_OVERLAY_REF + '/programas-callas-os/codex/' + relative)
+        import urllib.request  # Loaded only here: it costs memory in every open window.
         response = urllib.request.urlopen(
             urllib.request.Request(url, headers={'User-Agent': 'CallasOS-Codex'}), timeout=60)
         with response:
@@ -265,6 +302,8 @@ def apply_codex_overlay(staging):
 def install_codex(*, app_only=False):
     if os.geteuid() == 0: raise ValueError('Instale Codex no seu usuário normal, sem sudo.')
     print('==> Baixando Codex do GitHub…', flush=True)
+    import tarfile
+    import urllib.request
     request = urllib.request.Request(CODEX_URL, headers={'User-Agent': 'CallasOS-Codex'})
     with urllib.request.urlopen(request, timeout=60) as response:
         if not response.url.startswith('https://'): raise ValueError('Download sem HTTPS recusado.')
@@ -507,6 +546,7 @@ def option_icon(name):
         'copy': '<rect x="7" y="7" width="14" height="14" rx="2"/><path d="M3 17V3h14"/>',
         'edit-find': '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
         'window-close': '<path d="m6 6 12 12M18 6 6 18"/>',
+        'configure': '<circle cx="12" cy="12" r="3"/><path d="M19.400 15a1.700 1.700 0 0 0 .34 1.870l.06.06a2 2 0 1 1-2.830 2.830l-.06-.06a1.700 1.700 0 0 0-2.880 1.200V21a2 2 0 0 1-4 0v-.1a1.700 1.700 0 0 0-2.900-1.200l-.06.06a2 2 0 1 1-2.830-2.830l.06-.06A1.700 1.700 0 0 0 3.100 14H3a2 2 0 0 1 0-4h.1a1.700 1.700 0 0 0 1.200-2.900l-.06-.06a2 2 0 1 1 2.830-2.830l.06.06A1.700 1.700 0 0 0 10 3.100V3a2 2 0 0 1 4 0v.1a1.700 1.700 0 0 0 2.900 1.200l.06-.06a2 2 0 1 1 2.830 2.830l-.06.06a1.700 1.700 0 0 0 1.170 2.870H21a2 2 0 0 1 0 4h-.1a1.700 1.700 0 0 0-1.500 1z"/>',
         'go-next': '<path d="M3 12h18m-7-7 7 7-7 7"/>',
     }
     if name not in paths: return QIcon.fromTheme(name)
@@ -1214,6 +1254,7 @@ class NativeAppsDialog(QDialog):
         self.reload = QPushButton('Recarregar lista', objectName='link')
         self.reload.clicked.connect(self.refresh)
         footer.addWidget(self.reload)
+        footer.addSpacing(52)  # The settings button floats in this corner.
         layout.addLayout(footer)
 
     def eventFilter(self, watched, event):
@@ -2596,6 +2637,8 @@ CENTRAL_STYLE = '''
         border-radius: 8px; background: palette(button); text-align: left; }
     QPushButton:hover, QPushButton:focus { border-color: palette(highlight); }
     QPushButton:disabled { color: palette(placeholder-text); background: palette(window); }
+    QPushButton#gear { background: #102a40; border: 1px solid #287b9e; border-radius: 23px; padding: 0; text-align: center; }
+    QPushButton#gear:hover, QPushButton#gear:focus { background: #17435a; border-color: #57cff4; }
     QPushButton#navItem { background: transparent; border-color: transparent; }
     QPushButton#navItem:hover, QPushButton#navItem:focus { border-color: #287b9e; }
     QPushButton#navItem:checked { background: #102a40; border-color: #287b9e; color: #d2f3ff; }
@@ -4471,6 +4514,85 @@ class CentralSearch(QLineEdit):
         if event.reason() != Qt.PopupFocusReason: self.results.hide()
 
 
+class Switch(QCheckBox):
+    """On and off, drawn as a switch."""
+    def __init__(self, name):
+        super().__init__()
+        self.setAccessibleName(name)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedSize(46, 26)
+
+    def hitButton(self, point):
+        return self.rect().contains(point)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        on = self.isChecked()
+        focused = self.hasFocus() or self.underMouse()
+        painter.setPen(QPen(QColor('#91e3ff' if focused else '#57cff4' if on else '#667482'), 1.2))
+        painter.setBrush(QColor('#57cff4' if on else '#171d24'))
+        track = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor('#031419' if on else '#aeb8c2'))
+        painter.drawEllipse(QPointF(track.right() - 12 if on else track.left() + 12, track.center().y()), 8, 8)
+
+
+class SettingsPage(HelperPage):
+    """What the Central does by itself. Each choice is saved at the click."""
+    def __init__(self, parent=None):
+        super().__init__('Configurações', parent, icon='configure', description='Como a Central funciona neste computador.')
+        self.tray = load_tray()
+        self.content.addWidget(QLabel('Segundo plano', objectName='groupTitle'))
+        card = panel_layout(self.content)
+        self.background = self.option(
+            card, 'Continuar em segundo plano',
+            'Ao fechar a janela, o escudo da Central fica ao lado do relógio e avisa quando sair versão nova. '
+            'A janela sai da memória; fica só o ícone, que usa poucos MB.')
+        line = QFrame(objectName='updateDivider'); line.setFixedHeight(1); card.addWidget(line)
+        self.startup = self.option(
+            card, 'Iniciar junto com o sistema',
+            'Ao ligar o computador, o ícone já aparece ao lado do relógio, sem abrir a janela.')
+        self.content.addStretch()
+        self.background.clicked.connect(lambda on: self.save('set_background', on))
+        self.startup.clicked.connect(lambda on: self.save('set_start_with_system', on))
+        for switch in (self.background, self.startup):
+            switch.setEnabled(self.tray is not None)
+        self.show_choices()
+
+    @staticmethod
+    def option(layout, title, text):
+        row = QHBoxLayout(); row.setContentsMargins(0, 4, 0, 4); row.setSpacing(18)
+        words = QVBoxLayout(); words.setSpacing(3)
+        words.addWidget(QLabel(title, objectName='programTitle'))
+        hint = QLabel(text, objectName='programText'); hint.setWordWrap(True)
+        words.addWidget(hint)
+        row.addLayout(words, 1)
+        switch = Switch(title); switch.setToolTip(title)
+        row.addWidget(switch, alignment=Qt.AlignVCenter)
+        layout.addLayout(row)
+        return switch
+
+    def show_choices(self):
+        if self.tray is not None:
+            self.background.setChecked(self.tray.background())
+            self.startup.setChecked(self.tray.starts_with_system())
+
+    def save(self, choice, on):
+        try:
+            getattr(self.tray, choice)(on)
+        except OSError as error:
+            self.feedback.setText(f'Não foi possível salvar: {error.strerror or error}')
+        else:
+            self.feedback.setText('')
+            if self.tray.background():
+                start_tray(self.tray)
+            else:
+                self.tray.stop()
+        self.show_choices()
+
+
 class Window(QWidget):
     def __init__(self):
         super().__init__()
@@ -4532,6 +4654,12 @@ class Window(QWidget):
         root.addWidget(toolbar)
         self.pages = QStackedWidget()
         root.addWidget(self.pages, 1)
+        self.gear = QPushButton(option_icon('configure'), '', self.frame, objectName='gear')
+        self.gear.setFixedSize(46, 46); self.gear.setIconSize(QSize(24, 24))
+        self.gear.setAccessibleName('Configurações'); self.gear.setToolTip('Configurações da Central')
+        self.gear.clicked.connect(self.settings)
+        self.settings_from = 'home'
+        self.pages.currentChanged.connect(self.show_gear)
         self.notice = UpdateNotice(self.frame)
         self.version_query = None
         self.version_seen = (None, '')  # Last commit and its version.
@@ -4591,7 +4719,8 @@ class Window(QWidget):
         content = QWidget()
         self.home_scroll.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(24, 16, 24, 16)
+        # At the end of the page, the last tools stay clear of the settings button.
+        layout.setContentsMargins(24, 16, 24, 64)
         layout.setSpacing(12)
         banner = QFrame(objectName='workstationBanner')
         header = QHBoxLayout(banner)
@@ -4686,6 +4815,8 @@ class Window(QWidget):
         notice = getattr(self, 'notice', None)
         if notice is not None and watched is self.frame and event.type() == QEvent.Resize:
             notice.setGeometry(self.frame.rect())
+        if watched is getattr(self, 'frame', None) and event.type() == QEvent.Resize and hasattr(self, 'gear'):
+            self.show_gear()
         if watched is getattr(self, 'banner', None) and event.type() == QEvent.Resize:
             self.fit_facts()
             if self.search.results.isVisible():
@@ -4810,6 +4941,12 @@ class Window(QWidget):
         def option(name):
             return look(lambda page: self.spotlight(getattr(page, name), page.scroll))
 
+        def setting(name):
+            def reveal():
+                self.settings()
+                if isinstance(self.active_page, SettingsPage): self.spotlight(getattr(self.active_page, name))
+            return reveal
+
         def program(key):
             def reveal():
                 self.navigate('apps')
@@ -4831,7 +4968,11 @@ class Window(QWidget):
                     lambda: self.history_button.click(), 'registros erros atividade'),
             Finding('Atualizar a Central', 'No topo da janela', 'system-software-update',
                     lambda: self.spotlight(self.update_button), 'atualizacao versao nova procurar callas os update'),
+            Finding('Configurações da Central', 'No botão da engrenagem', 'configure', self.settings, 'opcoes ajustes preferencias'),
         ]
+        found += [Finding(title, 'Configurações da Central', 'configure', setting(name), words) for title, name, words in (
+            ('Continuar em segundo plano', 'background', 'bandeja icone relogio fechar minimizar memoria'),
+            ('Iniciar junto com o sistema', 'startup', 'ligar inicializacao automatico autostart boot'))]
         if not PORTABLE:
             def repair(title):
                 def reveal():
@@ -5421,6 +5562,8 @@ class Window(QWidget):
             page.rejected.connect(lambda: self.navigate('home'))
         elif page_type is UninstallDialog and self.category == 'apps':
             page.rejected.connect(self.native_apps)
+        elif page_type is SettingsPage:
+            page.rejected.connect(lambda: self.navigate(self.settings_from, from_history=True))
         else:
             page.rejected.connect(lambda: self.return_home(page))
         self.pages.addWidget(page)
@@ -5450,6 +5593,24 @@ class Window(QWidget):
         previous, callback = pending; self.pending_confirmation = None
         self.pages.setCurrentWidget(previous)
         if accepted: callback()
+
+    def show_gear(self, *_):
+        """Settings are at hand in the three tabs; the pages opened from them keep their whole space."""
+        page = self.pages.currentWidget()
+        self.gear.setVisible(page is self.home_page or page is not None and page is self.programs_page
+                             or isinstance(page, AppearancePage))
+        # Aparência fills this corner with a panel: there the button sits inside it.
+        inside = 12 if isinstance(page, AppearancePage) else 0
+        self.gear.move(self.frame.width() - 70 - inside, self.frame.height() - 64 - inside * 3 // 2)
+
+    def settings(self, *_):
+        if self.pages.currentWidget() is self.activity_page:
+            self.close_activity()
+        if isinstance(self.active_page, SettingsPage):
+            return
+        origin = 'appearance' if isinstance(self.active_page, AppearancePage) else self.category
+        if self.open_page(SettingsPage) is not None:
+            self.settings_from = origin
 
     def maintenance(self): self.open_page(MaintenanceDialog)
 
@@ -5841,6 +6002,10 @@ class Window(QWidget):
                 self.programs_page.stop_catalog_query()
             event.accept()
 
+# Options of the command line and what they ask to a window that is already open.
+WINDOW_OPTIONS = {'--monitors': 'monitors', '--configuracoes': 'settings'}
+
+
 def main():
     app = QApplication(sys.argv)
     app.setStyle('Fusion')
@@ -5870,19 +6035,27 @@ def main():
     except BlockingIOError:
         socket = QLocalSocket(); socket.connectToServer(name)
         if socket.waitForConnected(1500):
-            socket.write(b'monitors' if '--monitors' in sys.argv[1:] else b'activate'); socket.waitForBytesWritten(1000)
+            requested = next((name for option, name in WINDOW_OPTIONS.items() if option in sys.argv[1:]), 'activate')
+            socket.write(f"{requested}\n{os.environ.get('XDG_ACTIVATION_TOKEN', '')}".encode())
+            socket.waitForBytesWritten(1000)
         return 0
     QLocalServer.removeServer(name)
     server = QLocalServer(); server.listen(name)
     window = Window()
+    actions = {'monitors': window.monitors, 'settings': window.settings, 'update': window.request_update}
     def activate():
         connection = server.nextPendingConnection()
         if connection:
             connection.waitForReadyRead(1000)
-            requested = bytes(connection.readAll())
+            requested, _, token = bytes(connection.readAll()).decode(errors='replace').partition('\n')
             connection.close(); connection.deleteLater()
-            if requested == b'monitors': QTimer.singleShot(0, window.monitors)
-        window.showNormal(); window.raise_(); window.activateWindow()
+            if requested == 'quit' and window.close(): return
+            if requested in actions: QTimer.singleShot(0, window, actions[requested])
+            # Wayland only brings a window forward with the permission of the click.
+            if token: os.environ['XDG_ACTIVATION_TOKEN'] = token
+        if window.isMinimized() or not window.isVisible():
+            window.showMaximized() if window.isMaximized() else window.showNormal()
+        window.raise_(); window.activateWindow()
     server.newConnection.connect(activate)
     window.show()
     QTimer.singleShot(0, window, window.preload_programs)
@@ -5891,7 +6064,10 @@ def main():
         # After an update, the script in the profile follows the new version.
         command = helper_command(WINDOWS_HELPER, '--renovar')
         QTimer.singleShot(2500, window, lambda: QProcess.startDetached(command[0], command[1:]))
-    if '--monitors' in sys.argv[1:]: QTimer.singleShot(0, window.monitors)
+    tray = load_tray()
+    if tray is not None and tray.background(): start_tray(tray)
+    for option, name in WINDOW_OPTIONS.items():
+        if option in sys.argv[1:]: QTimer.singleShot(0, window, actions[name])
     code = app.exec()
     if window.relaunch:
         # The lock closes on exec, so the new version takes over this instance.

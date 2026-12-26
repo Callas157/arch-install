@@ -53,6 +53,8 @@ main() {
     local restaurar=1 data_home="${XDG_DATA_HOME:-$HOME/.local/share}" theme
     config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
     state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
+    cache_home="${XDG_CACHE_HOME:-$HOME/.cache}"
+    [[ $cache_home = /* ]] || cache_home="$HOME/.cache"
     case "${1:-}" in
         '') ;;
         --sem-restaurar) restaurar='' ;;
@@ -79,6 +81,10 @@ main() {
     if [[ -f $app/callas-lugares.py && -x $app/venv/bin/python ]]; then
         "$app/venv/bin/python" "$app/callas-lugares.py" --remover || printf 'Aviso: os lugares das janelas não foram removidos.\n' >&2
     fi
+    # Tira o ícone ao lado do relógio e o início junto com o sistema.
+    if [[ -f $app/callas-bandeja.py ]]; then
+        python3 -I -S "$app/callas-bandeja.py" --remover || printf 'Aviso: o ícone da bandeja não foi removido.\n' >&2
+    fi
     rm -f -- "$config_home/autostart/callas-appearance.desktop" \
         "$data_home/applications/io.github.Callas157.AtualizadorDoSistema.desktop" \
         "$data_home/icons/hicolor/scalable/apps/callas-update.svg" \
@@ -94,7 +100,7 @@ main() {
         rm -rf -- "$kvantum/CallasOSGlassDolphin"
         kwriteconfig6 --file "$kvantum/kvantum.kvconfig" --group Applications --key CallasOSGlassDolphin --delete || true
     fi
-    rm -rf -- "$state_home/callas-appearance" "$state_home/callas-central" "$app"
+    rm -rf -- "$state_home/callas-appearance" "$state_home/callas-central" "$cache_home/callas-central" "$app"
     if command -v update-desktop-database >/dev/null; then update-desktop-database "$data_home/applications" 2>/dev/null || true; fi
     if command -v kbuildsycoca6 >/dev/null; then kbuildsycoca6 >/dev/null 2>&1 || true; fi
     printf 'Central Callas OS desinstalada. Seus aplicativos e arquivos pessoais foram preservados.\n'
