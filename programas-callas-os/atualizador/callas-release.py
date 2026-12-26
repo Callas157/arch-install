@@ -68,6 +68,7 @@ FILES = (
     "programas-callas-os/atualizador/callas-update-gui-install.py",
     "programas-callas-os/claude/instalar-claude.sh",
     "programas-callas-os/atualizador/VERSION",
+    "programas-callas-os/atualizador/CHANGELOG.md",
     "programas-callas-os/atualizador/callas-version.py",
     "programas-callas-os/atualizador/callas-nekofetch.sh",
     "programas-callas-os/atualizador/callas-storage.py",

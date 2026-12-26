@@ -2689,7 +2689,17 @@ CENTRAL_STYLE = '''
         border: 1px solid palette(mid);
         border-radius: 14px; }
     QLabel#panelTitle { font-size: 19px; font-weight: 680; }
-    QScrollArea#readingArea { background: transparent; }
+    QScrollArea#readingArea, QWidget#noteSheet { background: transparent; }
+    QFrame#noteCard { background: #0f1317; border: 1px solid #23272b; border-radius: 11px; }
+    QLabel#noteLead { font-size: 15px; color: #dbe4ee; }
+    QLabel#noteHeading { font-size: 15px; font-weight: 650; color: #f1f6ff; }
+    QLabel#noteTitle { font-size: 14px; font-weight: 600; color: #e4ecf4; }
+    QLabel#noteLine { font-size: 14px; color: #dbe4ee; }
+    QLabel#noteText { font-size: 13px; color: #9fb0c0; }
+    QLabel#noteAside { font-size: 13px; font-weight: 600; color: #9fb0c0; }
+    QLabel#noteDot { font-size: 15px; color: #57cff4; }
+    QLabel#noteTag { font-size: 12px; font-weight: 600; color: #91e3ff; background: #102a40; border-radius: 8px; padding: 2px 9px; }
+    QLabel#noteTag[fix="true"] { color: #9fe9c8; background: #10291f; }
     QLabel#reading { font-size: 14px; color: #dbe4ee; background: transparent; }
     QPlainTextEdit#completeText { font-size: 13px; color: #c1c9d2; background: transparent; border: none; padding: 0; }
     QListWidget#historyList { background: transparent; border: none; outline: none; }
@@ -3975,12 +3985,217 @@ def logs_folder():
     return documents / 'Callas OS' / 'Callas OS Logs'
 
 
+def program_names(listed, output):
+    """Names people know, instead of 'flatpak:io.github.berarma.Oversteer'."""
+    names = [item.strip() for item in listed.split(',') if item.strip()]
+    if any(':' in name for name in names):
+        shown = re.findall(r'^==> Instalando (.+)$', output, re.MULTILINE)
+        names = shown if len(shown) == len(names) else [re.split(r'[:/.]', name)[-1] or name for name in names]
+    return names[0] if len(names) == 1 else f'{len(names)} programas'
+
+
+def version_key(version):
+    return tuple(map(int, version.split('.')))
+
+
+def installed_version(text):
+    """Version that an update of the Central left installed, '' when it did not finish."""
+    found = re.findall(r'^(?:Central Callas OS (\d+\.\d+\.\d+) instalada para |'
+                       r'Configurações atualizadas: Callas OS v(\d+\.\d+\.\d+))', text, re.MULTILINE)
+    return ''.join(found[-1]) if found else ''
+
+
+def version_before(record, folder):
+    """Version in use before this update: written in the record, or left by the update before it."""
+    started = re.search(r'^Callas OS v(\d+\.\d+\.\d+) .*destino: v', record['text'], re.MULTILINE)
+    if record.get('previous') or started:
+        return record.get('previous') or started[1]
+    for name in ('Central', 'Callas OS Update'):
+        for saved, path in saved_records(folder / name, pattern='*.log'):
+            if saved < record['saved'] - 1:
+                try: found = installed_version(read_record(path)['text'])
+                except OSError: continue
+                if found: return found
+    return ''
+
+
+def release_notes(path=None):
+    """What each version brought: {version: (date, [note])}, from the history sent with the Central."""
+    try: text = (path or Path(__file__).resolve().with_name('CHANGELOG.md')).read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError): return {}
+    notes, current = {}, None
+    for line in text.splitlines():
+        heading = re.match(r'## (\d+\.\d+\.\d+)(?: — (\d{4})-(\d\d)-(\d\d))?', line)
+        if heading:
+            current = notes.setdefault(heading[1], ('/'.join(filter(None, heading.group(4, 3, 2))), []))[1]
+        elif line.startswith('## '):
+            current = None
+        elif line.startswith('- ') and current is not None:
+            current.append(split_note(line[2:]))
+    return notes
+
+
+def split_note(line):
+    """One change: its name, the first sentence of the explanation and everything else."""
+    bold = re.match(r'\*\*([^*]+)\*\*\s*(?:([:,.;])\s*(.*))?$', line)
+    title = (bold[1].rstrip(':.;') if bold else '')
+    whole = re.sub(r'\*\*|`', '', (bold[3] or '') if bold else line).strip()
+    whole = whole[:1].upper() + whole[1:]
+    first = re.split(r'(?<=[.!?])\s+(?=[A-ZÀ-Ú“"0-9])', whole, maxsplit=1)[0]
+    if len(first) > 130:
+        first = re.sub(r'\s*\([^)]*\)', '', first)
+    cause = not title and whole.startswith(('A causa', 'Vale para o Callas OS e '))
+    distro_only = bool(re.search(r'\binstalador\b|instalação limpa|\binstalação não usa|comando de instalação|Callas OS Update|Preparar para Fortnite|\bGRUB\b|imagem de boot',
+                                 title + ' ' + first, re.IGNORECASE)) and 'outras distribuições' not in whole
+    return {'title': re.sub(r'`', '', title), 'text': '' if cause else first, 'whole': whole, 'distro_only': distro_only}
+
+
+def explain_update(record, folder):
+    """An update of the Central: from which version to which, and what changed in between."""
+    target = installed_version(record['text'])
+    if not target: return None
+    before = version_before(record, folder)
+    notes = release_notes()
+    if before and version_key(before) < version_key(target):
+        headline = f'A Central foi da versão {before} para a {target}.'
+        chosen = [item for item in notes if version_key(before) < version_key(item) <= version_key(target)]
+    else:
+        headline = (f'A Central já estava na versão {target}. Ela foi instalada de novo, e nada mudou.' if before == target else
+                    f'A Central foi para a versão {target}.')
+        chosen = [item for item in notes if item == target]
+    sections = []
+    for version in sorted(chosen, key=version_key, reverse=True):
+        date, changes = notes[version]
+        here = [note for note in changes if not (PORTABLE and note['distro_only'])]
+        there = [note for note in changes if note not in here]
+        # The main changes first; the others appear with Mostrar tudo.
+        main = sorted((note for note in here if note['text']), key=lambda note: not note['title'])[:4 if len(chosen) == 1 else 3]
+        for note in changes: note['extra'] = note not in main
+        sections.append({'heading': f'Versão {version}', 'date': date, 'items': here,
+                         'tag': 'Novidades' if version.endswith('.0') else 'Correções',
+                         'aside': there, 'aside_title': '' if not there else 'Só no sistema Callas OS, sem efeito neste computador' if here else
+                         'Esta versão mexeu só no sistema Callas OS.'})
+    if not sections:
+        sections = [{'heading': 'O que mudou', 'items': [simple_note('', 'A lista de mudanças desta versão não está neste computador.')]}]
+    return headline, sections
+
+
+def simple_note(title, text=''):
+    return {'title': title, 'text': text, 'whole': text}
+
+
+FAILURES = (
+    (r'rate limit|HTTP Error (?:403|429)', 'O GitHub limitou as consultas por um tempo', 'Espere cerca de uma hora e tente de novo.'),
+    (r'resolve host|name resolution|Network is unreachable|Could not connect|Connection (?:refused|timed out)|timed out|urlopen error',
+     'A internet não respondeu', 'Confira a conexão e tente de novo.'),
+    (r'No space left|não há espaço|sem espaço', 'Faltou espaço no disco', 'Libere espaço com a Limpeza segura e tente de novo.'),
+    (r'unable to lock|could not lock|database is locked|Could not get lock', 'Outro programa estava instalando algo',
+     'Espere ele terminar e tente de novo.'),
+    (r'incorrect password|senha incorreta|password is required|uma senha é necessária|no password was provided|Not authorized|Request dismissed',
+     'A senha não foi confirmada', 'Tente de novo e digite a senha do computador.'),
+)
+
+
+def explain_failure(text):
+    for pattern, title, advice in FAILURES:
+        if re.search(pattern, text, re.IGNORECASE):
+            if 'Nada foi alterado' in text: advice += ' Nada foi alterado no computador.'
+            return [{'heading': 'O que aconteceu', 'items': [simple_note(title, advice)]}]
+    return []
+
+
+def explain_program(record):
+    """Installing or removing programs."""
+    text, removing = record['text'], record['title'].startswith('Desinstalar')
+    done = re.findall(r'^([^$=>:\n][^:\n]{0,60}): (?:instalad|removid)[oa]\b', text, re.MULTILINE)
+    names = list(dict.fromkeys(done)) or [record['title'].split(' ', 1)[1]]
+    items = [simple_note(name, 'Saiu do computador.' if removing else 'Instalado e pronto para usar.') for name in names]
+    if 'flatpak ' in text: items.append(simple_note('Tipo do programa', 'Flatpak, que vem separado do sistema.'))
+    if 'Dados pessoais preservados' in text:
+        items.append(simple_note('Seus dados', 'Os arquivos e as configurações do programa foram mantidos.'))
+    return [{'heading': 'O que foi removido' if removing else 'O que foi instalado', 'items': items}]
+
+
+PACKAGE_LINES = (
+    ('changed', r'^\(\s*\d+/\d+\) (?:upgrading|atualizando) (\S+)'),
+    ('added', r'^\(\s*\d+/\d+\) (?:installing|instalando) (\S+)'),
+    ('changed', r'^\s*(?:\[\s*\d+/\d+\]\s*)?(?:Upgrading|Atualizando)\s*:?\s+([\w.+-]+-\d\S*)'),
+    ('changed', r'^(?:Unpacking|Desempacotando) (\S+) .*(?:over|sobre) \('),
+    ('apps', r'^\s*(?:\d+\.\s+)?(?:Updating|Atualizando) app/([\w.-]+)/'),
+)
+
+
+def explain_packages(text):
+    """Updates of the system and of the programs, whatever the package manager is."""
+    found = {'changed': [], 'added': [], 'apps': []}
+    for kind, pattern in PACKAGE_LINES:
+        found[kind] += [name for name in re.findall(pattern, text, re.MULTILINE) if name not in found[kind]]
+    items = []
+    def listed(title, names):
+        whole = ', '.join(names)
+        items.append({'title': title, 'text': ', '.join(names[:6]) + (f' e mais {len(names) - 6}.' if len(names) > 6 else '.'), 'whole': whole + '.'})
+    if re.search(r'Staging deployment|Preparando implantação', text):
+        items.append(simple_note('Sistema', 'Uma versão nova foi preparada. Ela entra em uso quando o computador reinicia.'))
+    elif found['changed'] or found['added']:
+        if found['changed']: listed(f"Sistema: {len(found['changed'])} " + ('pacote atualizado' if len(found['changed']) == 1 else 'pacotes atualizados'), found['changed'])
+        if found['added']: listed(f"Sistema: {len(found['added'])} " + ('pacote novo' if len(found['added']) == 1 else 'pacotes novos'), found['added'])
+    elif re.search(r'No upgrade available|there is nothing to do|não há nada a (?:ser feito|fazer)|^0 upgraded, 0 newly|Nothing to do\.', text, re.MULTILINE):
+        items.append(simple_note('Sistema', 'Já estava na versão mais recente.'))
+    if found['apps']:
+        names = [name.rsplit('.', 1)[-1] for name in found['apps']]
+        listed(f'Programas Flatpak: {len(names)} ' + ('atualizado' if len(names) == 1 else 'atualizados'), names)
+    elif re.search(r'^(?:Nothing to update|Nada para atualizar|Nada a atualizar)', text, re.MULTILINE):
+        items.append(simple_note('Programas Flatpak', 'Já estavam em dia.'))
+    return [{'heading': 'O que mudou', 'items': items}] if items else []
+
+
+def friendly_fact(name, value):
+    if name == 'Secure Boot':
+        value = 'Ligado' if 'enabled' in value else 'Desligado' if 'disabled' in value else value
+    elif name == 'Kernel ativo':
+        value = kernel_label(value)
+    elif name == 'Vídeo':
+        card = re.findall(r'\[([^]]+)\]', value.split(' — ')[0])
+        if card: value = re.sub(r'\s+Lite Hash Rate$', '', card[-1]) + (', ' + value.split(' — ')[1] if ' — ' in value else '')
+    return ({'Gerenciador': 'Instalador do sistema', 'Kernel ativo': 'Kernel, o núcleo do Linux', 'Espaço livre em /var': 'Espaço livre no disco',
+             'Vídeo': 'Placa de vídeo', 'TPM': 'TPM, o chip de segurança', 'Secure Boot': 'Secure Boot, a proteção ao ligar'}.get(name, name),
+            value if name == 'Gerenciador' else value[:1].upper() + value[1:])
+
+
+def explain(record, folder):
+    """(headline, sections) for people; no sections when only the text itself can tell what happened."""
+    text, state = record['text'], record['state']
+    summary = record.get('summary', '')
+    if summary.startswith(('A função terminou', 'Código ')): summary = ''
+    if state == 'failed':
+        return summary, explain_failure(text)
+    if state == 'cancelled':
+        return summary, [{'heading': 'O que aconteceu', 'items': [simple_note('Você cancelou esta operação', 'O que já tinha terminado foi mantido.')]}]
+    if state != 'done':
+        return summary, []
+    update = explain_update(record, folder)
+    if update: return update
+    if re.match(r'(?:Desinstalar|Instalar) ', record['title']):
+        return summary, explain_program(record)
+    blocks = text_blocks(text)
+    sections = []
+    for kind, value in blocks:
+        if kind == 'group': sections.append({'heading': value, 'items': []})
+        elif kind == 'item' and sections:
+            name, _, rest = value.partition(': ')
+            sections[-1]['items'].append(simple_note(name, rest[:1].upper() + rest[1:]) if rest else simple_note('', value))
+    if sections: return summary, sections
+    if any(kind == 'fact' for kind, _ in blocks):
+        return summary, [{'heading': 'Como está o computador', 'facts': [friendly_fact(*value) for _, value in blocks], 'items': []}]
+    return summary, explain_packages(text)
+
+
 def read_record(path):
     """Title, moment, result and text of one saved operation, new or old."""
     with path.open('rb') as stream:
         text = stream.read(2 * 1024**2).decode('utf-8', errors='replace')
     head, body = [], text
-    while body.startswith(('Encerrado em: ', 'Callas OS | ', 'Central Callas OS ', 'Operação: ', 'Resultado: ', 'Resumo: ')):
+    while body.startswith(('Encerrado em: ', 'Callas OS | ', 'Central Callas OS ', 'Operação: ', 'Resultado: ', 'Resumo: ', 'Versão anterior: ')):
         line, _, body = body.partition('\n')
         head.append(line)
     fields = dict(line.split(': ', 1) for line in head if ': ' in line)
@@ -3989,20 +4204,31 @@ def read_record(path):
         state = {'concluída': 'done', 'cancelada': 'cancelled'}.get(fields['Resultado'].split()[0], 'failed')
     program = re.match(r'(Desinstalar|Restaurar): ([^|\n]+)', body)
     if program:
-        title = {'Desinstalar': 'Desinstalar', 'Restaurar': 'Instalar'}[program[1]] + ' ' + program[2].strip()
+        title = {'Desinstalar': 'Desinstalar', 'Restaurar': 'Instalar'}[program[1]] + ' ' + program_names(program[2], body)
         code = re.search(r'^Código: (-?\d+)$', body, re.MULTILINE)
         state = state or (('done' if code[1] == '0' else 'failed') if code else None)
         body = re.sub(r'\A[^\n]*\n(?:Código: -?\d+\n)?', '', body)
-    moment = time.localtime(path.stat().st_mtime)
+    # Callas OS keeps the updates in the format of its own updater.
+    ended = re.findall(r'^===== Fim da atualização \|.*\| código (\d+) =====$', body, re.MULTILINE)
+    if ended:
+        state = state or ('done' if ended[-1] == '0' else 'failed')
+        kind = re.search(r'^===== Atualização \((\w+),', body, re.MULTILINE)
+        title = title or {'sistema': 'Atualizar sistema', 'flatpaks': 'Atualizar Flatpaks'}.get(kind[1] if kind else '', 'Atualizar programas')
+    elif path.parent.name == 'Callas OS Update':
+        title = title or 'Atualizar Callas OS'
+        state = state or ('done' if installed_version(body) else None)
+    saved = path.stat().st_mtime
+    moment = time.localtime(saved)
     return {'title': title or path.parent.name.replace('Manutencao', 'Manutenção'), 'state': state, 'summary': summary, 'text': body.strip(),
+            'saved': saved, 'previous': fields.get('Versão anterior', ''),
             'when': ('Hoje' if moment[:3] == time.localtime()[:3] else time.strftime('%d/%m' if moment[0] == time.localtime()[0] else '%d/%m/%Y', moment))
             + time.strftime(' às %H:%M', moment)}
 
 
-def saved_records(folder, limit=40):
+def saved_records(folder, limit=40, pattern='*/*.log'):
     """Newest files first; a file that disappears meanwhile is just not listed."""
     found = []
-    for path in folder.glob('*/*.log') if folder.is_dir() else ():
+    for path in folder.glob(pattern) if folder.is_dir() else ():
         try:
             if not path.is_symlink():
                 found.append((path.stat().st_mtime, path))
@@ -4011,8 +4237,8 @@ def saved_records(folder, limit=40):
     return sorted(found, reverse=True)[:limit]
 
 
-def readable(text, failed=False):
-    """What happened, in plain text: steps, results and facts instead of the program output."""
+def text_blocks(text, failed=False):
+    """Steps, results and facts found in the output of a program."""
     lines = [line.rstrip() for line in text.splitlines()]
     facts = [re.fullmatch(r'([^:+=>/][^:]{1,38}): (\S.*)', line) for line in lines]
     blocks = []
@@ -4031,8 +4257,13 @@ def readable(text, failed=False):
         if blocks and useful:
             blocks.append(('group', 'Últimas mensagens'))
         blocks += [('text', line) for line in useful[-10:]]
+    return blocks
+
+
+def readable(text, failed=False):
+    """What happened, in plain text, for what has no simpler explanation."""
     parts = []
-    for kind, value in blocks:
+    for kind, value in text_blocks(text, failed):
         if kind == 'fact':
             parts.append(f'<p style="margin:0 0 9px 0"><span style="color:#9fb4c8">{html.escape(value[0])}</span>'
                          f'<br>{html.escape(value[1])}</p>')
@@ -4045,8 +4276,62 @@ def readable(text, failed=False):
     return ''.join(parts)
 
 
+class NoteSection(QFrame):
+    """A small card of the history: a heading and one line for each thing that changed."""
+    def __init__(self, section):
+        super().__init__(objectName='noteCard')
+        self.more, self.asides = [], []
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 13, 16, 14)
+        layout.setSpacing(10)
+        head = QHBoxLayout(); head.setSpacing(10)
+        head.addWidget(QLabel(section['heading'], objectName='noteHeading'))
+        if section.get('tag'):
+            tag = QLabel(section['tag'], objectName='noteTag'); tag.setProperty('fix', section['tag'] == 'Correções')
+            head.addWidget(tag, alignment=Qt.AlignVCenter)
+        head.addStretch()
+        if section.get('date'): head.addWidget(QLabel(section['date'], objectName='noteText'))
+        layout.addLayout(head)
+        if section.get('facts'):
+            grid = QGridLayout(); grid.setHorizontalSpacing(24); grid.setVerticalSpacing(9); grid.setColumnStretch(1, 1)
+            for row, (name, value) in enumerate(section['facts']):
+                left = self.label(name, 'noteText'); left.setWordWrap(False); grid.addWidget(left, row, 0); grid.addWidget(self.label(value, 'noteTitle'), row, 1)
+            layout.addLayout(grid)
+        for note in section['items']: self.add_note(layout, note)
+        if section.get('aside'):
+            aside = self.label(section['aside_title'], 'noteAside'); layout.addWidget(aside)
+            if section['items']: self.asides.append(aside)
+            for note in section['aside']: self.add_note(layout, note, True)
+
+    @staticmethod
+    def label(text, name):
+        label = QLabel(text, objectName=name)
+        label.setTextFormat(Qt.PlainText); label.setWordWrap(True)
+        label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        return label
+
+    def add_note(self, layout, note, quiet=False):
+        row = QWidget(); line = QHBoxLayout(row)
+        line.setContentsMargins(0, 0, 0, 0); line.setSpacing(10)
+        line.addWidget(QLabel('•', objectName='noteText' if quiet else 'noteDot'), alignment=Qt.AlignTop)
+        text = QVBoxLayout(); text.setSpacing(2); line.addLayout(text, 1)
+        if note['title']: text.addWidget(self.label(note['title'], 'noteAside' if quiet else 'noteTitle'))
+        body = self.label(note['text'], 'noteText' if note['title'] or quiet else 'noteLine')
+        body.setVisible(bool(note['text'])); text.addWidget(body)
+        layout.addWidget(row)
+        if note['whole'] != note['text'] or note.get('extra'): self.more.append((row, body, note))
+
+    def show_more(self, visible):
+        for row, body, note in self.more:
+            body.setText(note['whole'] if visible else note['text'])
+            body.setVisible(bool(body.text())); row.setVisible(visible or not note.get('extra'))
+        for aside in self.asides: aside.setVisible(visible)
+
+
 class OperationView(QWidget):
-    """One operation: result first, the steps next and the complete text only when asked."""
+    """One operation: result first, what changed next and the complete text only when asked."""
+    SHOWN = 6  # Versions of one update on screen before asking for more.
+
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
@@ -4062,6 +4347,10 @@ class OperationView(QWidget):
         self.bar.setRange(0, 100)
         self.bar.hide()
         layout.addWidget(self.bar)
+        self.headline = QLabel('', objectName='noteLead')
+        self.headline.setTextFormat(Qt.PlainText); self.headline.setWordWrap(True); self.headline.hide()
+        layout.addWidget(self.headline)
+        self.sections, self.explained = [], []
         self.reading = QLabel('', objectName='reading')
         self.reading.setTextFormat(Qt.RichText)
         self.reading.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -4070,10 +4359,14 @@ class OperationView(QWidget):
         self.reading_area = QScrollArea(objectName='readingArea')
         self.reading_area.setWidgetResizable(True)
         self.reading_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.reading_area.setWidget(self.reading)
+        self.sheet = QWidget(objectName='noteSheet')
+        sheet = self.sheet_layout = QVBoxLayout(self.sheet)
+        sheet.setContentsMargins(0, 4, 8, 4); sheet.setSpacing(10)
+        sheet.addWidget(self.reading); sheet.addStretch()
+        self.reading_area.setWidget(self.sheet)
         # The card shows through: this is a text, not a terminal.
         self.reading_area.viewport().setAutoFillBackground(False)
-        self.reading.setAutoFillBackground(False)
+        for widget in (self.sheet, self.reading): widget.setAutoFillBackground(False)
         layout.addWidget(self.reading_area, 1)
         self.details = QPlainTextEdit(objectName='completeText')
         self.details.setReadOnly(True)
@@ -4102,7 +4395,11 @@ class OperationView(QWidget):
         self.restart_panel.hide()
         layout.addWidget(self.restart_panel)
         footer = QHBoxLayout()
-        self.details_button = QPushButton('Ver texto completo', objectName='link')
+        self.more_button = QPushButton('Mostrar tudo', objectName='link')
+        self.more_button.clicked.connect(lambda: self.show_more(self.more_button.text() == 'Mostrar tudo'))
+        self.more_button.hide()
+        footer.addWidget(self.more_button)
+        self.details_button = QPushButton('Ver texto técnico', objectName='link')
         self.details_button.clicked.connect(lambda: self.show_complete(self.details.isHidden()))
         self.copy_button = QPushButton('Copiar', objectName='link')
         self.copy_button.clicked.connect(self.copy)
@@ -4118,16 +4415,57 @@ class OperationView(QWidget):
     def show_complete(self, visible):
         self.details.setVisible(visible)
         self.reading_area.setVisible(not visible)
-        self.details_button.setText('Ver resumo' if visible else 'Ver texto completo')
+        self.details_button.setText('Ver resumo' if visible else 'Ver texto técnico')
+        self.more_button.setVisible(not visible and self.has_more())
 
     def refresh(self, failed=False):
         text = self.details.toPlainText()
-        self.reading.setText(readable(text, failed))
+        self.show_sections('', [])
+        self.reading.setText(readable(text, failed)); self.reading.show()
         for button in (self.details_button, self.copy_button):
             button.setVisible(bool(text.strip()))
 
+    def explain(self, record, folder):
+        """The finished operation in simple words; what the program printed stays one click away."""
+        self.refresh(record['state'] == 'failed')
+        headline, sections = explain(record, folder)
+        self.show_sections(headline, sections)
+        self.reading.setVisible(not sections)
+        self.reading_area.verticalScrollBar().setValue(0)
+
+    def show_sections(self, headline, sections):
+        for card in self.sections:
+            self.sheet_layout.removeWidget(card); card.hide(); card.deleteLater()
+        self.explained = sections
+        self.sections = [NoteSection(section) for section in sections]
+        for position, card in enumerate(self.sections): self.sheet_layout.insertWidget(position, card)
+        self.headline.setText(headline)
+        # The running operation already says its result in the line above.
+        self.headline.setVisible(bool(headline) and headline != self.status.text())
+        self.show_more(False)
+
+    def has_more(self):
+        return len(self.sections) > self.SHOWN or any(card.more for card in self.sections)
+
+    def show_more(self, visible):
+        for position, card in enumerate(self.sections):
+            card.show_more(visible); card.setVisible(visible or position < self.SHOWN)
+        self.more_button.setText('Mostrar menos' if visible else 'Mostrar tudo')
+        self.more_button.setVisible(self.has_more() and self.details.isHidden())
+
+    def complete_text(self):
+        """What Copiar takes: the explanation and, below it, everything the program printed."""
+        lines = [self.stage.text(), self.status.text()]
+        if self.headline.text() not in ('', self.status.text()): lines.append(self.headline.text())
+        for section in self.explained:
+            lines += ['', section['heading']]
+            lines += [f'• {name}: {value}' for name, value in section.get('facts', ())]
+            lines += ['• ' + ': '.join(filter(None, (note['title'], note['whole'])))
+                      for note in (*section['items'], *section.get('aside', ()))]
+        return '\n'.join([*lines, '', 'Texto técnico', self.details.toPlainText().strip()]).strip()
+
     def copy(self):
-        QApplication.clipboard().setText(self.details.toPlainText().strip())
+        QApplication.clipboard().setText(self.complete_text())
         self.copy_button.setText('Copiado')
         QTimer.singleShot(2000, self.copy_button, lambda: self.copy_button.setText('Copiar'))
 
@@ -5469,6 +5807,7 @@ class Window(QWidget):
         self.live_title = ''
         self.live_state = None
         self.live_time = (0, 0)
+        self.version_before = ''
         self.history_folder = None
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 16, 24, 16)
@@ -5564,21 +5903,24 @@ class Window(QWidget):
             return
         path = item.data(Qt.UserRole)
         if not path:
-            self.live.refresh(self.live_state == 'failed')
+            if self.live_state == 'running': self.live.refresh()
+            else:
+                self.live.explain({'title': self.live_title, 'state': self.live_state, 'summary': self.status.text(),
+                                   'text': self.details.toPlainText().strip(), 'saved': self.live_time[0] or time.time(),
+                                   'previous': self.version_before}, self.history_folder)
             self.operation_views.setCurrentWidget(self.live)
             return
         try:
             record = read_record(Path(path))
         except OSError:
             record = {'title': 'Arquivo indisponível', 'when': 'Ele foi movido ou apagado.', 'state': None,
-                      'summary': '', 'text': ''}
+                      'summary': '', 'text': '', 'saved': 0}
         self.record.stage.setText(record['title'])
         result = {'done': 'Concluído', 'failed': 'Não concluído', 'cancelled': 'Cancelado'}.get(record['state'])
-        self.record.status.setText('\n'.join(filter(None, (
-            f"{result} · {record['when']}" if result else record['when'], record['summary']))))
+        self.record.status.setText(f"{result} · {record['when']}" if result else record['when'])
         self.record.details.setPlainText(record['text'])
         self.record.show_complete(False)
-        self.record.refresh(record['state'] == 'failed')
+        self.record.explain(record, self.history_folder)
         self.operation_views.setCurrentWidget(self.record)
 
     def sync_tile(self, state, message, percent=None):
@@ -5960,6 +6302,7 @@ class Window(QWidget):
         for tile in self.tiles.values(): tile.set_state(None)
         self.live_title = OPERATIONS.get(action, ('Kernel e drivers', ''))[0]
         self.live_state, self.live_time = 'running', (time.time(), 0)
+        self.version_before = ''.join(re.findall(r'^Central Callas OS (\d+\.\d+\.\d+)', version_label())) if action in ('central', 'callas') else ''
         self.live.show_complete(False)
         self.details.clear(); self.pending = ''; self.decoder.reset()
         self.stage.setText('Preparando as entradas assinadas' if action == 'secure-boot-prepare' else
@@ -6175,7 +6518,8 @@ class Window(QWidget):
         if PORTABLE:
             header = (f'{version_label()}\nOperação: {self.live_title}\n'
                       f"Resultado: {'cancelada' if self.cancelling else 'concluída' if code == 0 else f'não concluída (código {code})'}\n"
-                      f"Resumo: {' '.join(self.status.text().split())}\n\n")
+                      f"Resumo: {' '.join(self.status.text().split())}\n"
+                      + (f'Versão anterior: {self.version_before}\n' if self.version_before else '') + '\n')
             if not write_log(header + self.details.toPlainText(), category):
                 self.status.setText(self.status.text() + ' Não foi possível salvar o log em Documentos.')
         self.live_time = (self.live_time[0], time.time())

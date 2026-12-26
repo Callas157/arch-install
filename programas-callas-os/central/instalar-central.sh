@@ -82,6 +82,7 @@ programs=(
     claude/instalar-claude.sh
 )
 resources=(
+    programas-callas-os/atualizador/CHANGELOG.md
     programas-callas-os/atualizador/callas-apps.json
     programas-callas-os/central/callas-portable-apps.json
     programas-callas-os/relogio/relogio-moderno.plasmoid

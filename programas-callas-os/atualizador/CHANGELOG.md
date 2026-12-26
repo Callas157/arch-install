@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.88.0 — 2026-12-26
+
+- **Histórico fácil de entender**: ao clicar em uma atualização da Central, a direita mostra de qual versão para qual você foi e o que mudou, em frases curtas. Se a atualização pulou versões, cada uma aparece no seu quadro.
+- **Mostrar tudo**: abre a explicação completa de cada mudança. O que a Central executou por baixo fica em Ver texto técnico.
+- **Outros registros também**: instalar e desinstalar programas, limpeza, diagnóstico e atualizações do sistema ganharam um resumo simples. Quando algo falha por um motivo conhecido, como falta de internet, aparece o motivo e o que fazer.
+- **Copiar** agora leva junto o título, a data e o que mudou, além do texto técnico.
+- Os registros antigos também aparecem do jeito novo. Vale para o Callas OS e para as outras distribuições.
+
 ## 3.87.2 — 2026-12-26
 
 - **Preparar para Fortnite**: as instruções da BIOS para placas ASUS só pedem **Secure Boot Mode → Custom** se essa opção aparecer. Placas como a TUF Gaming B550M-Plus não têm a opção e vão direto a **Key Management → Clear Secure Boot Keys**.

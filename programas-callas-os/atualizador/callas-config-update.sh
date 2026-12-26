@@ -686,6 +686,10 @@ if [[ -f "$codex_updater" && ! -L "$codex_updater" ]]; then
   fi
 fi
 
+# O Histórico da Central mostra o que mudou em cada versão a partir deste arquivo.
+install -o root -g root -m 0644 "$CALLAS_RELEASE_DIR/CHANGELOG.md" /usr/local/lib/callas-update/CHANGELOG.md ||
+  aviso 'A lista de mudanças do Histórico não foi atualizada.'
+
 printf '%s\n' "$VERSAO" > "$VERSAO_ARQ"
 /usr/local/libexec/callas-version --complete "$CALLAS_RELEASE_DIR/VERSION" "$CALLAS_RELEASE_REF"
 migration_closed=1

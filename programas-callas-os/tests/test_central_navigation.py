@@ -246,8 +246,9 @@ class NavigationTests(unittest.TestCase):
                 window.show_activity()
             titles = [window.history_list.item(row).text().split('\n')[0] for row in range(window.history_list.count())]
             self.assertEqual(titles, ['Diagnóstico', 'Desinstalar Spotify', 'AUR'])
-            self.assertIn('Tudo certo', window.record.status.text())
-            self.assertIn('&lt;sim&gt;', window.record.reading.text())
+            self.assertIn('Tudo certo', window.record.headline.text())
+            self.assertIn('Secure Boot, a proteção ao ligar: <sim>', window.record.complete_text())
+            self.assertTrue(window.record.reading.isHidden())
             window.history_list.setCurrentRow(1)
             self.assertIn('Não concluído', window.record.status.text())
             self.assertIn('falhou', window.record.reading.text())
@@ -255,6 +256,66 @@ class NavigationTests(unittest.TestCase):
             window.close_activity()
             self.assertIs(window.pages.currentWidget(), window.home_page)
             self.assertTrue(window.navigation['home'].isChecked())
+
+    def test_history_tells_what_changed_between_the_versions(self):
+        pip = 'Requirement already satisfied: PySide6 in ./lib (6)\n'
+        def update(version, previous=''):
+            return (f'Encerrado em: x\nCentral Callas OS {version} · Bazzite\nOperação: Atualizar a Central\nResultado: concluída\n'
+                    f'Resumo: Central atualizada.\n{previous}\n{pip}Central Callas OS {version} instalada para Bazzite. Abra-a.\n')
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            records = (('Central/a.log', update('3.87.2')), ('Central/b.log', update('3.85.0')),
+                       ('Central/c.log', update('3.85.0', 'Versão anterior: 3.84.0\n')),
+                       ('Callas OS Update/d.log', 'Encerrado em: x\nCallas OS | Callas OS v3.86.0 (Arch Linux) | estado: complete\n'
+                        'Callas OS v3.85.0 (Arch Linux) | estado: pending | destino: v3.86.0\nConfigurações atualizadas: Callas OS v3.86.0 (Arch Linux)\n'),
+                       ('Central/e.log', 'Encerrado em: x\nOperação: Atualizar a Central\nResultado: não concluída (código 2)\nResumo: Código 2.\n\n'
+                        'Nada foi alterado. (HTTP Error 403: rate limit exceeded)\n'),
+                       ('Aplicativos/f.log', 'Encerrado em: x\nRestaurar: flatpak:io.github.berarma.Oversteer\nCódigo: 0\n==> Instalando Oversteer\n'
+                        '$ flatpak install x\nOversteer: instalado.\n'),
+                       ('Sistema/g.log', 'Encerrado em: x\nOperação: Atualizar sistema\nResultado: concluída\n\n(1/2) upgrading mesa\n(2/2) atualizando firefox\n'))
+            for age, (name, text) in enumerate(records):
+                (folder / name).parent.mkdir(exist_ok=True); (folder / name).write_text(text)
+                os.utime(folder / name, (100000 - age * 100, 100000 - age * 100))
+            with patch.object(gui, 'logs_folder', return_value=folder), patch.object(gui, 'PORTABLE', True), \
+                    patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}):
+                window = gui.Window(); window.show(); window.show_activity()
+                view = window.record
+                headings = lambda: [section['heading'] for section in view.explained]
+                self.assertEqual(view.headline.text(), 'A Central foi da versão 3.85.0 para a 3.87.2.')
+                self.assertEqual(headings(), ['Versão 3.87.2', 'Versão 3.87.1', 'Versão 3.87.0', 'Versão 3.86.0'])
+                shown = lambda: ' '.join(label.text() for label in view.sheet.findChildren(gui.QLabel) if label.isVisible())
+                self.assertIn('Soltar em cima fica em cima', shown()); self.assertNotIn('PySide6', shown())
+                self.assertNotIn('Instalador sem o limite', shown())
+                view.more_button.click()
+                self.assertIn('Instalador sem o limite', shown())
+                view.copy()
+                self.assertIn('PySide6', gui.QApplication.clipboard().text())
+                self.assertIn('Barra de formatos', gui.QApplication.clipboard().text())
+                window.history_list.setCurrentRow(1)
+                self.assertIn('já estava na versão 3.85.0', view.headline.text())
+                self.assertEqual(view.more_button.text(), 'Mostrar tudo')
+                window.history_list.setCurrentRow(2)
+                self.assertEqual(view.headline.text(), 'A Central foi da versão 3.84.0 para a 3.85.0.')
+                window.history_list.setCurrentRow(3)
+                self.assertEqual(view.headline.text(), 'A Central foi da versão 3.85.0 para a 3.86.0.')
+                window.history_list.setCurrentRow(4)
+                self.assertIn('O GitHub limitou as consultas', shown()); self.assertNotIn('HTTP', shown())
+                window.history_list.setCurrentRow(5)
+                self.assertEqual(view.stage.text(), 'Instalar Oversteer'); self.assertNotIn('$', shown())
+                window.history_list.setCurrentRow(6)
+                self.assertIn('Sistema: 2 pacotes atualizados mesa, firefox.', shown())
+                view.details_button.click()
+                self.assertTrue(view.details.isVisible())
+
+    def test_every_published_version_has_notes_people_can_read(self):
+        notes = gui.release_notes()
+        self.assertEqual(max(notes, key=gui.version_key), (UP / 'VERSION').read_text().strip())
+        for date, changes in notes.values():
+            for note in changes:
+                self.assertTrue(note['title'] or note['whole'])
+                self.assertNotIn('**', note['title'] + note['whole'])
+        with patch.object(gui, '__file__', '/nonexistent/x.py'):
+            self.assertEqual(gui.release_notes(), {})
 
     def test_history_opens_from_any_tab_and_returns_to_it(self):
         with tempfile.TemporaryDirectory() as empty, patch.object(gui, 'logs_folder', return_value=Path(empty)):
