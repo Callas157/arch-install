@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.88.1 — 2026-12-26
+
+- **Procurar atualização voltou a funcionar**: na 3.88.0, o botão e o aviso de versão nova paravam sem mostrar nada. Quem está na 3.88.0 atualiza desta vez por **Reparar Callas OS**, na Estação de trabalho; nas outras distribuições, repetindo o comando de instalação da Central.
+
 ## 3.88.0 — 2026-12-26
 
 - **Histórico fácil de entender**: ao clicar em uma atualização da Central, a direita mostra de qual versão para qual você foi e o que mudou, em frases curtas. Se a atualização pulou versões, cada uma aparece no seu quadro.

@@ -68,6 +68,20 @@ class VersionNoticeTests(unittest.TestCase):
             self.assertFalse(gui.newer_version(published, '3.50.0'))
         self.assertFalse(gui.newer_version('3.51.0', None))
 
+    def test_versions_are_read_without_replacing_any_function(self):
+        # The other tests answer the installed version themselves; here it is the real one.
+        with tempfile.TemporaryDirectory() as temporary:
+            release = Path(temporary) / 'release.json'
+            release.write_text(json.dumps({'version': '3.50.0', 'status': 'complete'}))
+            with patch.object(gui, 'OS_RELEASE', release):
+                self.assertEqual(gui.installed_version(), '3.50.0')
+                window = gui.Window()
+                self.addCleanup(window.deleteLater)
+                window.show()
+                window.offer_update('3.51.0')
+                self.assertIn('Sua versão: 3.50.0', window.notice.text.text())
+        self.assertEqual(portable_gui.installed_version(), '3.50.0')
+
     def test_question_stays_centred_at_any_window_size(self):
         window = self.window()
         window.offer_update('3.51.0')

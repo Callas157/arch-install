@@ -3998,7 +3998,7 @@ def version_key(version):
     return tuple(map(int, version.split('.')))
 
 
-def installed_version(text):
+def version_after(text):
     """Version that an update of the Central left installed, '' when it did not finish."""
     found = re.findall(r'^(?:Central Callas OS (\d+\.\d+\.\d+) instalada para |'
                        r'Configurações atualizadas: Callas OS v(\d+\.\d+\.\d+))', text, re.MULTILINE)
@@ -4013,7 +4013,7 @@ def version_before(record, folder):
     for name in ('Central', 'Callas OS Update'):
         for saved, path in saved_records(folder / name, pattern='*.log'):
             if saved < record['saved'] - 1:
-                try: found = installed_version(read_record(path)['text'])
+                try: found = version_after(read_record(path)['text'])
                 except OSError: continue
                 if found: return found
     return ''
@@ -4052,7 +4052,7 @@ def split_note(line):
 
 def explain_update(record, folder):
     """An update of the Central: from which version to which, and what changed in between."""
-    target = installed_version(record['text'])
+    target = version_after(record['text'])
     if not target: return None
     before = version_before(record, folder)
     notes = release_notes()
@@ -4216,7 +4216,7 @@ def read_record(path):
         title = title or {'sistema': 'Atualizar sistema', 'flatpaks': 'Atualizar Flatpaks'}.get(kind[1] if kind else '', 'Atualizar programas')
     elif path.parent.name == 'Callas OS Update':
         title = title or 'Atualizar Callas OS'
-        state = state or ('done' if installed_version(body) else None)
+        state = state or ('done' if version_after(body) else None)
     saved = path.stat().st_mtime
     moment = time.localtime(saved)
     return {'title': title or path.parent.name.replace('Manutencao', 'Manutenção'), 'state': state, 'summary': summary, 'text': body.strip(),
