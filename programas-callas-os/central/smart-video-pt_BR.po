@@ -396,3 +396,6 @@ msgstr "Remover mídia?"
 
 msgid "Remove from list"
 msgstr "Remover da lista"
+
+msgid "Maximized or full-screen windows"
+msgstr "Janelas cobrindo o monitor, maximizadas ou em tela cheia"

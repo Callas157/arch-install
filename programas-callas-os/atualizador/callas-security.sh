@@ -287,6 +287,57 @@ PY
   [[ $nvidia_before == "$nvidia_after" ]] || { echo 'A pilha NVIDIA mudou inesperadamente.' >&2; return 1; }
   python "$stage/callas-apps.py" --apply security "$usuario"
 
+  # Mission Center opens ready to use. These files replace its first-run setup,
+  # which asks for the administrator password. The nethogs package already sets
+  # its own capabilities. Energy counters are a known side channel, so only
+  # administrators (wheel) can read them, not every account.
+  cat > /etc/udev/rules.d/70-callas-mission-center.rules <<'CALLAS_POWERCAP_UDEV'
+SUBSYSTEM=="powercap", KERNEL=="intel-rapl*", TEST=="energy_uj", RUN+="/usr/bin/chgrp wheel /sys%p/energy_uj", RUN+="/usr/bin/chmod g+r /sys%p/energy_uj"
+CALLAS_POWERCAP_UDEV
+  chmod 0644 /etc/udev/rules.d/70-callas-mission-center.rules
+  # Initial values only: the application keeps whatever the user changes later.
+  install -d -m 0755 /usr/share/glib-2.0/schemas
+  cat > /usr/share/glib-2.0/schemas/90_callas-mission-center.gschema.override <<'CALLAS_MISSION_CENTER'
+[io.missioncenter.MissionCenter]
+first-time-running=false
+is-maximized=true
+window-selected-page='apps-page'
+CALLAS_MISSION_CENTER
+  chmod 0644 /usr/share/glib-2.0/schemas/90_callas-mission-center.gschema.override
+  # The glib2 pacman hook also compiles it when mission-center is installed later.
+  if [[ -x /usr/bin/glib-compile-schemas ]]; then
+    ( umask 022; glib-compile-schemas /usr/share/glib-2.0/schemas ) ||
+      printf 'Aviso: os padrões do Mission Center ficaram para a próxima atualização.\n'
+  fi
+  # Fan detection needs the installed kernel, so it runs once on a normal boot.
+  cat > /etc/systemd/system/callas-sensores.service <<'CALLAS_SENSORS'
+[Unit]
+Description=Callas OS: detectar sensores e ventoinhas uma vez
+ConditionPathExists=/usr/bin/sensors-detect
+ConditionPathExists=!/etc/conf.d/lm_sensors
+ConditionPathExists=!/var/lib/callas-os/sensores-detectados
+ConditionVirtualization=no
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/sensors-detect --auto
+ExecStartPost=/usr/bin/touch /var/lib/callas-os/sensores-detectados
+TimeoutStartSec=120s
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
+CALLAS_SENSORS
+  chmod 0644 /etc/systemd/system/callas-sensores.service
+  if systemd-detect-virt --chroot >/dev/null; then
+    systemctl --root=/ enable callas-sensores.service
+  else
+    systemctl daemon-reload
+    systemctl enable callas-sensores.service
+    udevadm control --reload-rules
+    udevadm trigger --subsystem-match=powercap
+  fi
+
   # G920: the official usb_modeswitch package already supplies the c261 ->
   # HID rule/profile. In HID mode (c262), the stock hid_logitech_hidpp driver
   # handles buttons, pedals and force feedback on linux and linux-lts.

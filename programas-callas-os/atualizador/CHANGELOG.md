@@ -1,10 +1,30 @@
 # Histórico do Callas OS
 
-## 3.82.2 — 2026-12-26
+## 3.83.1 — 2026-12-26
 
 - **Instalador sem o limite de consultas do GitHub**: a instalação não usa mais as consultas que o GitHub limita a 60 por hora para cada internet. Antes, instalar várias vezes seguidas, ou dividir a internet com outros aparelhos, podia parar a instalação no começo.
 - A conferência ficou mais forte: além de conferir cada arquivo, o instalador agora recalcula a lista de arquivos e confirma que ela pertence exatamente à versão escolhida. Se algo não bater, ele para antes de mexer no disco.
 - O comando de instalação continua o mesmo.
+
+## 3.83.0 — 2026-12-26
+
+- **Mission Center nativo e já configurado**: o gerenciador de tarefas do Callas OS agora é o pacote oficial do Arch, no lugar do Flatpak. É só clicar e abrir, sem senha.
+- A causa: na primeira abertura o programa mostrava o aviso "Enabling Additional Values", e o botão dele pedia a senha de administrador. O Callas OS agora faz essa preparação na instalação e no Update: consumo do processador, rede por aplicativo e detecção das ventoinhas.
+- Na primeira vez ele abre ocupando a tela toda, na lista de aplicativos. Depois, lembra a página e o tamanho que você deixar.
+- O Callas OS Update só remove o Flatpak depois de confirmar o pacote nativo. Quem desinstalou o Mission Center continua sem ele.
+- A leitura de energia do processador fica liberada só para administradores do computador. Encerrar um processo do sistema continua pedindo senha.
+- Nas outras distribuições, a Central oferece o pacote nativo nas baseadas em Arch e o Flatpak nas demais.
+
+## 3.82.3 — 2026-12-26
+
+- **O Smart Video agora pausa quando as janelas cobrem o monitor juntas**, como Discord e navegador lado a lado. Cada monitor conta sozinho, e o vídeo volta assim que a área de trabalho aparece.
+- A causa: o Smart Video só pausava com uma janela maximizada ou em tela cheia. Várias janelas dividindo a tela não contavam, e o vídeo seguia rodando escondido.
+- Uma janela pequena, ou que cubra só parte do monitor, não pausa o vídeo. Quem escolheu outro modo de pausa continua com ele.
+- Quem já tem o Smart Video recebe a correção ao abrir a Central depois de atualizar; se ele estiver em uso, a barra pisca uma vez. Vale para o Callas OS e para as outras distribuições.
+
+## 3.82.2 — 2026-12-26
+
+- O escudo da Central ao lado do relógio agora fica entre o ícone de bateria do Callas Periféricos e o de internet, e continua nesse lugar depois de reiniciar o PC. Vale para o Callas OS e para as outras distribuições.
 
 ## 3.82.1 — 2026-12-26
 

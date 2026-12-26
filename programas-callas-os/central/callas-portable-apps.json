@@ -21,6 +21,6 @@
     "steam": {"flatpak": "com.valvesoftware.Steam", "native": {"arch": "steam", "fedora": "steam", "debian": "steam-installer", "opensuse": "steam"}},
     "com.vysp3r.ProtonPlus": {"flatpak": "com.vysp3r.ProtonPlus"},
     "io.github.kolunmi.Bazaar": {"flatpak": "io.github.kolunmi.Bazaar", "native": {"fedora": "bazaar"}},
-    "io.missioncenter.MissionCenter": {"flatpak": "io.missioncenter.MissionCenter"}
+    "mission-center": {"flatpak": "io.missioncenter.MissionCenter", "native": {"arch": "mission-center"}}
   }
 }

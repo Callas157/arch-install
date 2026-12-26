@@ -185,6 +185,19 @@ def remove():
         path.unlink(missing_ok=True)
 
 
+def place_name():
+    """Name that puts the shield between Callas Periféricos and the network icon.
+
+    Plasma does not let anyone drag these icons: it orders them by category and, inside it, by this name.
+    The network icon is called Redes, Réseaux or Reti in some languages and Networks or Netzwerke in others,
+    so the shield goes after or before Periféricos. The name on screen is the one of the tooltip."""
+    language = next((value for name in ('LC_ALL', 'LC_MESSAGES', 'LANG') if (value := os.environ.get(name))), 'C')
+    if language.partition('.')[0] not in ('C', 'POSIX'):
+        language = os.environ.get('LANGUAGE', '').partition(':')[0] or language
+    before = re.split(r'[_.@-]', language)[0].lower() in ('c', 'posix', 'en', 'de', 'nl', 'da', 'nb', 'nn', 'sv')
+    return 'Painel Central Callas OS' if before else 'Programa Central Callas OS'
+
+
 # D-Bus messages. A variant is the pair (signature, value).
 
 ALIGN = {'y': 1, 'g': 1, 'v': 1, 'n': 2, 'q': 2, 'b': 4, 'i': 4, 'u': 4, 's': 4, 'o': 4, 'a': 4, 'h': 4,
@@ -412,7 +425,7 @@ class Tray:
         text = f'Nova versão {new} disponível' if new else 'Clique para abrir'
         empty = ('a(iiay)', [])
         return {
-            'Category': ('s', 'ApplicationStatus'), 'Id': ('s', 'callas-central'), 'Title': ('s', 'Central Callas OS'),
+            'Category': ('s', 'Hardware'), 'Id': ('s', 'callas-central'), 'Title': ('s', place_name()),
             'Status': ('s', 'Active'), 'WindowId': ('i', 0), 'IconThemePath': ('s', ''),
             'IconName': ('s', ICON_NEW if new else ICON), 'IconPixmap': empty,
             'OverlayIconName': ('s', ''), 'OverlayIconPixmap': empty,
