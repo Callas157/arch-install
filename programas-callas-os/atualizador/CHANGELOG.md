@@ -5,6 +5,7 @@
 - **Instalador sem o limite de consultas do GitHub**: a instalação não usa mais as consultas que o GitHub limita a 60 por hora para cada internet. Antes, instalar várias vezes seguidas, ou dividir a internet com outros aparelhos, podia parar a instalação no começo.
 - A conferência ficou mais forte: além de conferir cada arquivo, o instalador agora recalcula a lista de arquivos e confirma que ela pertence exatamente à versão escolhida. Se algo não bater, ele para antes de mexer no disco.
 - O comando de instalação continua o mesmo.
+- Corrigido: o firewall ficava desligado depois da instalação limpa, porque a checagem de outro firewall sempre respondia que já havia um ligado. Agora ele já inicia ligado. Quem instalou antes recebe a correção no Callas OS Update.
 
 ## 3.83.0 — 2026-12-26
 
