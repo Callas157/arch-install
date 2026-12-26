@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 3.90.0 — 2026-12-26
+
+- **A Central reabre sozinha depois de atualizar**: clicou para atualizar, ela atualiza, fecha e abre já na versão nova. A pergunta Reabrir agora ou Depois não aparece mais.
+- Se outra coisa estiver em andamento, como a instalação de um programa, ela espera terminar antes de reabrir. Se estava minimizada, volta minimizada.
+- Sem um clique seu, nada muda: na bandeja, ela só avisa que existe versão nova.
+- Vale para o Callas OS e para as outras distribuições.
+
 ## 3.89.1 — 2026-12-26
 
 - **Botão de versão nova sem atraso**: ao abrir a Central, o botão do topo já aparece como **Nova versão** quando ela já sabe que existe uma. Antes, abria como Procurar atualização, apagava por um instante e só mudava uns 2 segundos depois.

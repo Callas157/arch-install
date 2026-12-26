@@ -167,6 +167,7 @@ GLASS_SDDM_AFTER_LEGACY = GLASS_SDDM.with_name('99-callas-os-glass.conf')
 PUBLISHED_REFS = 'https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack'
 PUBLISHED_VERSION = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/programas-callas-os/atualizador/VERSION'
 VERSION_INTERVAL = 60 * 1000
+REOPENED_AS = 'CALLAS_CENTRAL_REABERTA'  # How the window was when it reopened after an update.
 PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
 PORTABLE_HELPER = Path(__file__).resolve().with_name('callas-central-portable.py')
 _PORTABLE_PLATFORM = None
@@ -6183,11 +6184,16 @@ class Window(QWidget):
         installed = program_stamp()
         return installed is not None and installed != self.program
 
-    def offer_relaunch(self):
-        self.show_notice('Central atualizada', 'Reabra a Central para usar a nova versão.', (
-            ('Reabrir agora', self.reopen), ('Depois', lambda: None)))
+    def reopen_updated(self):
+        """The person already asked for the update: open the new version alone, without interrupting other work."""
+        if self.operation_busy() or QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(500, self, self.reopen_updated)
+        else:
+            self.reopen()
 
     def reopen(self):
+        # Someone who minimized it to do something else does not get a window on top.
+        os.environ[REOPENED_AS] = 'minimized' if self.isMinimized() else 'maximized' if self.isMaximized() else 'normal'
         self.relaunch = True
         if not self.close():
             self.relaunch = False
@@ -6577,8 +6583,8 @@ class Window(QWidget):
             if self.action in ('central', 'callas'):
                 self.show_published(None)
             if self.action == 'central':
-                self.status.setText('Central atualizada. Reabra o aplicativo para usar a nova versão.')
-                self.offer_relaunch()
+                self.status.setText('Central atualizada. Ela reabre sozinha na nova versão.')
+                QTimer.singleShot(0, self, self.reopen_updated)
             try: after = package_state()
             except (OSError, subprocess.SubprocessError, RuntimeError): after = None
             if self.action.startswith('graphics:'):
@@ -6636,7 +6642,7 @@ class Window(QWidget):
                     # Apps and settings only: at most the Central itself has to open again.
                     self.status.setText('Atualização concluída. Não é preciso reiniciar o computador.')
                     if self.program_changed():
-                        self.offer_relaunch()
+                        QTimer.singleShot(0, self, self.reopen_updated)
                 elif self.action in ('sistema', 'callas'):
                     self.status.setText('Atualização concluída. ' + reboot_reason(self.before, after))
                 elif after is None or self.before is None:
@@ -6766,7 +6772,8 @@ def main():
             window.showMaximized() if window.isMaximized() else window.showNormal()
         window.raise_(); window.activateWindow()
     server.newConnection.connect(activate)
-    window.show()
+    {'minimized': window.showMinimized, 'maximized': window.showMaximized}.get(
+        os.environ.pop(REOPENED_AS, ''), window.show)()
     QTimer.singleShot(0, window, window.preload_programs)
     QTimer.singleShot(0, window, window.check_version)
     if WINDOWS_HELPER.is_file():

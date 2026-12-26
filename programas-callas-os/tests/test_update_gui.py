@@ -464,12 +464,11 @@ class UpdaterGuiTests(unittest.TestCase):
                     window.poll()
                 self.assertEqual(window.reboot_pending, reboot)
                 self.assertEqual(window.restart_panel.isHidden(), not reboot)
-                self.assertEqual(window.notice.isVisible(), reopen)
-                if reopen:
-                    self.assertIn('Não é preciso reiniciar', window.status.text())
-                    self.assertEqual(window.notice.buttons[0].text(), 'Reabrir agora')
-                    window.notice.buttons[0].click()
-                    self.assertTrue(window.relaunch)
+                self.assertFalse(window.notice.isVisible())
+                with patch.dict(os.environ):
+                    for _ in range(5): gui.QApplication.processEvents()
+                self.assertEqual(window.relaunch, reopen)
+                if reopen: self.assertIn('Não é preciso reiniciar', window.status.text())
                 window.close(); window.deleteLater()
         from PySide6.QtCore import QCoreApplication, QEvent
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)

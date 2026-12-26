@@ -291,7 +291,7 @@ esac
                 window.notice.buttons[0].click()
                 window.start.assert_called_once_with('callas')
 
-    def test_portable_update_needs_no_password_and_offers_to_reopen(self):
+    def test_portable_update_needs_no_password_and_reopens_by_itself(self):
         window = self.window(portable_gui)
         command = portable_gui.action_command('central')
         self.assertEqual(command[1:], [str(portable_gui.PORTABLE_HELPER), '--update-central'])
@@ -302,11 +302,23 @@ esac
             window.start('central')
             self.assertNotIn('/usr/bin/sudo', popen.call_args.args[0])
             self.assertTrue(wait_for(lambda: window.process is None, 5000))
-        self.assertTrue(window.notice.isVisible())
-        self.assertEqual(window.notice.buttons[0].text(), 'Reabrir agora')
-        window.notice.buttons[0].click()
-        self.assertTrue(window.relaunch)
+            self.assertTrue(wait_for(lambda: window.relaunch, 2000))
+        self.assertFalse(window.notice.isVisible())
         self.assertFalse(window.isVisible())
+
+    def test_reopening_waits_for_other_work_and_keeps_the_window_state(self):
+        for module in (gui, portable_gui):
+            for show, state in (('showNormal', 'normal'), ('showMinimized', 'minimized'), ('showMaximized', 'maximized')):
+                window = self.window(module)
+                getattr(window, show)()
+                with patch.dict(os.environ):
+                    with patch.object(window, 'operation_busy', return_value=True):
+                        window.reopen_updated()
+                        QTest.qWait(700)
+                        self.assertFalse(window.relaunch)
+                    self.assertTrue(wait_for(lambda: window.relaunch, 2000))
+                    self.assertEqual(os.environ[module.REOPENED_AS], state)
+                self.assertFalse(window.notice.isVisibleTo(window))
 
     def test_choices_survive_closing_and_reopening_the_central(self):
         names = ('wallpapers', 'layout_choice', 'icon_choice', 'lock_choice', 'dolphin_choice')
