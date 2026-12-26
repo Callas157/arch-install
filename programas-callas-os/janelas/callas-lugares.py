@@ -41,6 +41,8 @@ NAME = 'callas-janelas'
 MEMORY = 'io.github.Callas157.Janelas'
 MEMORY_FILE = DATA / 'dbus-1/services' / f'{MEMORY}.service'
 PACKAGE = DATA / 'kwin/scripts' / NAME
+BAR_NAME = 'callas-formatos'
+BAR_PACKAGE = DATA / 'kwin/scripts' / BAR_NAME
 PREVIEW = STATE / 'previa-de-vidro'  # the open session already draws the glass preview
 TILES = STATE / 'divisoes-do-kde.json'  # the custom tiles of KDE, which Polonium replaces with its own
 DISCORD_SERVICE = 'callas-discord-memory.service'  # only in Callas OS
@@ -78,8 +80,42 @@ function program(w){
 }
 '''
 
+# Which programs take part in the fit, and the formats offered while a window is dragged.
+# The bar that is drawn and the script that places the windows read the same lines.
+FORMATS = r'''
+const NEVER=/^(steam_app_|gamescope|gsr-|krunner|ksplash|plasmashell|kwin_wayland|xwaylandvideobridge|yakuake)|\.exe$|spectacle|polkit|kruler/;
+const FORMATS=[{form:[1,1]},{form:[2]},{form:[1,1,1]},{form:[1,2]},{form:[2,2]},{form:[1,1,1],cols:[.5,1,.5]}];
+function fits(w,loose){
+    if(!program(w)||loose.indexOf(key(w))>=0||NEVER.test(key(w))||/picture.in.picture|imagem em imagem/i.test(String(w.caption)))return false;
+    if(!w.resizeable&&!w.fullScreen&&!Number(w.maximizeMode))return false;  // Loading and update screens have a fixed size.
+    const most=w.maxSize;
+    return !(most&&(most.width>0&&most.width<600||most.height>0&&most.height<400));
+}
+function bar(area){
+    const up=area.height>area.width,wide=up?54:96,tall=up?96:54,gap=12,cells=[];
+    const width=FORMATS.length*(wide+gap)+gap,x=Math.round(area.x+(area.width-width)/2),y=area.y+30;
+    FORMATS.forEach(function(format,f){
+        const long=up?tall:wide,short=up?wide:tall,all=(format.cols||format.form).reduce(function(a,b,i){return a+(format.cols?b:1);},0);
+        let from=0,number=0;
+        format.form.forEach(function(count,c){
+            const size=long*(format.cols?format.cols[c]:1)/all;
+            for(let i=0;i<count;++i){
+                const a=from,b=short*i/count,h=short/count;
+                cells.push({format:f,cell:number++,x:x+gap+f*(wide+gap)+(up?b:a),y:y+gap+(up?a:b),width:up?h:size,height:up?size:h});
+            }
+            from+=size;
+        });
+    });
+    return {x:x,y:y,width:width,height:tall+2*gap,cells:cells};
+}
+function pointed(area,p){
+    return bar(area).cells.find(function(c){return p.x>=c.x&&p.y>=c.y&&p.x<c.x+c.width&&p.y<c.y+c.height;})||null;
+}
+'''
+
 ENGINE = r'''(function(){
 const DATA=__DATA__,NOW=__NOW__,TICK=120,SETTLE=50,WAIT=250;
+__FORMATS__
 const AUTO=DATA.auto,LOOSE=DATA.loose,FIXED=DATA.fixed||[],REMEMBER=Boolean(DATA.remember);
 __COMMON__
 const records=Object.create(null);
@@ -195,7 +231,6 @@ function begin(w,place,asked){
 
 // --- Automatic fit: the windows of a screen share it, and change together ----------
 const tiles=Object.create(null),lines=Object.create(null),timers=[];
-const NEVER=/^(steam_app_|gamescope|gsr-|krunner|ksplash|plasmashell|kwin_wayland|xwaylandvideobridge|yakuake)|\.exe$|spectacle|polkit|kruler/;
 function isAuto(name){return AUTO.indexOf(name)>=0;}
 function connected(name){return Boolean(screenNamed(name));}
 function mode(w){return Number(w.maximizeMode)||0;}
@@ -204,13 +239,8 @@ function after(delay,work){
     timer.timeout.connect(function(){const at=timers.indexOf(timer);if(at>=0)timers.splice(at,1);work();});
     timer.start();
 }
-function tileable(w){
-    if(!program(w)||LOOSE.indexOf(key(w))>=0||NEVER.test(key(w))||/picture.in.picture|imagem em imagem/i.test(String(w.caption)))return false;
-    if(!w.resizeable&&!w.fullScreen&&!mode(w))return false;  // Loading and update screens have a fixed size.
-    const most=w.maxSize;
-    return !(most&&(most.width>0&&most.width<600||most.height>0&&most.height<400));
-}
-function line(name){return lines[name]||(lines[name]={order:[],cols:DATA.cols&&DATA.cols[name]||{},first:false,timer:null});}
+function tileable(w){return fits(w,LOOSE);}
+function line(name){return lines[name]||(lines[name]={order:[],cols:DATA.cols&&DATA.cols[name]||{},looks:DATA.looks&&DATA.looks[name]||{},first:false,timer:null});}
 function here(w){
     const screen=w.output,now=typeof workspace.currentDesktopForScreen==='function'&&screen?
         workspace.currentDesktopForScreen(screen):workspace.currentDesktop;
@@ -250,7 +280,51 @@ function shares(total,weights,least){
     let at=0;
     return sizes.map(function(size){const start=Math.round(at);at+=size;return [start,Math.round(at)-start];});
 }
+// --- An arrangement made by hand belongs to the windows that were together in it.
+// form: how many windows each column has. holes: which of them are free. cols: the width of each column.
+// box: the part of the screen that they take.
+function together(list){return list.map(function(t){return entry(slot(t.w));}).sort().join('|');}
+function look(name,list){return line(name).looks[together(list)]||{};}
+function setLook(name,list,change){
+    const l=line(name),who=together(list),old=l.looks[who]||{},now={};
+    ['form','box','holes','cols'].forEach(function(what){const v=what in change?change[what]:old[what];if(v)now[what]=v;});
+    if(!now.form){delete now.holes;delete now.cols;}
+    delete l.looks[who];
+    if(now.form||now.box)l.looks[who]=now;
+    looked[name]=true;
+}
+function hole(weight){return {hole:true,id:'vaga',weight:weight||1,w:null};}
+function real(list){return list.filter(function(t){return !t.hole;});}
+const looked=Object.create(null);
+function boxOf(name,list,area){const b=look(name,list).box;return b?part(area,b):plain(area);}
+function boxFrom(rect,area){
+    // A border almost at the edge of the screen goes all the way.
+    let x=rect.x-area.x,y=rect.y-area.y,right=x+rect.width,bottom=y+rect.height;
+    if(x<16)x=0;if(y<16)y=0;if(right>area.width-16)right=area.width;if(bottom>area.height-16)bottom=area.height;
+    const round=function(n){return Math.round(n*10000)/10000;};
+    const box=[round(x/area.width),round(y/area.height),round((right-x)/area.width),round((bottom-y)/area.height)];
+    return box[0]<=0&&box[1]<=0&&box[2]>=1&&box[3]>=1?null:box;
+}
+function total(form){return form.reduce(function(a,b){return a+b;},0);}
+function formOf(name,list){
+    const own=look(name,list);
+    if(own.form)return total(own.form)===list.length+(own.holes||[]).length?own.form:null;
+    // One more window beside an arrangement made by hand: it gets its own column and the others stay as they were.
+    if(list.length<3)return null;
+    const plain=function(l){return l.holes?null:l.form;};
+    const last=plain(look(name,list.slice(0,-1))),first=plain(look(name,list.slice(1)));
+    if(last&&last.length<3&&total(last)===list.length-1)return last.concat([1]);
+    if(first&&first.length<3&&total(first)===list.length-1)return [1].concat(first);
+    return null;
+}
 function columnsOf(name,list,area){
+    const form=formOf(name,list);
+    if(form){
+        const all=list.slice(),own=look(name,list);
+        if(own.form)(own.holes||[]).forEach(function(h){all.splice(h[0],0,hole(h[1]));});
+        let from=0;
+        return form.map(function(count){from+=count;return all.slice(from-count,from);});
+    }
     const l=line(name),k=shape(list.length,area),base=Math.floor(list.length/k),extra=list.length%k,columns=[];
     let at=0;
     for(let c=0;c<k;++c){
@@ -260,33 +334,44 @@ function columnsOf(name,list,area){
     return columns;
 }
 function least(t,across){
+    if(t.hole)return 0;
     const small=t.w.minSize||{},own=t.least||{};
     return Math.ceil(across?Math.max(small.width||0,own.width||0):Math.max(small.height||0,own.height||0));
+}
+function layout(name,columns,box,area,cols){
+    // Where each window goes, without moving any.
+    const up=area.height>area.width,k=columns.length,cells=[];
+    const across=shares(up?box.height:box.width,cols||columns.map(function(){return 1;}),
+        columns.map(function(c){return Math.max.apply(null,c.map(function(t){return least(t,!up);}));}));
+    columns.forEach(function(column,c){
+        const down=shares(up?box.width:box.height,column.map(function(t){return t.weight;}),
+            column.map(function(t){return least(t,up);}));
+        column.forEach(function(t,r){
+            const a=across[c],d=down[r];
+            const rect=up?{x:box.x+d[0],y:box.y+a[0],width:d[1],height:a[1]}:
+                {x:box.x+a[0],y:box.y+d[0],width:a[1],height:d[1]};
+            cells.push({t:t,rect:fit({x:rect.x,y:rect.y,width:Math.max(rect.width,least(t,true)),height:Math.max(rect.height,least(t,false))},area),
+                cell:{c:c,r:r,columns:columns,across:across.map(function(s){return s[1];}),down:down.map(function(s){return s[1];}),up:up,box:box}});
+        });
+    });
+    return cells;
+}
+function colsOf(name,list,k){
+    const own=look(name,list);
+    return own.form?own.cols&&own.cols.length===k?own.cols:null:line(name).cols[k];
 }
 function plan(name){
     const screen=screenNamed(name),list=shown(name);
     if(!screen||!list.length)return list;
-    const area=usable(screen),up=area.height>area.width,l=line(name);
-    if(list.length===1){
-        const t=list[0],p=t.place;
+    const area=usable(screen);
+    if(list.length===1&&!look(name,list).form){
+        const t=list[0],p=t.place,own=look(name,list).box;
         // Alone, it takes the whole screen, unless the person gave it a part.
-        aim(t,t.firm&&t.hint===side(p,screen)?wanted(p,screen,t.w):plain(area));
+        aim(t,own?boxOf(name,list,area):t.firm&&t.hint===side(p,screen)?wanted(p,screen,t.w):plain(area));
         t.cell=null;return list;
     }
-    const columns=columnsOf(name,list,area),k=columns.length;
-    const across=shares(up?area.height:area.width,l.cols[k]||columns.map(function(){return 1;}),
-        columns.map(function(c){return Math.max.apply(null,c.map(function(t){return least(t,!up);}));}));
-    columns.forEach(function(column,c){
-        const down=shares(up?area.width:area.height,column.map(function(t){return t.weight;}),
-            column.map(function(t){return least(t,up);}));
-        column.forEach(function(t,r){
-            const a=across[c],d=down[r];
-            const rect=up?{x:area.x+d[0],y:area.y+a[0],width:d[1],height:a[1]}:
-                {x:area.x+a[0],y:area.y+d[0],width:a[1],height:d[1]};
-            aim(t,fit({x:rect.x,y:rect.y,width:Math.max(rect.width,least(t,true)),height:Math.max(rect.height,least(t,false))},area));
-            t.cell={c:c,r:r,columns:columns,across:across.map(function(s){return s[1];}),down:down.map(function(s){return s[1];}),up:up};
-        });
-    });
+    const columns=columnsOf(name,list,area);
+    layout(name,columns,boxOf(name,list,area),area,colsOf(name,list,columns.length)).forEach(function(c){if(!c.t.hole){aim(c.t,c.rect);c.t.cell=c.cell;}});
     return list;
 }
 function aim(t,rect){if(!t.goal||!near(t.goal,rect))t.tries=0;t.goal=rect;}
@@ -402,70 +487,236 @@ function arrive(w){
         const place=saved(w);
         const name=place&&connected(place.output)?place.output:w.output&&String(w.output.name);
         if(!isAuto(name))return;
-        adopt(w,name);share(name);compose(name);
+        const t=adopt(w,name);if(t)welcome(t);share(name);compose(name);touchScreen(name,true);
     })();
 }
 const waiting=Object.create(null);
 function screenAt(p){return screens().find(function(o){const g=o.geometry;
     return p.x>=g.x&&p.y>=g.y&&p.x<g.x+g.width&&p.y<g.y+g.height;});}
 function inside(p,r){return p.x>=r.x&&p.y>=r.y&&p.x<r.x+r.width&&p.y<r.y+r.height;}
+let grabbed=null;  // where the mouse took the window that is being dragged
+function template(name,t,format,cell,area){
+    // The window gets the part that was pointed; the others keep their order in what is left, and the rest stays free.
+    const others=shown(name).filter(function(o){return o!==t;}),flat=[],n=total(format.form);
+    for(let i=0;i<n;++i)flat.push(i===cell?t:others.length?others.shift():hole());
+    let from=0;
+    const columns=format.form.map(function(count){from+=count;return flat.slice(from-count,from);});
+    const extra=columns.slice().reverse().find(function(c){return c.indexOf(t)<0;})||columns[0];
+    others.forEach(function(o){extra.push(o);});
+    return {columns:columns,box:plain(area),cols:format.cols||null};
+}
+function solo(t,name,area,p){
+    // Alone in the screen the glass follows the mouse: sides, top, bottom, corners and the middle.
+    // With a size of its own, away from the edges, the window goes exactly where it is left.
+    const goal=t.goal,x=(p.x-area.x)/area.width,y=(p.y-area.y)/area.height,up=area.height>area.width,own=look(name,[t]);
+    if(!grabbed||Math.abs(p.x-grabbed.x)+Math.abs(p.y-grabbed.y)<80)return {name:name,rect:goal};
+    const full=near(goal,area),edge=full?.25:.1,side=full?1/3:.1;
+    // The very top is where a window is held when it goes straight to the side.
+    const col=x<side?0:x>1-side?2:1,row=p.y-area.y<70?1:y<edge?0:y>1-edge?2:1;
+    if(!full&&col===1&&row===1){
+        const now=t.w.frameGeometry,q=fit({x:now.x,y:now.y,width:goal.width,height:goal.height},area);
+        const magnet=function(at,size,start,room){
+            const middle=start+(room-size)/2,end=start+room-size;
+            return Math.abs(at-middle)<=30?middle:Math.abs(at-start)<=20?start:Math.abs(at-end)<=20?end:at;
+        };
+        q.x=Math.round(magnet(q.x,q.width,area.x,area.width));q.y=Math.round(magnet(q.y,q.height,area.y,area.height));
+        return {name:name,free:true,rect:q};
+    }
+    const main=up?row:col,cross=up?col:row,far=main===2?1:0;
+    const pick=main===1?cross===1?[5,1]:[1,cross/2]:cross===1?[0,far]:[4,far*2+cross/2];
+    return result(name,t,template(name,t,FORMATS[pick[0]],pick[1],area),area);
+}
+function fill(name,t,area,p){
+    // A free part of the arrangement receives the window: the one under the mouse, or the largest.
+    const rest=shown(name).filter(function(o){return o!==t;}),own=t.home===name&&!p?rest:shown(name);
+    const list=p?own:rest,k=look(name,list);
+    if(!k.holes||!formOf(name,list))return null;
+    const columns=columnsOf(name,list,area),cells=layout(name,columns,boxOf(name,list,area),area,k.cols).filter(function(c){return c.t.hole;});
+    const to=p?cells.find(function(c){return inside(p,c.rect);}):cells.sort(function(a,b){return b.rect.width*b.rect.height-a.rect.width*a.rect.height;})[0];
+    if(!to)return null;
+    const free=to.t;
+    return {columns:columns.map(function(c){return c.map(function(o){return o===free?t:o===t?hole(t.weight):o;});}),box:boxOf(name,list,area),cols:k.cols||null};
+}
+function split(name,t,area,p){
+    // Pulled down or up inside its own part: it keeps only that half.
+    const g=t.goal,up=area.height>area.width,at=up?(p.x-g.x)/g.width:(p.y-g.y)/g.height;
+    const where=at>.68?1:at<.32&&(up||p.y-g.y>70)?0:-1,list=shown(name);
+    const columns=columnsOf(name,list,area),column=columns.find(function(c){return c.indexOf(t)>=0;});
+    if(where<0||!column||column.length>2)return null;
+    column.splice(column.indexOf(t)+(where?0:1),0,hole());
+    return {columns:columns,box:boxOf(name,list,area),cols:colsOf(name,list,columns.length)};
+}
+function join(t,name,over,where,area){
+    // The columns with t above, below or beside another window.
+    const list=shown(name),columns=columnsOf(name,list,area),box=boxOf(name,list,area),up=area.height>area.width;
+    const stacks=up?where==='left'||where==='right':where==='top'||where==='bottom';
+    const end=where==='right'||where==='bottom'?1:0,taken=over.goal;
+    let next=columns.map(function(c){return c.filter(function(o){return o!==t;});});
+    const at=next.findIndex(function(c){return c.indexOf(over)>=0;});
+    if(stacks)next[at].splice(next[at].indexOf(over)+end,0,t);
+    else next.splice(at+end,0,[t]);
+    next=next.filter(function(c){return real(c).length;});
+    if(next.length>3||next.some(function(c){return c.length>4;}))return null;
+    if(JSON.stringify(next.map(ids))===JSON.stringify(columns.map(ids)))return null;
+    // Only one column left: it stays as wide as it was, and the rest of the screen is free.
+    const rest=stacks&&next.length===1?up?{x:box.x,y:taken.y,width:box.width,height:taken.height}:
+        {x:taken.x,y:box.y,width:taken.width,height:box.height}:box;
+    return {columns:next,box:rest,cols:next.length===columns.length?colsOf(name,list,next.length):null};
+}
+function ids(list){return list.map(function(t){return t.id;});}
+function result(name,t,plan,area){
+    // What the preview shows is what the window gets.
+    const mine=t.weight;t.weight=1;
+    const rect=layout(name,plan.columns,plan.box,area,plan.cols).find(function(c){return c.t===t;}).rect;
+    t.weight=mine;
+    return {name:name,columns:plan.columns,box:plan.box,cols:plan.cols,rect:rect};
+}
 function spot(w,p){
-    // Where a dragged window would go: trade with the one under the mouse, or enter beside it.
+    // Where a dragged window would go. The formats at the top come first; then what is under the mouse.
     const screen=screenAt(p),name=screen&&String(screen.name);
     if(!screen||!isAuto(name))return null;
-    const own=tiles[String(w.internalId)],same=own&&own.home===name;
-    const others=shown(name).filter(function(t){return t!==own&&t.goal;});
-    const over=others.find(function(t){return inside(p,t.goal);});
-    if(same)return over?{name:name,trade:over,rect:over.goal}:own.goal?{name:name,rect:own.goal}:null;
-    if(!over)return {name:name,at:undefined,rect:plain(usable(screen))};
+    const own=tiles[String(w.internalId)],same=own&&own.home===name,area=usable(screen);
+    if(own&&!own.goal)return null;
+    const t=own||{id:String(w.internalId),w:w,weight:1,home:''};
+    const others=shown(name).filter(function(o){return o!==own&&o.goal;}),format=pointed(area,p);
+    if(format)return result(name,t,template(name,t,FORMATS[format.format],format.cell,area),area);
+    const over=others.find(function(o){return inside(p,o.goal);});
+    if(same&&!others.length)return solo(own,name,area,p);
+    if(!over){
+        const free=fill(name,t,area,p);
+        if(free)return result(name,t,free,area);
+    }
+    if(over){
+        const g=over.goal,x=(p.x-g.x)/g.width,y=(p.y-g.y)/g.height;
+        const side=Math.min(x,1-x),end=Math.min(y,1-y);
+        const where=side<(same?.15:.32)&&side<=end?x<.5?'left':'right':
+            y>.68?'bottom':y<.32&&p.y-g.y>70?'top':'';
+        const next=where&&join(t,name,over,where,area);
+        if(next)return result(name,t,next,area);
+    }
+    if(same){
+        if(over)return {name:name,trade:over,rect:over.goal};
+        const list=shown(name),box=boxOf(name,list,area),up=area.height>area.width;
+        const before=up?p.y<box.y:p.x<box.x,after=up?p.y>=box.y+box.height:p.x>=box.x+box.width;
+        if(before||after){
+            // The free part of the screen: a column of its own there.
+            const rest=columnsOf(name,list,area).map(function(c){return c.filter(function(o){return o!==own;});}).filter(function(c){return real(c).length;});
+            if(rest.length<3)return result(name,own,{columns:before?[[own]].concat(rest):rest.concat([[own]]),box:plain(area),cols:null},area);
+        }
+        const half=inside(p,own.goal)&&split(name,own,area,p);
+        return half?result(name,own,half,area):{name:name,rect:own.goal};
+    }
+    if(!over){
+        const free=fill(name,t,area);
+        return free?result(name,t,free,area):{name:name,at:undefined,rect:plain(area)};
+    }
     const g=over.goal,up=screen.geometry.height>screen.geometry.width;
     const end=up?p.y>g.y+g.height/2:p.x>g.x+g.width/2;
     const half=up?{x:g.x,y:g.y+(end?g.height/2:0),width:g.width,height:g.height/2}:
         {x:g.x+(end?g.width/2:0),y:g.y,width:g.width/2,height:g.height};
     return {name:name,at:line(name).order.indexOf(over.id)+(end?1:0),rect:half};
 }
+function arrange(name,to,hand){
+    const area=usable(screenNamed(name)),l=line(name),holes=[];
+    const flat=[].concat.apply([],to.columns),list=real(flat),order=ids(list);
+    flat.forEach(function(t,i){if(t.hole)holes.push([i,t.weight]);});
+    l.order=order.concat(l.order.filter(function(id){return order.indexOf(id)<0;}));
+    list.forEach(function(o){if(REMEMBER&&hand)o.moved=true;});
+    setLook(name,list,{form:to.columns.map(function(c){return c.length;}),holes:holes.length?holes:null,
+        cols:to.cols||null,box:boxFrom(to.box,area)});
+    lead(name);
+}
+function welcome(t){
+    // Someone new: a free part of the arrangement is for it, and a window that was alone keeps its side.
+    const name=t.home,list=shown(name),own=look(name,list),screen=screenNamed(name);
+    if(!screen||own.form||own.box||list.indexOf(t)<0)return;
+    const to=fill(name,t,usable(screen));
+    if(to){t.weight=1;arrange(name,to);return;}
+    if(list.length!==2)return;
+    const other=list[0]===t?list[1]:list[0],box=look(name,[other]).box,up=screen.geometry.height>screen.geometry.width;
+    if(!box||t.hint)return;
+    const order=line(name).order,right=(up?box[1]+box[3]/2:box[0]+box[2]/2)>.55;
+    order.splice(order.indexOf(t.id),1);order.splice(order.indexOf(other.id)+(right?0:1),0,t.id);
+}
 function drop(w,p){
     const id=String(w.internalId),t=tiles[id],to=spot(w,p),screen=screenAt(p);
     if(!t){
-        if(to&&!w.fullScreen&&!mode(w)&&tileable(w)){adopt(w,to.name,to.at).moved=true;share(to.name);compose(to.name);touchScreen(to.name);}
+        if(to&&!w.fullScreen&&!mode(w)&&tileable(w)){
+            const n=adopt(w,to.name,to.at);n.moved=true;
+            if(to.columns){
+                to.columns=to.columns.map(function(c){return c.map(function(o){return o.id===id?n:o;});});
+                n.weight=1;arrange(to.name,to,true);
+            }
+            share(to.name);compose(to.name);touchScreen(to.name);
+        }
         return;
     }
     if(!to){if(screen&&!isAuto(String(screen.name)))transfer(t,String(screen.name));else compose(t.home);return;}
-    if(mode(w)&&to.name===t.home)return;  // Dropped on the top edge, to be maximized.
-    if(to.trade){
+    if(mode(w)&&to.name===t.home&&!pointed(usable(screen),p)){
+        // Dropped on the top edge, to be maximized. Alone, it has the whole screen again.
+        if(shown(t.home).length===1)setLook(t.home,[t],{form:null,box:null});
+        return;
+    }
+    if(mode(w))w.setMaximize(false,false);
+    if(to.free)setLook(t.home,[t],{form:null,box:boxFrom(to.rect,usable(screen))});
+    else if(to.columns){
+        t.weight=1;
+        if(to.name!==t.home){
+            const old=t.home;
+            leave(t);insert(t,to.name);t.moved=true;t.weight=1;arrange(to.name,to,true);compose(old);
+        }else arrange(t.home,to,true);
+    }else if(to.trade){
         const o=to.trade,order=line(t.home).order,a=order.indexOf(id),b=order.indexOf(o.id);
         order[a]=o.id;order[b]=id;
         if(REMEMBER)t.moved=o.moved=true;
         ['weight','hint','firm'].forEach(function(what){const mine=t[what];t[what]=o[what];o[what]=mine;});
     }else if(to.name!==t.home){t.moved=true;transfer(t,to.name,to.at);return;}
-    compose(t.home);
+    share(t.home);compose(t.home);
 }
 function pulled(t){
-    // An edge was dragged: the neighbour of that edge gives or takes the difference.
-    const now=t.w.frameGeometry,goal=t.goal,cell=t.cell;
-    if(!goal||!cell)return;
+    // An edge was dragged: the neighbour of that edge gives or takes the difference. Without a neighbour, the screen does.
+    const now=t.w.frameGeometry,goal=t.goal,cell=t.cell,screen=screenNamed(t.home);
+    if(!goal||!screen)return;
+    const area=usable(screen),list=shown(t.home);
+    if(!cell){
+        if(!near(now,goal))setLook(t.home,[t],{form:null,box:boxFrom(fit(now,area),area)});
+        return;
+    }
     const change=function(sizes,at,before,after){
         const move=function(i,j,d){d=Math.max(120-sizes[i],Math.min(d,sizes[j]-120));sizes[i]+=d;sizes[j]-=d;};
-        if(Math.abs(after)>1&&at+1<sizes.length)move(at,at+1,after);
-        if(Math.abs(before)>1&&at>0)move(at,at-1,-before);
+        const grow=function(d){d=Math.max(120-sizes[at],d);sizes[at]+=d;return d;};
+        let start=0,end=0;
+        if(Math.abs(after)>1){if(at+1<sizes.length)move(at,at+1,after);else end=grow(after);}
+        if(Math.abs(before)>1){if(at>0)move(at,at-1,-before);else start=-grow(-before);}
         const mean=sizes.reduce(function(a,b){return a+b;},0)/sizes.length;
-        return sizes.map(function(s){return s/mean;});
+        return {sizes:sizes.map(function(s){return s/mean;}),start:start,end:end};
     };
     const x=[now.x-goal.x,now.x+now.width-goal.x-goal.width],y=[now.y-goal.y,now.y+now.height-goal.y-goal.height];
     const main=cell.up?y:x,cross=cell.up?x:y,column=cell.columns[cell.c];
-    line(t.home).cols[cell.columns.length]=change(cell.across.slice(),cell.c,main[0],main[1]);
-    change(cell.down.slice(),cell.r,cross[0],cross[1]).forEach(function(weight,i){column[i].weight=weight;});
+    const wide=change(cell.across.slice(),cell.c,main[0],main[1]),tall=change(cell.down.slice(),cell.r,cross[0],cross[1]);
+    const custom=look(t.home,list);
+    tall.sizes.forEach(function(weight,i){column[i].weight=weight;});
+    if(custom.form){
+        const free=[];
+        [].concat.apply([],cell.columns).forEach(function(o,i){if(o.hole)free.push([i,Math.round(o.weight*10000)/10000]);});
+        setLook(t.home,list,{cols:wide.sizes,holes:free.length?free:null});
+    }else line(t.home).cols[cell.columns.length]=wide.sizes;
+    if(wide.start||wide.end||tall.start||tall.end){
+        const b=cell.box,h=cell.up?tall:wide,v=cell.up?wide:tall;
+        setLook(t.home,list,{box:boxFrom(fit({x:b.x+h.start,y:b.y+v.start,width:b.width-h.start+h.end,height:b.height-v.start+v.end},area),area)});
+    }
 }
 function follow(w){
     const id=String(w.internalId);
     const listen=function(name,work){if(w[name]&&w[name].connect)w[name].connect(work);};
     let kind='',start=null,at=null;
     const again=function(){const t=tiles[id];if(t&&!busy(w))compose(t.home);};
-    listen('interactiveMoveResizeStarted',function(){const g=w.frameGeometry;start=plain(g);kind=w.resize?'resize':w.move?'move':'';});
+    listen('interactiveMoveResizeStarted',function(){const g=w.frameGeometry;start=plain(g);kind=w.resize?'resize':w.move?'move':'';grabbed=null;});
     listen('interactiveMoveResizeStepped',function(){
         kind=w.resize?'resize':'move';at=null;
         if(kind==='resize')return;
         const p=workspace.cursorPos;at={x:p.x,y:p.y};
+        if(!grabbed)grabbed=at;
         if(!AUTO.length)return;
         const to=(tiles[id]||tileable(w))&&spot(w,at);
         if(to)workspace.showOutline(to.rect.x,to.rect.y,to.rect.width,to.rect.height);else workspace.hideOutline();
@@ -477,6 +728,8 @@ function follow(w){
         // KWin first applies what its own screen edges do.
         after(60,function(){
             if(w.deleted||busy(w))return;
+            // Esc: KWin already put the window back.
+            if(!resized&&p&&start&&grabbed&&near(w.frameGeometry,start)&&Math.abs(p.x-grabbed.x)+Math.abs(p.y-grabbed.y)>8){if(t)compose(t.home);return;}
             if(resized){if(t&&tiles[id]===t){if(!mode(w)&&!w.fullScreen)pulled(t);compose(t.home);}}
             else if(p)drop(w,p);
             else if(t)compose(t.home);
@@ -517,8 +770,10 @@ function touch(w,hand){
     if(!memory){memory=new QTimer();memory.interval=500;memory.singleShot=true;memory.timeout.connect(remember);}
     if(!memory.active)memory.start();
 }
-function touchScreen(name){
+function touchScreen(name,look){
     if(!REMEMBER||!isAuto(name))return;
+    // After an arrival, only a new arrangement is news: where the others are was already known.
+    if(look){if(looked[name])tell();return;}
     widths[name]=line(name).cols;
     shown(name).forEach(function(t){touch(t.w,true);});
 }
@@ -530,10 +785,15 @@ function remember(){
         if(!w.deleted&&note(w,touched[id].hand))changed=true;
         delete touched[id];
     });
-    if(changed)tell();
+    if(changed||Object.keys(looked).length)tell();
     if(wait)memory.start();
 }
-function tell(){callDBus(__MEMORY__,'/Janelas',__MEMORY__,'guardar',JSON.stringify({apps:news,cols:widths}));}
+function tell(){callDBus(__MEMORY__,'/Janelas',__MEMORY__,'guardar',JSON.stringify({apps:news,cols:widths,looks:arrangements()}));}
+function arrangements(){
+    Object.keys(looked).forEach(function(name){changedLooks[name]=line(name).looks;delete looked[name];});
+    return changedLooks;
+}
+const changedLooks={};
 function note(w,hand){
     const id=String(w.internalId),t=tiles[id],output=t?t.home:w.output&&String(w.output.name),screen=screenNamed(output);
     // A screen that turns off or on moves windows by itself: that is not a choice of the person.
@@ -587,12 +847,12 @@ function returned(){
 function keepSizes(name){
     // The script is loaded again when a choice changes: the widths adjusted by hand stay.
     const screen=screenNamed(name),list=shown(name);
-    if(!screen||list.length<2)return;
+    if(!screen||list.length<2||look(name,list).form)return;
     const area=usable(screen),up=area.height>area.width,columns=columnsOf(name,list,area);
     const sizes=columns.map(function(c){const g=c[0].w.frameGeometry;return up?g.height:g.width;});
-    const total=sizes.reduce(function(a,b){return a+b;},0);
-    if(Math.abs(total-(up?area.height:area.width))<=4)
-        line(name).cols[sizes.length]=sizes.map(function(s){return s*sizes.length/total;});
+    const all=sizes.reduce(function(a,b){return a+b;},0),box=boxOf(name,list,area);
+    if(Math.abs(all-(up?box.height:box.width))<=4)
+        line(name).cols[sizes.length]=sizes.map(function(s){return s*sizes.length/all;});
 }
 function watch(w,existing){
     if(!w||!w.internalId)return;
@@ -662,6 +922,105 @@ RELEASE = r'''(function(){
 __COMMON__
 all().forEach(function(w){if(program(w)&&w.keepBelow)w.keepBelow=false;});
 })();
+'''
+
+BAR_METADATA = {
+    'KPackageStructure': 'KWin/Script', 'X-Plasma-API': 'declarativescript', 'X-Plasma-MainScript': 'ui/main.qml',
+    'KPlugin': {'Id': BAR_NAME, 'Name': 'Formatos das janelas (Central Callas OS)', 'License': 'MIT', 'Version': '1.0',
+                'Description': 'Mostra os formatos no topo da tela enquanto uma janela é arrastada.'}}
+BAR_LOGIC = r'''.pragma library
+let workspace=null,KWin=null;
+const DATA=__DATA__;
+__COMMON__
+__FORMATS__
+function start(space){workspace=space;KWin={MaximizeArea:space.MaximizeArea};}
+function windows(){return all();}
+function offered(w){return Boolean(w)&&!w.fullScreen&&fits(w,DATA.loose);}
+function at(p){
+    const screen=screens().find(function(o){const g=o.geometry;return p.x>=g.x&&p.y>=g.y&&p.x<g.x+g.width&&p.y<g.y+g.height;});
+    if(!screen||DATA.auto.indexOf(String(screen.name))<0)return null;
+    const area=usable(screen);
+    return {bar:bar(area),chosen:pointed(area,p)};
+}
+'''
+BAR = r'''import QtQuick
+import QtQuick.Window as Desktop
+import org.kde.kwin
+import "formatos.js" as Formats
+
+// KWin has a Window of its own, that cannot be created. This one is the root, because as a child
+// of something that is in no window it would never be shown.
+Desktop.Window {
+    id: view
+    flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowTransparentForInput
+    color: "transparent"
+    visible: false
+    property var origin: null
+    property bool broken: false
+    // Without 3D acceleration, as in some virtual machines, an error that nobody handles closes KWin.
+    onSceneGraphError: (error, message) => { broken = true; visible = false; console.warn("Formatos:", message) }
+
+    function follow(w) {
+        if (!w || !w.interactiveMoveResizeStepped) return
+        w.interactiveMoveResizeStarted.connect(function () { view.origin = null })
+        w.interactiveMoveResizeStepped.connect(function () { view.step(w) })
+        w.interactiveMoveResizeFinished.connect(function () { view.visible = false; view.origin = null })
+        w.closed.connect(function () { view.visible = false })
+    }
+
+    function step(w) {
+        if (broken || !w.move || w.resize || !Formats.offered(w)) { view.visible = false; return }
+        const p = Workspace.cursorPos
+        if (!origin) origin = { x: p.x, y: p.y }
+        // A small move is not yet a drag.
+        if (!view.visible && Math.abs(p.x - origin.x) + Math.abs(p.y - origin.y) < 40) return
+        const now = Formats.at(p)
+        if (!now) { view.visible = false; return }
+        view.x = now.bar.x; view.y = now.bar.y; view.width = now.bar.width; view.height = now.bar.height
+        const cells = JSON.stringify(now.bar)
+        if (panel.shape !== cells) { panel.shape = cells; panel.bar = now.bar }
+        panel.chosen = now.chosen ? now.chosen.format + ':' + now.chosen.cell : ''
+        view.visible = true
+    }
+
+    Component.onCompleted: { Formats.start(Workspace); Formats.windows().forEach(follow) }
+    Connections {
+        target: Workspace
+        function onWindowAdded(w) { view.follow(w) }
+    }
+
+    Bar { id: panel; property string shape: ""; anchors.fill: parent }
+}
+'''
+BAR_VIEW = r'''import QtQuick
+import org.kde.kirigami as Kirigami
+
+Rectangle {
+    id: glass
+    property var bar: ({ x: 0, y: 0, width: 0, height: 0, cells: [] })
+    property string chosen: ""
+    readonly property color accent: Kirigami.Theme.highlightColor
+    readonly property color base: Kirigami.Theme.backgroundColor
+    readonly property color line: Kirigami.Theme.textColor
+    radius: 16
+    color: Qt.rgba(base.r, base.g, base.b, .62)
+    border.color: Qt.rgba(accent.r, accent.g, accent.b, .55)
+    Repeater {
+        model: glass.bar.cells
+        Rectangle {
+            required property var modelData
+            readonly property bool on: glass.chosen === modelData.format + ":" + modelData.cell
+            x: modelData.x - glass.bar.x + 2
+            y: modelData.y - glass.bar.y + 2
+            width: modelData.width - 4
+            height: modelData.height - 4
+            radius: 5
+            color: on ? glass.accent : Qt.rgba(glass.line.r, glass.line.g, glass.line.b, .16)
+            border.color: on ? Qt.lighter(glass.accent, 1.3) : Qt.rgba(glass.line.r, glass.line.g, glass.line.b, .4)
+            Behavior on color { ColorAnimation { duration: 90 } }
+        }
+    }
+}
 '''
 
 LISTING = r'''(function(){
@@ -738,20 +1097,32 @@ def left():
         data = json.loads(LAST.read_text(encoding='utf-8'))
         if data['schema'] == 1 and isinstance(data['apps'], dict) and isinstance(data['cols'], dict):
             return {'schema': 1, 'apps': {key: place for key, place in data['apps'].items() if valid_place(place)},
-                    'cols': {name: cols for name, cols in data['cols'].items() if valid_cols(cols)}}
+                    'cols': {name: cols for name, cols in data['cols'].items() if valid_cols(cols)},
+                    'looks': {name: valid_looks(looks) for name, looks in data.get('looks', {}).items()}}
     except FileNotFoundError:
-        return {'schema': 1, 'apps': {}, 'cols': {}}
-    except (OSError, ValueError, KeyError, TypeError):
+        return {'schema': 1, 'apps': {}, 'cols': {}, 'looks': {}}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     with contextlib.suppress(OSError):
         LAST.replace(LAST.with_suffix('.danificado'))
-    return {'schema': 1, 'apps': {}, 'cols': {}}
+    return {'schema': 1, 'apps': {}, 'cols': {}, 'looks': {}}
 
 
 def valid_cols(cols):
     return isinstance(cols, dict) and all(
         key in ('1', '2', '3') and isinstance(sizes, list) and len(sizes) == int(key)
         and all(type(size) in (int, float) and .01 < size < 10 for size in sizes) for key, sizes in cols.items())
+
+
+def valid_looks(looks):
+    """The arrangements made by hand in a screen, by the windows of each one. The oldest go first."""
+    return dict([(who, {name: look[name] for name in ('form', 'box', 'holes', 'cols') if name in look}) for who, look in looks.items()
+                 if len(who) < 1000 and (look.get('form') or look.get('box'))
+                 and ('box' not in look or valid_zone(look['box']))
+                 and ('form' not in look or isinstance(look['form'], list) and len(look['form']) <= 3
+                      and all(type(count) is int and 0 < count < 50 for count in look['form']))
+                 and all(type(at) is int and 0 <= at < 50 and .01 < weight < 50 for at, weight in look.get('holes', []))
+                 and ('cols' not in look or valid_cols({str(len(look['cols'])): look['cols']}))][-100:])
 
 
 def fixed(place):
@@ -794,6 +1165,7 @@ def remember(text):
                 old = describe({'key': key.split('#')[0], 'desktop': desktop}, entries, by_class)
             last['apps'][key] = {**place, 'name': old['name'], 'icon': old['icon']}
         last['cols'].update({name: cols for name, cols in seen.get('cols', {}).items() if valid_cols(cols)})
+        last['looks'].update({name: valid_looks(looks) for name, looks in seen.get('looks', {}).items()})
         last['apps'] = dict(list(last['apps'].items())[-300:])
         write(LAST, json.dumps(last, ensure_ascii=False, indent=1) + '\n')
         if (PACKAGE / 'metadata.json').is_file():
@@ -844,6 +1216,51 @@ def reload_services():
     bus().call(QDBusMessage.createMethodCall('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'ReloadConfig'))
 
 
+def bar_files(data):
+    """The bar with the formats. It only draws: the script that places the windows reads the same mouse."""
+    logic = (BAR_LOGIC.replace('__COMMON__', COMMON).replace('__FORMATS__', FORMATS)
+             .replace('__DATA__', json.dumps({name: data[name] for name in ('auto', 'loose')})))
+    return {'metadata.json': json.dumps(BAR_METADATA, ensure_ascii=False, indent=1) + '\n', 'contents/ui/main.qml': BAR,
+            'contents/ui/Bar.qml': BAR_VIEW, 'contents/ui/formatos.js': logic}
+
+
+def bar_current(data):
+    """Whether the profile already has the bar as it should be now."""
+    try:
+        return all((BAR_PACKAGE / name).read_text(encoding='utf-8') == text for name, text in bar_files(data).items())
+    except OSError:
+        return False
+
+
+def show_bar(data):
+    """The formats at the top of the screen, only with the fit of the Central."""
+    if not data['auto']:
+        return hide_bar()
+    if not bar_current(data):
+        for name, text in bar_files(data).items():
+            write(BAR_PACKAGE / name, text)
+    elif scripting('isScriptLoaded', BAR_NAME):
+        return
+    enable(True, BAR_NAME)
+    if scripting('isScriptLoaded', BAR_NAME):
+        scripting('unloadScript', BAR_NAME)
+    # Qt keeps the files that it has read: the open session gets a folder of its own for each version.
+    folder = STATE / 'barra' / hashlib.sha256(''.join(bar_files(data).values()).encode()).hexdigest()[:12]
+    shutil.rmtree(folder.parent, ignore_errors=True)
+    shutil.copytree(BAR_PACKAGE / 'contents/ui', folder)
+    scripting('loadDeclarativeScript', str(folder / 'main.qml'), BAR_NAME)
+    scripting('start')
+
+
+def hide_bar():
+    if BAR_PACKAGE.exists():
+        enable(False, BAR_NAME)
+        if scripting('isScriptLoaded', BAR_NAME):
+            scripting('unloadScript', BAR_NAME)
+        shutil.rmtree(BAR_PACKAGE, ignore_errors=True)
+        shutil.rmtree(STATE / 'barra', ignore_errors=True)
+
+
 def slim(apps):
     return {key: {name: value for name, value in place.items() if name not in ('name', 'icon', 'fixed')}
             for key, place in apps.items()}
@@ -851,10 +1268,10 @@ def slim(apps):
 
 def code_for(data, now=None):
     # DATA goes last: a program name is text of others and must not be replaced again.
-    return (ENGINE.replace('__COMMON__', COMMON).replace('__MEMORY__', json.dumps(MEMORY))
+    return (ENGINE.replace('__COMMON__', COMMON).replace('__FORMATS__', FORMATS).replace('__MEMORY__', json.dumps(MEMORY))
             .replace('__NOW__', json.dumps(slim(now or {})))
             .replace('__DATA__', json.dumps({name: slim(data['apps']) if name == 'apps' else data.get(name) for name in (
-                'apps', 'auto', 'loose', 'fixed', 'cols', 'remember', 'manager')})))
+                'apps', 'auto', 'loose', 'fixed', 'cols', 'looks', 'remember', 'manager')})))
 
 
 def bus():
@@ -1039,9 +1456,9 @@ def manager():
 
 def working(data):
     """What the script does now. With another extension in charge, it only takes a program to its screen."""
-    apps = places(data)
+    apps, last = places(data), left() if data['remember'] else {'cols': {}, 'looks': {}}
     does = {**data, 'apps': apps, 'fixed': [key for key in data['apps'] if fixed(data['apps'][key])],
-            'cols': left()['cols'] if data['remember'] else {}, 'manager': bool(manager() or plugins() & set(OTHER_TILERS))}
+            'cols': last['cols'], 'looks': last['looks'], 'manager': bool(manager() or plugins() & set(OTHER_TILERS))}
     if not does['manager']:
         return does
     return {**does, 'auto': [], 'loose': [], 'apps': {
@@ -1080,6 +1497,7 @@ def apply(data, now=None):
         scripting('unloadScript', NAME)
     if not active:
         shutil.rmtree(PACKAGE, ignore_errors=True)
+    show_bar(does)
 
 
 def state():
@@ -1374,6 +1792,12 @@ def choose(key, output, kind):
             place['max'] = True
         data['apps'][key] = {**place, 'name': known['name'], 'icon': known['icon']}
         now[key] = data['apps'][key]
+        with alone():
+            # The choice of now is worth more than an arrangement made before with the mouse.
+            last = left()
+            if last['looks']:
+                last['looks'] = {name: {who: look for who, look in looks.items() if key not in who.split('|')} for name, looks in last['looks'].items()}
+                write(LAST, json.dumps(last, ensure_ascii=False, indent=1) + '\n')
     else:
         raise ValueError('Lugar inválido.')
     apply(data, now)
@@ -1406,7 +1830,8 @@ def renew():
     data, main = load(), PACKAGE / 'contents/code/main.js'
     if data['remember'] or (PACKAGE / 'metadata.json').is_file():
         scripting('isScriptLoaded', NAME)  # Outside KDE nothing is written.
-        if not main.is_file() or main.read_text(encoding='utf-8') != code_for(working(data)):
+        if not main.is_file() or main.read_text(encoding='utf-8') != code_for(working(data)) or (
+                working(data)['auto'] and not bar_current(working(data))):
             apply(data)
         elif data['remember']:
             offer_memory(True)
@@ -1434,6 +1859,9 @@ def remove_all():
     if PACKAGE.exists():
         enable(False)
         shutil.rmtree(PACKAGE)
+    with contextlib.suppress(ImportError, RuntimeError):
+        hide_bar()
+    shutil.rmtree(BAR_PACKAGE, ignore_errors=True)
     for path in (PLACES, LAST, MEMORY_FILE, PREVIEW):
         path.unlink(missing_ok=True)
 

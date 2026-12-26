@@ -4257,7 +4257,8 @@ class WindowsPage(HelperPage):
         self.fit_title.setText('Encaixe automático ligado' if on else 'Encaixe automático desligado')
         self.fit_text.setText(
             f'O {used} organiza as janelas. A Central só leva cada programa para o monitor dele.' if used else
-            'Arraste uma janela para cima de outra e elas trocam de lugar. Puxe a borda e a vizinha se ajusta.' if on else
+            'Ao arrastar uma janela, os formatos aparecem no topo do monitor: solte em cima do que quiser. '
+            'Ou solte embaixo de outra para empilhar, no meio dela para trocar, e puxe a borda para mudar o tamanho.' if on else
             'Ligue e as janelas abertas dividem a tela sozinhas: abriu, fechou ou mudou uma, as outras se ajustam.')
         self.switch.setText('Desligar' if on else 'Ligar')
         self.switch.setObjectName('open' if on else 'install')
@@ -5119,7 +5120,7 @@ class Window(QWidget):
             Finding('Onde cada programa abre', 'Monitores e janelas · Janelas', 'windows',
                     lambda: self.open_page(WindowsPage), 'lugar posicao guardar salvar lembrar memoria reiniciar discord monitor'),
             Finding('Quem organiza as janelas', 'Monitores e janelas · Janelas', 'windows',
-                    lambda: self.open_page(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe'),
+                    lambda: self.open_page(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe formatos layout snap empilhar metade dividir'),
             Finding('Histórico', 'O que a Central já fez e os logs', 'appointment-soon',
                     lambda: self.history_button.click(), 'registros erros atividade'),
             Finding('Atualizar a Central', 'No topo da janela', 'system-software-update',

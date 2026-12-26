@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.86.0 — 2026-12-26
+
+- **Barra de formatos ao arrastar uma janela**: enquanto você segura uma janela, uma barra de vidro aparece no topo do monitor com os formatos (duas lado a lado, uma em cima da outra, três colunas, uma grande e duas pequenas, quatro partes, e uma no centro). Solte em cima da parte que quiser. As outras janelas ocupam o que sobrou, e uma parte vazia espera o próximo programa.
+- **Janela sozinha não precisa mais ocupar a tela toda**: solte no meio para ela ficar centralizada com metade do monitor, ou nos lados, embaixo e nos cantos. Puxando a borda, ela fica do tamanho que você quiser. Levar até o topo devolve a tela inteira.
+- **Uma em cima da outra**: solte uma janela na parte de baixo ou de cima de outra. As duas podem ocupar só metade do monitor, com o resto livre.
+- O vidro mostra exatamente onde a janela vai ficar, acompanhando o mouse. Esc cancela e deixa tudo como estava.
+- O formato escolhido é salvo sozinho e volta ao reabrir os programas ou reiniciar o computador. O encaixe automático continua igual para quem não escolher um formato.
+
 ## 3.85.0 — 2026-12-26
 
 - **Aviso no canto da tela**: quando sai uma versão nova da Central, aparece uma notificação do KDE, como as do Discord. Clicar nela ou em Atualizar abre a Central já na pergunta de atualização.
