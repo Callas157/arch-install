@@ -51,7 +51,8 @@ else:
         elif event.position().x() > main.width() - 20: handle.startSystemResize(Qt.RightEdge)
         else: handle.startSystemMove()
     main.mousePressEvent = pressed
-    main.showMaximized() if name == 'cheio' else main.show()
+    if name == 'loja': main.setMinimumSize(1010, 600)
+    main.showMaximized() if name == 'cheio' else main.showFullScreen() if name == 'steam_app_1' else main.show()
 app.exec()
 ''')
 log = (root / 'log').open('w')
@@ -235,8 +236,9 @@ def shapes_scenario():
 
     check('sozinha ocupa a tela', where('claude') == (0, 0, 1920, 1080), rects())
     for name, to, expected in (('no meio', (980, 700), (480, 0, 960, 1080)), ('embaixo', (960, 1070), (0, 540, 1920, 540)),
-                               ('canto', (1900, 1060), (960, 540, 960, 540)), ('de lado', (30, 500), (0, 0, 960, 1080))):
-        start = at('claude'); mouse.drag(start if name != 'no meio' else (start[0], 200), (side + to[0], to[1]))
+                               ('canto', (1900, 1060), (960, 540, 960, 540)), ('na quina da tela', (1919, 1079), (960, 540, 960, 540)),
+                               ('na quina de cima', (1919, 1), (960, 0, 960, 540)), ('de lado', (30, 500), (0, 0, 960, 1080))):
+        start = at('claude'); print(start, side); mouse.drag(start if name != 'no meio' else (start[0], 200), (side + to[0], to[1]))
         check('vidro: ' + name, where('claude') == expected, where('claude'))
     launch('brave', 900, 700); time.sleep(3)
     if rects()['brave'][0] != rects()['claude'][0]: mouse.drag(at('brave'), (side + 1500, 500))
@@ -247,11 +249,32 @@ def shapes_scenario():
     for name in ('brave', 'claude'): launch(name, 900, 700); time.sleep(.5)
     time.sleep(6); check('volta depois de reiniciar', rects() == before, rects())
     mouse = Mouse(); mouse.drag(at('claude'), cell(4, 3))
-    check('barra: quatro partes', where('claude') == (960, 540, 960, 540) and where('brave') == (0, 0, 960, 540), rects())
+    check('barra: quatro partes', where('claude') == (960, 540, 960, 540) and where('brave') == (960, 0, 960, 540), rects())
     mouse.drag(at('brave'), cell(0, 1))
     check('barra: duas lado a lado', where('brave') == (960, 0, 960, 1080) and where('claude') == (0, 0, 960, 1080), rects())
     mouse.drag((side + 958, 500), (side + 700, 500))
     check('puxar a borda ainda ajusta as duas', where('claude')[2] < 720 and where('claude')[2] + where('brave')[2] == 1920, rects())
+    mouse.drag(at('brave'), cell(0, 1))
+    mouse.drag((side + 300, at('claude')[1] if side else 500), (side + 1700, 1))
+    check('solta no topo da tela, fica em cima', where('claude')[1] == 0 and where('claude')[3] == 540 and where('brave')[1] == 540, rects())
+    mouse.drag(at('claude'), (at('brave')[0], 1079))
+    check('solta no fim da tela, fica embaixo', where('claude')[1] == 540 and where('brave')[1] == 0, rects())
+    screen = rects()['claude'][0]
+    print(helper('--formato', screen, '4')); time.sleep(2)
+    check('formato escolhido na Central', {where(n)[2:] for n in ('claude', 'brave')} == {(960, 540)} and where('claude')[0] == where('brave')[0], rects())
+    print(helper('--formato', screen, 'livre')); time.sleep(2)
+    check('automático de novo', {where(n) for n in ('claude', 'brave')} == {(0, 0, 960, 1080), (960, 0, 960, 1080)}, rects())
+    print(helper('--opcao', 'barra', 'nao')); time.sleep(1)
+    mouse.drag(at('brave'), cell(4, 3)); check('barra desligada', where('brave')[3] in (540, 1080) and where('brave')[1] == 0, rects())
+    print(helper('--opcao', 'barra', 'sim')); time.sleep(1)
+    close_all(); time.sleep(1)
+    launch('loja', 1010, 600); time.sleep(2); game = launch('steam_app_1', 1920, 1080); time.sleep(2)
+    for name in ('brave', 'claude'): launch(name, 900, 600); time.sleep(1.5)
+    if len({rects()[n][0] for n in ('loja', 'steam_app_1', 'brave', 'claude') if n in rects()}) == 1:
+        check('janela atrás do jogo não ocupa lugar', where('loja') == (0, 0, 1920, 1080) and {where(n) for n in ('brave', 'claude')} in ({(960, 0, 960, 540), (960, 540, 960, 540)}, {(0, 0, 960, 540), (0, 540, 960, 540)}), rects())
+        game.terminate(); time.sleep(2.5)
+        check('o jogo fechou e as três se ajustam', sum(where(n)[2] * where(n)[3] for n in ('loja', 'brave', 'claude')) == 1920 * 1080, rects())
+    else: check('jogo e janelas no mesmo monitor', False, rects())
     # A mistake in the QML of the bar is silent: KWin only writes it in this log.
     text = (root / 'log').read_text(errors='replace')
     check('a barra foi carregada', 'Component failed to load' not in text and 'qml: ReferenceError' not in text, '')

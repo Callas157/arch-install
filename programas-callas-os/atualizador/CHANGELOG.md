@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.87.0 — 2026-12-26
+
+- **Soltar em cima fica em cima**: a parte de cima e a de baixo de outra janela agora sempre empilham, inclusive com o mouse no topo da tela. Trocar as duas de lugar só acontece no meio. Antes, soltar no topo mandava a outra janela para o lado.
+- **Formato de quatro partes com duas janelas**: a outra fica logo em cima ou embaixo, do mesmo lado, e não mais no canto oposto com partes vazias no meio.
+- **Jogo em tela cheia**: uma janela escondida atrás do jogo não ocupa mais lugar entre as que estão à vista. Era isso que espremia o chat ao lado da Central.
+- Tamanhos antigos não entram mais em uma arrumação nova, e as arrumações com partes vazias da versão anterior foram descartadas.
+- **Formatos dentro da Central**, em Monitores e janelas, aba Janelas: clique em um formato para arrumar as janelas de cada monitor na hora, volte ao automático, e ligue ou desligue a barra do topo e a troca de lugar.
+
 ## 3.86.0 — 2026-12-26
 
 - **Barra de formatos ao arrastar uma janela**: enquanto você segura uma janela, uma barra de vidro aparece no topo do monitor com os formatos (duas lado a lado, uma em cima da outra, três colunas, uma grande e duas pequenas, quatro partes, e uma no centro). Solte em cima da parte que quiser. As outras janelas ocupam o que sobrou, e uma parte vazia espera o próximo programa.

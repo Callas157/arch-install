@@ -4183,6 +4183,35 @@ class DeskMap(QWidget):
                              metrics.elidedText(window['name'], Qt.ElideRight, max(0, int(area.width()) - 12)))
 
 
+class FormatButton(QPushButton):
+    """One of the formats, drawn as the parts of a screen."""
+    def __init__(self, shape, up=False):
+        super().__init__()
+        self.shape, self.up = shape, up
+        self.setFixedSize(46 if up else 72, 64 if up else 46)
+        self.setToolTip(shape['name']); self.setAccessibleName(shape['name'])
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        lit = self.isEnabled() and (self.underMouse() or self.hasFocus() or self.isDown())
+        painter.setPen(QPen(QColor('#57cff4' if lit else '#3b4650'), 1.4)); painter.setBrush(QColor('#102a40' if lit else '#0a0b0c'))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 7, 7)
+        area = QRectF(self.rect()).adjusted(6, 6, -6, -6)
+        long, short = (area.height(), area.width()) if self.up else (area.width(), area.height())
+        sizes = self.shape.get('cols') or [1] * len(self.shape['form'])
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor('#57cff4' if lit else '#4f6475' if self.isEnabled() else '#2a333b'))
+        start = 0
+        for count, size in zip(self.shape['form'], sizes):
+            width = long * size / sum(sizes)
+            for row in range(count):
+                part = QRectF(start, short * row / count, width, short / count).adjusted(1, 1, -1, -1)
+                if self.up: part = QRectF(part.y(), part.x(), part.height(), part.width())
+                painter.drawRoundedRect(part.translated(area.topLeft()), 2.5, 2.5)
+            start += width
+
+
 class PlaceChoice(QComboBox):
     """The wheel scrolls the page; it never changes where a program opens."""
     def wheelEvent(self, event):
@@ -4205,6 +4234,18 @@ class WindowsPage(HelperPage):
         head.addWidget(self.switch, alignment=Qt.AlignTop); fit.addLayout(head)
         self.map = DeskMap(); fit.addWidget(self.map)
         self.screens = QHBoxLayout(); self.screens.setSpacing(18); fit.addLayout(self.screens)
+
+        self.shapes_panel = QWidget(); outer = QVBoxLayout(self.shapes_panel); outer.setContentsMargins(0, 0, 0, 0)
+        self.content.addWidget(self.shapes_panel); shapes = panel_layout(outer)
+        shapes.addWidget(QLabel('Formatos', objectName='stage'))
+        note = QLabel('Clique em um formato para arrumar agora as janelas abertas naquele monitor.', objectName='subtitle')
+        note.setWordWrap(True); shapes.addWidget(note)
+        self.shapes = QVBoxLayout(); self.shapes.setSpacing(12); shapes.addLayout(self.shapes)
+        self.bar = QCheckBox('Mostrar os formatos no topo da tela ao arrastar uma janela')
+        self.bar.clicked.connect(lambda checked: self.act('--opcao', 'barra', 'sim' if checked else 'nao'))
+        self.trade = QCheckBox('Soltar no meio de outra janela troca as duas de lugar')
+        self.trade.clicked.connect(lambda checked: self.act('--opcao', 'troca', 'sim' if checked else 'nao'))
+        shapes.addWidget(self.bar); shapes.addWidget(self.trade)
 
         engines = panel_layout(self.content)
         engines.addWidget(QLabel('Quem organiza as janelas', objectName='stage'))
@@ -4231,7 +4272,7 @@ class WindowsPage(HelperPage):
         self.memory_text.setWordWrap(True); places.addWidget(self.memory_text)
         self.rows = QVBoxLayout(); self.rows.setSpacing(8); places.addLayout(self.rows)
         self.content.addStretch()
-        self.fixed = [self.switch, self.reload_button, self.save_all, self.memory]
+        self.fixed = [self.switch, self.reload_button, self.save_all, self.memory, self.bar, self.trade]
         self.controls = list(self.fixed)
         self.show_fit()
         QTimer.singleShot(0, self.refresh)
@@ -4257,8 +4298,8 @@ class WindowsPage(HelperPage):
         self.fit_title.setText('Encaixe automático ligado' if on else 'Encaixe automático desligado')
         self.fit_text.setText(
             f'O {used} organiza as janelas. A Central só leva cada programa para o monitor dele.' if used else
-            'Ao arrastar uma janela, os formatos aparecem no topo do monitor: solte em cima do que quiser. '
-            'Ou solte embaixo de outra para empilhar, no meio dela para trocar, e puxe a borda para mudar o tamanho.' if on else
+            'Arraste uma janela e solte na parte de cima ou de baixo de outra para empilhar. '
+            'Puxe a borda para mudar o tamanho.' if on else
             'Ligue e as janelas abertas dividem a tela sozinhas: abriu, fechou ou mudou uma, as outras se ajustam.')
         self.switch.setText('Desligar' if on else 'Ligar')
         self.switch.setObjectName('open' if on else 'install')
@@ -4272,6 +4313,7 @@ class WindowsPage(HelperPage):
         self.show_engines()
         self.map.show_state(outputs, windows)
         if self.state['manager']: auto = []
+        self.show_shapes(auto)
         remember, chosen = self.state['remember'], self.state['fixed']
         self.memory.setChecked(remember); self.memory_text.setVisible(remember); self.save_all.setVisible(not remember)
         # What follows the window has no choice to show.
@@ -4291,6 +4333,27 @@ class WindowsPage(HelperPage):
         for app in sorted(rows.values(), key=lambda item: item['name'].casefold()): self.add_row(app, apps.get(app['key']))
         if not rows:
             self.rows.addWidget(QLabel('Nenhum programa aberto. Abra os que você usa e clique em Atualizar.', objectName='subtitle'))
+
+    def show_shapes(self, auto):
+        clear_layout(self.shapes)
+        self.bar.setChecked(self.state.get('bar', True)); self.trade.setChecked(self.state.get('trade', True))
+        outputs = {item['name']: item for item in self.state['outputs']}
+        names = [name for name in self.names() if name in auto]
+        self.shapes_panel.setVisible(bool(names))
+        for name in names:
+            box = QVBoxLayout(); box.setSpacing(6)
+            box.addWidget(QLabel(monitor_model(name) or name, objectName='programInfo'))
+            line = QHBoxLayout(); line.setSpacing(8); rect = outputs[name]['rect']
+            for number, shape in enumerate(self.state.get('shapes', [])):
+                button = FormatButton(shape, rect['height'] > rect['width'])
+                button.setAccessibleName(f"{shape['name']}: {monitor_model(name) or name}")
+                button.clicked.connect(lambda _checked=False, name=name, number=number: self.act('--formato', name, str(number)))
+                line.addWidget(button); self.controls.append(button)
+            back = QPushButton('Automático', objectName='link'); back.setToolTip('Volta ao encaixe automático')
+            back.setAccessibleName('Automático: ' + (monitor_model(name) or name))
+            back.clicked.connect(lambda _checked=False, name=name: self.act('--formato', name, 'livre'))
+            line.addWidget(back); self.controls.append(back); line.addStretch()
+            box.addLayout(line); self.shapes.addLayout(box)
 
     def show_engines(self):
         used, auto = self.state['manager'], self.state['auto']
@@ -5120,7 +5183,7 @@ class Window(QWidget):
             Finding('Onde cada programa abre', 'Monitores e janelas · Janelas', 'windows',
                     lambda: self.open_page(WindowsPage), 'lugar posicao guardar salvar lembrar memoria reiniciar discord monitor'),
             Finding('Quem organiza as janelas', 'Monitores e janelas · Janelas', 'windows',
-                    lambda: self.open_page(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe formatos layout snap empilhar metade dividir'),
+                    lambda: self.open_page(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe formatos layout snap empilhar metade dividir barra trocar'),
             Finding('Histórico', 'O que a Central já fez e os logs', 'appointment-soon',
                     lambda: self.history_button.click(), 'registros erros atividade'),
             Finding('Atualizar a Central', 'No topo da janela', 'system-software-update',
