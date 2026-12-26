@@ -90,8 +90,56 @@ def compiled_folder():
     return (Path(cache) if os.path.isabs(cache) else Path.home() / '.cache') / 'callas-central'
 
 
+def read_json_file(path, default):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return default
+
+
+def newer_version(published, installed):
+    """Compare complete x.y.z versions; anything else never offers an update."""
+    values = []
+    for text in (published, installed):
+        text = text.strip() if isinstance(text, str) else ''
+        if not re.fullmatch(r'\d{1,6}\.\d{1,6}\.\d{1,6}', text, re.ASCII):
+            return False
+        values.append(tuple(map(int, text.split('.'))))
+    return values[0] > values[1]
+
+
+# On Callas OS the Central belongs to the system. A version that changes only the Central is kept in the
+# person's profile instead, so it needs no administrator; the next complete update takes its place.
+OS_RELEASE = Path('/etc/callas-os/release.json')
+SYSTEM_PROGRAM = Path('/usr/local/lib/callas-update/callas-update-gui.py')
+
+
+def central_copy():
+    data = os.environ.get('XDG_DATA_HOME', '')
+    return (Path(data) if os.path.isabs(data) else Path.home() / '.local/share') / 'callas-os/central'
+
+
+def central_copy_version():
+    """Version in the profile, only while it is newer than everything the system has or was receiving."""
+    folder = central_copy()
+    version = read_json_file(folder / 'versao.json', {}).get('version')
+    release = read_json_file(OS_RELEASE, {})
+    known = [release[name] for name in ('version', 'target') if release.get(name)]
+    ready = known and all(newer_version(version, other) for other in known)
+    return version if ready and (folder / SYSTEM_PROGRAM.name).is_file() else None
+
+
+def installed_program():
+    """The Central that has to open: this file, unless the system and the profile have different ones."""
+    own, copy = Path(__file__).resolve(), (central_copy() / SYSTEM_PROGRAM.name).resolve()
+    # Nothing of the profile ever runs as administrator.
+    if os.geteuid() == 0 or own not in (SYSTEM_PROGRAM, copy) or not SYSTEM_PROGRAM.is_file():
+        return own
+    return copy if central_copy_version() else SYSTEM_PROGRAM
+
+
 if __name__ == '__main__' and __spec__ is None:
-    os.execv(sys.executable, [sys.executable, '-c', LOAD_COMPILED, os.path.abspath(__file__),
+    os.execv(sys.executable, [sys.executable, '-c', LOAD_COMPILED, str(installed_program()),
                               str(compiled_folder()), *sys.argv[1:]])
 
 from shiboken6 import isValid
@@ -114,7 +162,6 @@ THEME_CATALOG = Path('/usr/local/share/callas-os/glass/catalog.json')
 LOGIN_WALLPAPER = THEME_CATALOG.parent / 'wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png'
 GLASS_SDDM = Path('/etc/sddm.conf.d/90-callas-glass.conf')
 GLASS_SDDM_AFTER_LEGACY = GLASS_SDDM.with_name('99-callas-os-glass.conf')
-OS_RELEASE = Path('/etc/callas-os/release.json')
 # The address of the branch repeats an old answer for 5 minutes; the list git reads does not, and it has no
 # limit of 60 queries per hour like the API. The version then comes from the exact commit.
 PUBLISHED_REFS = 'https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack'
@@ -390,6 +437,87 @@ def auto_update_installed_codex():
     return 0
 
 
+# What the system never runs as administrator. Any other file of a version is installed by Callas OS Update.
+CENTRAL_FILES = ('programas-callas-os/atualizador/callas-update-gui.py',
+                 'programas-callas-os/janelas/callas-lugares.py', 'programas-callas-os/central/callas-bandeja.py',
+                 'programas-callas-os/atualizador/CHANGELOG.md')
+CENTRAL_VERSION = 'programas-callas-os/atualizador/VERSION'
+CENTRAL_REPOSITORY = 'https://github.com/Callas157/arch-install.git'
+RELEASE_HELPER = Path('/usr/local/libexec/callas-release')
+RELEASE_KEYRING = Path('/etc/callas-os/release-keyring.gpg')
+NEEDS_SYSTEM = 3
+
+
+def system_files():
+    """Files that a version delivers to the system, from the list of the installed updater."""
+    from importlib.machinery import SourceFileLoader
+    sys.dont_write_bytecode = True
+    loader = SourceFileLoader('callas_release', str(RELEASE_HELPER))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return set(module.FILES)
+
+
+def update_central():
+    """Install a version that changes only the Central, without administrator; NEEDS_SYSTEM for any other."""
+    if PORTABLE or os.geteuid() == 0:
+        raise ValueError('Uso interno da Central no Callas OS.')
+    release = read_json_file(OS_RELEASE, {})
+    base = release.get('release')
+    # A signed delivery, an update that stopped halfway and an unknown origin are for the complete update.
+    if (release.get('status') != 'complete' or not re.fullmatch('[0-9a-f]{40}', str(base)) or os.path.lexists(RELEASE_KEYRING)
+            or not RELEASE_HELPER.is_file() or not shutil.which('git')):
+        return NEEDS_SYSTEM
+    print('==> Verificando o que mudou nesta versão…', flush=True)
+    with tempfile.TemporaryDirectory(prefix='callas-central-') as folder:
+        environment = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
+        environment.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null', GIT_TERMINAL_PROMPT='0')
+
+        def git(*arguments):
+            return subprocess.run(['git', '-C', folder, *arguments], env=environment, check=True, timeout=120,
+                                  stdin=subprocess.DEVNULL, capture_output=True).stdout
+        git('init', '-q')
+        git('remote', 'add', 'origin', CENTRAL_REPOSITORY)
+        git('fetch', '-q', '--depth=1', '--filter=blob:none', 'origin', 'refs/heads/main')
+        commit = git('rev-parse', 'FETCH_HEAD').decode().strip()
+        git('fetch', '-q', '--depth=1', '--filter=blob:none', 'origin', base)
+        changed = git('diff-tree', '-r', '-z', '--name-only', '--no-renames', base, commit).decode().split('\0')
+        delivered = system_files() - {*CENTRAL_FILES, CENTRAL_VERSION}
+        if any(name in delivered or (name.startswith('assets/') and not name.startswith('assets/readme/')
+                                       and not name.endswith('.md')) for name in changed):
+            print('Esta versão também muda partes do sistema.', flush=True)
+            return NEEDS_SYSTEM
+        version = git('show', f'{commit}:{CENTRAL_VERSION}').decode().strip()
+        if not newer_version(version, installed_version()):
+            print('A Central já está na versão mais nova.', flush=True)
+            return 0
+        print('==> Baixando a Central…', flush=True)
+        files = {Path(name).name: git('show', f'{commit}:{name}') for name in CENTRAL_FILES}
+    for name, data in files.items():
+        if name.endswith('.py'):
+            compile(data, name, 'exec')
+    target = central_copy()
+    new, old = target.with_name('central.nova'), target.with_name('central.anterior')
+    for leftover in (new, old):
+        shutil.rmtree(leftover, ignore_errors=True)
+    new.mkdir(parents=True)
+    for name, data in files.items():
+        (new / name).write_bytes(data)
+        (new / name).chmod(0o755 if name.endswith('.py') else 0o644)
+    # The rest did not change. What asks for the password stays in the file that only the system can write.
+    for path in SYSTEM_PROGRAM.parent.iterdir():
+        if path.is_file() and path.name not in files:
+            (new / path.name).symlink_to(path)
+    (new / 'versao.json').write_text(json.dumps({'version': version, 'commit': commit}) + '\n', encoding='utf-8')
+    if target.exists():
+        target.rename(old)
+    new.rename(target)
+    shutil.rmtree(old, ignore_errors=True)
+    # The history reads the version from this line, as in the other distributions.
+    print(f'Central Callas OS {version} instalada para Callas OS.', flush=True)
+    return 0
+
+
 def package_state():
     if PORTABLE:
         if portable_platform().get('manager') != 'pacman':
@@ -416,7 +544,7 @@ def reboot_reason(before, after):
 def program_stamp():
     """Identify the installed Central, to know whether an update replaced the one that is open."""
     try:
-        return hashlib.sha256(Path(__file__).resolve().read_bytes()).digest()
+        return hashlib.sha256(installed_program().read_bytes()).digest()
     except OSError:
         return None
 
@@ -515,7 +643,8 @@ def action_command(action):
     if action == 'disks': return ['/usr/local/libexec/callas-automount', user, '--manual']
     if action.startswith('graphics:') and action.split(':', 1)[1] in GRAPHICS_PROFILES:
         return ['/usr/local/libexec/callas-native', '--graphics', action.split(':', 1)[1]]
-    if action == 'callas': return ['/usr/local/libexec/callas-release']
+    if action == 'central': return ['/usr/bin/python3', '-u', str(Path(__file__).resolve()), '--update-central']
+    if action == 'callas': return [str(RELEASE_HELPER)]
     raise ValueError('Função desconhecida')
 
 def can_cancel(action):
@@ -2803,13 +2932,6 @@ def kde_config():
     return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'kdeglobals'
 
 
-def read_json_file(path, default):
-    try:
-        return json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return default
-
-
 # Icons offered for the KDE menu; a new one also goes in MENU_ICON_FILES of callas-appearance.py.
 MENU_ICONS = {
     'callas': ('Callas', 'callas-kde-menu.png'),
@@ -2855,18 +2977,7 @@ def remember(choice, name, default=False):
 def installed_version():
     if PORTABLE:
         return read_json_file(Path(__file__).resolve().with_name('portable.json'), {}).get('version')
-    return read_json_file(OS_RELEASE, {}).get('version')
-
-
-def newer_version(published, installed):
-    """Compare complete x.y.z versions; anything else never offers an update."""
-    values = []
-    for text in (published, installed):
-        text = text.strip() if isinstance(text, str) else ''
-        if not re.fullmatch(r'\d{1,6}\.\d{1,6}\.\d{1,6}', text, re.ASCII):
-            return False
-        values.append(tuple(map(int, text.split('.'))))
-    return values[0] > values[1]
+    return central_copy_version() or read_json_file(OS_RELEASE, {}).get('version')
 
 
 def unfinished_update():
@@ -2954,7 +3065,7 @@ def version_label():
         version = read_json_file(Path(__file__).resolve().with_name('portable.json'), {}).get('version', '')
         return f'Central Callas OS {version} · {distro}'.replace('  ', ' ')
     release = read_json_file(OS_RELEASE, {})
-    version = release.get('version')
+    version = installed_version()
     if not version:
         return 'Versão instalada indisponível'
     status = ' · atualização pendente' if release.get('status') != 'complete' else ''
@@ -6032,13 +6143,13 @@ class Window(QWidget):
             return
         text = f'Versão nova: {published}\nSua versão: {installed_version()}\n\n'
         text += ('Atualizar agora? Só a Central é atualizada; seu sistema e seus programas não mudam.' if PORTABLE else
-                 'Atualizar agora? O Callas OS Update atualiza a Central e as configurações, '
-                 'sem trocar o kernel nem o driver NVIDIA.')
+                 'Atualizar agora? O kernel e o driver NVIDIA não mudam. A senha só é pedida se esta versão '
+                 'também mudar partes do sistema.')
         if unfinished:
             text = ('A última atualização da Central não terminou. Continuar agora? Ela segue de onde parou, '
                     'sem trocar o kernel nem o driver NVIDIA.')
         self.show_notice('Atualização pendente' if unfinished else 'Nova versão disponível', text, (
-            ('Sim, atualizar', lambda: self.start('central' if PORTABLE else 'callas')),
+            ('Sim, atualizar', lambda: self.start('callas' if unfinished else 'central')),
             ('Mais tarde', lambda: QTimer.singleShot(3600 * 1000, self, self.check_version)),
             ('Não', lambda: None)))
 
@@ -6308,7 +6419,7 @@ class Window(QWidget):
         self.stage.setText('Preparando as entradas assinadas' if action == 'secure-boot-prepare' else
                            'Preparando o HD500G' if action == 'hd500' else
                            'Preparando atualização' if action not in ('report', 'games', 'orphans') else 'Preparando diagnóstico')
-        self.status.setText('Aguardando autorização…')
+        self.status.setText('Preparando…' if action == 'central' else 'Aguardando autorização…')
         self.bar.setRange(0, 0)
         self.bar.show()
         env = os.environ.copy()
@@ -6318,7 +6429,7 @@ class Window(QWidget):
         env.pop('CALLAS_KERNEL_UPDATE_CONTEXT', None)
         master, slave = pty.openpty()
         try:
-            unprivileged = action == 'codex' or (PORTABLE and action in ('flatpaks', 'report', 'central', 'clean'))
+            unprivileged = action in ('codex', 'central') or (PORTABLE and action in ('flatpaks', 'report', 'clean'))
             argv = command if unprivileged else ['/usr/bin/sudo', '-A', '--', *command]
             # With its own terminal, cancelling works like Ctrl+C, also through sudo.
             cancellable = can_cancel(action)
@@ -6414,6 +6525,10 @@ class Window(QWidget):
             self.stage.setText('Operação cancelada')
             self.status.setText('O que já tinha terminado foi mantido. Você pode começar de novo quando quiser.')
             self.record_operation(code)
+            return
+        if self.action == 'central' and code == NEEDS_SYSTEM and not PORTABLE:
+            # The same answer goes on to the complete update, the only part that asks for the password.
+            self.start('callas')
             return
         migration_status = read_json_file(OS_RELEASE, {}).get('status') if self.action == 'callas' else None
         if self.action == 'callas':
@@ -6513,9 +6628,11 @@ class Window(QWidget):
     def record_operation(self, code):
         """Leave the result in the button and in the history; other distributions log it here."""
         category = OPERATIONS.get(self.action, ('', 'Manutenção'))[1]
+        if self.action == 'central' and not PORTABLE:
+            category = 'Callas OS Update'  # The folder that the logs of Callas OS already have for this.
         self.live_state = 'cancelled' if self.cancelling else 'done' if code == 0 else 'failed'
         self.fit_navigation()
-        if PORTABLE:
+        if PORTABLE or self.action == 'central':
             header = (f'{version_label()}\nOperação: {self.live_title}\n'
                       f"Resultado: {'cancelada' if self.cancelling else 'concluída' if code == 0 else f'não concluída (código {code})'}\n"
                       f"Resumo: {' '.join(self.status.text().split())}\n"
@@ -6641,7 +6758,7 @@ def main():
     code = app.exec()
     if window.relaunch:
         # The lock closes on exec, so the new version takes over this instance.
-        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())])
+        os.execv(sys.executable, [sys.executable, str(installed_program())])
     return code
 
 if __name__ == '__main__':
@@ -6665,6 +6782,15 @@ if __name__ == '__main__':
                     raise ValueError('Atualização adiada: o Codex foi aberto durante o download.')
         except Exception as exc:
             print(str(exc), file=sys.stderr)
+            sys.exit(1)
+    elif '--update-central' in sys.argv[1:]:
+        try: sys.exit(update_central())
+        except subprocess.SubprocessError as exc:
+            detail = (getattr(exc, 'stderr', None) or b'').decode(errors='replace').strip()
+            print('Não foi possível baixar a Central. Confira a internet e tente de novo.\n' + detail, file=sys.stderr)
+            sys.exit(1)
+        except Exception as exc:
+            print('Não foi possível atualizar a Central: ' + str(exc), file=sys.stderr)
             sys.exit(1)
     elif '--install-codex' in sys.argv[1:]:
         try: install_codex()

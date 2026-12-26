@@ -1686,8 +1686,10 @@ def run_quiet(argv):
 
 def save_windows():
     """Same places of the Janelas page; one that the person already saved stays as it is."""
+    # On Callas OS the Central of the profile reaches this file by a link, with its own version of that one.
+    places = Path(sys.argv[0]).absolute().with_name('callas-lugares.py')
     try:
-        print(query([sys.executable, str(HERE / 'callas-lugares.py'), '--guardar-novos', *WINDOW_KEYS]).strip())
+        print(query([sys.executable, str(places if places.is_file() else HERE / places.name), '--guardar-novos', *WINDOW_KEYS]).strip())
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f'O lugar das janelas não foi guardado: {error}')
 

@@ -30,6 +30,7 @@ AUTOSTART = CONFIG / 'autostart/io.github.Callas157.Central.Bandeja.desktop'
 LOCK = RUNTIME / 'callas-bandeja.lock'
 PORTABLE = HERE / 'portable.json'
 RELEASE = Path('/etc/callas-os/release.json')
+SYSTEM, COPY = Path('/usr/local/lib/callas-update'), DATA / 'callas-os/central'  # See central_copy() in the window.
 # The same questions and the same pace of the open window: the exact commit, then its version.
 REFS = 'https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack'
 PUBLISHED = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/programas-callas-os/atualizador/VERSION'
@@ -79,8 +80,22 @@ def quoted(value):
     return '"' + value.replace('\\', '\\\\') + '"'
 
 
+def copy_version():
+    """Version of the Central kept in the profile on Callas OS, while it is newer than the one of the system."""
+    version, release = read_json(COPY / 'versao.json').get('version'), read_json(RELEASE)
+    known = [release[name] for name in ('version', 'target') if release.get(name)]
+    ready = known and all(newer(version, other) for other in known)
+    return version if ready and (COPY / Path(__file__).name).is_file() else None
+
+
+def program_folder():
+    if HERE not in (SYSTEM, COPY.resolve()) or not (SYSTEM / Path(__file__).name).is_file():
+        return HERE
+    return COPY.resolve() if copy_version() else SYSTEM
+
+
 def command():
-    return [sys.executable, '-I', '-S', str(Path(__file__).resolve())]
+    return [sys.executable, '-I', '-S', str(program_folder() / Path(__file__).name)]
 
 
 def set_background(enabled):
@@ -138,7 +153,8 @@ def stop():
 
 def installed():
     release = read_json(PORTABLE) if PORTABLE.is_file() else read_json(RELEASE)
-    return release.get('version'), not PORTABLE.is_file() and release.get('status') in ('pending', 'incomplete')
+    version = release.get('version') if PORTABLE.is_file() else copy_version() or release.get('version')
+    return version, not PORTABLE.is_file() and release.get('status') in ('pending', 'incomplete')
 
 
 def newer(published, current):
@@ -638,7 +654,7 @@ class Tray:
 
     def renew(self):
         """The Central opened, perhaps after an update: follow the new file and look again."""
-        if self.file_stamp() != self.stamp:
+        if self.file_stamp() != self.stamp or program_folder() != HERE:
             # Ignored signals stay ignored through exec, so a second notice cannot end the new process.
             signal.signal(signal.SIGHUP, signal.SIG_IGN)
             os.execv(sys.executable, command())
@@ -711,6 +727,8 @@ def main(arguments):
         return 0
     if os.geteuid() == 0 or not background():
         return 0
+    if program_folder() != HERE:  # The session may still open the one from before an update.
+        os.execv(sys.executable, command())
     # Until the icon is ready, a notice from the window must not end it.
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     lock = take_lock()

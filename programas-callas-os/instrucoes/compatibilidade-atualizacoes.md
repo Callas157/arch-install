@@ -11,6 +11,12 @@ O botão Callas OS Update deve buscar a entrega atual diretamente, mesmo quando 
 - Preservar o escopo de aplicativos/configurações: nunca atualizar kernel, headers ou NVIDIA como forma de resolver uma migração. Uma dependência protegida ou corrupção real deve continuar interrompendo a operação com diagnóstico, em vez de forçar alterações.
 - Brave Origin continua padrão apenas na instalação limpa. Em máquinas existentes, os navegadores são escolhas da pessoa e a oferta da Central não equivale a instalação automática.
 
+## Atualização da Central sem senha
+
+Por pedido do usuário em 2026-12-26, uma versão que muda só `CENTRAL_FILES` (em `callas-update-gui.py`) entra no perfil da pessoa, em `~/.local/share/callas-os/central`, sem administrador. Qualquer outro arquivo de `FILES` ou de `assets/` que tenha mudado desde o commit instalado leva ao Callas OS Update completo, com senha. A cópia do perfil só abre enquanto for mais nova que a do sistema, e nada dela é executado como administrador: `callas-extras.py`, que usa sudo, continua sendo o arquivo do sistema.
+
+O usuário escolheu não liberar o Callas OS Update inteiro sem senha. A única liberação no sudo é a cor da tela de login, com os seis temas fixos.
+
 ## Casos históricos e validação
 
 `tests/fixtures/historical-release-files.json` preserva listas reais de arquivos dos lançadores 3.2.2, 3.7.0, 3.9.0 e 3.10.0 com seus commits de origem. `test_stage_compatibility.py` prepara o estágio atual a partir delas e confere download pelo mesmo commit e reaplicação sem downloads repetidos. Preserve esses casos quando adicionar auxiliares.

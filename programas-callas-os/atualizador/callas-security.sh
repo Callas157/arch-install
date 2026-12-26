@@ -358,6 +358,11 @@ CALLAS_G920_UDEV
 Defaults use_pty
 Defaults timestamp_timeout=5
 SUDO
+  # A theme only changes the colors of the login screen. The names are fixed, so nothing else gains access.
+  for tema in blue black crimson emerald sunset violet; do
+    printf '%%wheel ALL=(root) NOPASSWD: %s, %s\n' "/usr/local/libexec/callas-appearance sddm $tema" \
+      "/usr/local/libexec/callas-appearance sddm $tema --activate"
+  done >> /etc/sudoers.d/20-callas-security
   chmod 0440 /etc/sudoers.d/20-callas-security
   visudo -cf /etc/sudoers.d/20-callas-security
 

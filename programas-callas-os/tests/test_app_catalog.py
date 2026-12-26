@@ -96,10 +96,11 @@ class CatalogTests(unittest.TestCase):
         for name in ('70-callas-mission-center.rules', 'callas-sensores.service',
                      '90_callas-mission-center.gschema.override'):
             self.assertIn(name, security); self.assertIn(name, state)
-        # Energy counters are readable by administrators only, and sudo is never relaxed.
+        # Energy counters are readable by administrators only, and sudo is relaxed only for the
+        # fixed themes of the login screen (asked on 2026-12-26; see test_central_without_password.py).
         self.assertIn('chgrp wheel /sys%p/energy_uj', security)
         self.assertNotIn('a+r /sys', security)
-        self.assertNotIn('NOPASSWD', security)
+        self.assertEqual([line.count('callas-appearance sddm') for line in security.split('NOPASSWD')[1:]], [2])
 
     def test_missing_present_retired_and_removed_from_catalog(self):
         entries = [self.entry('haruna'), self.entry('gpu-screen-recorder-gtk', 'absent')]

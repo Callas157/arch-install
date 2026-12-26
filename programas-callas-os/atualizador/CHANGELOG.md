@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 3.89.0 — 2026-12-26
+
+- **Atualizar a Central sem senha no Callas OS**: quando a versão nova muda só a Central, ela entra direto, sem pedir senha. Se a versão também mexe em partes do sistema, a senha continua sendo pedida, e só nesse caso.
+- **Aplicar tema sem senha no Callas OS**: trocar de tema não pede mais senha. Era a cor da tela de login que pedia. A liberação vale só para os seis temas do Callas OS.
+- A atualização para esta versão ainda pede a senha uma última vez, porque é ela que instala as duas mudanças.
+- Instalar e desinstalar programas do sistema, atualizar o sistema e trocar kernel ou driver continuam pedindo senha.
+
 ## 3.88.1 — 2026-12-26
 
 - **Procurar atualização voltou a funcionar**: na 3.88.0, o botão e o aviso de versão nova paravam sem mostrar nada. Quem está na 3.88.0 atualiza desta vez por **Reparar Callas OS**, na Estação de trabalho; nas outras distribuições, repetindo o comando de instalação da Central.

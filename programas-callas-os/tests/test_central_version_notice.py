@@ -97,7 +97,7 @@ class VersionNoticeTests(unittest.TestCase):
             self.assertLessEqual(abs(centre.y() - window.frame.height() // 2), 2)
 
     def test_yes_updates_through_the_route_of_each_system(self):
-        for module, action in ((gui, 'callas'), (portable_gui, 'central')):
+        for module, action in ((gui, 'central'), (portable_gui, 'central')):
             window = self.window(module)
             window.start = Mock()
             window.offer_update('3.51.0')
