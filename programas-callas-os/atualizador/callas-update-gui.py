@@ -143,7 +143,7 @@ if __name__ == '__main__' and __spec__ is None:
                               str(compiled_folder()), *sys.argv[1:]])
 
 from shiboken6 import isValid
-from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QProcess, QProcessEnvironment
+from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QFileSystemWatcher, QProcess, QProcessEnvironment
 from PySide6.QtGui import QIcon, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
@@ -5360,6 +5360,7 @@ class Window(QWidget):
         # Open or minimized, the button finds a new version by itself.
         self.version_timer = QTimer(self); self.version_timer.setInterval(VERSION_INTERVAL)
         self.version_timer.timeout.connect(self.watch_version); self.version_timer.start()
+        self.follow_known_version()
         self.home_page = QWidget(); self.pages.addWidget(self.home_page)
         self.confirm_page = QWidget(); self.pages.addWidget(self.confirm_page)
         self.build_activity()
@@ -6066,6 +6067,31 @@ class Window(QWidget):
         self.update_button.style().unpolish(self.update_button)
         self.update_button.style().polish(self.update_button)
 
+    def follow_known_version(self):
+        """The version already announced, here or by the icon beside the clock, lights the button at once.
+
+        Without this, the window opened with the old button until GitHub answered, and with the window open
+        the notice of the icon could come up to a minute before the button."""
+        tray = load_tray()
+        if tray is None:
+            return
+        self.known_version = tray.ANNOUNCED
+        try: self.known_version.parent.mkdir(parents=True, exist_ok=True)
+        except OSError: pass
+        self.known_watcher = QFileSystemWatcher([str(self.known_version.parent)], self)
+        self.known_watcher.directoryChanged.connect(self.read_known_version)
+        self.known_watcher.fileChanged.connect(self.read_known_version)
+        self.read_known_version()
+
+    def read_known_version(self, *_):
+        path = str(self.known_version)
+        if path not in self.known_watcher.files() and self.known_version.is_file():
+            self.known_watcher.addPath(path)
+        try: version = self.known_version.read_text(encoding='utf-8').strip()
+        except (OSError, UnicodeError): return
+        if newer_version(version, self.published or installed_version()) and newer_version(version, installed_version()):
+            self.show_published(version)
+
     def watch_version(self):
         if self.process is None:
             self.check_version(quiet=True)
@@ -6077,7 +6103,7 @@ class Window(QWidget):
         running = self.version_query is not None
         self.version_asked = asked or (running and self.version_asked)
         self.version_quiet = quiet and (not running or self.version_quiet)
-        if not quiet:
+        if asked:
             self.update_button.setEnabled(False)
         if running:
             return
@@ -6742,7 +6768,7 @@ def main():
     server.newConnection.connect(activate)
     window.show()
     QTimer.singleShot(0, window, window.preload_programs)
-    QTimer.singleShot(1500, window, window.check_version)
+    QTimer.singleShot(0, window, window.check_version)
     if WINDOWS_HELPER.is_file():
         # After an update, the script in the profile follows the new version.
         command = helper_command(WINDOWS_HELPER, '--renovar')

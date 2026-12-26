@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.89.1 — 2026-12-26
+
+- **Botão de versão nova sem atraso**: ao abrir a Central, o botão do topo já aparece como **Nova versão** quando ela já sabe que existe uma. Antes, abria como Procurar atualização, apagava por um instante e só mudava uns 2 segundos depois.
+- Com a Central aberta, o botão muda junto com a notificação. Antes, o aviso podia chegar até 1 minuto antes do botão.
+- Vale para o Callas OS e para as outras distribuições.
+
 ## 3.89.0 — 2026-12-26
 
 - **Atualizar a Central sem senha no Callas OS**: quando a versão nova muda só a Central, ela entra direto, sem pedir senha. Se a versão também mexe em partes do sistema, a senha continua sendo pedida, e só nesse caso.

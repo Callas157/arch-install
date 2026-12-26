@@ -216,6 +216,36 @@ class VersionNoticeTests(unittest.TestCase):
                 check.assert_not_called()
                 window.process = None
 
+    def test_known_version_lights_the_button_at_once(self):
+        for module in (gui, portable_gui):
+            with patch.object(module, 'TRAY_HELPER', ROOT / 'central/callas-bandeja.py'), \
+                    patch.object(module, 'installed_version', return_value='3.50.0'):
+                record = module.load_tray().ANNOUNCED
+                self.assertTrue(record.is_relative_to(STATE.name))
+                record.parent.mkdir(parents=True, exist_ok=True)
+                self.addCleanup(record.unlink, missing_ok=True)
+
+                def opened():
+                    window = module.Window()
+                    self.addCleanup(window.deleteLater)
+                    return window
+                for text, button in (('3.51.0', 'Nova versão 3.51.0'), ('3.50.0', 'Procurar atualização'),
+                                     ('estragado', 'Procurar atualização')):
+                    record.write_text(text)
+                    self.assertEqual(opened().update_button.text(), button)
+                record.unlink()
+                window = opened()
+                # The icon beside the clock finds a version while the window is open.
+                for version in ('3.51.0', '3.52.0'):
+                    self.assertTrue(module.load_tray().claim_notice(version))
+                    self.assertTrue(wait_for(lambda: window.update_button.text() == f'Nova versão {version}', 2000))
+                self.assertEqual(window.update_button.objectName(), 'primary')
+                self.assertFalse(window.notice.isVisibleTo(window))
+                with patch.object(module.QProcess, 'start'):
+                    window.check_version()
+                self.assertTrue(window.update_button.isEnabled())
+                window.version_query = None
+
     def test_version_comes_from_the_newest_commit_and_is_downloaded_once(self):
         window = self.window()
         old, new = 'a' * 40, 'b' * 40
