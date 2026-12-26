@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 3.82.3 — 2026-12-26
+
+- **O Smart Video agora pausa quando as janelas cobrem o monitor juntas**, como Discord e navegador lado a lado. Cada monitor conta sozinho, e o vídeo volta assim que a área de trabalho aparece.
+- A causa: o Smart Video só pausava com uma janela maximizada ou em tela cheia. Várias janelas dividindo a tela não contavam, e o vídeo seguia rodando escondido.
+- Uma janela pequena, ou que cubra só parte do monitor, não pausa o vídeo. Quem escolheu outro modo de pausa continua com ele.
+- Quem já tem o Smart Video recebe a correção ao abrir a Central depois de atualizar; se ele estiver em uso, a barra pisca uma vez. Vale para o Callas OS e para as outras distribuições.
+
 ## 3.82.2 — 2026-12-26
 
 - O escudo da Central ao lado do relógio agora fica entre o ícone de bateria do Callas Periféricos e o de internet, e continua nesse lugar depois de reiniciar o PC. Vale para o Callas OS e para as outras distribuições.

@@ -686,6 +686,91 @@ def translate_video(folder):
     return True
 
 
+# The plugin only pauses for one maximized or full-screen window. Side by side windows that hide the
+# same monitor must count as well: this adds the area they cover together to its own window check.
+VIDEO_COVERED = r'''
+    // Callas OS: windows that hide this monitor together count as a maximized one.
+    readonly property var desktopItem: main.parent
+    readonly property var freeArea: desktopItem?.availableScreenRect ?? null
+    onFreeAreaChanged: Qt.callLater(root.update)
+
+    function screenCovered() {
+        const screen = root.screenGeometry;
+        if (!screen || !(screen.width > 0 && screen.height > 0))
+            return false;
+        // The free area leaves the panels out and is relative to the monitor.
+        const free = root.freeArea;
+        const area = free && free.width > 0 && free.height > 0 ? free : Qt.rect(0, 0, screen.width, screen.height);
+        // X11 gives the windows in real pixels, even with the screen scaled.
+        const scale = Qt.platform.pluginName === "xcb" ? Screen.devicePixelRatio || 1 : 1;
+        const windows = [], edges = [];
+        for (let i = 0; i < tasksModel.count; i++) {
+            const task = tasksModel.index(i, 0);
+            if (!tasksModel.data(task, isWindow) || tasksModel.data(task, isMinimized))
+                continue;
+            const box = tasksModel.data(task, abstractTasksModel.Geometry);
+            if (!box)
+                continue;
+            const x = (box.x - screen.x) / scale, y = (box.y - screen.y) / scale;
+            const left = Math.max(x, area.x), right = Math.min(x + box.width / scale, area.x + area.width);
+            const top = Math.max(y, area.y), bottom = Math.min(y + box.height / scale, area.y + area.height);
+            if (right > left && bottom > top) {
+                windows.push({ left, right, top, bottom });
+                edges.push(left, right);
+            }
+        }
+        // Add up vertical strips, so overlapping windows are counted once.
+        edges.sort((a, b) => a - b);
+        windows.sort((a, b) => a.top - b.top);
+        let covered = 0;
+        for (let i = 1; i < edges.length; i++) {
+            const width = edges[i] - edges[i - 1];
+            if (width <= 0)
+                continue;
+            let height = 0, reached = -Infinity;
+            for (const item of windows) {
+                if (item.left >= edges[i] || item.right <= edges[i - 1])
+                    continue;
+                height += Math.max(0, item.bottom - Math.max(item.top, reached));
+                reached = Math.max(reached, item.bottom);
+            }
+            covered += width * height;
+        }
+        // The thin gaps that window managers leave between windows do not count.
+        return covered >= 0.95 * area.width * area.height;
+    }
+
+    function updateWindowsInfo() {'''
+VIDEO_CHANGES = (('\n    function updateWindowsInfo() {', VIDEO_COVERED),
+                 ('\n        maximizedExists = _maximizedExists;',
+                  '\n        maximizedExists = _maximizedExists || screenCovered();'))
+
+
+def cover_video(folder):
+    """Teach the plugin to pause under side by side windows. A plugin that changed too much stays as it came."""
+    target = folder / 'contents/ui/TasksModel.qml'
+    try:
+        text = target.read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError):
+        return False
+    if 'screenCovered' in text or any(text.count(old) != 1 for old, _ in VIDEO_CHANGES):
+        return False
+    for old, new in VIDEO_CHANGES:
+        text = text.replace(old, new)
+    write(target, text)
+    return True
+
+
+def renew_video():
+    """After an update of the Central, or of the plugin by the KDE Store, the installed copy receives our changes."""
+    folder = video_folder()
+    if folder is None or not folder.is_relative_to(DATA) or not cover_video(folder):
+        return
+    translate_video(folder)
+    if any(item['active'] for item in video_lists()):
+        restart_plasma()  # Plasma keeps the old code in memory.
+
+
 def store_file(item):
     """Link and MD5 (the only checksum the KDE Store gives) of the current package."""
     data = item.get('data')
@@ -725,6 +810,8 @@ def install_video():
             raise RuntimeError('O pacote do Smart Video mudou de estrutura. Nada foi alterado.')
         print('==> Aplicando a tradução para português', flush=True)
         translate_video(metadata.parent)
+        if not cover_video(metadata.parent):
+            print('Esta versão do Smart Video mudou: a pausa com janelas lado a lado ficou de fora.', flush=True)
         replace_folder(metadata.parent, DATA / 'plasma/wallpapers' / VIDEO)
     if not (STATE / 'videos-separados').exists():
         try:
@@ -1840,6 +1927,8 @@ def main(arguments):
             print(json.dumps({'monitors': [dict(id=item['id'], name=item['name'] or f'Monitor {item["screen"] + 1}',
                                                 total=len(item['videos']), active=item['active']) for item in video_lists()],
                               'automatic': sync_enabled()}, ensure_ascii=False))
+        case ['--videos-renovar']:
+            renew_video()
         case ['--videos-copy', source]:
             copy_videos(source)
         case ['--videos-sync']:

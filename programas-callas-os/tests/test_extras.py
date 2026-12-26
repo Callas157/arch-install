@@ -391,6 +391,35 @@ class VideoTests(ExtrasCase):
         self.assertEqual(catalog.gettext('Slideshow'), 'Apresentação de slides')
 
 
+    def plugin(self, text=None):
+        folder = self.x.DATA / 'plasma/wallpapers' / self.x.VIDEO
+        self.x.write(folder / 'metadata.json', '{}')
+        self.x.write(folder / 'contents/ui/TasksModel.qml',
+                     ''.join(old for old, _ in self.x.VIDEO_CHANGES) if text is None else text)
+        return folder
+
+    def test_side_by_side_windows_enter_the_installed_plugin_once(self):
+        folder, restarts = self.plugin(), []
+        self.put('restart_plasma', lambda: restarts.append(1))
+        self.put('video_lists', lambda: [dict(active=False), dict(active=True)])
+        self.x.renew_video(); self.x.renew_video()
+        text = (folder / 'contents/ui/TasksModel.qml').read_text()
+        self.assertEqual(text.count('function screenCovered()'), 1)
+        self.assertIn('_maximizedExists || screenCovered()', text)
+        self.assertEqual(restarts, [1])
+        self.plugin()  # The KDE Store replaced it: it is changed again, and Plasma only restarts if it is in use.
+        self.put('video_lists', lambda: [dict(active=False)])
+        self.x.renew_video()
+        self.assertIn('screenCovered', (folder / 'contents/ui/TasksModel.qml').read_text())
+        self.assertEqual(restarts, [1])
+
+    def test_a_plugin_that_changed_too_much_stays_as_it_came(self):
+        folder = self.plugin('Item { function outra() {} }')
+        self.put('restart_plasma', lambda: self.fail('Plasma restarted'))
+        self.x.renew_video()
+        self.assertEqual((folder / 'contents/ui/TasksModel.qml').read_text(), 'Item { function outra() {} }')
+
+
 class DiskTests(ExtrasCase):
     UUID = '11111111-2222-3333-4444-555555555555'
 

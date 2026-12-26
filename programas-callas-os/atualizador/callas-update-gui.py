@@ -1008,6 +1008,9 @@ class VideoConfigPage(ExtraConfigPage):
         note = QLabel('O vídeo novo entra desmarcado nos outros monitores: você escolhe onde ele toca. '
                       'Remover um vídeo de um monitor não remove dos outros.', objectName='subtitle')
         note.setWordWrap(True); self.panel.addWidget(note)
+        pause = QLabel('O vídeo pausa sozinho no monitor que estiver todo coberto, por uma janela ou por várias lado a lado.',
+                       objectName='subtitle')
+        pause.setWordWrap(True); self.panel.addWidget(pause)
         self.panel.addWidget(QLabel('Copiar agora a lista inteira de um monitor', objectName='stage'))
         self.monitors = QVBoxLayout(); self.panel.addLayout(self.monitors)
         choose = QPushButton('Escolher vídeos')
@@ -6127,6 +6130,10 @@ def main():
         # After an update, the script in the profile follows the new version.
         command = helper_command(WINDOWS_HELPER, '--renovar')
         QTimer.singleShot(2500, window, lambda: QProcess.startDetached(command[0], command[1:]))
+    if EXTRAS_HELPER.is_file():
+        # The Smart Video already installed also receives what the new version changed.
+        video = helper_command(EXTRAS_HELPER, '--videos-renovar')
+        QTimer.singleShot(5000, window, lambda: QProcess.startDetached(video[0], video[1:]))
     tray = load_tray()
     if tray is not None and tray.background(): start_tray(tray)
     for option, name in WINDOW_OPTIONS.items():
