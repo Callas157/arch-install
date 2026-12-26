@@ -43,7 +43,7 @@ function win(app,w,h){var o={normalWindow:true,transient:false,splash:false,popu
  Object.defineProperty(o,'frameGeometry',{configurable:true,get:function(){return this.g;},set:function(r){this.g=r;
    var before=this.output;this.output=outputs.find(s=>r.x+r.width/2>=s.geometry.x&&r.x+r.width/2<s.geometry.x+s.geometry.width)||this.output;
    if(before!==this.output)this.outputChanged.emit();this.frameGeometryChanged.emit();}});return o;}
-var workspace={stackingOrder:[],screenOrder:outputs,currentDesktop:{},cursorPos:{x:0,y:0},windowAdded:signal(),windowRemoved:signal(),screensChanged:signal(),
+var workspace={stackingOrder:[],screenOrder:outputs,currentDesktop:{},cursorPos:{x:0,y:0},windowAdded:signal(),windowRemoved:signal(),windowActivated:signal(),screensChanged:signal(),
  clientArea:function(k,o){var g=o.geometry;return {x:g.x,y:g.y,width:g.width,height:o.name==='DP-3'?1036:1080};},
  sendClientToScreen:function(w,o){w.output=o;w.g={x:o.geometry.x,y:0,width:w.g.width,height:w.g.height};},
  showOutline:function(x,y,w,h){outline=[x,y,w,h];},hideOutline:function(){outline=null;}};
@@ -68,10 +68,10 @@ class ScriptTests(unittest.TestCase):
     REMEMBER = False
     CLOCK = 'function later(){for(var i=0;i<9;i++){clock+=500;run(20);}}'
 
-    def start(self, apps, auto=(), now=None, before='', loose=(), **more):
+    def start(self, apps, auto=(), now=None, before='', loose=(), format=None, **more):
         self.e = QJSEngine()
         self.js(HARNESS + before)
-        self.js(self.m.code_for({'apps': apps, 'auto': list(auto), 'loose': list(loose), 'remember': self.REMEMBER, **more}, now))
+        self.js(self.m.code_for({'apps': apps, 'auto': list(auto), 'loose': list(loose), 'remember': self.REMEMBER, **more}, now, format))
 
     def js(self, code):
         result = self.e.evaluate(code)
@@ -188,7 +188,7 @@ class ScriptTests(unittest.TestCase):
         self.start({}, ['HDMI-A-1'])
         self.js("var d=win('discord',900,700);d.output=outputs[1];d.g={x:5,y:5,width:900,height:700};open(d);run(30);")
         self.assertEqual(self.rect('d'), [0, 0, 1920, 1080])
-        for x, y, expected in ((960, 600, [480, 0, 960, 1080]), (30, 500, [0, 0, 960, 1080]), (1900, 40, [960, 0, 960, 1080]),
+        for x, y, expected in ((960, 600, [480, 0, 960, 1080]), (30, 500, [0, 0, 960, 1080]), (1800, 40, [960, 0, 960, 1080]), (1915, 5, [960, 0, 960, 540]),
                                (960, 1070, [0, 540, 1920, 540]), (1900, 1070, [960, 540, 960, 540]), (30, 80, [0, 0, 960, 540])):
             self.assertEqual(self.glass('d', x, y), expected)
         self.pull('d', 300, 100, 1000, 800)  # Its own size, and then its own place.
@@ -228,17 +228,90 @@ class ScriptTests(unittest.TestCase):
         self.js("var all=['a','b','c','e'].map(n=>{var w=win(n,900,700);w.output=outputs[1];w.g={x:5,y:5,width:900,height:700};return w;}),[a,b,c,e]=all;open(a);run(30);")
         self.glass('a', *self.cell(4, 1))  # Four parts, the one at the bottom left.
         self.assertEqual(self.rect('a'), [0, 540, 960, 540])
-        for name, expected in (('b', [0, 0, 960, 540]), ('c', [960, 0, 960, 540]), ('e', [960, 540, 960, 540])):
-            self.js(f"open({name});run(30);")
-            self.assertEqual(self.rect(name), expected)  # Who opens later takes a free part.
+        self.js("open(b);run(30);")  # The next one fits by itself: no empty part stays between them.
+        self.assertEqual({tuple(self.rect(n)) for n in 'ab'}, {(0, 0, 960, 1080), (960, 0, 960, 1080)})
+        self.glass('a', *self.cell(4, 3))
+        self.assertEqual((self.rect('b'), self.rect('a')), ([960, 0, 960, 540], [960, 540, 960, 540]))  # Same side, one above the other.
+        self.js("open(c);open(e);run(30);")
+        self.glass('c', *self.cell(4, 0))
+        self.assertEqual(self.rect('c'), [0, 0, 960, 540])
+        self.assertEqual({tuple(self.rect(n)) for n in 'abe'}, {(0, 540, 960, 540), (960, 0, 960, 540), (960, 540, 960, 540)})
         self.glass('c', *self.cell(3, 0))  # One large and the others beside it.
         self.assertEqual(self.rect('c'), [0, 0, 960, 1080])
         self.assertEqual({self.rect(n)[3] for n in 'abe'}, {360})
         self.js("close(e);close(b);run(30);")
         self.glass('a', *self.cell(5, 1))
         self.assertEqual((self.rect('a'), self.rect('c')), ([480, 0, 960, 1080], [0, 0, 480, 1080]))
-        self.glass('a', 1700, 500)  # The free part at the right.
-        self.assertEqual((self.rect('a'), self.rect('c')), ([1440, 0, 480, 1080], [0, 0, 480, 1080]))
+        self.glass('a', *self.cell(0, 1))
+        self.assertEqual((self.rect('a'), self.rect('c')), ([960, 0, 960, 1080], [0, 0, 960, 1080]))
+
+    def pair(self, **more):
+        self.start({}, ['HDMI-A-1'], **more)
+        self.js("var [b,d]=['brave','discord'].map(n=>{var w=win(n,900,700);w.output=outputs[1];w.g={x:5,y:5,width:900,height:700};open(w);run(30);return w;});")
+        self.assertEqual((self.rect('b'), self.rect('d')), ([0, 0, 960, 1080], [960, 0, 960, 1080]))
+
+    def test_above_below_and_trade_wherever_the_mouse_is(self):
+        above, below = ([960, 0, 960, 540], [960, 540, 960, 540]), ([960, 540, 960, 540], [960, 0, 960, 540])
+        for x, y, expected in ((1440, 5, above), (1440, 40, above), (1440, 300, above), (1900, 100, above), (1440, 800, below), (1910, 1075, below),
+                               (1440, 540, ([960, 0, 960, 1080], [0, 0, 960, 1080]))):
+            with self.subTest(x=x, y=y):
+                self.pair()
+                self.glass('b', x, y)
+                self.assertEqual((self.rect('b'), self.rect('d')), expected)
+        # KWin maximizes what touches the top edge: above another window, that is a place too.
+        self.pair()
+        self.js("b.move=true;b.interactiveMoveResizeStarted.emit();[[400,10],[1440,0]].forEach(p=>{workspace.cursorPos={x:p[0],y:p[1]};b.interactiveMoveResizeStepped.emit();});"
+                "b.move=false;b.maximizeMode=3;b.g={x:0,y:0,width:1920,height:1080};b.interactiveMoveResizeFinished.emit();run(60);")
+        self.assertEqual((self.rect('b'), self.rect('d'), self.js('b.maximizeMode').toInt()), (*above, 0))
+        self.pair(trade=False)
+        self.glass('b', 1300, 540)
+        self.assertEqual(self.rect('d'), [960, 0, 960, 1080])
+
+    def test_old_sizes_do_not_enter_a_new_arrangement(self):
+        self.pair()
+        self.glass('b', 1440, 40)
+        self.pull('b', 960, 0, 960, 750)
+        self.assertEqual((self.rect('b')[3], self.rect('d')[3]), (750, 330))
+        self.glass('b', 200, 500); self.glass('b', 1440, 1000)
+        self.assertEqual((self.rect('d'), self.rect('b')), ([960, 0, 960, 540], [960, 540, 960, 540]))
+
+    def test_from_the_other_screen_over_a_window_with_its_own_size(self):
+        self.start({}, ['DP-3', 'HDMI-A-1'])
+        self.js("var d=win('discord',900,700);d.output=outputs[1];d.g={x:5,y:5,width:900,height:700};open(d);var b=open(win('brave',900,700));run(30);")
+        self.glass('d', 960, 600)
+        self.glass('b', 960, 100)
+        self.assertEqual((self.rect('b'), self.rect('d')), ([480, 0, 960, 540], [480, 540, 960, 540]))
+        self.glass('b', 100, 500)  # The free side.
+        self.assertEqual((self.rect('b'), self.rect('d')), ([0, 0, 960, 1080], [960, 0, 960, 1080]))
+
+    GAME = "var s,c,k,j;[s,c,k]=['steam','central','claude'].map(n=>win(n,900,600));s.caption='Steam';s.minSize={width:1010,height:600};"
+
+    def test_a_window_behind_a_game_takes_no_room(self):
+        self.start({}, ['DP-3'])
+        self.js(self.GAME + "open(s);run(30);j=win('steam_app_1',1920,1080);j.fullScreen=true;j.resizeable=false;open(j);open(c);open(k);run(60);")
+        self.assertEqual({tuple(self.rect(n)) for n in 'ck'}, {(1920, 0, 960, 1036), (2880, 0, 960, 1036)})
+        self.assertEqual(self.rect('s'), [1920, 0, 1920, 1036])  # It is not touched.
+        self.js("workspace.windowActivated.emit(s);run(30);")  # Brought to the front, it counts.
+        self.assertGreaterEqual(self.rect('s')[2], 960); self.assertNotEqual(self.rect('s'), [1920, 0, 1920, 1036])
+        self.js("workspace.windowActivated.emit(j);workspace.windowActivated.emit(c);run(30);")
+        before = self.rect('c')
+        self.js("workspace.windowActivated.emit(k);run(30);")
+        self.assertEqual(self.rect('c'), before)  # Going from one to another does not change sizes.
+        self.js("close(j);run(60);")
+        self.assertEqual(sum(self.rect(n)[2] * self.rect(n)[3] for n in 'sck'), 1920 * 1036)
+
+    def test_the_script_loaded_again_during_a_game(self):
+        self.start({}, ['DP-3'], before=self.GAME + "j=win('steam_app_1',1920,1080);j.fullScreen=true;workspace.stackingOrder=[s,j,c,k];")
+        self.js('run(60);')
+        self.assertEqual({self.rect(n)[3] for n in 'ck'}, {1036})
+
+    def test_a_format_chosen_in_the_page(self):
+        opened = "var [b,d]=['brave','discord'].map((n,i)=>{var w=win(n,900,700);w.output=outputs[1];w.g={x:5+i*900,y:5,width:900,height:700};workspace.stackingOrder.push(w);return w;});"
+        for number, expected in ((1, ([0, 0, 1920, 540], [0, 540, 1920, 540])), (4, ([0, 0, 960, 540], [0, 540, 960, 540])),
+                                 (5, ([480, 0, 960, 1080], [0, 0, 480, 1080])), (-1, ([0, 0, 960, 1080], [960, 0, 960, 1080]))):
+            self.start({}, ['HDMI-A-1'], format={'HDMI-A-1': number}, looks={'HDMI-A-1': {'brave|discord': {'form': [2], 'box': [0, 0, .5, 1]}}}, before=opened)
+            self.js('run(60);')
+            self.assertEqual((self.rect('b'), self.rect('d')), expected)
 
     def test_esc_leaves_everything_as_it_was(self):
         self.start({}, ['HDMI-A-1'])
@@ -348,7 +421,7 @@ class MemoryTests(ScriptTests):
         self.start({'central': old}, self.BOTH, before=self.CLOCK)
         self.js("var d=win('discord',900,700);d.output=outputs[1];d.g={x:5,y:5,width:900,height:700};open(d);var a=open(win('claude',900,700)),c=open(win('central',900,700));later();")
         self.assertEqual(self.js('c.output.name').toString(), 'HDMI-A-1')
-        self.drag('c', 3700, 300); self.js('later();')
+        self.drag('c', 3700, 500); self.js('later();')
         self.assertEqual((self.rect('a'), self.rect('c')), ([1920, 0, 960, 1036], [2880, 0, 960, 1036]))
         self.js("close(c);later();c=open(win('central',900,700));later();")
         self.assertEqual(self.rect('c'), [2880, 0, 960, 1036])
@@ -530,6 +603,19 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.on, {self.m.NAME, self.m.BAR_NAME})
         self.assertIsNotNone(self.m.version_of('polonium'))
 
+    def test_formats_and_options_of_the_page(self):
+        self.on = set()
+        self.m.set_auto(['HDMI-A-1'])
+        self.m.set_format('HDMI-A-1', '4')
+        self.assertIn('"format": {"HDMI-A-1": 4}', self.scripts[-1])
+        self.assertNotIn('"format"', (self.m.PACKAGE / 'contents/code/main.js').read_text())  # Not again at every login.
+        for output, number in (('DP-3', '4'), ('HDMI-A-1', '9'), ('HDMI-A-1', '-1')):
+            with self.assertRaises(ValueError): self.m.set_format(output, number)
+        self.m.set_option('bar', False)
+        self.assertFalse(self.m.BAR_PACKAGE.exists()); self.assertNotIn(self.m.BAR_NAME, self.on)
+        self.m.set_option('trade', False); self.assertIn('"trade": false', self.scripts[-1])
+        self.assertEqual(self.m.valid_looks({'a|b': {'form': [2, 2], 'holes': [[1, 1], [2, 1]]}, 'c': {'box': [0, 0, .5, 1]}}), {'c': {'box': [0, 0, .5, 1]}})
+
     def test_changed_download_or_extension_that_does_not_load_changes_nothing(self):
         self.on = set()
         with self.package('krohnkite'):
@@ -702,7 +788,7 @@ class PageTests(unittest.TestCase):
                           'Opções: Polonium', 'Desinstalar: Polonium'})
         self.assertEqual(self.choice(page, 'Discord').currentText(), 'HDMI-A-1')
         self.assertEqual(self.choice(page, 'Discord').count(), 3)
-        self.assertEqual(page.findChildren(gui.QCheckBox), [page.memory])
+        self.assertEqual([c for c in page.findChildren(gui.QCheckBox) if c.isVisibleTo(page)], [page.memory])
         with patch.object(page, 'act') as act: page.switch.click()
         act.assert_called_once_with('--encaixe')
 

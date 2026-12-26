@@ -1,11 +1,19 @@
 # Histórico do Callas OS
 
-## 3.86.1 — 2026-12-26
+## 3.87.1 — 2026-12-26
 
 - **Instalador sem o limite de consultas do GitHub**: a instalação não usa mais as consultas que o GitHub limita a 60 por hora para cada internet. Antes, instalar várias vezes seguidas, ou dividir a internet com outros aparelhos, podia parar a instalação no começo.
 - A conferência ficou mais forte: além de conferir cada arquivo, o instalador agora recalcula a lista de arquivos e confirma que ela pertence exatamente à versão escolhida. Se algo não bater, ele para antes de mexer no disco.
 - O comando de instalação continua o mesmo.
 - Corrigido: o firewall ficava desligado depois da instalação limpa, porque a checagem de outro firewall sempre respondia que já havia um ligado. Agora ele já inicia ligado. Quem instalou antes recebe a correção no Callas OS Update.
+
+## 3.87.0 — 2026-12-26
+
+- **Soltar em cima fica em cima**: a parte de cima e a de baixo de outra janela agora sempre empilham, inclusive com o mouse no topo da tela. Trocar as duas de lugar só acontece no meio. Antes, soltar no topo mandava a outra janela para o lado.
+- **Formato de quatro partes com duas janelas**: a outra fica logo em cima ou embaixo, do mesmo lado, e não mais no canto oposto com partes vazias no meio.
+- **Jogo em tela cheia**: uma janela escondida atrás do jogo não ocupa mais lugar entre as que estão à vista. Era isso que espremia o chat ao lado da Central.
+- Tamanhos antigos não entram mais em uma arrumação nova, e as arrumações com partes vazias da versão anterior foram descartadas.
+- **Formatos dentro da Central**, em Monitores e janelas, aba Janelas: clique em um formato para arrumar as janelas de cada monitor na hora, volte ao automático, e ligue ou desligue a barra do topo e a troca de lugar.
 
 ## 3.86.0 — 2026-12-26
 

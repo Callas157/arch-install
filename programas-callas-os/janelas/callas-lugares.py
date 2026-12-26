@@ -59,7 +59,7 @@ MANAGERS = {
         'link': 'https://github.com/zeroxoneafour/polonium/releases/download/v1.2.2/polonium.kwinscript',
         'sha256': '2609ae7a85d90bd16144dd1fef6dbab44d5f48c25169da264c15809e7763d7f7'}}
 # 'divisions' is from 3.76: it stays empty so that version can still read the file.
-EMPTY = {'schema': 1, 'apps': {}, 'divisions': {}, 'auto': [], 'loose': [], 'remember': True}
+EMPTY = {'schema': 1, 'apps': {}, 'divisions': {}, 'auto': [], 'loose': [], 'remember': True, 'bar': True, 'trade': True}
 SIDES = {'esquerda': [0, 0, .5, 1], 'direita': [.5, 0, .5, 1]}
 SIDES_UP = {'esquerda': [0, 0, 1, .5], 'direita': [0, .5, 1, .5]}  # a screen in portrait
 METADATA = {
@@ -80,11 +80,15 @@ function program(w){
 }
 '''
 
+# The formats: how many windows each column has and, when they are not equal, the width of the columns.
+SHAPES = [{'form': [1, 1], 'name': 'Lado a lado'}, {'form': [2], 'name': 'Uma em cima da outra'},
+          {'form': [1, 1, 1], 'name': 'Três colunas'}, {'form': [1, 2], 'name': 'Uma grande e duas pequenas'},
+          {'form': [2, 2], 'name': 'Quatro partes'}, {'form': [1, 1, 1], 'cols': [.5, 1, .5], 'name': 'Uma no centro'}]
 # Which programs take part in the fit, and the formats offered while a window is dragged.
 # The bar that is drawn and the script that places the windows read the same lines.
 FORMATS = r'''
 const NEVER=/^(steam_app_|gamescope|gsr-|krunner|ksplash|plasmashell|kwin_wayland|xwaylandvideobridge|yakuake)|\.exe$|spectacle|polkit|kruler/;
-const FORMATS=[{form:[1,1]},{form:[2]},{form:[1,1,1]},{form:[1,2]},{form:[2,2]},{form:[1,1,1],cols:[.5,1,.5]}];
+const FORMATS=__SHAPES__;
 function fits(w,loose){
     if(!program(w)||loose.indexOf(key(w))>=0||NEVER.test(key(w))||/picture.in.picture|imagem em imagem/i.test(String(w.caption)))return false;
     if(!w.resizeable&&!w.fullScreen&&!Number(w.maximizeMode))return false;  // Loading and update screens have a fixed size.
@@ -109,9 +113,9 @@ function bar(area){
     return {x:x,y:y,width:width,height:tall+2*gap,cells:cells};
 }
 function pointed(area,p){
-    return bar(area).cells.find(function(c){return p.x>=c.x&&p.y>=c.y&&p.x<c.x+c.width&&p.y<c.y+c.height;})||null;
+    return DATA.bar===false?null:bar(area).cells.find(function(c){return p.x>=c.x&&p.y>=c.y&&p.x<c.x+c.width&&p.y<c.y+c.height;})||null;
 }
-'''
+'''.replace('__SHAPES__', json.dumps([{key: shape[key] for key in ('form', 'cols') if key in shape} for shape in SHAPES]))
 
 ENGINE = r'''(function(){
 const DATA=__DATA__,NOW=__NOW__,TICK=120,SETTLE=50,WAIT=250;
@@ -248,9 +252,29 @@ function here(w){
     return (!desktops.length||Array.prototype.some.call(desktops,function(d){return d===now||d&&now&&d.id!==undefined&&d.id===now.id;}))&&
         (!activities.length||!workspace.currentActivity||activities.indexOf(workspace.currentActivity)>=0);
 }
+// Behind a game in full screen, a window takes no room from the ones that are seen. It counts again when the
+// person brings it to the front, or when the game ends.
+const behind=Object.create(null);
+function game(name,not){
+    return all().find(function(w){return w.fullScreen&&w!==not&&!w.deleted&&!w.minimized&&w.output&&String(w.output.name)===name&&here(w);});
+}
+function cover(w,under){
+    if(!w.output||!w.fullScreen)return;
+    line(String(w.output.name)).order.forEach(function(id){const t=tiles[id];if(t&&t.w!==w&&(!under||under.indexOf(t.w)>=0))behind[id]=true;});
+}
+function raised(w){
+    if(!w)return;
+    if(w.fullScreen){cover(w);return;}
+    const id=String(w.internalId),t=tiles[id];
+    if(!behind[id])return;
+    delete behind[id];
+    // It stays where it was, unless the others were arranged without it.
+    if(t&&shown(t.home).some(function(o){return o!==t&&o.goal&&hits(o.goal,w.frameGeometry);}))compose(t.home);
+}
+function hits(a,b){return Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x)>8&&Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y)>8;}
 function shown(name){
     return line(name).order.map(function(id){return tiles[id];}).filter(function(t){
-        return t&&!t.w.deleted&&!t.w.minimized&&here(t.w)&&!(t.place&&t.place.max&&mode(t.w)===3);});
+        return t&&!t.w.deleted&&!t.w.minimized&&!(behind[t.id]&&game(name,t.w))&&here(t.w)&&!(t.place&&t.place.max&&mode(t.w)===3);});
 }
 function side(place,screen){
     // -1 is the left, 1 the right; on a screen in portrait, the top and the bottom.
@@ -281,20 +305,18 @@ function shares(total,weights,least){
     return sizes.map(function(size){const start=Math.round(at);at+=size;return [start,Math.round(at)-start];});
 }
 // --- An arrangement made by hand belongs to the windows that were together in it.
-// form: how many windows each column has. holes: which of them are free. cols: the width of each column.
+// form: how many windows each column has. cols: the width of each column.
 // box: the part of the screen that they take.
 function together(list){return list.map(function(t){return entry(slot(t.w));}).sort().join('|');}
 function look(name,list){return line(name).looks[together(list)]||{};}
 function setLook(name,list,change){
     const l=line(name),who=together(list),old=l.looks[who]||{},now={};
-    ['form','box','holes','cols'].forEach(function(what){const v=what in change?change[what]:old[what];if(v)now[what]=v;});
-    if(!now.form){delete now.holes;delete now.cols;}
+    ['form','box','cols'].forEach(function(what){const v=what in change?change[what]:old[what];if(v)now[what]=v;});
+    if(!now.form)delete now.cols;
     delete l.looks[who];
     if(now.form||now.box)l.looks[who]=now;
     looked[name]=true;
 }
-function hole(weight){return {hole:true,id:'vaga',weight:weight||1,w:null};}
-function real(list){return list.filter(function(t){return !t.hole;});}
 const looked=Object.create(null);
 function boxOf(name,list,area){const b=look(name,list).box;return b?part(area,b):plain(area);}
 function boxFrom(rect,area){
@@ -308,11 +330,10 @@ function boxFrom(rect,area){
 function total(form){return form.reduce(function(a,b){return a+b;},0);}
 function formOf(name,list){
     const own=look(name,list);
-    if(own.form)return total(own.form)===list.length+(own.holes||[]).length?own.form:null;
+    if(own.form)return total(own.form)===list.length?own.form:null;
     // One more window beside an arrangement made by hand: it gets its own column and the others stay as they were.
     if(list.length<3)return null;
-    const plain=function(l){return l.holes?null:l.form;};
-    const last=plain(look(name,list.slice(0,-1))),first=plain(look(name,list.slice(1)));
+    const last=look(name,list.slice(0,-1)).form,first=look(name,list.slice(1)).form;
     if(last&&last.length<3&&total(last)===list.length-1)return last.concat([1]);
     if(first&&first.length<3&&total(first)===list.length-1)return [1].concat(first);
     return null;
@@ -320,10 +341,8 @@ function formOf(name,list){
 function columnsOf(name,list,area){
     const form=formOf(name,list);
     if(form){
-        const all=list.slice(),own=look(name,list);
-        if(own.form)(own.holes||[]).forEach(function(h){all.splice(h[0],0,hole(h[1]));});
         let from=0;
-        return form.map(function(count){from+=count;return all.slice(from-count,from);});
+        return form.map(function(count){from+=count;return list.slice(from-count,from);});
     }
     const l=line(name),k=shape(list.length,area),base=Math.floor(list.length/k),extra=list.length%k,columns=[];
     let at=0;
@@ -334,7 +353,6 @@ function columnsOf(name,list,area){
     return columns;
 }
 function least(t,across){
-    if(t.hole)return 0;
     const small=t.w.minSize||{},own=t.least||{};
     return Math.ceil(across?Math.max(small.width||0,own.width||0):Math.max(small.height||0,own.height||0));
 }
@@ -364,14 +382,14 @@ function plan(name){
     const screen=screenNamed(name),list=shown(name);
     if(!screen||!list.length)return list;
     const area=usable(screen);
-    if(list.length===1&&!look(name,list).form){
+    if(list.length===1){
         const t=list[0],p=t.place,own=look(name,list).box;
         // Alone, it takes the whole screen, unless the person gave it a part.
         aim(t,own?boxOf(name,list,area):t.firm&&t.hint===side(p,screen)?wanted(p,screen,t.w):plain(area));
         t.cell=null;return list;
     }
     const columns=columnsOf(name,list,area);
-    layout(name,columns,boxOf(name,list,area),area,colsOf(name,list,columns.length)).forEach(function(c){if(!c.t.hole){aim(c.t,c.rect);c.t.cell=c.cell;}});
+    layout(name,columns,boxOf(name,list,area),area,colsOf(name,list,columns.length)).forEach(function(c){aim(c.t,c.rect);c.t.cell=c.cell;});
     return list;
 }
 function aim(t,rect){if(!t.goal||!near(t.goal,rect))t.tries=0;t.goal=rect;}
@@ -496,14 +514,26 @@ function screenAt(p){return screens().find(function(o){const g=o.geometry;
 function inside(p,r){return p.x>=r.x&&p.y>=r.y&&p.x<r.x+r.width&&p.y<r.y+r.height;}
 let grabbed=null;  // where the mouse took the window that is being dragged
 function template(name,t,format,cell,area){
-    // The window gets the part that was pointed; the others keep their order in what is left, and the rest stays free.
-    const others=shown(name).filter(function(o){return o!==t;}),flat=[],n=total(format.form);
-    for(let i=0;i<n;++i)flat.push(i===cell?t:others.length?others.shift():hole());
-    let from=0;
-    const columns=format.form.map(function(count){from+=count;return flat.slice(from-count,from);});
-    const extra=columns.slice().reverse().find(function(c){return c.indexOf(t)<0;})||columns[0];
+    // The window gets the part that was pointed. The others take the largest parts that are left, first in the
+    // same column; nothing stays empty between them, and columns that nobody needs stay free.
+    const others=shown(name).filter(function(o){return o!==t;}),parts=[],sizes=format.cols||format.form.map(function(){return 1;});
+    format.form.forEach(function(count,c){for(let i=0;i<count;++i)parts.push({c:c,r:i,n:parts.length,size:sizes[c]/count});});
+    const mine=parts[cell],up=area.height>area.width,sum=function(list){return list.reduce(function(a,b){return a+b;},0);};
+    const taken=parts.filter(function(o){return o!==mine;}).sort(function(a,b){
+        return b.size-a.size||(b.c===mine.c)-(a.c===mine.c)||Math.abs(a.c-mine.c)-Math.abs(b.c-mine.c)||a.n-b.n;
+    }).slice(0,others.length).concat([mine]).sort(function(a,b){return a.n-b.n;});
+    let columns=format.form.map(function(){return [];});
+    taken.forEach(function(o){columns[o.c].push(o===mine?t:others.shift());});
+    const extra=columns.slice().reverse().find(function(c){return c.length&&c.indexOf(t)<0;})||columns[mine.c];
     others.forEach(function(o){extra.push(o);});
-    return {columns:columns,box:plain(area),cols:format.cols||null};
+    const used=columns.map(function(c,i){return c.length?i:-1;}).filter(function(i){return i>=0;}),first=used[0],last=used[used.length-1];
+    const from=sum(sizes.slice(0,first))/sum(sizes),long=sum(sizes.slice(first,last+1))/sum(sizes);
+    columns=columns.slice(first,last+1).filter(function(c){return c.length;});
+    // Alone, the window has exactly the part.
+    const alone=taken.length===1&&columns[0].length===1,short=alone?1/format.form[mine.c]:1,start=alone?mine.r*short:0;
+    const box=part(area,up?[start,from,short,long]:[from,start,long,short]);
+    return {columns:columns,box:box,cols:format.cols?used.map(function(i){return sizes[i]*used.length/sum(used.map(function(u){return sizes[u];}));}):null,
+        even:[].concat.apply([],columns)};
 }
 function solo(t,name,area,p){
     // Alone in the screen the glass follows the mouse: sides, top, bottom, corners and the middle.
@@ -512,7 +542,7 @@ function solo(t,name,area,p){
     if(!grabbed||Math.abs(p.x-grabbed.x)+Math.abs(p.y-grabbed.y)<80)return {name:name,rect:goal};
     const full=near(goal,area),edge=full?.25:.1,side=full?1/3:.1;
     // The very top is where a window is held when it goes straight to the side.
-    const col=x<side?0:x>1-side?2:1,row=p.y-area.y<70?1:y<edge?0:y>1-edge?2:1;
+    const col=x<side?0:x>1-side?2:1,corner=Math.min(p.x-area.x,area.x+area.width-p.x)<60,row=p.y-area.y<70&&!corner?1:y<edge?0:y>1-edge?2:1;
     if(!full&&col===1&&row===1){
         const now=t.w.frameGeometry,q=fit({x:now.x,y:now.y,width:goal.width,height:goal.height},area);
         const magnet=function(at,size,start,room){
@@ -526,50 +556,34 @@ function solo(t,name,area,p){
     const pick=main===1?cross===1?[5,1]:[1,cross/2]:cross===1?[0,far]:[4,far*2+cross/2];
     return result(name,t,template(name,t,FORMATS[pick[0]],pick[1],area),area);
 }
-function fill(name,t,area,p){
-    // A free part of the arrangement receives the window: the one under the mouse, or the largest.
-    const rest=shown(name).filter(function(o){return o!==t;}),own=t.home===name&&!p?rest:shown(name);
-    const list=p?own:rest,k=look(name,list);
-    if(!k.holes||!formOf(name,list))return null;
-    const columns=columnsOf(name,list,area),cells=layout(name,columns,boxOf(name,list,area),area,k.cols).filter(function(c){return c.t.hole;});
-    const to=p?cells.find(function(c){return inside(p,c.rect);}):cells.sort(function(a,b){return b.rect.width*b.rect.height-a.rect.width*a.rect.height;})[0];
-    if(!to)return null;
-    const free=to.t;
-    return {columns:columns.map(function(c){return c.map(function(o){return o===free?t:o===t?hole(t.weight):o;});}),box:boxOf(name,list,area),cols:k.cols||null};
-}
-function split(name,t,area,p){
-    // Pulled down or up inside its own part: it keeps only that half.
-    const g=t.goal,up=area.height>area.width,at=up?(p.x-g.x)/g.width:(p.y-g.y)/g.height;
-    const where=at>.68?1:at<.32&&(up||p.y-g.y>70)?0:-1,list=shown(name);
-    const columns=columnsOf(name,list,area),column=columns.find(function(c){return c.indexOf(t)>=0;});
-    if(where<0||!column||column.length>2)return null;
-    column.splice(column.indexOf(t)+(where?0:1),0,hole());
-    return {columns:columns,box:boxOf(name,list,area),cols:colsOf(name,list,columns.length)};
-}
 function join(t,name,over,where,area){
     // The columns with t above, below or beside another window.
     const list=shown(name),columns=columnsOf(name,list,area),box=boxOf(name,list,area),up=area.height>area.width;
     const stacks=up?where==='left'||where==='right':where==='top'||where==='bottom';
-    const end=where==='right'||where==='bottom'?1:0,taken=over.goal;
+    const end=where==='right'||where==='bottom'?1:0,taken=over.goal,single=list.filter(function(o){return o!==t;}).length===1;
     let next=columns.map(function(c){return c.filter(function(o){return o!==t;});});
     const at=next.findIndex(function(c){return c.indexOf(over)>=0;});
     if(stacks)next[at].splice(next[at].indexOf(over)+end,0,t);
     else next.splice(at+end,0,[t]);
-    next=next.filter(function(c){return real(c).length;});
+    next=next.filter(function(c){return c.length;});
     if(next.length>3||next.some(function(c){return c.length>4;}))return null;
     if(JSON.stringify(next.map(ids))===JSON.stringify(columns.map(ids)))return null;
     // Only one column left: it stays as wide as it was, and the rest of the screen is free.
-    const rest=stacks&&next.length===1?up?{x:box.x,y:taken.y,width:box.width,height:taken.height}:
-        {x:taken.x,y:box.y,width:taken.width,height:box.height}:box;
-    return {columns:next,box:rest,cols:next.length===columns.length?colsOf(name,list,next.length):null};
+    // Beside another window there is always the whole screen to divide.
+    const tall=single?area:box;
+    const rest=!stacks?plain(area):next.length>1?box:up?{x:tall.x,y:taken.y,width:tall.width,height:taken.height}:
+        {x:taken.x,y:tall.y,width:taken.width,height:tall.height};
+    const before=columns.map(ids).map(String);
+    return {columns:next,box:rest,cols:next.length===columns.length?colsOf(name,list,next.length):null,
+        even:[].concat.apply([],next.filter(function(c){return before.indexOf(String(ids(c)))<0;}))};
 }
 function ids(list){return list.map(function(t){return t.id;});}
 function result(name,t,plan,area){
     // What the preview shows is what the window gets.
-    const mine=t.weight;t.weight=1;
+    const old=plan.even.map(function(o){const weight=o.weight;o.weight=1;return weight;});
     const rect=layout(name,plan.columns,plan.box,area,plan.cols).find(function(c){return c.t===t;}).rect;
-    t.weight=mine;
-    return {name:name,columns:plan.columns,box:plan.box,cols:plan.cols,rect:rect};
+    plan.even.forEach(function(o,i){o.weight=old[i];});
+    return {name:name,columns:plan.columns,box:plan.box,cols:plan.cols,even:plan.even,rect:rect};
 }
 function spot(w,p){
     // Where a dragged window would go. The formats at the top come first; then what is under the mouse.
@@ -580,59 +594,41 @@ function spot(w,p){
     const t=own||{id:String(w.internalId),w:w,weight:1,home:''};
     const others=shown(name).filter(function(o){return o!==own&&o.goal;}),format=pointed(area,p);
     if(format)return result(name,t,template(name,t,FORMATS[format.format],format.cell,area),area);
-    const over=others.find(function(o){return inside(p,o.goal);});
     if(same&&!others.length)return solo(own,name,area,p);
-    if(!over){
-        const free=fill(name,t,area,p);
-        if(free)return result(name,t,free,area);
-    }
+    if(!others.length)return {name:name,at:undefined,rect:plain(area)};
+    if(same&&inside(p,own.goal))return {name:name,rect:own.goal};
+    let over=others.find(function(o){return inside(p,o.goal);}),where='';
     if(over){
-        const g=over.goal,x=(p.x-g.x)/g.width,y=(p.y-g.y)/g.height;
-        const side=Math.min(x,1-x),end=Math.min(y,1-y);
-        const where=side<(same?.15:.32)&&side<=end?x<.5?'left':'right':
-            y>.68?'bottom':y<.32&&p.y-g.y>70?'top':'';
-        const next=where&&join(t,name,over,where,area);
-        if(next)return result(name,t,next,area);
+        // The top third is above it and the bottom third below. In the middle, the sides are beside it and the centre trades.
+        const g=over.goal,x=(p.x-g.x)/g.width,y=(p.y-g.y)/g.height,side=same&&DATA.trade!==false?.25:.5;
+        where=y<1/3?'top':y>2/3?'bottom':x<side?'left':x>1-side?'right':'';
+    }else{
+        // The free part of the screen: beside, above or below the nearest window.
+        const far=function(o){const g=o.goal;return {x:p.x<g.x?p.x-g.x:Math.max(0,p.x-g.x-g.width),y:p.y<g.y?p.y-g.y:Math.max(0,p.y-g.y-g.height)};};
+        const size=function(o){const d=far(o);return Math.abs(d.x)+Math.abs(d.y);};
+        over=others.slice().sort(function(a,b){return size(a)-size(b);})[0];
+        const d=far(over);
+        where=Math.abs(d.x)>=Math.abs(d.y)?d.x<0?'left':'right':d.y<0?'top':'bottom';
     }
-    if(same){
-        if(over)return {name:name,trade:over,rect:over.goal};
-        const list=shown(name),box=boxOf(name,list,area),up=area.height>area.width;
-        const before=up?p.y<box.y:p.x<box.x,after=up?p.y>=box.y+box.height:p.x>=box.x+box.width;
-        if(before||after){
-            // The free part of the screen: a column of its own there.
-            const rest=columnsOf(name,list,area).map(function(c){return c.filter(function(o){return o!==own;});}).filter(function(c){return real(c).length;});
-            if(rest.length<3)return result(name,own,{columns:before?[[own]].concat(rest):rest.concat([[own]]),box:plain(area),cols:null},area);
-        }
-        const half=inside(p,own.goal)&&split(name,own,area,p);
-        return half?result(name,own,half,area):{name:name,rect:own.goal};
-    }
-    if(!over){
-        const free=fill(name,t,area);
-        return free?result(name,t,free,area):{name:name,at:undefined,rect:plain(area)};
-    }
-    const g=over.goal,up=screen.geometry.height>screen.geometry.width;
-    const end=up?p.y>g.y+g.height/2:p.x>g.x+g.width/2;
-    const half=up?{x:g.x,y:g.y+(end?g.height/2:0),width:g.width,height:g.height/2}:
-        {x:g.x+(end?g.width/2:0),y:g.y,width:g.width/2,height:g.height};
-    return {name:name,at:line(name).order.indexOf(over.id)+(end?1:0),rect:half};
+    const next=where&&join(t,name,over,where,area);
+    if(next)return result(name,t,next,area);
+    if(same)return DATA.trade!==false&&inside(p,over.goal)?{name:name,trade:over,rect:over.goal}:{name:name,rect:own.goal};
+    // No room for one more there: it goes to the end of the line.
+    return {name:name,at:undefined,rect:over.goal};
 }
 function arrange(name,to,hand){
-    const area=usable(screenNamed(name)),l=line(name),holes=[];
-    const flat=[].concat.apply([],to.columns),list=real(flat),order=ids(list);
-    flat.forEach(function(t,i){if(t.hole)holes.push([i,t.weight]);});
+    const area=usable(screenNamed(name)),l=line(name),list=[].concat.apply([],to.columns),order=ids(list);
     l.order=order.concat(l.order.filter(function(id){return order.indexOf(id)<0;}));
     list.forEach(function(o){if(REMEMBER&&hand)o.moved=true;});
-    setLook(name,list,{form:to.columns.map(function(c){return c.length;}),holes:holes.length?holes:null,
-        cols:to.cols||null,box:boxFrom(to.box,area)});
+    to.even.forEach(function(o){o.weight=1;});
+    // Alone, a window only has its part of the screen.
+    setLook(name,list,{form:list.length>1?to.columns.map(function(c){return c.length;}):null,cols:to.cols||null,box:boxFrom(to.box,area)});
     lead(name);
 }
 function welcome(t){
-    // Someone new: a free part of the arrangement is for it, and a window that was alone keeps its side.
+    // Someone new: a window that was alone keeps its side.
     const name=t.home,list=shown(name),own=look(name,list),screen=screenNamed(name);
-    if(!screen||own.form||own.box||list.indexOf(t)<0)return;
-    const to=fill(name,t,usable(screen));
-    if(to){t.weight=1;arrange(name,to);return;}
-    if(list.length!==2)return;
+    if(!screen||own.form||own.box||list.length!==2||list.indexOf(t)<0)return;
     const other=list[0]===t?list[1]:list[0],box=look(name,[other]).box,up=screen.geometry.height>screen.geometry.width;
     if(!box||t.hint)return;
     const order=line(name).order,right=(up?box[1]+box[3]/2:box[0]+box[2]/2)>.55;
@@ -645,25 +641,25 @@ function drop(w,p){
             const n=adopt(w,to.name,to.at);n.moved=true;
             if(to.columns){
                 to.columns=to.columns.map(function(c){return c.map(function(o){return o.id===id?n:o;});});
-                n.weight=1;arrange(to.name,to,true);
+                to.even=to.even.map(function(o){return o.id===id?n:o;});
+                arrange(to.name,to,true);
             }
             share(to.name);compose(to.name);touchScreen(to.name);
         }
         return;
     }
     if(!to){if(screen&&!isAuto(String(screen.name)))transfer(t,String(screen.name));else compose(t.home);return;}
-    if(mode(w)&&to.name===t.home&&!pointed(usable(screen),p)){
-        // Dropped on the top edge, to be maximized. Alone, it has the whole screen again.
-        if(shown(t.home).length===1)setLook(t.home,[t],{form:null,box:null});
+    if(mode(w)&&to.name===t.home&&shown(t.home).length===1&&!pointed(usable(screen),p)){
+        // Alone and taken to the top edge: it has the whole screen again.
+        setLook(t.home,[t],{form:null,box:null});
         return;
     }
     if(mode(w))w.setMaximize(false,false);
     if(to.free)setLook(t.home,[t],{form:null,box:boxFrom(to.rect,usable(screen))});
     else if(to.columns){
-        t.weight=1;
         if(to.name!==t.home){
             const old=t.home;
-            leave(t);insert(t,to.name);t.moved=true;t.weight=1;arrange(to.name,to,true);compose(old);
+            leave(t);insert(t,to.name);t.moved=true;arrange(to.name,to,true);compose(old);
         }else arrange(t.home,to,true);
     }else if(to.trade){
         const o=to.trade,order=line(t.home).order,a=order.indexOf(id),b=order.indexOf(o.id);
@@ -696,11 +692,8 @@ function pulled(t){
     const wide=change(cell.across.slice(),cell.c,main[0],main[1]),tall=change(cell.down.slice(),cell.r,cross[0],cross[1]);
     const custom=look(t.home,list);
     tall.sizes.forEach(function(weight,i){column[i].weight=weight;});
-    if(custom.form){
-        const free=[];
-        [].concat.apply([],cell.columns).forEach(function(o,i){if(o.hole)free.push([i,Math.round(o.weight*10000)/10000]);});
-        setLook(t.home,list,{cols:wide.sizes,holes:free.length?free:null});
-    }else line(t.home).cols[cell.columns.length]=wide.sizes;
+    if(custom.form)setLook(t.home,list,{cols:wide.sizes});
+    else line(t.home).cols[cell.columns.length]=wide.sizes;
     if(wide.start||wide.end||tall.start||tall.end){
         const b=cell.box,h=cell.up?tall:wide,v=cell.up?wide:tall;
         setLook(t.home,list,{box:boxFrom(fit({x:b.x+h.start,y:b.y+v.start,width:b.width-h.start+h.end,height:b.height-v.start+v.end},area),area)});
@@ -711,7 +704,7 @@ function follow(w){
     const listen=function(name,work){if(w[name]&&w[name].connect)w[name].connect(work);};
     let kind='',start=null,at=null;
     const again=function(){const t=tiles[id];if(t&&!busy(w))compose(t.home);};
-    listen('interactiveMoveResizeStarted',function(){const g=w.frameGeometry;start=plain(g);kind=w.resize?'resize':w.move?'move':'';grabbed=null;});
+    listen('interactiveMoveResizeStarted',function(){const g=w.frameGeometry;start=plain(g);kind=w.resize?'resize':w.move?'move':'';grabbed=null;delete behind[id];});
     listen('interactiveMoveResizeStepped',function(){
         kind=w.resize?'resize':'move';at=null;
         if(kind==='resize')return;
@@ -744,6 +737,7 @@ function follow(w){
         if(!t)touch(w);
     });
     ['minimizedChanged','fullScreenChanged','desktopsChanged','activitiesChanged','tileChanged'].forEach(function(name){listen(name,again);});
+    listen('fullScreenChanged',function(){if(w.fullScreen)cover(w);else after(60,composeAll);});
     listen('minimizedChanged',function(){const t=tiles[id];if(t&&!w.minimized){share(t.home);compose(t.home);}});
     listen('maximizedChanged',function(){const t=tiles[id];if(t&&!mode(w)&&!busy(w))compose(t.home);if(!t)touch(w);});
     listen('outputChanged',function(){
@@ -861,6 +855,7 @@ function watch(w,existing){
     });
     if(AUTO.length&&w.dock){panel(w);return;}
     births[String(w.internalId)]=existing?0:Date.now();
+    if(AUTO.length&&!existing)cover(w);
     if(AUTO.length||REMEMBER)follow(w);
     const consider=function(){
         const id=String(w.internalId),place=saved(w)||!slot(w).late&&DATA.apps[key(w)];
@@ -897,7 +892,8 @@ workspace.windowRemoved.connect(function(w){
     delete waiting[id];delete touched[id];delete births[id];
     if(r){r.done=true;r.timer.stop();delete records[id];}
     if(t){leave(t);delete tiles[id];compose(t.home);}
-    delete slots[id];
+    delete slots[id];delete behind[id];
+    if(AUTO.length&&w.fullScreen)after(60,composeAll);  // The game ended.
 });
 if(workspace.screensChanged)workspace.screensChanged.connect(function(){
     blink=Date.now();
@@ -911,7 +907,23 @@ all().filter(program).sort(function(a,b){return b.frameGeometry.width*b.frameGeo
 // From left to right, so a window that is already in its part does not change place.
 all().slice().sort(function(a,b){return a.frameGeometry.x-b.frameGeometry.x||a.frameGeometry.y-b.frameGeometry.y;})
     .forEach(function(w){watch(w,true);});
-AUTO.forEach(function(name){keepSizes(name);share(name);compose(name);});
+if(AUTO.length){
+    const pile=Array.prototype.slice.call(workspace.stackingOrder||[]);
+    all().filter(function(w){return w.fullScreen;}).forEach(function(w){cover(w,pile.slice(0,Math.max(0,pile.indexOf(w))));});
+    if(workspace.windowActivated)workspace.windowActivated.connect(raised);
+}
+AUTO.forEach(function(name){
+    // A format chosen in the page of the Central. The last of them has its large part in the middle.
+    const chosen=(DATA.format||{})[name],list=shown(name);
+    keepSizes(name);
+    if(chosen!==undefined&&list.length){
+        const format=FORMATS[chosen],l=line(name);
+        if(format)arrange(name,template(name,list[0],format,format.cols?1:0,usable(screenNamed(name))),true);
+        else{delete l.looks[together(list)];l.cols={};looked[name]=true;list.forEach(function(t){t.weight=1;});}
+    }
+    share(name);compose(name);
+    if(chosen!==undefined)touchScreen(name);
+});
 // What is already open is where the person left it.
 if(REMEMBER)all().forEach(function(w){touch(w);});
 })();
@@ -960,12 +972,13 @@ Desktop.Window {
     // Without 3D acceleration, as in some virtual machines, an error that nobody handles closes KWin.
     onSceneGraphError: (error, message) => { broken = true; visible = false; console.warn("Formatos:", message) }
 
+    // The windows still call these after the bar is turned off: then there is no view.
     function follow(w) {
         if (!w || !w.interactiveMoveResizeStepped) return
-        w.interactiveMoveResizeStarted.connect(function () { view.origin = null })
-        w.interactiveMoveResizeStepped.connect(function () { view.step(w) })
-        w.interactiveMoveResizeFinished.connect(function () { view.visible = false; view.origin = null })
-        w.closed.connect(function () { view.visible = false })
+        w.interactiveMoveResizeStarted.connect(function () { if (view) view.origin = null })
+        w.interactiveMoveResizeStepped.connect(function () { if (view) view.step(w) })
+        w.interactiveMoveResizeFinished.connect(function () { if (view) { view.visible = false; view.origin = null } })
+        w.closed.connect(function () { if (view) view.visible = false })
     }
 
     function step(w) {
@@ -1086,7 +1099,7 @@ def load():
     if (not isinstance(data, dict) or data.get('schema') != 1 or not isinstance(data.get('apps'), dict)
             or not all(map(valid_place, data['apps'].values()))
             or not all(isinstance(data.get(name, []), list) and all(isinstance(item, str) for item in data.get(name, []))
-                       for name in ('auto', 'loose')) or type(data.get('remember', True)) is not bool):
+                       for name in ('auto', 'loose')) or any(type(data.get(name, True)) is not bool for name in ('remember', 'bar', 'trade'))):
         raise RuntimeError(f'O registro de lugares não foi reconhecido: {PLACES}')
     return {**json.loads(json.dumps(EMPTY)), **data, 'divisions': {}}
 
@@ -1116,12 +1129,11 @@ def valid_cols(cols):
 
 def valid_looks(looks):
     """The arrangements made by hand in a screen, by the windows of each one. The oldest go first."""
-    return dict([(who, {name: look[name] for name in ('form', 'box', 'holes', 'cols') if name in look}) for who, look in looks.items()
-                 if len(who) < 1000 and (look.get('form') or look.get('box'))
+    return dict([(who, {name: look[name] for name in ('form', 'box', 'cols') if name in look}) for who, look in looks.items()
+                 if len(who) < 1000 and (look.get('form') or look.get('box')) and 'holes' not in look  # 3.86.0 left empty parts
                  and ('box' not in look or valid_zone(look['box']))
                  and ('form' not in look or isinstance(look['form'], list) and len(look['form']) <= 3
                       and all(type(count) is int and 0 < count < 50 for count in look['form']))
-                 and all(type(at) is int and 0 <= at < 50 and .01 < weight < 50 for at, weight in look.get('holes', []))
                  and ('cols' not in look or valid_cols({str(len(look['cols'])): look['cols']}))][-100:])
 
 
@@ -1234,7 +1246,7 @@ def bar_current(data):
 
 def show_bar(data):
     """The formats at the top of the screen, only with the fit of the Central."""
-    if not data['auto']:
+    if not data['auto'] or not data['bar']:
         return hide_bar()
     if not bar_current(data):
         for name, text in bar_files(data).items():
@@ -1266,12 +1278,14 @@ def slim(apps):
             for key, place in apps.items()}
 
 
-def code_for(data, now=None):
+def code_for(data, now=None, format=None):
     # DATA goes last: a program name is text of others and must not be replaced again.
     return (ENGINE.replace('__COMMON__', COMMON).replace('__FORMATS__', FORMATS).replace('__MEMORY__', json.dumps(MEMORY))
             .replace('__NOW__', json.dumps(slim(now or {})))
-            .replace('__DATA__', json.dumps({name: slim(data['apps']) if name == 'apps' else data.get(name) for name in (
-                'apps', 'auto', 'loose', 'fixed', 'cols', 'looks', 'remember', 'manager')})))
+            .replace('__DATA__', json.dumps({**{name: slim(data['apps']) if name == 'apps' else data.get(name) for name in (
+                'apps', 'auto', 'loose', 'fixed', 'cols', 'looks', 'remember', 'manager', 'bar', 'trade')},
+                **({'format': format} if format else {})})))
+
 
 
 def bus():
@@ -1465,7 +1479,7 @@ def working(data):
         key: {'output': place['output'], 'zone': [0, 0, 1, 1], 'fill': True} for key, place in apps.items()}}
 
 
-def apply(data, now=None):
+def apply(data, now=None, format=None):
     """Keep the choices, load them in this session and at every login."""
     data['manager'] = manager()  # The memory of Discord in Callas OS reads this.
     if data['manager']:
@@ -1491,7 +1505,7 @@ def apply(data, now=None):
     quiet('systemctl', '--user', 'stop' if owned else 'start', DISCORD_SERVICE)
     if active or now:
         path = STATE / 'janelas-sessao.js'
-        write(path, code_for(does, now))
+        write(path, code_for(does, now, format))
         run_script(NAME, path)
     elif scripting('isScriptLoaded', NAME):
         scripting('unloadScript', NAME)
@@ -1508,7 +1522,7 @@ def state():
     return {**seen, 'windows': sorted(seen['windows'], key=lambda item: item['name'].casefold()),
             'apps': {key: place for key, place in places(data).items() if '#' not in key},
             'fixed': [key for key, place in data['apps'].items() if fixed(place)], 'remember': data['remember'],
-            'auto': data['auto'], 'loose': data['loose'],
+            'auto': data['auto'], 'loose': data['loose'], 'bar': data['bar'], 'trade': data['trade'], 'shapes': SHAPES,
             'manager': manager(), 'managers': [
                 {'id': name, 'name': item['name'], 'version': item['version'],
                  'installed': (found := version_of(name)) and found[0], 'removable': bool(found and found[1]),
@@ -1831,10 +1845,30 @@ def renew():
     if data['remember'] or (PACKAGE / 'metadata.json').is_file():
         scripting('isScriptLoaded', NAME)  # Outside KDE nothing is written.
         if not main.is_file() or main.read_text(encoding='utf-8') != code_for(working(data)) or (
-                working(data)['auto'] and not bar_current(working(data))):
+                working(data)['auto'] and data['bar'] and not bar_current(working(data))):
             apply(data)
         elif data['remember']:
             offer_memory(True)
+
+
+def set_format(output, number):
+    """One of the formats, for the windows that are open in a screen now. Without a number, the automatic fit."""
+    data, seen = load(), state()
+    if manager() or output not in data['auto']:
+        raise ValueError('Ligue o encaixe da Central nesse monitor primeiro.')
+    if not any(window['output'] == output and window['key'] not in data['loose'] for window in seen['windows']):
+        raise ValueError('Não há janela aberta nesse monitor.')
+    if number != 'livre' and number not in map(str, range(len(SHAPES))):
+        raise ValueError('Formato inválido.')
+    apply(data, format={output: -1 if number == 'livre' else int(number)})
+    print('Encaixe automático nesse monitor.' if number == 'livre' else SHAPES[int(number)]['name'] + '.')
+
+
+def set_option(name, state):
+    data = load()
+    data[name] = state
+    apply(data)
+    print('Pronto.')
 
 
 def set_remember(state):
@@ -1888,6 +1922,10 @@ def main(arguments):
             choose(key, output, kind)
         case ['--lembrar', ('sim' | 'nao') as choice]:
             set_remember(choice == 'sim')
+        case ['--formato', output, number]:
+            set_format(output, number)
+        case ['--opcao', ('barra' | 'troca') as name, ('sim' | 'nao') as choice]:
+            set_option({'barra': 'bar', 'troca': 'trade'}[name], choice == 'sim')
         case ['--memoria']:
             memory()
         case ['--renovar']:
