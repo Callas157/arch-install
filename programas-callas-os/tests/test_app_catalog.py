@@ -52,6 +52,55 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('callas-apps.py" --apply apps "$usuario"', update)
         self.assertIn('[[ ${2:-} == --installation ]]', security)
 
+    def test_mission_center_moves_from_flatpak_to_the_configured_package(self):
+        """The native package replaces the Flatpak only after it is really installed."""
+        entries = self.apps.catalog()
+        native = {name: '1' for name in ('mission-center', 'nethogs', 'lm_sensors')}
+        flatpak = 'io.missioncenter.MissionCenter'
+        installed = {'native': dict(native), 'flatpak': {flatpak: '1'}}
+        removed = []
+
+        def remove(entry, user):
+            removed.append(entry['name']); del installed['flatpak'][entry['name']]
+        phase = [e for e in entries if e['phase'] == 'flatpaks']
+        for name in ('com.vysp3r.ProtonPlus', 'io.github.kolunmi.Bazaar'):
+            installed['flatpak'][name] = '1'
+        with tempfile.TemporaryDirectory() as temp, patch.object(self.apps, 'STATE', Path(temp)), \
+                patch.object(self.apps, 'inventory', return_value=installed), \
+                patch.object(self.apps, 'remove', side_effect=remove):
+            del installed['native']['mission-center']
+            with self.assertRaisesRegex(RuntimeError, 'Substituto'):
+                self.apps.apply('flatpaks', 'fixture')
+            self.assertEqual(removed, [])
+            installed['native']['mission-center'] = '1'
+            self.apps.apply('flatpaks', 'fixture')
+            self.assertEqual(removed, [flatpak])
+            # The receipt must remain readable, and a personal reinstall is kept.
+            installed['flatpak'][flatpak] = '1'
+            self.assertEqual(self.apps.plan(phase, installed, self.apps.previous('flatpaks')), [])
+
+    def test_mission_center_removed_by_the_user_does_not_return_as_a_package(self):
+        choice = {'flatpak:io.missioncenter.MissionCenter'}
+        entries = [e for e in self.apps.catalog() if e['name'] == 'mission-center']
+        for choices, expected in ((set(), 1), (choice, 0), ({'native:mission-center'}, 0)):
+            with self.subTest(choices=choices), patch.object(self.apps, 'removed_choices', return_value=choices):
+                self.assertEqual(len(self.apps.plan(entries, {'native': {}, 'flatpak': {}}, [])), expected)
+
+    def test_mission_center_setup_is_shared_and_narrow(self):
+        security = (UP / 'callas-security.sh').read_text()
+        installer = (UP.parents[1] / 'instalar-arch.sh').read_text()
+        state = (UP / 'callas-update-state.py').read_text()
+        self.assertNotIn('io.missioncenter.MissionCenter', installer)
+        for line in ('first-time-running=false', 'is-maximized=true', "window-selected-page='apps-page'"):
+            self.assertIn(line + '\n', security)
+        for name in ('70-callas-mission-center.rules', 'callas-sensores.service',
+                     '90_callas-mission-center.gschema.override'):
+            self.assertIn(name, security); self.assertIn(name, state)
+        # Energy counters are readable by administrators only, and sudo is never relaxed.
+        self.assertIn('chgrp wheel /sys%p/energy_uj', security)
+        self.assertNotIn('a+r /sys', security)
+        self.assertNotIn('NOPASSWD', security)
+
     def test_missing_present_retired_and_removed_from_catalog(self):
         entries = [self.entry('haruna'), self.entry('gpu-screen-recorder-gtk', 'absent')]
         installed = {'native': {'gpu-screen-recorder-gtk': '1', 'old-app': '1', 'personal-app': '1'}, 'flatpak': {}}

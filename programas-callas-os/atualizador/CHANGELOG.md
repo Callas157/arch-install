@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 3.83.0 — 2026-12-26
+
+- **Mission Center nativo e já configurado**: o gerenciador de tarefas do Callas OS agora é o pacote oficial do Arch, no lugar do Flatpak. É só clicar e abrir, sem senha.
+- A causa: na primeira abertura o programa mostrava o aviso "Enabling Additional Values", e o botão dele pedia a senha de administrador. O Callas OS agora faz essa preparação na instalação e no Update: consumo do processador, rede por aplicativo e detecção das ventoinhas.
+- Na primeira vez ele abre ocupando a tela toda, na lista de aplicativos. Depois, lembra a página e o tamanho que você deixar.
+- O Callas OS Update só remove o Flatpak depois de confirmar o pacote nativo. Quem desinstalou o Mission Center continua sem ele.
+- A leitura de energia do processador fica liberada só para administradores do computador. Encerrar um processo do sistema continua pedindo senha.
+- Nas outras distribuições, a Central oferece o pacote nativo nas baseadas em Arch e o Flatpak nas demais.
+
 ## 3.82.3 — 2026-12-26
 
 - **O Smart Video agora pausa quando as janelas cobrem o monitor juntas**, como Discord e navegador lado a lado. Cada monitor conta sozinho, e o vídeo volta assim que a área de trabalho aparece.

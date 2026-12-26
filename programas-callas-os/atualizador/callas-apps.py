@@ -58,9 +58,11 @@ def validate(data):
             raise ValueError('Aplicativo repetido no catálogo: ' + name)
         seen.add(key)
     for entry in data['applications']:
+        # Native phases run before the Flatpak one, so a package may replace a Flatpak.
         if 'replacement' in entry and not any(
                 other['name'] == entry['replacement'] and other['state'] == 'present'
-                and other['phase'] == entry['phase'] for other in data['applications']):
+                and (other['phase'] == entry['phase'] or entry['source'] == 'flatpak')
+                for other in data['applications']):
             raise ValueError('Substituição sem destino instalado no mesmo fluxo')
     return data['applications']
 
@@ -159,6 +161,13 @@ def save_removed_choices(choices):
         Path(temporary).unlink(missing_ok=True)
 
 
+def refused(entry, choices):
+    """An app removed by the user stays removed when a release changes its package."""
+    return (family(entry) + ':' + entry['name'] in choices or any(
+        old.get('replacement') == entry['name'] and family(old) + ':' + old['name'] in choices
+        for old in catalog()))
+
+
 def plan(entries, installed, managed):
     actions = []
     choices = removed_choices()
@@ -172,7 +181,7 @@ def plan(entries, installed, managed):
     for entry in [*entries, *retired]:
         present = entry['name'] in installed[family(entry)]
         if (entry['state'] == 'present' and not present
-                and family(entry) + ':' + entry['name'] not in choices):
+                and not (choices and refused(entry, choices))):
             actions.append(dict(entry, action='install'))
         elif (entry['state'] == 'absent' and present
                 and not (entry.get('once') and (family(entry), entry['name']) in settled)):
@@ -245,7 +254,7 @@ def apply(phase, user):
     for entry in plan(entries, inventory(), managed):
         print(('Instalando: ' if entry['action'] == 'install' else 'Removendo: ') + entry['name'], flush=True)
         if entry['action'] == 'remove' and entry.get('replacement'):
-            if not any(e['name'] == entry['replacement'] and e['name'] in inventory()[family(e)] for e in entries):
+            if not any(e['name'] == entry['replacement'] and e['name'] in inventory()[family(e)] for e in catalog()):
                 raise RuntimeError('Substituto não encontrado; aplicativo anterior preservado')
         (install if entry['action'] == 'install' else remove)(entry, user)
         present = entry['name'] in inventory()[family(entry)]
@@ -263,6 +272,8 @@ def apply(phase, user):
 
 
 def record(phase, entries):
+    # A receipt holds one phase only; the replacement may belong to another one.
+    entries = [{k: v for k, v in entry.items() if k != 'replacement'} for entry in entries]
     STATE.mkdir(parents=True, exist_ok=True)
     target = STATE / ('apps-managed-' + phase + '.json')
     fd, temporary = tempfile.mkstemp(prefix='.apps-', dir=STATE)
@@ -294,7 +305,7 @@ def main():
     args = sys.argv[1:]
     if len(args) == 2 and args[0] == '--wants':
         return 0 if any(e['name'] == args[1] and e['state'] == 'present'
-                        and family(e) + ':' + e['name'] not in removed_choices() for e in catalog()) else 1
+                        and not refused(e, removed_choices()) for e in catalog()) else 1
     if args == ['--scan']:
         scan(); return 0
     if len(args) == 3 and args[0] == '--apply' and args[1] in (*PHASES, 'all'):

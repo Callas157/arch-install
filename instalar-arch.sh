@@ -2685,7 +2685,7 @@ for app in steam discord shotcut; do
 done
 
 if flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; then
-  for app in com.vysp3r.ProtonPlus io.github.kolunmi.Bazaar io.missioncenter.MissionCenter; do
+  for app in com.vysp3r.ProtonPlus io.github.kolunmi.Bazaar; do
     flatpak install --system --noninteractive --assumeyes flathub "$app" || aviso "Falha ao instalar $app."
   done
 else
