@@ -211,7 +211,10 @@ preparar_dependencias() {
         mapfile -t faltam < <(pacman -T curl gnupg tar xz zstd git gtk3 nss alsa-lib libnotify libsecret libxss libxtst at-spi2-core mesa xdg-utils || true)
         if ((${#faltam[@]})); then
             etapa "Instalando dependências: ${faltam[*]}"
-            elevar pacman -S --needed --noconfirm "${faltam[@]}" ||
+            local -a instalar=(pacman -S --needed --noconfirm)
+            # No Callas OS, este auxiliar instala sem senha e protege o kernel e a NVIDIA.
+            [[ -x /usr/local/libexec/callas-native ]] && instalar=(/usr/local/libexec/callas-native --install)
+            elevar "${instalar[@]}" "${faltam[@]}" ||
                 falhar 'O Pacman não instalou as dependências. Atualize o sistema e execute o comando novamente.'
         fi
     elif [[ $sistema == dnf ]]; then

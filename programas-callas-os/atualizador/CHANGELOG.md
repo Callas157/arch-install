@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.91.0 — 2026-12-26
+
+- **A Central não pede mais senha no Callas OS**: ela faz parte do sistema, então instalar, desinstalar e atualizar programas, aplicar temas e usar as ferramentas da Estação de trabalho acontece direto, sem senha. O próprio Callas OS Update também.
+- Esta atualização pede a senha pela última vez, porque é ela que instala a permissão.
+- A permissão vale só para as funções da Central. Outros programas e o terminal continuam pedindo a senha para mexer no sistema.
+- Abrir o Ventoy continua pedindo a senha, porque quem pede é o próprio Ventoy.
+- Nas outras distribuições nada muda: a senha ainda pode ser pedida.
+
 ## 3.90.1 — 2026-12-26
 
 - **Steam e Discord não abrem mais sozinhos antes do seu primeiro clique**: na instalação limpa, cada um só passa a iniciar com o sistema depois que você abrir aquele programa pela primeira vez. Reiniciar o PC não libera nada, quantas vezes for.

@@ -354,17 +354,36 @@ CALLAS_G920_UDEV
   fi
   printf 'G920 preparado com driver nativo e troca automática de modo USB. Reconecte o volante se já estiver conectado.\n'
 
-  cat > /etc/sudoers.d/20-callas-security <<'SUDO'
+  # The Central belongs to the system, so none of its operations asks for a password here. Only its own
+  # root-owned helpers are free, each with the arguments the Central uses: never pacman, a shell or Python alone.
+  # An operation added to the Central needs its line here. sudo ignores names with a dot until the file is checked.
+  cat > /etc/sudoers.d/20-callas-security.novo <<'SUDO'
 Defaults use_pty
 Defaults timestamp_timeout=5
+Defaults verifypw=any
+Cmnd_Alias CALLAS_CENTRAL = \
+  /usr/local/libexec/callas-appearance ^sddm (blue|black|crimson|emerald|sunset|violet)( --activate)?$, \
+  /usr/local/libexec/put-update ^(--instalar|--manual (sistema|nativos|flatpaks))$, \
+  /usr/local/libexec/callas-release "", \
+  /usr/local/libexec/callas-maintenance ^--(clean|report|orphans) [^ ]+$, \
+  /usr/local/libexec/callas-game-logs ^--collect [^ ]+$, \
+  /usr/local/libexec/callas-hd500-reparar --recriar, \
+  /usr/local/libexec/callas-kernel-policy ^--(kernel-select|nvidia-select|nvidia-repair-installed) [^ ]+$, \
+  /usr/local/libexec/callas-secure-boot ^(--prepare|--setup-eac|--(boot-profile|install-cachyos) [^ ]+)$, \
+  /usr/local/libexec/callas-automount ^[^ ]+ --manual$, \
+  /usr/local/libexec/callas-defaults ^--(restore|update) .+$, \
+  /usr/local/libexec/callas-uninstall ^--remove (native|flatpak-system) [^ ]+$, \
+  /usr/local/libexec/callas-native ^--graphics [^ ]+$, \
+  /usr/local/libexec/callas-native ^--install( (alsa-lib|at-spi2-core|curl|gcc|git|gnupg|gtk3|hidapi|libnotify|libsecret|libxss|libxtst|nodejs|npm|nss|pkgconf|pyside6|rust|tar|xdg-utils|xz|zstd))+$, \
+  /usr/bin/python3 ^-I /usr/local/lib/callas-update/callas-extras[.]py --root-(mount|unmount|pacote|risemode|perifericos) .+$, \
+  /usr/bin/python3 ^-I /usr/local/lib/callas-update/callas-extras[.]py --root-ventoy (idioma|remover)$, \
+  /usr/bin/bash ^-- /usr/local/libexec/callas-kde-desligamento-login --sistema (aplicar|monitor) [A-Za-z0-9-]+$
+Defaults!CALLAS_CENTRAL secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+%wheel ALL=(root) NOPASSWD: CALLAS_CENTRAL
 SUDO
-  # A theme only changes the colors of the login screen. The names are fixed, so nothing else gains access.
-  for tema in blue black crimson emerald sunset violet; do
-    printf '%%wheel ALL=(root) NOPASSWD: %s, %s\n' "/usr/local/libexec/callas-appearance sddm $tema" \
-      "/usr/local/libexec/callas-appearance sddm $tema --activate"
-  done >> /etc/sudoers.d/20-callas-security
-  chmod 0440 /etc/sudoers.d/20-callas-security
-  visudo -cf /etc/sudoers.d/20-callas-security
+  chmod 0440 /etc/sudoers.d/20-callas-security.novo
+  visudo -cf /etc/sudoers.d/20-callas-security.novo
+  mv -f /etc/sudoers.d/20-callas-security.novo /etc/sudoers.d/20-callas-security
 
   cat > /etc/sysctl.d/60-callas-security.conf <<'SYSCTL'
 fs.protected_hardlinks = 1

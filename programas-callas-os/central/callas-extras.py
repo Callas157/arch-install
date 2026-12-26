@@ -410,6 +410,11 @@ DEPENDENCIES = {
 }
 
 
+def password(text):
+    """Callas OS runs what the Central does without a password; the other systems ask for it."""
+    return text if (HERE / 'portable.json').is_file() else ''
+
+
 def aur_helper():
     return next((name for name in ('paru', 'yay') if shutil.which(name)), None)
 
@@ -492,9 +497,7 @@ def install_aur_helper():
 def install_package(name, platform):
     """Install or update one package on Arch: repository first, then the AUR."""
     if platform.get('native'):
-        user = pwd.getpwuid(os.getuid()).pw_name
-        upgrade = ['--upgrade'] if query(['pacman', '-Q', name], optional=True) else []
-        run(['sudo', '-A', '--', '/usr/local/libexec/callas-aur-install', user, *upgrade, name])
+        root('--root-pacote', 'instalar', name)
     elif query(['pacman', '-Si', '--', name], optional=True):
         run(['sudo', '-A', '--', 'pacman', '-S', '--needed', '--noconfirm', name])
     elif helper := aur_helper():
@@ -502,6 +505,26 @@ def install_package(name, platform):
              *(['--skipreview'] if helper == 'paru' else ['--answerdiff=None', '--answerclean=None']), name])
     else:
         raise RuntimeError('Falta o paru ou o yay para baixar programas do AUR.')
+
+
+def remove_package(name):
+    if (HERE / 'portable.json').is_file():
+        run(['sudo', '-A', '--', 'pacman', '-R', '--noconfirm', name])
+    else:
+        root('--root-pacote', 'remover', name)
+
+
+def root_package(action, name):
+    """On Callas OS these need no password, so only the packages of the Central are accepted."""
+    if name not in (NVIBRANT_PACKAGE, *VENTOY_PACKAGES, 'pyside6') or action == 'remover' and name == 'pyside6':
+        raise ValueError('Este pacote não faz parte da Central.')
+    if action == 'remover':
+        run(['/usr/bin/pacman', '-R', '--noconfirm', name])
+    elif query(['/usr/bin/pacman', '-Si', '--', name], optional=True):
+        run(['/usr/local/libexec/callas-native', '--install', name])
+    else:
+        upgrade = ['--upgrade'] if query(['/usr/bin/pacman', '-Q', name], optional=True) else []
+        run(['/usr/local/libexec/callas-aur-install', pwd.getpwuid(int(os.environ['SUDO_UID'])).pw_name, *upgrade, name])
 
 
 # --- NVIBRANT (NVIDIA Digital Vibrance) ------------------------------------
@@ -590,7 +613,7 @@ def remove_nvibrant():
     if program := nvibrant_program():
         query([str(program), *['0'] * 6], optional=True)
     if shutil.which('pacman') and query(['pacman', '-Q', NVIBRANT_PACKAGE], optional=True):
-        run(['sudo', '-A', '--', 'pacman', '-R', '--noconfirm', NVIBRANT_PACKAGE])
+        remove_package(NVIBRANT_PACKAGE)
     retire_old_nvibrant()
     # Callas OS would add this script to the session again.
     script = HOME / '.local/bin/DigitalVibrance.sh'
@@ -1034,7 +1057,7 @@ def install_rise(platform):
             raise RuntimeError('Faltam bibliotecas no sistema para o driver do Rise Mode.')
         write(RISE_BINARY, built.read_bytes(), 0o755)
     if not RISE_RULE.is_file() and not RISE_OLD_RULE.is_file():
-        print('==> Liberando o acesso ao display (pede a senha)', flush=True)
+        print('==> Liberando o acesso ao display' + password(' (pede a senha)'), flush=True)
         root('--root-risemode', 'on')
     write(RISE_UNIT, '[Unit]\nDescription=RiseMode Driver (temperatura da CPU no display do water cooler)\n\n'
                      f'[Service]\nExecStart="{RISE_BINARY}"\nRestart=always\nRestartSec=3\n\n'
@@ -1151,7 +1174,7 @@ def install_ventoy(platform):
 def remove_ventoy():
     ventoy_closed()
     if package := ventoy_package():
-        run(['sudo', '-A', '--', 'pacman', '-R', '--noconfirm', package[0]])
+        remove_package(package[0])
     if VENTOY.exists():
         root('--root-ventoy', 'remover')
     VENTOY_ENTRY.unlink(missing_ok=True)
@@ -1258,7 +1281,7 @@ def install_peripherals(platform):
     deploy_peripherals(peripherals_python(platform))
     PERIPHERALS_REFUSED.unlink(missing_ok=True)
     if not PERIPHERALS_RULE.is_file() or PERIPHERALS_RULE.read_text(encoding='utf-8') != PERIPHERALS_RULES:
-        print('==> Liberando o acesso aos aparelhos (pede a senha)', flush=True)
+        print('==> Liberando o acesso aos aparelhos' + password(' (pede a senha)'), flush=True)
         root('--root-perifericos', 'on')
     if first:
         query([str(launcher), '--iniciar-sozinho'])
@@ -1483,15 +1506,16 @@ NOTICES = {
                    'Ao atualizar, o painel do Plasma reinicia por alguns segundos.',
     'relogio-japones': 'O relógio entra na área de trabalho. O tamanho e o canto são ajustados em Configurar.',
     'perifericos': 'O ícone fica ao lado do relógio e inicia com o sistema. Funciona com Logitech G733, Attack Shark X6, '
-                   'FreeWolf F75 e controle Xbox no receptor USB. A senha é pedida para liberar o acesso aos aparelhos.',
+                   'FreeWolf F75 e controle Xbox no receptor USB.' + password(' A senha é pedida para liberar o acesso aos aparelhos.'),
     'nvibrant': 'As cores ficam mais vivas na hora e a cada início do sistema. A intensidade é ajustada em Configurar.',
     'discord': 'É a versão oficial do site do Discord, sem Flatpak, para detectar seus jogos. '
                'Ela fica na pasta Discord dos seus documentos.',
     'epic': 'É a AppImage oficial, baixada do site da Epic Games (cerca de 180 MB). Ela fica na pasta AppImages e '
             'entra no menu do sistema.',
     'risemode': 'O driver é compilado neste computador e pode levar vários minutos. No Bazzite, a primeira vez baixa '
-                'cerca de 2 GB. A senha é pedida para liberar o display.',
-    'ventoy': 'É a versão oficial do Ventoy (cerca de 20 MB). A senha é pedida para instalar e toda vez que ele abre. '
+                'cerca de 2 GB.' + password(' A senha é pedida para liberar o display.'),
+    'ventoy': 'É a versão oficial do Ventoy (cerca de 20 MB). A senha é pedida '
+              + password('para instalar e ') + 'toda vez que ele abre. '
               'Atenção: dentro do Ventoy, o botão Instalar apaga tudo o que estiver no pendrive escolhido.',
 }
 
@@ -1898,6 +1922,8 @@ def main(arguments):
                 root_ventoy(action)
             case ['--root-ventoy', 'instalar', archive, digest]:
                 root_ventoy('instalar', archive, digest)
+            case ['--root-pacote', ('instalar' | 'remover') as action, name]:
+                root_package(action, name)
             case ['--root-perifericos', ('on' | 'off') as action]:
                 root_peripherals(action)
             case ['--root-callas-os', user]:

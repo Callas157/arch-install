@@ -13,9 +13,13 @@ O botão Callas OS Update deve buscar a entrega atual diretamente, mesmo quando 
 
 ## Atualização da Central sem senha
 
-Por pedido do usuário em 2026-12-26, uma versão que muda só `CENTRAL_FILES` (em `callas-update-gui.py`) entra no perfil da pessoa, em `~/.local/share/callas-os/central`, sem administrador. Qualquer outro arquivo de `FILES` ou de `assets/` que tenha mudado desde o commit instalado leva ao Callas OS Update completo, com senha. A cópia do perfil só abre enquanto for mais nova que a do sistema, e nada dela é executado como administrador: `callas-extras.py`, que usa sudo, continua sendo o arquivo do sistema.
+Por pedido do usuário em 2026-12-26, uma versão que muda só `CENTRAL_FILES` (em `callas-update-gui.py`) entra no perfil da pessoa, em `~/.local/share/callas-os/central`, sem administrador. Qualquer outro arquivo de `FILES` ou de `assets/` que tenha mudado desde o commit instalado leva ao Callas OS Update completo. A cópia do perfil só abre enquanto for mais nova que a do sistema, e nada dela é executado como administrador: `callas-extras.py`, que usa sudo, continua sendo o arquivo do sistema.
 
-O usuário escolheu não liberar o Callas OS Update inteiro sem senha. A única liberação no sudo é a cor da tela de login, com os seis temas fixos.
+No mesmo dia ele pediu a permissão total: no Callas OS, nada feito pela Central pede senha, inclusive o Callas OS Update. A liberação fica em `/etc/sudoers.d/20-callas-security`, escrito por `callas-security.sh` (`CALLAS_CENTRAL`), e cobre só os auxiliares do sistema com os argumentos que a Central usa. Regras:
+
+- Operação nova com administrador precisa de uma linha em `CALLAS_CENTRAL` e de um caso em `tests/test_central_without_password.py`. Sem isso, ela volta a pedir senha.
+- Nunca liberar `pacman`, um shell ou o Python soltos, nem um arquivo que a pessoa possa alterar: isso daria administrador a qualquer programa. Use um auxiliar em `/usr/local/libexec` ou uma opção `--root-` de `callas-extras.py` que confira o que recebe.
+- Textos que anunciam a senha usam `PASSWORD_NOTE` (janela) ou `password()` (extras), vazios no Callas OS. Nas outras distribuições a senha continua.
 
 ## Casos históricos e validação
 

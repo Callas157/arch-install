@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -170,25 +171,122 @@ class WindowTests(unittest.TestCase):
             self.assertIsNone(window.process)
 
 
-class ThemeTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which('visudo'), 'visudo ausente')
-    def test_only_the_fixed_themes_of_the_login_are_free(self):
-        security = (ROOT / 'atualizador/callas-security.sh').read_text()
-        block = security[security.index('  cat > /etc/sudoers.d/20-callas-security'):]
-        block = block[:block.index('  visudo -cf /etc/sudoers.d/20-callas-security')]
-        with tempfile.TemporaryDirectory() as folder:
-            rules = Path(folder) / 'regras'
-            for _ in range(2):
-                subprocess.run(['bash', '-c', 'set -Eeuo pipefail\n' + block.replace('/etc/sudoers.d/20-callas-security', str(rules))],
-                               check=True)
-            subprocess.run([shutil.which('visudo'), '-cf', rules], check=True, capture_output=True)
-            free = [command for line in rules.read_text().splitlines() if 'NOPASSWD: ' in line
-                    for command in line.split('NOPASSWD: ')[1].split(', ')]
+def sudo_rules():
+    """The sudoers file that callas-security.sh writes, produced by its own lines."""
+    security = (ROOT / 'atualizador/callas-security.sh').read_text()
+    block = security[security.index('  cat > /etc/sudoers.d/20-callas-security'):]
+    end = '/etc/sudoers.d/20-callas-security.novo /etc/sudoers.d/20-callas-security\n'
+    block = block[:block.index(end) + len(end)]
+    with tempfile.TemporaryDirectory() as folder:
+        for _ in range(2):
+            subprocess.run(['bash', '-c', 'set -Eeuo pipefail\nvisudo() { command -v visudo >/dev/null || return 0; command visudo "$@"; }\n'
+                            + block.replace('/etc/sudoers.d', folder)], check=True, capture_output=True)
+        return (Path(folder) / '20-callas-security').read_text()
+
+
+class RuleTests(unittest.TestCase):
+    """Callas asked on 2026-12-26: on Callas OS nothing done in the Central asks for a password."""
+    @classmethod
+    def setUpClass(cls):
+        text = sudo_rules()
+        cls.granted = [line for line in text.splitlines() if 'NOPASSWD' in line]
+        alias = text.replace('\\\n', '').split('CALLAS_CENTRAL = ')[1].split('\n')[0]
+        cls.rules = [rule.strip().split(' ', 1) for rule in alias.split(', ')]
+
+    def free(self, *command):
+        arguments = ' '.join(map(str, command[1:]))
+        return any(command[0] == path and (re.search(rule, arguments) if rule[0] == '^' else arguments == rule.strip('"'))
+                   for path, rule in self.rules)
+
+    def extras(self):
+        module = load('without_password_extras', ROOT / 'central/callas-extras.py')
+        module.__file__ = '/usr/local/lib/callas-update/callas-extras.py'
+        module.Path = type('FixedPath', (type(Path()),), {'resolve': lambda self, *_: self})
+        return module
+
+    def test_every_operation_of_the_window_is_free(self):
+        actions = ('nativos', 'sistema', 'flatpaks', 'clean', 'report', 'orphans', 'repair', 'games', 'hd500', 'disks', 'callas',
+                   'nvidia:595.71.05', 'nvidia-repair:595.71.05-1', 'kernel:7.2.1.arch1-1', 'secure-boot-prepare', 'eac-setup',
+                   'boot-profile:arch', 'boot-profile:cachyos-once', 'boot-profile:eac-default', 'cachyos-install:standard',
+                   'cachyos-install:with-eac', *('graphics:' + name for name in gui.GRAPHICS_PROFILES))
+        for action in actions:
+            with self.subTest(action):
+                self.assertTrue(self.free(*gui.action_command(action)))
+        for command in ((gui.DEFAULTS_HELPER, '--restore', 'ana', 'native:steam', 'flatpak:org.x.Y'),
+                        (gui.DEFAULTS_HELPER, '--update', 'ana', 'aur:spotify'),
+                        (gui.UNINSTALL_HELPER, '--remove', 'native', 'haruna'),
+                        (gui.UNINSTALL_HELPER, '--remove', 'flatpak-system', 'app/org.x.Y/x86_64/stable')):
+            with self.subTest(command):
+                self.assertTrue(self.free(*command))
         source = ast.parse((ROOT / 'atualizador/callas-appearance.py').read_text())
         themes = next(ast.literal_eval(node.value) for node in source.body
                       if isinstance(node, ast.Assign) and node.targets[0].id == 'THEMES')
-        self.assertCountEqual(free, [f'/usr/local/libexec/callas-appearance sddm {theme}{option}'
-                                     for theme in themes for option in ('', ' --activate')])
+        for theme in themes:
+            self.assertTrue(self.free(str(gui.APPEARANCE_HELPER), 'sddm', theme))
+            self.assertTrue(self.free(str(gui.APPEARANCE_HELPER), 'sddm', theme, '--activate'))
+
+    def test_every_operation_of_the_extras_is_free(self):
+        extras, native, commands = self.extras(), {'native': True, 'family': 'arch', 'manager': 'pacman'}, []
+        with patch.object(extras, 'run', side_effect=lambda command, **_: commands.append(command)), \
+             patch.object(extras, 'query', return_value='x'):
+            for name in (extras.NVIBRANT_PACKAGE, *extras.VENTOY_PACKAGES, 'pyside6'):
+                extras.install_package(name, native)
+            extras.remove_package(extras.NVIBRANT_PACKAGE)
+            extras.remove_package(extras.VENTOY_PACKAGES[0])
+            for arguments in (('mount', '1A2B-3C4D', 'jogos', '1000'), ('unmount', '1A2B-3C4D'), ('risemode', 'on'),
+                              ('risemode', 'off'), ('perifericos', 'on'), ('perifericos', 'off'),
+                              ('ventoy', 'idioma'), ('ventoy', 'remover')):
+                extras.root('--root-' + arguments[0], *arguments[1:])
+            for cargo in (None, '/usr/bin/cargo'):
+                with patch.object(extras.shutil, 'which', return_value=cargo):
+                    extras.rise_build(Path('/x'), native)
+        administrator = [command for command in commands if command[0] == 'sudo']
+        self.assertEqual(len(administrator), 16)
+        for command in administrator:
+            with self.subTest(command):
+                self.assertEqual(command[:3], ['sudo', '-A', '--'])
+                self.assertTrue(self.free(*command[3:]))
+
+    def test_dependencies_and_monitors_are_free(self):
+        claude = (ROOT / 'claude/instalar-claude.sh').read_text()
+        packages = set(re.search(r'pacman -T (.+?) \|\|', claude)[1].split()) - {'mesa'}  # always installed, and frozen
+        codex = set(re.findall(r"missing\.append\('([^']+)'\)|'(nodejs|npm)'\)", (ROOT / 'codex/installer.py').read_text()))
+        packages |= {name for pair in codex for name in pair if name}
+        self.assertLessEqual({'pyside6', 'nodejs', 'npm', 'gtk3'}, packages)
+        self.assertTrue(self.free('/usr/local/libexec/callas-native', '--install', *sorted(packages)))
+        for action in ('aplicar', 'monitor'):
+            self.assertTrue(self.free('/usr/bin/bash', '--', '/usr/local/libexec/callas-kde-desligamento-login', '--sistema',
+                                      action, 'HDMI-A-1'))
+
+    def test_administrator_stays_closed_to_everything_else(self):
+        self.assertEqual(self.granted, ['%wheel ALL=(root) NOPASSWD: CALLAS_CENTRAL'])
+        extras = '/usr/local/lib/callas-update/callas-extras.py'
+        for command in (('/usr/bin/pacman', '-S', 'x'), ('/usr/bin/bash',), ('/usr/bin/bash', '-c', 'id'),
+                        ('/usr/bin/bash', '--', '/home/ana/x', '--sistema', 'monitor', 'DP-1'), ('/usr/bin/python3', '-c', '1'),
+                        ('/usr/bin/python3', '-I', '/home/ana/callas-extras.py', '--root-mount', 'x'),
+                        ('/usr/bin/python3', '-I', extras, '--root-callas-os', 'ana'),
+                        ('/usr/local/libexec/callas-native', '--install', 'gcc', 'outro'),
+                        ('/usr/local/libexec/callas-aur-install', 'ana', 'qualquer'),
+                        ('/usr/local/libexec/callas-release', '--force')):
+            with self.subTest(command):
+                self.assertFalse(self.free(*command))
+
+    def test_packages_outside_the_central_are_refused(self):
+        extras = self.extras()
+        with patch.object(extras, 'run') as run, patch.object(extras, 'query', return_value=''), \
+             patch.dict(os.environ, {'SUDO_UID': str(os.getuid())}):
+            for action, name in (('instalar', 'openssh'), ('remover', 'pyside6'), ('remover', 'sudo'), ('instalar', '--config')):
+                with self.assertRaises(ValueError):
+                    extras.root_package(action, name)
+            run.assert_not_called()
+            extras.root_package('instalar', extras.NVIBRANT_PACKAGE)
+            self.assertEqual(run.call_args.args[0][0], '/usr/local/libexec/callas-aur-install')
+            self.assertEqual(run.call_args.args[0][2:], [extras.NVIBRANT_PACKAGE])
+
+    def test_no_text_announces_a_password(self):
+        self.assertEqual(gui.PASSWORD_NOTE, '')
+        extras = self.extras()
+        self.assertNotIn('senha', extras.NOTICES['perifericos'] + extras.NOTICES['risemode'])
 
 
 if __name__ == '__main__':

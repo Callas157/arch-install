@@ -169,6 +169,9 @@ PUBLISHED_VERSION = 'https://raw.githubusercontent.com/Callas157/arch-install/{}
 VERSION_INTERVAL = 60 * 1000
 REOPENED_AS = 'CALLAS_CENTRAL_REABERTA'  # How the window was when it reopened after an update.
 PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
+# Callas OS never asks: callas-security.sh frees the operations of the Central, and a new one needs its rule there.
+PASSWORD_NOTE = ' A senha de administrador pode ser pedida.' if PORTABLE else ''
+WAITING_TEXT = 'Aguardando autorização…' if PORTABLE else 'Preparando…'
 PORTABLE_HELPER = Path(__file__).resolve().with_name('callas-central-portable.py')
 _PORTABLE_PLATFORM = None
 RESTART_MARK = 'CALLAS_REBOOT_REQUIRED=1'
@@ -1481,7 +1484,7 @@ class NativeAppsDialog(QDialog):
 
     def choose_versions(self, apps, proceed):
         """Ask Flatpak or native for each program that has both; proceed receives the chosen versions."""
-        password = '\n\nA senha de administrador pode ser pedida.'
+        password = PASSWORD_NOTE and '\n\n' + PASSWORD_NOTE.strip()
 
         def chosen(app, option): return dict(app, options=None, **option)
 
@@ -1747,7 +1750,7 @@ class NativeAppsDialog(QDialog):
         if not confirmed:
             system = [app['title'] for app in apps if app['source'] == 'native' and app not in chosen]
             text = ('Os programas instalados desta lista serão atualizados, um de cada vez. '
-                    'Feche os que estiverem abertos. A senha de administrador pode ser pedida.')
+                    'Feche os que estiverem abertos.' + PASSWORD_NOTE)
             if any(app['source'] == 'claude' for app in chosen):
                 text += '\n\nO Claude não precisa ser fechado: a Central o fecha e abre de novo.'
             if system: text += f'\n\nEstes são atualizados junto com o sistema, em Estação de trabalho: ' + ', '.join(system) + '.'
@@ -1806,7 +1809,7 @@ class NativeAppsDialog(QDialog):
         arguments, privileged, helper = command
         if not confirmed:
             text = 'Feche o programa antes de continuar. Seus arquivos e configurações pessoais serão preservados.'
-            if privileged: text += ' A senha de administrador pode ser pedida.'
+            if privileged: text += PASSWORD_NOTE
             if app.get('restart') and app['installed']: text += '\n\nEle só sai do sistema depois de reiniciar o PC.'
             if not PORTABLE and app.get('removal'): text += '\n\nO Callas OS Update respeita esta escolha.'
             self.ask(f'Desinstalar {app["title"]}?', text, 'Desinstalar', lambda: self.uninstall_program(app, True))
@@ -1835,7 +1838,7 @@ class NativeAppsDialog(QDialog):
         title = 'Falta uma dependência' if len(missing) == 1 else 'Faltam dependências'
         text = '\n'.join(item['text'] for item in missing.values())
         text += f'\n\nDeseja baixar {names} agora? Em seguida, a Central continua com: '
-        text += ', '.join(app['title'] for app in apps) + '. A senha de administrador pode ser pedida.'
+        text += ', '.join(app['title'] for app in apps) + '.' + PASSWORD_NOTE
         text += program_notices(apps)
 
         def ready(code, output, error):
@@ -1870,8 +1873,8 @@ class NativeAppsDialog(QDialog):
                     'Feche o programa antes de atualizar.'
                     if action == 'Atualizar' else
                     f'O download tem cerca de 190 MB e vem direto da Anthropic. '
-                    'É preciso ter uma conta, e o Claude Code exige um plano pago. '
-                    'A senha de administrador pode ser pedida para preparar o sistema.'
+                    'É preciso ter uma conta, e o Claude Code exige um plano pago.' +
+                    (' A senha de administrador pode ser pedida para preparar o sistema.' if PORTABLE else '')
                     if app['source'] == 'claude' else
                     'O ditado baixa um modelo de voz de aproximadamente 1,5 GB.')
             tasks = claude_tasks() if app['source'] == 'claude' and action == 'Atualizar' else []
@@ -2074,8 +2077,8 @@ class NativeAppsDialog(QDialog):
         if not confirmed:
             one = len(selected) == 1
             text = '' if one else ', '.join(app['title'] for app in selected) + '.\n\n'
-            text += 'A senha de administrador pode ser pedida.'
-            if not PORTABLE: text += ' O Callas OS Update volta a manter ' + ('este programa.' if one else 'estes programas.')
+            text += PASSWORD_NOTE.strip()
+            if not PORTABLE: text += 'O Callas OS Update volta a manter ' + ('este programa.' if one else 'estes programas.')
             notices = program_notices(selected)
             self.ask(f'Instalar {selected[0]["title"]}?' if one else f'Instalar {len(selected)} programas?',
                      text + notices, 'Sim' if notices else 'Instalar', lambda: self.install_apps(selected, True),
@@ -2272,7 +2275,7 @@ class UninstallDialog(QDialog):
             confirmation.setText(f"Desinstalar {app['name']}?\n\nOrigem: {app['source']}\n{app['id']}\n\n"
                                  'Feche o aplicativo antes de continuar. Seus dados pessoais serão preservados.\n' +
                                  ('' if PORTABLE else 'O Callas OS Update respeitará esta escolha.') +
-                                 ('\nA autorização administrativa será solicitada se necessário.' if admin else ''))
+                                 ('\nA autorização administrativa será solicitada se necessário.' if admin and PORTABLE else ''))
             confirmation.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
             confirmation.setDefaultButton(QMessageBox.No)
             confirmation.button(QMessageBox.Yes).setText('Desinstalar')
@@ -3307,7 +3310,7 @@ class DisksPage(HelperPage):
     def change(self, action, disk, *name, confirmed=False):
         if self.worker is not None: return
         label = disk['label'] or disk['model']
-        text = (f'Montar {label} a cada início na pasta {name[0]}? A senha é pedida só agora. '
+        text = (f'Montar {label} a cada início na pasta {name[0]}? ' + ('A senha é pedida só agora. ' if PORTABLE else '') +
                 'Feche programas que estejam usando esse disco.' if name else
                 f'Parar de montar {label} a cada início? Seus arquivos continuam no disco.')
         if not confirmed:
@@ -6170,8 +6173,7 @@ class Window(QWidget):
             return
         text = f'Versão nova: {published}\nSua versão: {installed_version()}\n\n'
         text += ('Atualizar agora? Só a Central é atualizada; seu sistema e seus programas não mudam.' if PORTABLE else
-                 'Atualizar agora? O kernel e o driver NVIDIA não mudam. A senha só é pedida se esta versão '
-                 'também mudar partes do sistema.')
+                 'Atualizar agora? O kernel e o driver NVIDIA não mudam.')
         if unfinished:
             text = ('A última atualização da Central não terminou. Continuar agora? Ela segue de onde parou, '
                     'sem trocar o kernel nem o driver NVIDIA.')
@@ -6406,8 +6408,8 @@ class Window(QWidget):
                        'A versão anterior do código será mantida em app.previous.' if needs_update else
                        'Baixar e instalar Codex no seu perfil e adicioná-lo ao menu KDE?\n\n'
                        'O ditado baixa um modelo de voz de aproximadamente 1,5 GB. '
-                       'Depois, entre com sua própria conta ChatGPT. '
-                       'O sistema pedirá senha somente se faltar alguma dependência.')
+                       'Depois, entre com sua própria conta ChatGPT.' +
+                       (' O sistema pedirá senha somente se faltar alguma dependência.' if PORTABLE else ''))
             self.confirm_action(title, details, lambda: self.codex(True),
                                 'Atualizar' if needs_update else 'Instalar')
             return
@@ -6451,7 +6453,7 @@ class Window(QWidget):
         self.stage.setText('Preparando as entradas assinadas' if action == 'secure-boot-prepare' else
                            'Preparando o HD500G' if action == 'hd500' else
                            'Preparando atualização' if action not in ('report', 'games', 'orphans') else 'Preparando diagnóstico')
-        self.status.setText('Preparando…' if action == 'central' else 'Aguardando autorização…')
+        self.status.setText('Preparando…' if action == 'central' else WAITING_TEXT)
         self.bar.setRange(0, 0)
         self.bar.show()
         env = os.environ.copy()
@@ -6485,7 +6487,7 @@ class Window(QWidget):
         if tile is not None:
             tile.setEnabled(True)
             tile.cancel.setVisible(cancellable)
-            self.sync_tile('running', 'Aguardando autorização…')
+            self.sync_tile('running', WAITING_TEXT)
         self.live.refresh()
         if tile is None or action in ('report', 'orphans', 'games', 'hd500'):
             # Reports, questions and what has no button of its own are followed in the history page.
@@ -6542,7 +6544,7 @@ class Window(QWidget):
         if self.process.poll() is None:
             percent = self.bar.value() if self.bar.maximum() else None
             waiting = not self.details.toPlainText().strip()
-            self.sync_tile('running', 'Aguardando autorização…' if waiting and not self.cancelling else self.stage.text(), percent)
+            self.sync_tile('running', WAITING_TEXT if waiting and not self.cancelling else self.stage.text(), percent)
             return
         code = self.process.returncode
         self.read_output()
