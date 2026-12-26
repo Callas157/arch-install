@@ -2502,8 +2502,8 @@ class KernelDialog(QDialog):
         'Os componentes incluem linux-cachyos-eac, systemd-boot-cachyos-signed e '
         'cachyos-eac-signing-key, além dos módulos compatíveis que o computador precisar. '
         'O perfil para Fortnite e outros jogos com EAC exige a CA do CachyOS na UEFI, '
-        'Secure Boot, TPM 2.0 e IOMMU. Em NVIDIA Open DKMS, a instalação pode atualizar '
-        'a pilha NVIDIA para a versão exigida pelo módulo assinado. Atualizar sistema '
+        'Secure Boot, TPM 2.0 e IOMMU. Em NVIDIA, a instalação troca o driver Open DKMS pelos '
+        'módulos prontos para cada kernel, que incluem o módulo assinado. Atualizar sistema '
         'mantém os componentes do perfil sincronizados.'
     )
 

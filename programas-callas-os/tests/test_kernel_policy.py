@@ -58,6 +58,61 @@ class KernelPolicyTests(unittest.TestCase):
                 self.assertEqual(build.call_args.args[:2], ('linux', '610.57.04'))
                 self.assertEqual(marker.read_text(), '595.71.05\n')
 
+    PREBUILT = {'nvidia-open': '620.85.02-8', 'nvidia-open-lts': '1:620.85.02-7',
+                'nvidia-utils': '620.85.02-1', 'lib32-nvidia-utils': '620.85.02-1'}
+
+    def test_modules_built_for_each_kernel_are_a_complete_driver(self):
+        policy = self.load()
+        with patch.object(policy, 'installed_packages', return_value=dict(self.PREBUILT)):
+            self.assertEqual(policy.coherent_driver_version(policy.installed_driver()), '620.85.02')
+        for change in ({'nvidia-open-dkms': '620.85.02-1'}, {'nvidia-open-lts': None}):
+            stack = {name: version for name, version in (self.PREBUILT | change).items() if version}
+            with self.subTest(change=change), patch.object(policy, 'installed_packages', return_value=stack):
+                with self.assertRaises(RuntimeError):
+                    policy.installed_driver()
+
+    def test_manual_choices_are_refused_while_the_modules_follow_the_kernels(self):
+        policy = self.load()
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            for package in policy.PRIMARY_PAIR:
+                (work / f'{package}.pkg.tar.zst').touch()
+            version = '7.2.15.arch1-1'
+            with patch.object(policy, 'command', side_effect=lambda args: f'{args[-1].name.split(".pkg")[0]} {version}'), \
+                    patch.object(policy, 'installed_driver', return_value=dict(self.PREBUILT)):
+                with self.assertRaisesRegex(RuntimeError, 'Atualizar sistema'):
+                    policy.kernel_preflight(policy.PRIMARY_PAIR, version, work)
+
+    def test_module_package_built_for_another_kernel_stops_the_transaction(self):
+        policy = self.load()
+        packages = policy.profile_packages()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = root / 'modules/7.4.0-arch1-1'
+            base.mkdir(parents=True)
+            (base / 'pkgbase').write_text('linux\n')
+
+            def run(args):
+                if '-xf' in args:
+                    target = Path(args[args.index('-C') + 1]) / 'usr/lib/modules/7.3.11-arch1-2/extramodules'
+                    target.mkdir(parents=True)
+                    for name in ('nvidia', 'nvidia-modeset', 'nvidia-uvm', 'nvidia-drm'):
+                        (target / (name + '.ko.zst')).touch()
+                    return ''
+                return '620.85.02' if 'version' in args else args[-1].parts[-3] + ' SMP'
+
+            with patch.object(policy, 'command', side_effect=run), patch.object(policy, 'MODULES', root / 'modules'):
+                verify = lambda: policy.verify_prebuilt_modules({'nvidia-open'}, {'linux': '7'}, lambda name: name,
+                                                                '620.85.02', work, packages)
+                work = root / 'mismatch'
+                work.mkdir()
+                with self.assertRaisesRegex(RuntimeError, 'não acompanha linux 7.4.0-arch1-1'):
+                    verify()
+                base.rename(root / 'modules/7.3.11-arch1-2')
+                work = root / 'match'
+                work.mkdir()
+                verify()
+
     def test_read_only_nvidia_check_ignores_leftover_record_without_a_driver(self):
         policy = self.load()
         with tempfile.TemporaryDirectory() as temp:

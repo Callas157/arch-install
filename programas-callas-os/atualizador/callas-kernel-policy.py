@@ -171,6 +171,10 @@ dkms build -m nvidia -v "$version" -k "$release" --dkmstree "$tree" --sourcetree
 
 
 DRIVER = ('nvidia-open-dkms', 'nvidia-utils', 'lib32-nvidia-utils')
+# Built by Arch for each kernel. They replace the DKMS package while the EAC kernel is installed.
+DRIVER_PREBUILT = ('nvidia-open', 'nvidia-open-lts')
+PREBUILT_NOTICE = ('O kernel do Fortnite usa os módulos NVIDIA prontos do Arch e do CachyOS. '
+                   'O driver e os kernels são atualizados juntos em Atualizar sistema.')
 DRIVER_OPTIONAL = ('nvidia-settings', 'libxnvctrl', 'opencl-nvidia', 'lib32-opencl-nvidia')
 DRIVER_CONTEXT = 'nvidia-selection'
 DRIVER_VERSION = re.compile(r'[0-9]+(?:\.[0-9]+){1,3}')
@@ -217,13 +221,17 @@ def installed_driver(*, required=True):
     components = {name for name in installed if DRIVER_PACKAGE.fullmatch(name)}
     if not required and not components:
         return {}
-    if components - set(DRIVER):
-        others = ', '.join(sorted(components - set(DRIVER)))
+    essential = set(DRIVER)
+    if components & set(DRIVER_PREBUILT):
+        essential = essential - {DRIVER[0]} | set(DRIVER_PREBUILT)
+    if components - essential:
+        others = ', '.join(sorted(components - essential))
         raise RuntimeError(f'Driver NVIDIA fora da pilha Open DKMS suportada pela Central: {others}. '
                            'Confira os módulos compatíveis com os kernels instalados no terminal.')
-    packages = {name: installed[name] for name in (*DRIVER, *DRIVER_OPTIONAL) if name in installed}
-    if not set(DRIVER) <= packages.keys():
-        missing = ', '.join(sorted(set(DRIVER) - packages.keys()))
+    packages = {name: installed[name] for name in (*DRIVER, *DRIVER_PREBUILT, *DRIVER_OPTIONAL)
+                if name in installed}
+    if not essential <= packages.keys():
+        missing = ', '.join(sorted(essential - packages.keys()))
         raise RuntimeError('Pilha NVIDIA Open DKMS incompleta. Confira no pacman: ' + missing)
     return packages
 
@@ -235,13 +243,18 @@ def upstream_driver_version(package_version):
 def coherent_driver_version(packages):
     if not packages:
         return ''
-    versions = {upstream_driver_version(packages[name]) for name in DRIVER}
+    versions = {upstream_driver_version(version) for name, version in packages.items()
+                if name not in DRIVER_OPTIONAL}
     if len(versions) != 1:
         raise RuntimeError('Pacotes NVIDIA essenciais de versões diferentes. Confira a pilha instalada no pacman.')
     version = versions.pop()
     if not DRIVER_VERSION.fullmatch(version):
         raise RuntimeError('Versão NVIDIA instalada inválida.')
     return version
+
+
+def prebuilt_driver(packages):
+    return any(name in packages for name in DRIVER_PREBUILT)
 
 
 def package_index(package):
@@ -435,7 +448,10 @@ def kernel_preflight(targets, version, directory, expected=None):
     metadata = sorted(command(['/usr/bin/pacman', '-Qp', path]).split() for path in paths)
     if metadata != sorted([package, version] for package in PRIMARY_PAIR):
         raise RuntimeError('Os pacotes não correspondem ao par de kernel selecionado.')
-    driver_version = coherent_driver_version(installed_driver(required=False))
+    driver = installed_driver(required=False)
+    if prebuilt_driver(driver):
+        raise RuntimeError(PREBUILT_NOTICE)
+    driver_version = coherent_driver_version(driver)
     if driver_version:
         with tempfile.TemporaryDirectory(prefix='callas-kernel-preflight-', dir=WORK_DIRECTORY) as temp:
             verify_candidate('linux', driver_version, Path(temp), packages=paths)
@@ -492,12 +508,7 @@ def update_profiles(arguments, installed, hooks, preserve, env):
     for name, (_, version) in targets.items():
         if name in installed and int(packages.output('/usr/bin/vercmp', version, installed[name])) < 0:
             raise RuntimeError(f'O repositório oferece uma versão anterior de {name}. Confira os espelhos.')
-    driver_targets = set(targets) & (packages.NVIDIA_OPEN.keys() | packages.NVIDIA_OPTIONAL.keys())
-    if driver_targets:
-        if not packages.NVIDIA_OPEN.keys() <= driver_targets:
-            raise RuntimeError('Atualize todos os componentes da pilha NVIDIA Open DKMS antes de usar EAC.')
-        if len({upstream_driver_version(targets[name][1]) for name in driver_targets}) != 1:
-            raise RuntimeError('Os repositórios ainda não oferecem uma pilha NVIDIA Open DKMS da mesma versão.')
+    driver_targets = packages.driver_targets(targets)
     selection = [target for target, _ in targets.values()]
     pinned = preserve - driver_targets
     options = ['-Su', *arguments]
@@ -538,6 +549,9 @@ def general_update(arguments):
             hooks = prepare_transaction_hooks(Path(temp))
             if any(kernel in installed for kernel in PROFILE_KERNELS):
                 update_profiles(arguments[1:], installed, hooks, preserve, env)
+            elif prebuilt_driver(installed):
+                raise RuntimeError('O kernel do Fortnite foi removido, mas os módulos NVIDIA dele continuam instalados. '
+                                   'Volte ao driver padrão com: sudo pacman -S nvidia-open-dkms')
             else:
                 subprocess.run(['/usr/bin/pacman', '--hookdir', str(HOOK_DIRECTORY), '--hookdir', str(hooks),
                                 '-Syu', '--ignore=' + ','.join(sorted(preserve)), *arguments[1:]],
@@ -727,6 +741,8 @@ def select_driver(version):
             if not modules_coherent(version):
                 raise RuntimeError('Módulos NVIDIA ausentes. Use "Reparar versão instalada" na Central.')
             return
+        if prebuilt_driver(packages):
+            raise RuntimeError(PREBUILT_NOTICE)
         try:
             available = driver_catalog(packages).get(version, {})
         except (OSError, ValueError):
@@ -844,7 +860,10 @@ def repair_driver(*, adopt_installed=False, expected=None):
                 raise RuntimeError('Tempo excedido durante o reparo: ' + str(args[0])) from error
         try:
             print('Reparando módulos sem instalar outro driver ou atualizar kernels.', flush=True)
-            step(['/usr/bin/python3', '/usr/local/libexec/callas-nvidia-prepare'])
+            if not prebuilt_driver(packages):
+                step(['/usr/bin/python3', '/usr/local/libexec/callas-nvidia-prepare'])
+            elif not modules_coherent(installed):
+                raise RuntimeError('Os módulos NVIDIA prontos não correspondem aos kernels. Use Atualizar sistema.')
             if not modules_coherent(installed):
                 raise RuntimeError('A compilação não entregou os quatro módulos nos dois kernels.')
             # Both sets of modules must exist BEFORE rewriting boot images.
@@ -905,6 +924,13 @@ def profile_preflight(plan, driver_targets, version):
         if changed & {packages.EAC_KERNEL, *packages.EAC_TOOLS, *packages.EAC_MODULES}:
             verify_eac_packages(changed, downloaded, work, packages)
         driver_archive = None
+        if prebuilt_driver({**installed, **plan}):
+            utils = 'nvidia-utils'
+            version = upstream_driver_version(plan[utils][1] if utils in plan else installed.get(utils, ''))
+            if utils in changed:
+                check_nvidia_hardware(downloaded(utils), version)
+            verify_prebuilt_modules(changed, installed, downloaded, version, work, packages)
+            return
         if changed & driver_targets:
             dkms = DRIVER[0]
             if dkms in changed:
@@ -924,6 +950,37 @@ def profile_preflight(plan, driver_targets, version):
                 if {kernel, headers} & changed:
                     raise RuntimeError('Kernel e headers precisam ser validados juntos: ' + kernel)
                 verify_candidate(kernel, version, work, installed_kernel=True, driver_archive=driver_archive)
+
+
+def verify_prebuilt_modules(changed, installed, downloaded, version, work, packages):
+    """Each kernel must end the transaction with NVIDIA modules built for its exact release."""
+    for kernel, module in packages.KERNEL_MODULES.items():
+        if not {kernel, module} & changed:
+            continue
+        if kernel in changed:
+            names = command(['/usr/bin/bsdtar', '-tf', downloaded(kernel)]).splitlines()
+            releases = [name.split('/')[3] for name in names
+                        if re.fullmatch(r'usr/lib/modules/[^/]+/vmlinuz', name)]
+        else:
+            releases = [path.parent.name for path in MODULES.glob('*/pkgbase')
+                        if path.read_text().strip() == kernel]
+        if len(releases) != 1:
+            raise RuntimeError('Não consegui identificar a versão do kernel ' + kernel)
+        release = releases[0]
+        if module in changed:
+            root = work / ('modules-' + kernel)
+            root.mkdir(mode=0o700)
+            command(['/usr/bin/bsdtar', '-xf', downloaded(module), '-C', root, 'usr/lib/modules'])
+        elif module in installed:
+            root = MODULES / release
+        else:
+            raise RuntimeError('Módulos NVIDIA ausentes para o kernel ' + kernel)
+        try:
+            verify_modules(root, release, version)
+        except RuntimeError as error:
+            raise RuntimeError(f'{module} ainda não acompanha {kernel} {release}. '
+                               'Use Atualizar sistema e tente novamente. ' + str(error)) from error
+        print(f'Módulos NVIDIA {version} conferidos para {release}.', flush=True)
 
 
 def verify_eac_packages(changed, downloaded, work, packages):
@@ -1050,6 +1107,8 @@ def main():
             if not packages:
                 state['error'] = ('Pilha NVIDIA Open DKMS ausente. A Central troca versões de uma pilha instalada.'
                                   if hardware else 'Nenhuma GPU NVIDIA detectada no barramento PCI.')
+            elif prebuilt_driver(packages):
+                state['error'] = PREBUILT_NOTICE
             else:
                 try:
                     state['versions'] = list(driver_catalog(packages))
@@ -1064,7 +1123,11 @@ def main():
         prepare_installed_driver_source()
         return 0
     if os.geteuid() == 0 and args == ['--record-profile-driver']:
-        write_driver_version(coherent_driver_version(installed_driver()))
+        driver = installed_driver()
+        if prebuilt_driver(driver):
+            # Unlike DKMS, these packages do not make pacman rebuild the initramfs.
+            subprocess.run(['/usr/bin/mkinitcpio', '-P'], check=True)
+        write_driver_version(coherent_driver_version(driver))
         subprocess.run([KERNEL_CHECK, '--verify-only'], check=True)
         return 0
     if os.geteuid() == 0 and args == ['--nvidia-installed-version']:

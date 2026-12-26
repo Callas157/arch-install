@@ -20,6 +20,13 @@ PROFILE_PACKAGES = {STANDARD_KERNEL, STANDARD_KERNEL + '-headers', EAC_KERNEL, *
 NVIDIA_OPEN = {'nvidia-open-dkms': 'extra', 'nvidia-utils': 'extra', 'lib32-nvidia-utils': 'multilib'}
 NVIDIA_OPTIONAL = {'nvidia-settings': 'extra', 'libxnvctrl': 'extra',
                    'opencl-nvidia': 'extra', 'lib32-opencl-nvidia': 'multilib'}
+NVIDIA_DKMS = 'nvidia-open-dkms'
+# nvidia-open-dkms refuses every other NVIDIA-MODULE provider, including the signed EAC modules.
+# The packages built for each kernel do not, so they replace it when the EAC kernel is installed.
+NVIDIA_PREBUILT = {'nvidia-open': 'extra', 'nvidia-open-lts': 'extra'}
+NVIDIA_DRIVERS = NVIDIA_OPEN | NVIDIA_OPTIONAL | NVIDIA_PREBUILT
+KERNEL_MODULES = {'linux': 'nvidia-open', 'linux-lts': 'nvidia-open-lts',
+                  STANDARD_KERNEL: STANDARD_KERNEL + '-nvidia-open', EAC_KERNEL: EAC_KERNEL + '-nvidia-open'}
 PACKAGE = re.compile(r'[a-zA-Z0-9@_+.\-]+')
 VERSION = re.compile(r'[a-zA-Z0-9_.+:\-]+')
 PCI_DEVICES = Path('/sys/bus/pci/devices')
@@ -87,8 +94,8 @@ def requested_packages(profile, installed, *, nvidia):
         targets.extend(('sbctl', 'systemd-ukify'))
     if profile in {'standard', 'with-eac'}:
         targets.extend(('linux-cachyos', 'linux-cachyos-headers', 'systemd-ukify'))
-        dkms = 'nvidia-open-dkms' if branch == 'open' else 'nvidia-580xx-dkms'
-        if branch and dkms not in installed:
+        dkms = NVIDIA_DKMS if branch == 'open' else 'nvidia-580xx-dkms'
+        if branch and (dkms not in installed or (branch == 'open' and profile == 'with-eac')):
             targets.append('linux-cachyos-nvidia-' + branch)
         if 'zfs-utils' in installed and 'zfs-dkms' not in installed:
             targets.append('linux-cachyos-zfs')
@@ -102,8 +109,12 @@ def requested_packages(profile, installed, *, nvidia):
             targets.append('linux-cachyos-eac-nvidia-' + branch)
         if branch == 'open':
             # Match the official EAC module's userspace dependency, keeping the
-            # DKMS driver for Arch/LTS and any installed companion packages together.
-            targets.extend(sorted((NVIDIA_OPEN.keys() | NVIDIA_OPTIONAL.keys()) & installed.keys()))
+            # Arch/LTS modules and any installed companion packages together.
+            targets.extend(NVIDIA_PREBUILT)
+            userspace = (NVIDIA_OPEN.keys() | NVIDIA_OPTIONAL.keys()) - {NVIDIA_DKMS}
+            targets.extend(sorted(userspace & installed.keys()))
+            if profile != 'with-eac' and STANDARD_KERNEL in installed:
+                targets.append(KERNEL_MODULES[STANDARD_KERNEL])
         if 'zfs-utils' in installed:
             targets.append('linux-cachyos-eac-zfs')
         if 'r8125-dkms' in installed:
@@ -197,7 +208,7 @@ def compatible_repositories():
 
 
 def package_target(name, repositories):
-    official = ARCH_TOOLS | NVIDIA_OPEN | NVIDIA_OPTIONAL
+    official = ARCH_TOOLS | NVIDIA_DRIVERS
     for repo in ([official[name]] if name in official else repositories):
         try:
             info = output('/usr/bin/pacman', '-Si', '--', f'{repo}/{name}')
@@ -257,7 +268,21 @@ def check_transaction(plan, requested, installed):
     return result
 
 
-def guard_hooks(directory, allowed, upgrades=()):
+def driver_targets(targets):
+    """The NVIDIA packages of a profile, which only change as one complete stack."""
+    drivers = set(targets) & NVIDIA_DRIVERS.keys()
+    if not drivers:
+        return drivers
+    needed = set(NVIDIA_OPEN)
+    if drivers & NVIDIA_PREBUILT.keys():
+        needed = needed - {NVIDIA_DKMS} | NVIDIA_PREBUILT.keys()
+    versions = {targets[name][1].split(':', 1)[-1].rsplit('-', 1)[0] for name in drivers}
+    if not needed <= drivers or len(versions) != 1:
+        raise ValueError('Os repositórios precisam oferecer a pilha NVIDIA Open completa e na mesma versão.')
+    return drivers
+
+
+def guard_hooks(directory, allowed, upgrades=(), removals=()):
     hookdir = directory / 'hooks'
     hookdir.mkdir()
     guard = directory / 'guard.py'
@@ -286,10 +311,18 @@ def guard_hooks(directory, allowed, upgrades=()):
         '[Action]\nDescription = Preservar versoes de outros pacotes\nWhen = PreTransaction\n'
         f'NeedsTargets\nAbortOnFail\nExec = /usr/bin/python3 {upgrade_guard}\n'
     )
+    removal_guard = directory / 'removals.py'
+    removal_guard.write_text(
+        'import sys\n'
+        f'allowed = {sorted(removals)!r}\n'
+        'unexpected = sorted(set(sys.stdin.read().split()) - set(allowed))\n'
+        'if unexpected:\n'
+        '    sys.exit("Remoções fora do perfil: " + ", ".join(unexpected))\n'
+    )
     (hookdir / '00-callas-cachyos-no-remove.hook').write_text(
         '[Trigger]\nOperation = Remove\nType = Package\nTarget = *\n'
         '[Action]\nDescription = Preservar os pacotes ja instalados\nWhen = PreTransaction\n'
-        'AbortOnFail\nExec = /usr/bin/false\n'
+        f'NeedsTargets\nAbortOnFail\nExec = /usr/bin/python3 {removal_guard}\n'
     )
     return hookdir
 
@@ -314,11 +347,8 @@ def install(profile):
 
 
 def apply_targets(targets, installed):
-    drivers = set(targets) & (NVIDIA_OPEN.keys() | NVIDIA_OPTIONAL.keys())
-    if drivers and (not NVIDIA_OPEN.keys() <= drivers
-                    or len({targets[name][1].split(':', 1)[-1].rsplit('-', 1)[0] for name in drivers}) != 1):
-        raise ValueError('Os repositórios precisam oferecer a pilha NVIDIA Open DKMS completa e na mesma versão.')
-
+    drivers = driver_targets(targets)
+    replaced = {NVIDIA_DKMS} & installed.keys() if drivers & NVIDIA_PREBUILT.keys() else set()
     for name, (_, version) in targets.items():
         if name in installed and int(output('/usr/bin/vercmp', version, installed[name])) < 0:
             raise ValueError(f'O repositório oferece uma versão anterior de {name}. '
@@ -338,12 +368,12 @@ def apply_targets(targets, installed):
         for repo in sorted({repo for repo, _ in resolved.values()}):
             require_trusted_repo(repo)
         with tempfile.TemporaryDirectory(prefix='callas-cachyos-', dir='/run') as temporary:
-            hooks = guard_hooks(Path(temporary), resolved.keys(), targets.keys())
+            hooks = guard_hooks(Path(temporary), resolved.keys(), targets.keys(), replaced)
             # Let Pacman retain dependency install reasons and honor site hooks.
             configured = output('/usr/bin/pacman-conf', 'HookDir').splitlines()
             hook_options = [arg for path in (*configured, str(hooks)) for arg in ('--hookdir', path)]
             env = dict(os.environ, LC_ALL='C')
-            if resolved.keys() & (PROFILE_PACKAGES | NVIDIA_OPEN.keys() | NVIDIA_OPTIONAL.keys()):
+            if resolved.keys() & (PROFILE_PACKAGES | NVIDIA_DRIVERS.keys()):
                 preflight = hooks / '01-callas-profile-preflight.hook'
                 preflight.write_text(
                     '[Trigger]\nOperation = Install\nOperation = Upgrade\nType = Package\nTarget = *\n'
@@ -352,12 +382,15 @@ def apply_targets(targets, installed):
                     'Exec = /usr/local/libexec/callas-kernel-policy --preflight\n')
                 env.update(CALLAS_KERNEL_UPDATE_CONTEXT='profile-install', CALLAS_PROFILE_PLAN=json.dumps(resolved),
                            CALLAS_PROFILE_DRIVERS=json.dumps(sorted(drivers)))
-            command = ['/usr/bin/pacman', *hook_options, *options, '--', *selection]
+            # --noconfirm refuses to replace a conflicting package. 4 accepts only that
+            # question, and the removal hook limits it to the DKMS driver.
+            accept = ['--ask', '4'] if replaced else []
+            command = ['/usr/bin/pacman', *hook_options, *options, *accept, '--', *selection]
             subprocess.run(command, stdin=subprocess.DEVNULL, check=True, env=env)
     current = installed_packages()
     expected = {name: version for name, (_, version) in targets.items()}
     expected.update({name: version for name, (_, version) in resolved.items()})
-    if any(current.get(name) != version for name, version in expected.items()):
+    if replaced & current.keys() or any(current.get(name) != version for name, version in expected.items()):
         raise ValueError('O Pacman não confirmou as versões previstas para o perfil CachyOS.')
     if drivers & resolved.keys():
         subprocess.run(['/usr/local/libexec/callas-kernel-policy', '--record-profile-driver'], check=True)

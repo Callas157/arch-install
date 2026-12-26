@@ -28,6 +28,76 @@ class CachyosPackagesTests(unittest.TestCase):
         self.assertNotIn('linux-cachyos-eac-headers', eac)
         self.assertNotIn('nvidia-580xx-utils', eac)
 
+    OPEN_DKMS = {'nvidia-open-dkms': '620.85.02-1', 'nvidia-utils': '620.85.02-1',
+                 'lib32-nvidia-utils': '620.85.02-1', 'nvidia-settings': '620.85.02-1'}
+
+    def test_eac_replaces_dkms_with_the_modules_built_for_each_kernel(self):
+        for profile in ('eac', 'eac-setup', 'with-eac'):
+            with self.subTest(profile=profile):
+                targets = packages.requested_packages(profile, self.OPEN_DKMS, nvidia=True)
+                self.assertNotIn('nvidia-open-dkms', targets)
+                self.assertLessEqual({'nvidia-open', 'nvidia-open-lts', 'linux-cachyos-eac-nvidia-open',
+                                      'nvidia-utils', 'lib32-nvidia-utils', 'nvidia-settings'}, set(targets))
+                self.assertEqual('linux-cachyos-nvidia-open' in targets, profile == 'with-eac')
+        installed = self.OPEN_DKMS | {'linux-cachyos': '7.3.9-1'}
+        self.assertIn('linux-cachyos-nvidia-open', packages.requested_packages('eac', installed, nvidia=True))
+
+    def test_standard_kernel_keeps_dkms(self):
+        targets = packages.requested_packages('standard', self.OPEN_DKMS, nvidia=True)
+        self.assertFalse(set(targets) & packages.NVIDIA_DRIVERS.keys())
+        self.assertNotIn('linux-cachyos-nvidia-open', targets)
+
+    def test_driver_stack_must_be_complete_and_on_one_version(self):
+        names = ('nvidia-open', 'nvidia-utils', 'lib32-nvidia-utils')
+        stack = {name: ('', '620.85.02-1') for name in names}
+        with self.assertRaisesRegex(ValueError, 'completa'):
+            packages.driver_targets(stack)
+        stack['nvidia-open-lts'] = ('', '1:620.85.02-7')
+        self.assertEqual(packages.driver_targets(stack), stack.keys())
+        stack['nvidia-open-lts'] = ('', '1:621.10-1')
+        with self.assertRaisesRegex(ValueError, 'mesma versão'):
+            packages.driver_targets(stack)
+
+    def test_only_the_replaced_driver_may_be_removed(self):
+        targets = {name: (f'extra/{name}={version}', version) for name, version in {
+            'nvidia-open': '620.85.02-8', 'nvidia-open-lts': '1:620.85.02-7', 'nvidia-utils': '620.85.02-1',
+            'lib32-nvidia-utils': '620.85.02-1'}.items()}
+        plan = 'extra nvidia-open 620.85.02-8\nextra nvidia-open-lts 1:620.85.02-7\n'
+        after = {name: version for name, (_, version) in targets.items()}
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            if argv[0] == '/usr/bin/pacman':
+                self.assertEqual(argv[argv.index('--ask') + 1], '4')
+                guard = Path(argv[argv.index('--hookdir') + 1]).parent / 'removals.py'
+                for name, code in (('nvidia-open-dkms', 0), ('linux-lts', 1)):
+                    self.assertEqual(subprocess.call(['python', str(guard)], stdin=self.lines(name),
+                                                     stderr=subprocess.DEVNULL), code)
+
+        real = tempfile.TemporaryDirectory
+        for current, error in ((after, None), (after | {'nvidia-open-dkms': '620.85.02-1'}, 'não confirmou')):
+            with (tempfile.TemporaryDirectory() as tmp,
+                  patch.object(packages, 'output', side_effect=lambda *args: plan if '--print' in args else
+                               '0' if args[0].endswith('vercmp') else ''),
+                  patch.object(packages, 'require_trusted_repo'),
+                  patch.object(packages, 'installed_packages', return_value=current),
+                  patch.object(packages.tempfile, 'TemporaryDirectory', side_effect=lambda **_: real(dir=tmp)),
+                  patch.object(packages.subprocess, 'run', side_effect=run)):
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        packages.apply_targets(targets, self.OPEN_DKMS)
+                else:
+                    packages.apply_targets(targets, self.OPEN_DKMS)
+                    self.assertEqual(calls[-1][-1], '--record-profile-driver')
+
+    def lines(self, text):
+        stream = tempfile.TemporaryFile('w+')
+        self.addCleanup(stream.close)
+        stream.write(text + '\n')
+        stream.seek(0)
+        return stream
+
     def test_fortnite_setup_adds_only_the_signing_tools_to_eac(self):
         eac = set(packages.requested_packages('eac', {}, nvidia=False))
         setup = set(packages.requested_packages('eac-setup', {}, nvidia=False))

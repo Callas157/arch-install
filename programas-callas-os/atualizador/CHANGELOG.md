@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.91.1 — 2026-12-26
+
+- **Preparar para Fortnite** funciona em computadores com NVIDIA. O pacote `nvidia-open-dkms` não aceita outro driver NVIDIA instalado, e a instalação parava com "unresolvable package conflicts". Agora a Central o troca pelos módulos prontos do Arch e do CachyOS, na mesma versão, para o kernel principal, o LTS e o kernel do Fortnite.
+- Antes de instalar ou atualizar, a Central confere se cada módulo NVIDIA pertence à versão exata do kernel. Se não pertencer, ela para sem alterar nada.
+- Com o kernel do Fortnite instalado, driver e kernels são atualizados juntos em **Atualizar sistema**. A troca manual de versão fica indisponível.
+
 ## 3.91.0 — 2026-12-26
 
 - **A Central não pede mais senha no Callas OS**: ela faz parte do sistema, então instalar, desinstalar e atualizar programas, aplicar temas e usar as ferramentas da Estação de trabalho acontece direto, sem senha. O próprio Callas OS Update também.
