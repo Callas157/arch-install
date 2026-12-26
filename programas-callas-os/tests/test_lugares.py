@@ -31,11 +31,13 @@ function run(n){for(var i=0;i<n&&queue.length;i++){var t=queue.shift();if(t.acti
 var outputs=[{name:'DP-3',geometry:{x:1920,y:0,width:1920,height:1080}},{name:'HDMI-A-1',geometry:{x:0,y:0,width:1920,height:1080}}];
 var serial=0;
 function win(app,w,h){var o={normalWindow:true,transient:false,splash:false,popupWindow:false,skipTaskbar:false,resourceClass:app,caption:app,
- internalId:'id'+(++serial),output:outputs[0],resizeable:true,move:true,maximizeMode:0,fullScreen:false,minSize:{width:0,height:0},
+ internalId:'id'+(++serial),output:outputs[0],resizeable:true,move:false,resize:false,maximizeMode:0,fullScreen:false,minSize:{width:0,height:0},maxSize:{width:0,height:0},minimized:false,desktops:[],activities:[],
+ frameGeometryChanged:signal(),minimizedChanged:signal(),maximizedChanged:signal(),outputChanged:signal(),
  windowClassChanged:signal(),interactiveMoveResizeStarted:signal(),interactiveMoveResizeStepped:signal(),interactiveMoveResizeFinished:signal(),
  setMaximize:function(v,hz){this.maximizeMode=(hz?2:0)|(v?1:0);},g:{x:2000,y:50,width:w,height:h}};
  Object.defineProperty(o,'frameGeometry',{configurable:true,get:function(){return this.g;},set:function(r){this.g=r;
-   this.output=outputs.find(s=>r.x+r.width/2>=s.geometry.x&&r.x+r.width/2<s.geometry.x+s.geometry.width)||this.output;}});return o;}
+   var before=this.output;this.output=outputs.find(s=>r.x+r.width/2>=s.geometry.x&&r.x+r.width/2<s.geometry.x+s.geometry.width)||this.output;
+   if(before!==this.output)this.outputChanged.emit();this.frameGeometryChanged.emit();}});return o;}
 var workspace={stackingOrder:[],screenOrder:outputs,currentDesktop:{},cursorPos:{x:0,y:0},windowAdded:signal(),windowRemoved:signal(),screensChanged:signal(),
  clientArea:function(k,o){var g=o.geometry;return {x:g.x,y:g.y,width:g.width,height:o.name==='DP-3'?1036:1080};},
  sendClientToScreen:function(w,o){w.output=o;w.g={x:o.geometry.x,y:0,width:w.g.width,height:w.g.height};},
@@ -58,10 +60,10 @@ class ScriptTests(unittest.TestCase):
     def setUp(self):
         self.m = load('/nao/existe')
 
-    def start(self, apps, divisions=None, now=None, before=''):
+    def start(self, apps, auto=(), now=None, before='', loose=()):
         self.e = QJSEngine()
         self.js(HARNESS + before)
-        self.js(self.m.code_for({'apps': apps, 'divisions': divisions or {}}, now))
+        self.js(self.m.code_for({'apps': apps, 'auto': list(auto), 'loose': list(loose)}, now))
 
     def js(self, code):
         result = self.e.evaluate(code)
@@ -127,17 +129,103 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(self.rect('b'), [2560, 0, 640, 1036])
         self.assertEqual(self.rect('c'), [2900, 0, 940, 1036])
 
-    def test_dragging_fits_only_in_the_middle_of_a_part(self):
-        self.start({}, {'DP-3': {'zones': [[0, 0, .5, 1], [.5, 0, .5, 1]], 'snap': True}})
-        drag = "k.interactiveMoveResizeStarted.emit();workspace.cursorPos={x:%d,y:500};k.interactiveMoveResizeStepped.emit();"
-        self.js("var k=open(win('kate',700,500));" + drag % 2400)
-        self.assertEqual(self.js('JSON.stringify(outline)').toString(), '[1920,0,960,1036]')
-        self.js('k.interactiveMoveResizeFinished.emit();')
-        self.assertEqual(self.rect('k'), [1920, 0, 960, 1036])
+    BOTH = ('DP-3', 'HDMI-A-1')
+    HALF = {'output': 'HDMI-A-1', 'zone': [.5, 0, .5, 1]}
+
+    def drag(self, name, x, y):
+        self.js(f"{name}.move=true;{name}.interactiveMoveResizeStarted.emit();workspace.cursorPos={{x:{x},y:{y}}};"
+                f"{name}.interactiveMoveResizeStepped.emit();{name}.move=false;{name}.g={{x:{x}-50,y:{y}-20,width:700,height:500}};"
+                f"{name}.interactiveMoveResizeFinished.emit();run(30);")
+
+    def test_windows_share_the_screen_by_themselves(self):
+        self.start({'discord': self.HALF}, self.BOTH)
+        self.js("var d=open(win('discord',1074,1080));run(30);")
+        self.assertEqual(self.rect('d'), [960, 0, 960, 1080])  # Alone it still has the half chosen.
+        self.js("var c=win('central',900,700);c.output=outputs[1];c.g={x:50,y:50,width:900,height:700};open(c);run(30);")
+        self.assertEqual((self.rect('c'), self.rect('d')), ([0, 0, 960, 1080], [960, 0, 960, 1080]))
+        self.js("var k=win('kate',500,500);k.output=outputs[1];open(k);run(30);")
+        self.assertEqual((self.rect('c'), self.rect('k'), self.rect('d')),
+                         ([0, 0, 960, 540], [0, 540, 960, 540], [960, 0, 960, 1080]))
+        self.js("k.minimized=true;k.minimizedChanged.emit();run(30);")
+        self.assertEqual(self.rect('c'), [0, 0, 960, 1080])
+        self.js("k.minimized=false;k.minimizedChanged.emit();run(30);close(c);run(30);")
+        self.assertEqual(self.rect('k'), [0, 0, 960, 1080])
+
+    def test_dragging_trades_places_or_changes_the_screen(self):
+        self.start({'discord': self.HALF}, self.BOTH)
+        self.js("var d=open(win('discord',1074,1080)),c=open(win('central',900,700));run(40);")
+        self.assertEqual(self.rect('c'), [1920, 0, 1920, 1036])
+        self.drag('c', 200, 500)
+        self.assertEqual((self.rect('c'), self.rect('d')), ([0, 0, 960, 1080], [960, 0, 960, 1080]))
+        self.drag('c', 1500, 500)
+        self.assertEqual((self.rect('c'), self.rect('d')), ([960, 0, 960, 1080], [0, 0, 960, 1080]))
+        self.drag('c', 1600, 900)
+        self.assertEqual(self.rect('c'), [960, 0, 960, 1080])
         self.assertTrue(self.js('outline===null').toBool())
-        for x in (2870, 500):  # Between two parts, and the screen without a division.
-            self.js("k.g={x:7,y:7,width:700,height:500};" + drag % x + 'k.interactiveMoveResizeFinished.emit();')
-            self.assertEqual(self.rect('k'), [7, 7, 700, 500])
+
+    def test_leaving_maximized_and_opening_beside_a_maximized_one(self):
+        self.start({}, self.BOTH)
+        self.js("var a=win('a',900,700);a.maximizeMode=3;open(a);run(20);")
+        self.assertEqual(self.js('a.maximizeMode').toInt(), 3)
+        self.js("var b=open(win('b',900,700));run(20);")
+        self.assertEqual((self.js('a.maximizeMode').toInt(), self.rect('a'), self.rect('b')),
+                         (0, [1920, 0, 960, 1036], [2880, 0, 960, 1036]))
+        self.js("b.maximizeMode=3;b.maximizedChanged.emit();b.maximizeMode=0;b.g={x:2000,y:99,width:900,height:700};b.maximizedChanged.emit();run(20);")
+        self.assertEqual(self.rect('b'), [2880, 0, 960, 1036])
+
+    def test_pulling_an_edge_changes_the_neighbour(self):
+        self.start({}, self.BOTH)
+        self.js("""var a=open(win('a',900,700)),b=open(win('b',900,700));run(20);a.resize=true;a.interactiveMoveResizeStarted.emit();
+            a.g={x:1920,y:0,width:700,height:1036};a.interactiveMoveResizeStepped.emit();a.resize=false;a.interactiveMoveResizeFinished.emit();run(20);""")
+        self.assertEqual((self.rect('a'), self.rect('b')), ([1920, 0, 700, 1036], [2620, 0, 1220, 1036]))
+
+    def test_minimum_size_known_or_not_never_overlaps_the_neighbour(self):
+        self.start({}, self.BOTH)
+        self.js("""var a=open(win('a',900,700)),sets=0,b=win('b',1100,700);Object.defineProperty(b,'frameGeometry',{get:function(){return this.g;},
+            set:function(r){++sets;this.g={x:r.x,y:r.y,width:Math.max(1100,r.width),height:r.height};}});open(b);run(300);""")
+        self.assertEqual((self.rect('a'), self.rect('b')), ([1920, 0, 820, 1036], [2740, 0, 1100, 1036]))
+        self.assertLess(self.js('sets').toInt(), 25)
+        self.assertEqual(self.js('queue.length').toInt(), 0)
+        self.js("a.minSize={width:1000,height:0};b.minimizedChanged.emit();run(300);")  # Both do not fit: nobody leaves the screen.
+        for name in 'ab':
+            x, _y, width, _height = self.rect(name)
+            self.assertTrue(1920 <= x and x + width <= 3840)
+
+    def test_games_loose_programs_and_small_windows_are_left_alone(self):
+        self.start({}, self.BOTH, loose=['solto'])
+        self.js("""var all=['steam_app_730','jogo.exe','gamescope','solto','org.kde.spectacle'].map(n=>open(win(n,900,700)));
+            var small=win('senha',400,300);small.maxSize={width:400,height:9999};open(small);
+            var pip=win('brave',400,300);pip.caption='Picture in picture';open(pip);all.push(small,pip);var a=open(win('a',900,700));run(3000);""")
+        self.assertEqual(self.js("all.filter(w=>w.g.x!==2000||w.g.y!==50).length").toInt(), 0)
+        self.assertEqual(self.rect('a'), [1920, 0, 1920, 1036])
+        self.assertEqual(self.js('queue.length').toInt(), 0)
+
+    def test_fullscreen_keeps_everything_still(self):
+        self.start({}, self.BOTH)
+        self.js("var a=open(win('a',900,700)),b=open(win('b',900,700));run(20);b.fullScreen=true;b.g={x:1920,y:0,width:1920,height:1080};b.frameGeometryChanged.emit();run(20);")
+        self.assertEqual((self.rect('a'), self.rect('b')), ([1920, 0, 960, 1036], [1920, 0, 1920, 1080]))
+
+    def test_screen_that_goes_to_sleep_gets_its_windows_back(self):
+        self.start({'discord': self.HALF}, self.BOTH)
+        self.js("""var d=open(win('discord',900,700)),a=win('a',900,700);a.output=outputs[1];a.g={x:5,y:5,width:900,height:700};open(a);run(40);
+            var off=outputs.pop();[a,d].forEach(w=>{w.output=outputs[0];w.outputChanged.emit();});workspace.screensChanged.emit();run(60);""")
+        self.assertEqual((self.js('d.output.name+a.output.name').toString()), 'DP-3DP-3')
+        self.js('outputs.push(off);workspace.screensChanged.emit();run(60);')
+        self.assertEqual((self.rect('a'), self.rect('d')), ([0, 0, 960, 1080], [960, 0, 960, 1080]))
+
+    def test_a_portrait_screen_is_divided_from_top_to_bottom(self):
+        self.start({}, self.BOTH, before="outputs[0].geometry={x:1920,y:0,width:1080,height:1920};workspace.clientArea=(k,o)=>o.geometry;")
+        self.js("var a=open(win('a',900,700)),b=open(win('b',900,700));run(20);")
+        self.assertEqual((self.rect('a'), self.rect('b')), ([1920, 0, 1080, 960], [1920, 960, 1080, 960]))
+
+    def test_only_the_chosen_screen_fits(self):
+        self.start({}, ['HDMI-A-1'])
+        self.js("var a=open(win('a',900,700)),b=open(win('b',900,700));run(20);")
+        self.assertEqual((self.rect('a'), self.rect('b')), ([2000, 50, 900, 700], [2000, 50, 900, 700]))
+        self.drag('a', 300, 300)
+        self.assertEqual(self.rect('a'), [0, 0, 1920, 1080])
+        self.drag('a', 2500, 300)
+        self.assertEqual(self.rect('a'), [2450, 280, 700, 500])
 
     def test_open_windows_stay_still_unless_asked(self):
         opened = "var d=win('discord',900,700);workspace.stackingOrder=[d];"
@@ -172,7 +260,7 @@ class HelperTests(unittest.TestCase):
         self.assertNotIn('NOW={}', self.scripts[-1])
         self.assertIn('callas-janelasEnabled', self.commands[0])
         self.assertIn(('systemctl', '--user', 'stop', self.m.DISCORD_SERVICE), self.commands)
-        self.m.forget('discord')
+        self.m.choose('discord', '', 'livre')
         self.assertFalse(self.m.PACKAGE.exists())
         self.assertEqual(self.commands[-1], ('systemctl', '--user', 'start', self.m.DISCORD_SERVICE))
 
@@ -182,22 +270,46 @@ class HelperTests(unittest.TestCase):
         self.m.save_places(['discord', 'spotify'], only_new=True)
         self.assertEqual(self.m.load()['apps']['discord']['rect'][0], 846)
 
-    def test_divide_now_or_always(self):
-        request = {'output': 'DP-3', 'zones': [[0, 0, .5, 1], [.5, 0, .5, 1]], 'apps': ['discord', 'spotify'], 'snap': False}
-        self.m.divide({**request, 'always': False})
-        self.assertEqual(self.m.load()['apps'], {})
+    def test_turning_the_fit_on_keeps_each_program_on_its_screen(self):
+        # Left by 3.76: Discord saved on the main screen by mistake, while it is on the other one.
+        self.m.write(self.m.PLACES, json.dumps({'schema': 1, 'apps': {'discord': {
+            'output': 'DP-3', 'zone': [.5, 0, .5, 1], 'name': 'Discord', 'icon': 'discord'}},
+            'divisions': {'DP-3': {'zones': [[0, 0, .5, 1]], 'snap': True}}}))
+        self.windows[0]['rect'] = dict(x=960, y=0, width=960, height=1080)
+        self.m.set_auto(['DP-3', 'HDMI-A-1'])
+        data = self.m.load()
+        self.assertEqual((data['auto'], data['divisions']), (['DP-3', 'HDMI-A-1'], {}))
+        self.assertEqual((data['apps']['discord']['output'], data['apps']['discord']['zone']), ('HDMI-A-1', [.5, 0, .5, 1]))
+        self.assertNotIn('fill', data['apps']['discord'])
+        self.assertTrue(data['apps']['spotify']['fill'])
+        self.assertIn(('systemctl', '--user', 'stop', self.m.DISCORD_SERVICE), self.commands)
+        with self.assertRaises(ValueError): self.m.set_auto(['X'])
+        self.m.set_auto([])
+        self.assertEqual(self.m.load()['auto'], [])
+
+    def test_place_chosen_in_the_list(self):
+        self.m.choose('discord', 'HDMI-A-1', 'direita')
+        self.assertEqual(self.m.load()['apps']['discord']['zone'], [.5, 0, .5, 1])
         self.assertIn('"zone": [0.5, 0, 0.5, 1]', self.scripts[-1])
-        self.m.divide({**request, 'always': True})
-        self.assertEqual(self.m.load()['apps']['spotify']['zone'], [.5, 0, .5, 1])
-        self.windows[1].update(output='DP-3', rect=dict(x=2880, y=0, width=960, height=1036))
-        self.m.save_places(['spotify'])
-        self.assertEqual(self.m.load()['apps']['spotify']['zone'], [.5, 0, .5, 1])
-        for bad in ({'apps': ['discord', 'discord']}, {'zones': [[0, 0, 2, 1], [0, 0, 1, 1]]}, {'output': 'X'}, {'apps': ['sumiu', None]}):
-            with self.assertRaises(ValueError): self.m.divide({**request, **bad})
+        for kind in ('tela', 'maximizado', 'esquerda'):
+            self.m.choose('discord', 'DP-3', kind)
+            self.assertEqual(gui.place_kind(self.m.load()['apps']['discord']), kind)
+        self.m.choose('discord', '', 'solto')
+        self.assertEqual((self.m.load()['apps'], self.m.load()['loose']), ({}, ['discord']))
+        self.m.choose('discord', 'DP-3', 'tela')
+        self.assertEqual(self.m.load()['loose'], [])
+        for bad in (('sumiu', 'DP-3', 'tela'), ('discord', 'X', 'tela'), ('discord', 'DP-3', 'x')):
+            with self.assertRaises(ValueError): self.m.choose(*bad)
+
+    def test_another_tiling_extension_is_not_mixed(self):
+        self.m.CONFIG.mkdir(parents=True, exist_ok=True)
+        (self.m.CONFIG / 'kwinrc').write_text('[Plugins]\nkrohnkiteEnabled=true\n')
+        with self.assertRaisesRegex(ValueError, 'krohnkite'): self.m.set_auto(['DP-3'])
+        self.assertEqual(self.m.load()['auto'], [])
 
     def test_damaged_record_is_kept(self):
         self.m.PLACES.parent.mkdir(parents=True)
-        for text in ('{', '{"schema": 1, "apps": {"a": {}}, "divisions": {}}'):
+        for text in ('{', '{"schema": 1, "apps": {"a": {}}, "divisions": {}}', '{"schema": 1, "apps": {}, "auto": 1}'):
             self.m.PLACES.write_text(text)
             with self.assertRaises(RuntimeError): self.m.save_places([])
             self.assertEqual(self.m.PLACES.read_text(), text)
@@ -215,46 +327,59 @@ class HelperTests(unittest.TestCase):
         self.m.save_places(['discord'])
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.m.CONFIG)), patch.object(memory, 'watch_discord') as watch:
             memory.run_watch(); watch.assert_not_called()
+            self.m.PLACES.write_text('{"apps": {}, "auto": ["DP-3"]}'); self.assertTrue(memory.chosen_in_central())
             self.m.PLACES.unlink(); self.assertFalse(memory.chosen_in_central())
 
 
 class PageTests(unittest.TestCase):
-    def page(self, apps=None, divisions=None):
+    def page(self, apps=None, auto=(), loose=()):
         with patch.object(gui.QTimer, 'singleShot'), patch.object(gui, 'monitor_model', return_value=''):
-            page = gui.WindowsPage(); page.state = {'outputs': OUTPUTS, 'windows': [DISCORD, SPOTIFY], 'apps': apps or {}, 'divisions': divisions or {}}
+            page = gui.WindowsPage(); page.state = {'outputs': OUTPUTS, 'windows': [DISCORD, SPOTIFY], 'apps': apps or {}, 'auto': list(auto), 'loose': list(loose)}
             page.show_state()
         self.addCleanup(page.deleteLater)
         return page
 
-    def test_both_modes_offer_the_tool_without_breaking_the_columns(self):
+    def test_both_modes_offer_the_tool_without_a_wide_bar(self):
         for portable in (False, True):
             with patch.object(gui, 'PORTABLE', portable), patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
-                    patch.object(gui.WindowsPage, 'refresh'):
-                window = gui.Window(); window.show(); window.windows_tile.click()
-                self.assertIsInstance(window.active_page, gui.WindowsPage)
+                    patch.object(gui.WindowsPage, 'refresh'), patch.object(gui.MonitorDialog, 'detect'):
+                window = gui.Window(); window.show(); APP.processEvents()
+                tiles = window.tools_panel.findChildren(gui.ToolTile)
+                self.assertEqual(len(tiles), 9 if portable else 12)
+                self.assertEqual(len(window.workstation.findChildren(gui.ToolTile)), len(tiles))
+                self.assertLess(max(tile.width() for tile in tiles), window.width() / 2)
+                next(tile for tile in tiles if tile.text() == 'Monitores e janelas').click()
+                for title, kind in (('Janelas', gui.WindowsPage), ('Monitores', gui.MonitorDialog)):
+                    next(b for b in window.active_page.findChildren(gui.QPushButton) if b.text() == title).click()
+                    APP.processEvents()
+                    self.assertIsInstance(window.active_page, kind)
                 window.close(); window.deleteLater()
 
-    def test_rows_say_what_is_wrong_and_what_is_saved(self):
-        closed = {'output': 'DP-3', 'rect': [0, 0, 960, 1036], 'max': False, 'full': False, 'name': 'Kate', 'icon': 'kate'}
-        page = self.page({'kate': closed})
-        texts = [label.full for label in page.findChildren(gui.ElidedLabel)]
-        self.assertIn('Passando 10 px para a outra tela. Guarde o lugar para corrigir.', texts)
-        self.assertIn('Abre em DP-3, metades: esquerda · fechado agora', texts)
-        with patch.object(page, 'act') as act:
-            next(b for b in page.findChildren(gui.QPushButton) if b.accessibleName() == 'Guardar lugar: Discord').click()
-            act.assert_called_once_with('--guardar', 'discord')
+    def choice(self, page, name):
+        return next(c for c in page.findChildren(gui.PlaceChoice) if c.accessibleName() == 'Onde abre: ' + name)
 
-    def test_divide_sends_what_is_on_the_screen(self):
-        page = self.page()
-        page.choose_screen('DP-3'); page.tiles.button(4).setChecked(True)
-        self.assertEqual(len(page.choices), 3)
-        page.choices[0].setCurrentIndex(1); page.choices[2].setCurrentIndex(1)
-        self.assertIsNone(page.choices[0].currentData())  # A program is in one part only.
-        with patch.object(page, 'act') as act: page.arrange.click()
-        sent = json.loads(act.call_args.args[1])
-        self.assertEqual((sent['output'], sent['apps']), ('DP-3', [None, None, 'discord']))
-        with tempfile.TemporaryDirectory() as home:
-            self.assertTrue(all(map(load(home).valid_zone, sent['zones'])))
+    def test_the_list_shows_and_changes_where_a_program_opens(self):
+        half = {'output': 'HDMI-A-1', 'zone': [.5, 0, .5, 1], 'name': 'Discord', 'icon': 'discord'}
+        closed = {'output': 'DP-3', 'rect': [0, 0, 960, 1036], 'max': False, 'full': False, 'name': 'Kate', 'icon': 'kate'}
+        page = self.page({'discord': half, 'kate': closed}, ['HDMI-A-1'], ['spotify'])
+        self.assertEqual(self.choice(page, 'Discord').currentText(), 'HDMI-A-1, metade direita')
+        self.assertEqual(self.choice(page, 'Kate').currentText(), 'DP-3, posição guardada')
+        self.assertEqual(self.choice(page, 'Spotify').currentText(), 'Sempre solto, sem encaixar')
+        texts = [label.full for label in page.findChildren(gui.ElidedLabel)]
+        self.assertIn('Passando 10 px para a outra tela', texts); self.assertIn('Fechado agora', texts)
+        with patch.object(page, 'act') as act:
+            choice = self.choice(page, 'Discord')
+            choice.activated.emit(choice.currentIndex()); act.assert_not_called()
+            choice.activated.emit(choice.findText('DP-3, maximizado')); act.assert_called_once_with('--lugar', 'discord', 'DP-3', 'maximizado')
+
+    def test_one_click_turns_the_fit_on_and_off(self):
+        for auto, sent, text in (((), ('HDMI-A-1', 'DP-3'), 'Ligar'), (('DP-3',), (), 'Desligar')):
+            page = self.page(auto=auto)
+            self.assertEqual(page.switch.text(), text)
+            with patch.object(page, 'act') as act: page.switch.click()
+            act.assert_called_once_with('--encaixe', *sent)
+        with patch.object(page, 'act') as act: page.findChildren(gui.QCheckBox)[0].click()
+        act.assert_called_once_with('--encaixe', 'HDMI-A-1', 'DP-3')
 
 
 if __name__ == '__main__':

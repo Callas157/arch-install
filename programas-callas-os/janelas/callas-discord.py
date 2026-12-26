@@ -212,9 +212,11 @@ def watch_discord():
 
 
 def chosen_in_central():
-    """The person gave Discord a place in the Janelas page; two owners of one window would fight."""
+    """The Janelas page places Discord or fits every window; two owners of one window would fight."""
     path=Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')/'callas-central/janelas.json'
-    try:return 'discord' in json.loads(path.read_text())['apps']
+    try:
+        data=json.loads(path.read_text())
+        return 'discord' in data['apps'] or bool(data.get('auto'))
     except (OSError,ValueError,KeyError,TypeError):return False
 
 

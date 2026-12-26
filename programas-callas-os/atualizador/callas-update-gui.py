@@ -575,6 +575,25 @@ def monitor_model(name, root=Path('/sys/class/drm')):
     return ''
 
 
+def desk_tabs(page, current):
+    """Monitores and Janelas are two sides of one tool of the workstation."""
+    row = QHBoxLayout(); row.setSpacing(8)
+    for title in ('Monitores', 'Janelas'):
+        button = QPushButton(title, objectName='filter')
+        button.setCheckable(True); button.setChecked(title == current)
+
+        def change(_checked=False, title=title, button=button):
+            button.setChecked(title == current)
+            controller = getattr(page, 'controller', None)
+            if title != current and controller is not None and page.worker is None:
+                # After this click ends, because the page of this button is closed.
+                QTimer.singleShot(0, controller, controller.monitors if title == 'Monitores' else lambda: controller.open_page(WindowsPage))
+        button.clicked.connect(change)
+        row.addWidget(button)
+    row.addStretch()
+    return row
+
+
 class MonitorTile(QPushButton):
     """One screen drawn in the place it has on the desk."""
     def __init__(self, monitor, model):
@@ -645,6 +664,7 @@ class MonitorDialog(QDialog):
         layout.setSpacing(12)
         self.back = back_button(self.reject)
         page_heading(layout, 'Monitores', 'video-display', 'Clique na tela que deve ser a principal. Nada muda antes de você confirmar.', back=self.back)
+        layout.addLayout(desk_tabs(self, 'Monitores'))
         controls = panel_layout(layout)
         self.message = QLabel('Detectando monitores…')
         self.message.setWordWrap(True)
@@ -2832,13 +2852,11 @@ class Feedback(QLabel):
     """Takes no room while there is nothing to say."""
     def __init__(self):
         super().__init__()
-        self.echo = None
         self.hide()
 
     def setText(self, text):
         super().setText(text)
         self.setVisible(bool(text))
-        if self.echo is not None: self.echo.setText(text)
 
     def clear(self):
         self.setText('')
@@ -3951,77 +3969,6 @@ class OperationView(QWidget):
         QTimer.singleShot(2000, self.copy_button, lambda: self.copy_button.setText('Copiar'))
 
 
-DIVISIONS = (
-    ('Metades', ((0, 0, .5, 1, 'Esquerda'), (.5, 0, .5, 1, 'Direita'))),
-    ('Maior à esquerda', ((0, 0, 2 / 3, 1, 'Esquerda, maior'), (2 / 3, 0, 1 / 3, 1, 'Direita, menor'))),
-    ('Maior à direita', ((0, 0, 1 / 3, 1, 'Esquerda, menor'), (1 / 3, 0, 2 / 3, 1, 'Direita, maior'))),
-    ('Um e dois', ((0, 0, .5, 1, 'Esquerda'), (.5, 0, .5, .5, 'Direita, em cima'), (.5, .5, .5, .5, 'Direita, embaixo'))),
-    ('Três colunas', ((0, 0, 1 / 3, 1, 'Esquerda'), (1 / 3, 0, 1 / 3, 1, 'Meio'), (2 / 3, 0, 1 / 3, 1, 'Direita'))),
-    ('Quatro partes', ((0, 0, .5, .5, 'Esquerda, em cima'), (.5, 0, .5, .5, 'Direita, em cima'),
-                       (0, .5, .5, .5, 'Esquerda, embaixo'), (.5, .5, .5, .5, 'Direita, embaixo'))))
-
-
-def same_zone(first, second):
-    return all(abs(a - b) < .01 for a, b in zip(first[:4], second[:4]))
-
-
-def place_text(place, outputs):
-    """Where a program opens, in the words of the person."""
-    screen = monitor_model(place['output']) or place['output']
-    output = next((item for item in outputs if item['name'] == place['output']), None)
-    if output is None: return f'{screen}, desligado agora'
-    if place.get('full'): return f'{screen}, em tela cheia'
-    if place.get('max'): return f'{screen}, maximizado'
-    zone = place.get('zone')
-    if zone is None:
-        x, y, width, height = place['rect']
-        area, origin = output['area'], output['rect']
-        zone = ((x + origin['x'] - area['x']) / area['width'], (y + origin['y'] - area['y']) / area['height'],
-                width / area['width'], height / area['height'])
-    if same_zone(zone, (0, 0, 1, 1)): return f'{screen}, tela toda'
-    for name, zones in DIVISIONS:
-        for part in zones:
-            if same_zone(zone, part): return f"{screen}, {name.lower()}: {part[4].lower()}"
-    if place.get('zone'): return f'{screen}, em uma parte da tela'
-    return f"{screen}, {place['rect'][2]} × {place['rect'][3]}"
-
-
-class DivisionTile(QPushButton):
-    """A small screen that shows how it is divided."""
-    def __init__(self, name, zones):
-        super().__init__(name, objectName='monitorTile')
-        self.zones = zones
-        self.setCheckable(True)
-        self.setToolTip(name)
-        self.setMinimumWidth(84)
-        self.setFixedHeight(96)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setCursor(Qt.PointingHandCursor)
-        self.toggled.connect(self.mark)
-
-    def mark(self, checked):
-        self.setProperty('primary', checked)
-        self.style().unpolish(self); self.style().polish(self)
-
-    def paintEvent(self, _event):
-        painter = QStylePainter(self)
-        option = QStyleOptionButton()
-        self.initStyleOption(option)
-        option.text = ''
-        painter.drawControl(QStyle.CE_PushButton, option)
-        painter.setRenderHint(QPainter.Antialiasing)
-        screen = QRectF(self.width() / 2 - 37, 14, 74, 44)
-        painter.setPen(QPen(QColor('#57cff4' if self.isChecked() else '#667482'), 1.6))
-        painter.setBrush(QColor('#17435a' if self.isChecked() else '#171d24'))
-        for x, y, width, height, _name in self.zones:
-            painter.drawRoundedRect(QRectF(screen.x() + x * screen.width() + 1.5, screen.y() + y * screen.height() + 1.5,
-                                           width * screen.width() - 3, height * screen.height() - 3), 3, 3)
-        font = QFont(self.font()); font.setPixelSize(12); painter.setFont(font)
-        painter.setPen(QColor('#d2f3ff' if self.isChecked() else '#aeb8c2'))
-        line = QRect(4, 68, self.width() - 8, 18)
-        painter.drawText(line, Qt.AlignCenter, QFontMetrics(font).elidedText(self.text(), Qt.ElideRight, line.width()))
-
-
 class DeskMap(QWidget):
     """The screens as they are on the desk, with the open programs inside."""
     def __init__(self):
@@ -4073,63 +4020,50 @@ class DeskMap(QWidget):
                              metrics.elidedText(window['name'], Qt.ElideRight, max(0, int(area.width()) - 12)))
 
 
+class PlaceChoice(QComboBox):
+    """The wheel scrolls the page; it never changes where a program opens."""
+    def wheelEvent(self, event):
+        event.ignore()
+
+
 class WindowsPage(HelperPage):
-    """Where each program opens, and a screen divided between programs."""
+    """Windows that fit by themselves, and where each program opens."""
     def __init__(self, parent=None):
-        super().__init__('Janelas', parent, icon='windows',
-                         description='Cada programa abre no lugar que você escolheu, também depois de reiniciar.')
-        self.state = {'outputs': [], 'windows': [], 'apps': {}, 'divisions': {}}
-        self.screen = None
-        self.fixed = []
+        super().__init__('Janelas', parent, icon='windows', description='As janelas se encaixam sozinhas e cada programa abre no seu lugar.')
+        self.content.insertLayout(1, desk_tabs(self, 'Janelas'))
+        self.state = {'outputs': [], 'windows': [], 'apps': {}, 'auto': [], 'loose': []}
+        fit = panel_layout(self.content)
+        head = QHBoxLayout(); text = QVBoxLayout(); text.setSpacing(3)
+        self.fit_title = QLabel('Encaixe automático', objectName='stage'); text.addWidget(self.fit_title)
+        self.fit_text = QLabel(objectName='subtitle'); self.fit_text.setWordWrap(True); text.addWidget(self.fit_text)
+        head.addLayout(text, 1)
+        self.switch = QPushButton(objectName='install'); self.switch.setMinimumWidth(110)
+        self.switch.clicked.connect(lambda: self.act('--encaixe', *([] if self.state['auto'] else self.names())))
+        head.addWidget(self.switch, alignment=Qt.AlignTop); fit.addLayout(head)
+        self.map = DeskMap(); fit.addWidget(self.map)
+        self.screens = QHBoxLayout(); self.screens.setSpacing(18); fit.addLayout(self.screens)
+
         places = panel_layout(self.content)
         head = QHBoxLayout()
         head.addWidget(QLabel('Onde cada programa abre', objectName='stage'), 1)
         self.reload_button = QPushButton('Atualizar', objectName='link')
         self.reload_button.clicked.connect(lambda: self.refresh())
         head.addWidget(self.reload_button)
-        self.save_all = QPushButton('Guardar todas como estão', objectName='install')
+        self.save_all = QPushButton('Guardar como está agora', objectName='open')
+        self.save_all.setMinimumWidth(200)
+        self.save_all.setToolTip('Todos os programas abertos passam a abrir onde estão')
         self.save_all.clicked.connect(lambda: self.act('--guardar'))
         head.addWidget(self.save_all)
         places.addLayout(head)
-        note = QLabel('Deixe as janelas do jeito que você gosta e guarde o lugar. Se uma delas estiver passando para a outra tela, '
-                      'ela volta para dentro da tela dela.', objectName='subtitle')
-        note.setWordWrap(True); places.addWidget(note)
-        self.map = DeskMap(); places.addWidget(self.map)
-        self.rows = QVBoxLayout(); self.rows.setSpacing(6); places.addLayout(self.rows)
-
-        divide = panel_layout(self.content)
-        divide.addWidget(QLabel('Dividir a tela', objectName='stage'))
-        note = QLabel('Escolha a tela, a divisão e um programa aberto para cada parte.', objectName='subtitle')
-        note.setWordWrap(True); divide.addWidget(note)
-        self.screens = QHBoxLayout(); divide.addLayout(self.screens)
-        self.screen_group = QButtonGroup(self)
-        tiles = QHBoxLayout(); tiles.setSpacing(8); divide.addLayout(tiles)
-        self.tiles = QButtonGroup(self)
-        for index, (name, zones) in enumerate(DIVISIONS):
-            tile = DivisionTile(name, zones)
-            self.tiles.addButton(tile, index); tiles.addWidget(tile)
-        self.tiles.button(0).setChecked(True)
-        self.tiles.idToggled.connect(lambda _index, checked: self.show_parts() if checked else None)
-        self.parts = QGridLayout(); self.parts.setHorizontalSpacing(12); self.parts.setVerticalSpacing(8)
-        divide.addLayout(self.parts)
-        self.choices = []
-        self.always = QCheckBox('Abrir sempre nessas partes')
-        remember(self.always, 'janelas_sempre', default=True)
-        divide.addWidget(self.always)
-        self.snap = QCheckBox('Encaixar a janela que eu arrastar até o meio de uma parte desta tela')
-        divide.addWidget(self.snap)
-        row = QHBoxLayout()
-        self.arrange = QPushButton('Arrumar agora', objectName='install')
-        self.arrange.clicked.connect(self.divide)
-        row.addWidget(self.arrange)
-        # The same notice of the top, next to the button that is far from it.
-        self.told = QLabel(objectName='subtitle'); self.told.setTextFormat(Qt.PlainText); self.told.setWordWrap(True)
-        self.feedback.echo = self.told
-        row.addWidget(self.told, 1); divide.addLayout(row)
+        self.rows = QVBoxLayout(); self.rows.setSpacing(8); places.addLayout(self.rows)
         self.content.addStretch()
-        self.fixed = [self.reload_button, self.save_all, self.arrange]
+        self.fixed = [self.switch, self.reload_button, self.save_all]
         self.controls = list(self.fixed)
+        self.show_fit()
         QTimer.singleShot(0, self.refresh)
+
+    def names(self):
+        return [item['name'] for item in sorted(self.state['outputs'], key=lambda item: item['rect']['x'])]
 
     def refresh(self, message=''):
         def loaded(output):
@@ -4141,93 +4075,92 @@ class WindowsPage(HelperPage):
     def act(self, *arguments):
         # The programs need a moment to accept the new size before the drawing is made again.
         self.run((WINDOWS_HELPER, *arguments),
-                 lambda output: QTimer.singleShot(500, self, lambda: self.refresh(output.strip())))
+                 lambda output: QTimer.singleShot(900, self, lambda: self.refresh(output.strip())))
+
+    def show_fit(self):
+        on = bool(self.state['auto'])
+        self.fit_title.setText('Encaixe automático ligado' if on else 'Encaixe automático desligado')
+        self.fit_text.setText(
+            'Arraste uma janela para cima de outra e elas trocam de lugar. Puxe a borda e a vizinha se ajusta.' if on else
+            'Ligue e as janelas abertas dividem a tela sozinhas: abriu, fechou ou mudou uma, as outras se ajustam.')
+        self.switch.setText('Desligar' if on else 'Ligar')
+        self.switch.setObjectName('open' if on else 'install')
+        self.switch.style().unpolish(self.switch); self.switch.style().polish(self.switch)
 
     def show_state(self):
         clear_layout(self.rows); clear_layout(self.screens)
         self.controls = list(self.fixed)
-        outputs, windows, apps = (self.state[key] for key in ('outputs', 'windows', 'apps'))
+        outputs, windows, apps, auto = (self.state[key] for key in ('outputs', 'windows', 'apps', 'auto'))
+        self.show_fit()
         self.map.show_state(outputs, windows)
-        self.save_all.setEnabled(bool(windows))
-        for window in windows: self.add_row(window, apps.get(window['key']), True)
-        opened = {window['key'] for window in windows}
-        for key, place in sorted(apps.items(), key=lambda item: item[1].get('name', item[0]).casefold()):
-            if key not in opened: self.add_row({'key': key, 'name': place.get('name', key), 'icon': place.get('icon', key)}, place, False)
-        if not windows and not apps:
+        self.save_all.setEnabled(bool(windows)); self.switch.setEnabled(bool(outputs))
+        if auto and len(outputs) > 1:
+            self.screens.addWidget(QLabel('Encaixar em:', objectName='programInfo'))
+            for name in self.names():
+                choice = QCheckBox(monitor_model(name) or name); choice.setChecked(name in auto)
+                choice.clicked.connect(lambda checked, name=name: self.act(
+                    '--encaixe', *(item for item in self.names() if (checked if item == name else item in auto))))
+                self.screens.addWidget(choice); self.controls.append(choice)
+            self.screens.addStretch()
+        rows = {window['key']: window for window in windows}
+        for key, place in apps.items():
+            rows.setdefault(key, {'key': key, 'name': place.get('name', key), 'icon': place.get('icon', key), 'closed': True})
+        for app in sorted(rows.values(), key=lambda item: item['name'].casefold()): self.add_row(app, apps.get(app['key']))
+        if not rows:
             self.rows.addWidget(QLabel('Nenhum programa aberto. Abra os que você usa e clique em Atualizar.', objectName='subtitle'))
-        names = [item['name'] for item in outputs]
-        if self.screen not in names: self.screen = names[0] if names else None
-        for output in sorted(outputs, key=lambda item: item['rect']['x']):
-            button = QPushButton(monitor_model(output['name']) or output['name'], objectName='filter')
-            button.setCheckable(True); button.setChecked(output['name'] == self.screen)
-            button.clicked.connect(lambda _checked=False, name=output['name']: self.choose_screen(name))
-            self.screen_group.addButton(button); self.screens.addWidget(button)
-        self.screens.addStretch()
-        self.choose_screen(self.screen)
 
-    def add_row(self, app, place, opened):
+    def choices(self, place):
+        """What can be chosen for a program, in plain words, with the choice it has now."""
+        items = [('Onde o KDE escolher', ('', 'livre'))]
+        current = 0
+        for output in sorted(self.state['outputs'], key=lambda item: item['rect']['x']):
+            name, screen = output['name'], monitor_model(output['name']) or output['name']
+            up = output['rect']['height'] > output['rect']['width']
+            for kind, text in (('tela', 'encaixe automático' if name in self.state['auto'] else 'qualquer posição'),
+                               ('esquerda', 'metade de cima' if up else 'metade esquerda'),
+                               ('direita', 'metade de baixo' if up else 'metade direita'), ('maximizado', 'maximizado')):
+                items.append((f'{screen}, {text}', (name, kind)))
+                if place and place['output'] == name and kind == place_kind(place, up): current = len(items) - 1
+        if place and not current:
+            screen = monitor_model(place['output']) or place['output']
+            connected = any(item['name'] == place['output'] for item in self.state['outputs'])
+            items.append((f'{screen}, ' + ('posição guardada' if connected else 'desligado agora'), None)); current = len(items) - 1
+        return items, current
+
+    def add_row(self, app, place):
         line = QHBoxLayout(); line.setSpacing(10)
         icon = QLabel(); icon.setPixmap(application_icon({'icon': app['icon'], 'id': app['key']}).pixmap(26, 26))
         icon.setFixedWidth(30); line.addWidget(icon)
         text = QVBoxLayout(); text.setSpacing(1)
-        name = ElidedLabel(app['name'], objectName='programTitle'); text.addWidget(name)
-        status = ('Abre em ' + place_text(place, self.state['outputs'])) if place else 'Sem lugar guardado'
-        if app.get('leak'): status = f"Passando {app['leak']} px para a outra tela. " + ('Guarde de novo para corrigir.' if place else 'Guarde o lugar para corrigir.')
-        elif not opened: status += ' · fechado agora'
+        text.addWidget(ElidedLabel(app['name'], objectName='programTitle'))
+        leaking = app.get('leak')
+        status = ('Fechado agora' if app.get('closed') else f'Passando {leaking} px para a outra tela' if leaking else
+                  'Aberto em ' + (monitor_model(app['output']) or app['output']))
         info = ElidedLabel(status, objectName='programInfo')
-        if app.get('leak'): info.setStyleSheet('color: #ffb454;')
+        if leaking: info.setStyleSheet('color: #ffb454;')
         text.addWidget(info); line.addLayout(text, 1)
-        if opened:
-            save = QPushButton('Guardar de novo' if place else 'Guardar lugar', objectName='open')
-            save.setMinimumWidth(140)
-            save.setAccessibleName(f"{save.text()}: {app['name']}")
-            save.clicked.connect(lambda: self.act('--guardar', app['key']))
-            line.addWidget(save); self.controls.append(save)
-        if place:
-            drop = QPushButton('Esquecer', objectName='link')
-            drop.setAccessibleName('Esquecer o lugar: ' + app['name'])
-            drop.clicked.connect(lambda: self.act('--esquecer', app['key']))
-            line.addWidget(drop); self.controls.append(drop)
+        if leaking:
+            fix = QPushButton('Corrigir', objectName='link'); fix.setAccessibleName('Corrigir: ' + app['name'])
+            fix.clicked.connect(lambda: self.act('--guardar', app['key']))
+            line.addWidget(fix); self.controls.append(fix)
+        choice = PlaceChoice(); choice.setAccessibleName('Onde abre: ' + app['name']); choice.setFixedWidth(270)
+        items, current = self.choices(place)
+        if self.state['auto']:
+            items.append(('Sempre solto, sem encaixar', ('', 'solto')))
+            if app['key'] in self.state['loose']: current = len(items) - 1
+        for label, data in items: choice.addItem(label, data)
+        choice.setCurrentIndex(current)
+        choice.activated.connect(lambda index: self.act('--lugar', app['key'], *items[index][1]) if index != current else None)
+        line.addWidget(choice); self.controls.append(choice)
         self.rows.addLayout(line)
 
-    def choose_screen(self, name):
-        self.screen = name
-        division = self.state['divisions'].get(name, {})
-        self.snap.setChecked(division.get('snap') is True)
-        zones = division.get('zones')
-        for index, (_name, parts) in enumerate(DIVISIONS):
-            if zones and len(zones) == len(parts) and all(map(same_zone, zones, parts)):
-                self.tiles.button(index).setChecked(True)
-        self.show_parts()
 
-    def show_parts(self):
-        clear_layout(self.parts)
-        self.choices = []
-        for index, part in enumerate(DIVISIONS[self.tiles.checkedId()][1]):
-            choice = QComboBox(); choice.setAccessibleName('Programa: ' + part[4])
-            choice.addItem('Deixar livre', None)
-            for window in self.state['windows']:
-                choice.addItem(application_icon({'icon': window['icon'], 'id': window['key']}), window['name'], window['key'])
-                place = self.state['apps'].get(window['key'], {})
-                if place.get('output') == self.screen and place.get('zone') and same_zone(place['zone'], part):
-                    choice.setCurrentIndex(choice.count() - 1)
-            choice.currentIndexChanged.connect(lambda _index, chosen=choice: self.keep_single(chosen))
-            box = QVBoxLayout(); box.setSpacing(4)
-            box.addWidget(QLabel(part[4], objectName='programInfo')); box.addWidget(choice)
-            self.parts.addLayout(box, index // 2, index % 2)
-            self.choices.append(choice)
-
-    def keep_single(self, chosen):
-        """A program is in one part only: choosing it again frees the other one."""
-        if chosen.currentData() is None: return
-        for choice in self.choices:
-            if choice is not chosen and choice.currentData() == chosen.currentData(): choice.setCurrentIndex(0)
-
-    def divide(self):
-        if self.screen is None: return
-        zones = [list(part[:4]) for part in DIVISIONS[self.tiles.checkedId()][1]]
-        self.act('--dividir', json.dumps({'output': self.screen, 'zones': zones, 'snap': self.snap.isChecked(),
-                                          'always': self.always.isChecked(), 'apps': [choice.currentData() for choice in self.choices]}))
+def place_kind(place, up=False):
+    if place.get('full'): return None
+    if place.get('max'): return 'maximizado'
+    if place.get('fill'): return 'tela'
+    halves = {'esquerda': [0, 0, 1, .5] if up else [0, 0, .5, 1], 'direita': [0, .5, 1, .5] if up else [.5, 0, .5, 1]}
+    return next((kind for kind, zone in halves.items() if place.get('zone') == zone), None)
 
 
 class ToolTile(QPushButton):
@@ -4499,16 +4432,7 @@ class Window(QWidget):
                 self.buttons.append(tile)
             column.addStretch()
             columns.addLayout(column, 1)
-        tools = QVBoxLayout()
-        tools.setSpacing(8)
-        tools.addWidget(self.tools_panel)
-        # One tool across the whole width: the three columns stay even in every distribution.
-        self.windows_tile = ToolTile('Janelas', 'windows', 'Cada programa abre no seu lugar, e a tela pode ser dividida entre eles',
-                                     lambda _checked=False: self.open_page(WindowsPage))
-        self.windows_tile.opens_page = True
-        self.buttons.append(self.windows_tile)
-        tools.addWidget(self.windows_tile)
-        station.addLayout(tools)
+        station.addWidget(self.tools_panel)
         layout.addWidget(self.workstation)
         self.prepare_readings()
 
@@ -4625,7 +4549,7 @@ class Window(QWidget):
                  lambda _checked=False: self.launch_system_settings('kcm_autostart')),
                 *game)),
             ('Computador', (
-                ('Monitores', 'video-display', 'Escolha a tela principal', lambda _checked=False: self.monitors()),
+                ('Monitores e janelas', 'video-display', 'Tela principal e encaixe das janelas', lambda _checked=False: self.monitors()),
                 ('Armazenamento', 'drive-harddisk', 'Espaço livre e discos extras',
                  lambda _checked=False: self.open_page(DisksPage)),
                 ('Configurações do KDE', 'computer', 'Som, rede, tela e atalhos',

@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Window places chosen in the Central: where each program opens and how a screen is divided.
+"""Windows of the Central: where each program opens and the automatic fit of a screen.
+
+With the automatic fit, the windows of a screen share it: one opens, closes, is
+dragged or resized and the others follow. It does what tiling extensions such as
+Krohnkite do, in the same script that keeps the places, so there is a single
+owner of each window.
 
 The work is done by a KWin script in the profile of the person. KWin loads it
 before any program at login, so there is no service to start and nothing to
@@ -23,8 +28,11 @@ PLACES = CONFIG / 'callas-central/janelas.json'
 NAME = 'callas-janelas'
 PACKAGE = DATA / 'kwin/scripts' / NAME
 DISCORD_SERVICE = 'callas-discord-memory.service'  # only in Callas OS
-CENTRAL = 'io.github.callas157.atualizadordosistema'
-EMPTY = {'schema': 1, 'apps': {}, 'divisions': {}}
+OTHER_TILERS = ('krohnkite', 'polonium', 'fluid-tile', 'bismuth')
+# 'divisions' is from 3.76: it stays empty so that version can still read the file.
+EMPTY = {'schema': 1, 'apps': {}, 'divisions': {}, 'auto': [], 'loose': []}
+SIDES = {'esquerda': [0, 0, .5, 1], 'direita': [.5, 0, .5, 1]}
+SIDES_UP = {'esquerda': [0, 0, 1, .5], 'direita': [0, .5, 1, .5]}  # a screen in portrait
 METADATA = {
     'KPackageStructure': 'KWin/Script', 'X-Plasma-API': 'javascript', 'X-Plasma-MainScript': 'code/main.js',
     'KPlugin': {'Id': NAME, 'Name': 'Lugares das janelas (Central Callas OS)', 'License': 'MIT', 'Version': '1.0',
@@ -45,6 +53,7 @@ function program(w){
 
 ENGINE = r'''(function(){
 const DATA=__DATA__,NOW=__NOW__,TICK=120,SETTLE=50,WAIT=250;
+const AUTO=DATA.auto,LOOSE=DATA.loose;
 __COMMON__
 const records=Object.create(null);
 function fit(rect,area){
@@ -58,19 +67,31 @@ function part(area,zone){
     return {x:left,y:top,width:Math.round(area.x+(zone[0]+zone[2])*area.width)-left,
             height:Math.round(area.y+(zone[1]+zone[3])*area.height)-top};
 }
-function screenOf(place){return screens().find(function(o){return String(o.name)===place.output;});}
-function wanted(place,screen){
+function screenNamed(name){return screens().find(function(o){return String(o.name)===name;});}
+function screenOf(place){return screenNamed(place.output);}
+function wanted(place,screen,current){
     const area=usable(screen);
-    if(place.zone)return part(area,place.zone);
+    if(place.zone&&!place.fill)return part(area,place.zone);
+    if(place.fill){
+        const w=current.frameGeometry;
+        return fit({x:Math.round(area.x+(area.width-w.width)/2),y:Math.round(area.y+(area.height-w.height)/2),
+                    width:w.width,height:w.height},area);
+    }
     return fit({x:screen.geometry.x+place.rect[0],y:screen.geometry.y+place.rect[1],
                 width:place.rect[2],height:place.rect[3]},area);
 }
 function near(a,b){return ['x','y','width','height'].every(function(k){return Math.abs(a[k]-b[k])<=1;});}
-function stop(r){r.done=true;r.timer.stop();}
+function stop(r){
+    if(r.done)return;
+    r.done=true;r.timer.stop();
+    // Placed, maximized for example: it still has a part of the screen for when it is restored.
+    if(r.placed&&!r.w.deleted&&isAuto(r.place.output)&&tileable(r.w))adopt(r.w,r.place.output);
+}
 function holder(w){
     // The first window of a program has the place; a second one goes where KWin puts it.
     return Object.keys(records).some(function(id){const r=records[id];
-        return r.w!==w&&r.placed&&key(r.w)===key(w);});
+        return r.w!==w&&r.placed&&key(r.w)===key(w);})||
+        Object.keys(tiles).some(function(id){const t=tiles[id];return t.w!==w&&t.first&&key(t.w)===key(w);});
 }
 function ready(r){
     const w=r.w,place=r.place;
@@ -83,7 +104,7 @@ function ready(r){
 }
 function put(r,screen){
     const w=r.w,place=r.place,mode=Number(w.maximizeMode);
-    const target=wanted(place,screen),here=w.output&&String(w.output.name)===place.output;
+    const target=wanted(place,screen,w),here=w.output&&String(w.output.name)===place.output;
     if(place.full){
         if(here&&w.fullScreen)return true;
         w.fullScreen=false;workspace.sendClientToScreen(w,screen);w.frameGeometry=target;w.fullScreen=true;return false;
@@ -107,6 +128,7 @@ function put(r,screen){
         if(now.width>usable(screen).width||now.height>usable(screen).height)return true;
     }
     if(near(now,goal))return true;
+    if(place.fill&&here)return true;
     w.frameGeometry=goal;return false;
 }
 function step(r){
@@ -120,7 +142,7 @@ function step(r){
     }
     if(!put(r,screen)&&++r.changes>=12){stop(r);return;}
     // Programs such as Discord apply their own size a little after opening.
-    if(r.ticks>=SETTLE)stop(r);else r.timer.start();
+    if(r.ticks>=(r.place.max?12:SETTLE))stop(r);else r.timer.start();
 }
 function begin(w,place){
     const old=records[String(w.internalId)];if(old)stop(old);
@@ -130,48 +152,343 @@ function begin(w,place){
     timer.timeout.connect(function(){step(r);});
     step(r);
 }
-function zoneAt(point){
-    for(const screen of screens()){
-        const g=screen.geometry,division=DATA.divisions[String(screen.name)];
-        if(!division||!division.snap||point.x<g.x||point.y<g.y||point.x>=g.x+g.width||point.y>=g.y+g.height)continue;
-        for(const zone of division.zones){
-            const p=part(usable(screen),zone);
-            // Only the middle attracts, so a window can still be left loose anywhere else.
-            if(Math.abs(point.x-p.x-p.width/2)<p.width/4&&Math.abs(point.y-p.y-p.height/2)<p.height/4)return p;
-        }
-    }
-    return null;
+
+// --- Automatic fit: the windows of a screen share it, and change together ----------
+const tiles=Object.create(null),lines=Object.create(null),timers=[];
+const NEVER=/^(steam_app_|gamescope|gsr-|krunner|ksplash|plasmashell|kwin_wayland|xwaylandvideobridge|yakuake)|\.exe$|spectacle|polkit|kruler/;
+function isAuto(name){return AUTO.indexOf(name)>=0;}
+function connected(name){return Boolean(screenNamed(name));}
+function mode(w){return Number(w.maximizeMode)||0;}
+function after(delay,work){
+    const timer=new QTimer();timer.interval=delay;timer.singleShot=true;timers.push(timer);
+    timer.timeout.connect(function(){const at=timers.indexOf(timer);if(at>=0)timers.splice(at,1);work();});
+    timer.start();
 }
-const snapping=Object.keys(DATA.divisions).some(function(name){return DATA.divisions[name].snap;});
+function tileable(w){
+    if(!program(w)||LOOSE.indexOf(key(w))>=0||NEVER.test(key(w))||/picture.in.picture|imagem em imagem/i.test(String(w.caption)))return false;
+    if(!w.resizeable&&!w.fullScreen&&!mode(w))return false;  // Loading and update screens have a fixed size.
+    const most=w.maxSize;
+    return !(most&&(most.width>0&&most.width<600||most.height>0&&most.height<400));
+}
+function line(name){return lines[name]||(lines[name]={order:[],cols:{},first:false,timer:null});}
+function here(w){
+    const screen=w.output,now=typeof workspace.currentDesktopForScreen==='function'&&screen?
+        workspace.currentDesktopForScreen(screen):workspace.currentDesktop;
+    const desktops=w.desktops||[],activities=w.activities||[];
+    return (!desktops.length||Array.prototype.some.call(desktops,function(d){return d===now||d&&now&&d.id!==undefined&&d.id===now.id;}))&&
+        (!activities.length||!workspace.currentActivity||activities.indexOf(workspace.currentActivity)>=0);
+}
+function shown(name){
+    return line(name).order.map(function(id){return tiles[id];}).filter(function(t){
+        return t&&!t.w.deleted&&!t.w.minimized&&here(t.w)&&!(t.place&&t.place.max&&mode(t.w)===3);});
+}
+function side(place,screen){
+    // -1 is the left, 1 the right; on a screen in portrait, the top and the bottom.
+    if(!place||place.max||place.full)return 0;
+    const g=screen.geometry,up=g.height>g.width;
+    const at=place.zone?(up?place.zone[1]+place.zone[3]/2:place.zone[0]+place.zone[2]/2):
+        up?(place.rect[1]+place.rect[3]/2)/g.height:(place.rect[0]+place.rect[2]/2)/g.width;
+    return at>.55?1:at<.45?-1:0;
+}
+function shape(n,area){
+    // Columns with how many windows each has: 1, 1+1, 1+2, 2+2 and then three columns.
+    const wide=Math.max(area.width,area.height)/Math.min(area.width,area.height)>2.1;
+    return Math.min(n,n>4||wide&&n>2?3:2);
+}
+function shares(total,weights,least){
+    const sum=function(list){return list.reduce(function(a,b){return a+b;},0);};
+    const needed=sum(least),fixed=weights.map(function(){return false;});
+    let sizes=weights.map(function(w){return w*total/sum(weights);});
+    if(needed>=total)sizes=least.map(function(n){return n*total/needed;});
+    else for(let again=true;again;){
+        again=false;
+        sizes.forEach(function(size,i){if(!fixed[i]&&size<least[i]){fixed[i]=true;again=true;}});
+        const left=total-sum(least.filter(function(_n,i){return fixed[i];}));
+        const rest=sum(weights.filter(function(_w,i){return !fixed[i];}));
+        sizes=sizes.map(function(_s,i){return fixed[i]?least[i]:weights[i]*left/rest;});
+    }
+    let at=0;
+    return sizes.map(function(size){const start=Math.round(at);at+=size;return [start,Math.round(at)-start];});
+}
+function columnsOf(name,list,area){
+    const l=line(name),k=shape(list.length,area),base=Math.floor(list.length/k),extra=list.length%k,columns=[];
+    let at=0;
+    for(let c=0;c<k;++c){
+        const count=base+((l.first?c<extra:c>=k-extra)?1:0);
+        columns.push(list.slice(at,at+count));at+=count;
+    }
+    return columns;
+}
+function least(t,across){
+    const small=t.w.minSize||{},own=t.least||{};
+    return Math.ceil(across?Math.max(small.width||0,own.width||0):Math.max(small.height||0,own.height||0));
+}
+function plan(name){
+    const screen=screenNamed(name),list=shown(name);
+    if(!screen||!list.length)return list;
+    const area=usable(screen),up=area.height>area.width,l=line(name);
+    if(list.length===1){
+        const t=list[0],p=t.place;
+        // Alone, it takes the whole screen, unless the person gave it a part.
+        aim(t,t.firm&&t.hint===side(p,screen)?wanted(p,screen,t.w):plain(area));
+        t.cell=null;return list;
+    }
+    const columns=columnsOf(name,list,area),k=columns.length;
+    const across=shares(up?area.height:area.width,l.cols[k]||columns.map(function(){return 1;}),
+        columns.map(function(c){return Math.max.apply(null,c.map(function(t){return least(t,!up);}));}));
+    columns.forEach(function(column,c){
+        const down=shares(up?area.width:area.height,column.map(function(t){return t.weight;}),
+            column.map(function(t){return least(t,up);}));
+        column.forEach(function(t,r){
+            const a=across[c],d=down[r];
+            const rect=up?{x:area.x+d[0],y:area.y+a[0],width:d[1],height:a[1]}:
+                {x:area.x+a[0],y:area.y+d[0],width:a[1],height:d[1]};
+            aim(t,fit({x:rect.x,y:rect.y,width:Math.max(rect.width,least(t,true)),height:Math.max(rect.height,least(t,false))},area));
+            t.cell={c:c,r:r,columns:columns,across:across.map(function(s){return s[1];}),down:down.map(function(s){return s[1];}),up:up};
+        });
+    });
+    return list;
+}
+function aim(t,rect){if(!t.goal||!near(t.goal,rect))t.tries=0;t.goal=rect;}
+function busy(w){return w.move||w.resize;}
+function settle(name){
+    let waiting=false;
+    plan(name).forEach(function(t){
+        const w=t.w;
+        if(busy(w)||w.fullScreen||mode(w)||records[t.id]&&!records[t.id].done)return;
+        const now=w.frameGeometry;
+        if(near(now,t.goal)&&!w.tile){t.tries=0;return;}
+        if(t.tries>6||t.total>80){
+            // It does not get smaller than this: the neighbours give it the room.
+            const wide=now.width>t.goal.width+1,tall=now.height>t.goal.height+1;
+            if((wide||tall)&&!t.told){
+                t.told=true;t.tries=0;waiting=true;
+                t.least={width:wide?Math.ceil(now.width):0,height:tall?Math.ceil(now.height):0};
+            }
+            return;
+        }
+        ++t.tries;++t.total;waiting=true;
+        if(w.tile)w.tile=null;
+        w.frameGeometry=t.goal;
+    });
+    if(waiting)later(name);
+}
+function later(name){
+    const l=line(name);
+    if(!l.timer){
+        l.timer=new QTimer();l.timer.interval=150;l.timer.singleShot=true;
+        l.timer.timeout.connect(function(){settle(name);});
+    }
+    if(!l.timer.active)l.timer.start();
+}
+function compose(name){
+    // Something opened, closed or was moved: everybody gets a new part.
+    if(!isAuto(name)||!connected(name))return;
+    line(name).order.forEach(function(id){const t=tiles[id];if(t){t.tries=t.total=0;t.told=false;t.least=null;}});
+    settle(name);
+}
+function composeAll(){AUTO.forEach(compose);}
+function share(name){
+    // A maximized window would hide the others: it goes back to its part.
+    const list=shown(name);
+    if(list.length>1)list.forEach(function(t){if(mode(t.w)&&!t.w.fullScreen)t.w.setMaximize(false,false);});
+}
+function insert(t,name,at){
+    const order=line(name).order;
+    const p=t.place,own=p&&!t.moved&&p.output===name?side(p,screenNamed(name)):0;
+    tiles[t.id]=t;t.home=name;t.weight=1;
+    // Firm: a half chosen by the person, not only the side where the window was.
+    t.hint=own;t.firm=Boolean(own&&!p.fill);
+    if(at===undefined){
+        at=own<0?0:order.length;
+        if(!own)while(at>0&&tiles[order[at-1]].hint>0)--at;
+    }
+    order.splice(at,0,t.id);
+    lead(name);
+}
+function lead(name){
+    // The program with a half keeps it; the others divide the other half.
+    const l=line(name),a=tiles[l.order[0]],b=tiles[l.order[l.order.length-1]];
+    l.first=Boolean(b&&b.firm&&b.hint>0&&!(a.firm&&a.hint<0));
+}
+function leave(t){
+    const order=line(t.home).order,at=order.indexOf(t.id);
+    if(at>=0)order.splice(at,1);
+    lead(t.home);
+}
+function adopt(w,name,at){
+    const id=String(w.internalId);
+    if(tiles[id])return;
+    const place=DATA.apps[key(w)],first=!holder(w);
+    const t={id:id,w:w,place:first&&place||null,first:first,home:name,goal:null,tries:0,total:0,told:false,least:null,moved:false,born:Date.now()};
+    insert(t,name,at);
+    return t;
+}
+function transfer(t,name,at){
+    const old=t.home;
+    leave(t);
+    if(isAuto(name)){insert(t,name,at);share(name);}else delete tiles[t.id];
+    compose(old);compose(name);
+}
+function arrive(w){
+    // The class, the title and the size of a new window can take a moment.
+    let ticks=0;
+    const id=String(w.internalId);
+    if(waiting[id])return;
+    waiting[id]=true;
+    (function look(){
+        if(w.deleted||tiles[id]||!waiting[id]){delete waiting[id];return;}
+        if(!tileable(w)){if(++ticks<WAIT)after(TICK,look);else delete waiting[id];return;}
+        delete waiting[id];
+        const place=holder(w)?null:DATA.apps[key(w)];
+        const name=place&&connected(place.output)?place.output:w.output&&String(w.output.name);
+        if(!isAuto(name))return;
+        adopt(w,name);share(name);compose(name);
+    })();
+}
+const waiting=Object.create(null);
+function screenAt(p){return screens().find(function(o){const g=o.geometry;
+    return p.x>=g.x&&p.y>=g.y&&p.x<g.x+g.width&&p.y<g.y+g.height;});}
+function inside(p,r){return p.x>=r.x&&p.y>=r.y&&p.x<r.x+r.width&&p.y<r.y+r.height;}
+function spot(w,p){
+    // Where a dragged window would go: trade with the one under the mouse, or enter beside it.
+    const screen=screenAt(p),name=screen&&String(screen.name);
+    if(!screen||!isAuto(name))return null;
+    const own=tiles[String(w.internalId)],same=own&&own.home===name;
+    const others=shown(name).filter(function(t){return t!==own&&t.goal;});
+    const over=others.find(function(t){return inside(p,t.goal);});
+    if(same)return over?{name:name,trade:over,rect:over.goal}:own.goal?{name:name,rect:own.goal}:null;
+    if(!over)return {name:name,at:undefined,rect:plain(usable(screen))};
+    const g=over.goal,up=screen.geometry.height>screen.geometry.width;
+    const end=up?p.y>g.y+g.height/2:p.x>g.x+g.width/2;
+    const half=up?{x:g.x,y:g.y+(end?g.height/2:0),width:g.width,height:g.height/2}:
+        {x:g.x+(end?g.width/2:0),y:g.y,width:g.width/2,height:g.height};
+    return {name:name,at:line(name).order.indexOf(over.id)+(end?1:0),rect:half};
+}
+function drop(w,p){
+    const id=String(w.internalId),t=tiles[id],to=spot(w,p),screen=screenAt(p);
+    if(!t){
+        if(to&&!w.fullScreen&&!mode(w)&&tileable(w)){adopt(w,to.name,to.at).moved=true;share(to.name);compose(to.name);}
+        return;
+    }
+    if(!to){if(screen&&!isAuto(String(screen.name)))transfer(t,String(screen.name));else compose(t.home);return;}
+    if(mode(w)&&to.name===t.home)return;  // Dropped on the top edge, to be maximized.
+    if(to.trade){
+        const o=to.trade,order=line(t.home).order,a=order.indexOf(id),b=order.indexOf(o.id);
+        order[a]=o.id;order[b]=id;
+        ['weight','hint','firm'].forEach(function(what){const mine=t[what];t[what]=o[what];o[what]=mine;});
+    }else if(to.name!==t.home){t.moved=true;transfer(t,to.name,to.at);return;}
+    compose(t.home);
+}
+function pulled(t){
+    // An edge was dragged: the neighbour of that edge gives or takes the difference.
+    const now=t.w.frameGeometry,goal=t.goal,cell=t.cell;
+    if(!goal||!cell)return;
+    const change=function(sizes,at,before,after){
+        const move=function(i,j,d){d=Math.max(120-sizes[i],Math.min(d,sizes[j]-120));sizes[i]+=d;sizes[j]-=d;};
+        if(Math.abs(after)>1&&at+1<sizes.length)move(at,at+1,after);
+        if(Math.abs(before)>1&&at>0)move(at,at-1,-before);
+        const mean=sizes.reduce(function(a,b){return a+b;},0)/sizes.length;
+        return sizes.map(function(s){return s/mean;});
+    };
+    const x=[now.x-goal.x,now.x+now.width-goal.x-goal.width],y=[now.y-goal.y,now.y+now.height-goal.y-goal.height];
+    const main=cell.up?y:x,cross=cell.up?x:y,column=cell.columns[cell.c];
+    line(t.home).cols[cell.columns.length]=change(cell.across.slice(),cell.c,main[0],main[1]);
+    change(cell.down.slice(),cell.r,cross[0],cross[1]).forEach(function(weight,i){column[i].weight=weight;});
+}
+function follow(w){
+    const id=String(w.internalId);
+    const listen=function(name,work){if(w[name]&&w[name].connect)w[name].connect(work);};
+    let kind='',start=null,at=null;
+    const again=function(){const t=tiles[id];if(t&&!busy(w))compose(t.home);};
+    listen('interactiveMoveResizeStarted',function(){const g=w.frameGeometry;start=plain(g);kind=w.resize?'resize':w.move?'move':'';});
+    listen('interactiveMoveResizeStepped',function(){
+        kind=w.resize?'resize':'move';at=null;
+        if(kind==='resize')return;
+        const p=workspace.cursorPos;at={x:p.x,y:p.y};
+        const to=(tiles[id]||tileable(w))&&spot(w,at);
+        if(to)workspace.showOutline(to.rect.x,to.rect.y,to.rect.width,to.rect.height);else workspace.hideOutline();
+    });
+    listen('interactiveMoveResizeFinished',function(){
+        workspace.hideOutline();
+        const p=at,resized=kind==='resize',t=tiles[id];
+        kind='';at=null;
+        // KWin first applies what its own screen edges do.
+        after(60,function(){
+            if(w.deleted||busy(w))return;
+            if(resized){if(t&&tiles[id]===t){if(!mode(w)&&!w.fullScreen)pulled(t);compose(t.home);}}
+            else if(p)drop(w,p);
+            else if(t)compose(t.home);
+        });
+    });
+    listen('frameGeometryChanged',function(){
+        const t=tiles[id];
+        if(t&&t.goal&&!busy(w)&&!w.fullScreen&&!mode(w)&&!near(w.frameGeometry,t.goal))later(t.home);
+    });
+    ['minimizedChanged','fullScreenChanged','desktopsChanged','activitiesChanged','tileChanged'].forEach(function(name){listen(name,again);});
+    listen('minimizedChanged',function(){const t=tiles[id];if(t&&!w.minimized){share(t.home);compose(t.home);}});
+    listen('maximizedChanged',function(){const t=tiles[id];if(t&&!mode(w)&&!busy(w))compose(t.home);});
+    listen('outputChanged',function(){
+        // Wait: a screen that went to sleep is still in the list for a moment.
+        after(300,function(){
+            if(w.deleted||!w.output||busy(w))return;
+            const t=tiles[id],name=String(w.output.name);
+            if(!t){if(isAuto(name)&&!(records[id]&&!records[id].done))arrive(w);return;}
+            if(t.home===name)return;
+            if(!connected(t.home)){t.from=t.from||t.home;transfer(t,name);}
+            else if(Date.now()-t.born<8000)compose(t.home);  // The program chose its own place while opening.
+            else{t.moved=true;transfer(t,name);}
+        });
+    });
+}
+function panel(w){
+    // The panel can come after the first windows, and the usable part of the screen changes.
+    if(!w||!w.dock)return;
+    if(w.frameGeometryChanged)w.frameGeometryChanged.connect(function(){after(300,composeAll);});
+    after(300,composeAll);after(2000,composeAll);
+}
+function returned(){
+    Object.keys(tiles).forEach(function(id){
+        const t=tiles[id],back=t.from||!t.moved&&t.place&&t.place.output;
+        if(back&&back!==t.home&&connected(back)){delete t.from;transfer(t,back);}
+    });
+    composeAll();
+}
+function keepSizes(name){
+    // The script is loaded again when a choice changes: the widths adjusted by hand stay.
+    const screen=screenNamed(name),list=shown(name);
+    if(!screen||list.length<2)return;
+    const area=usable(screen),up=area.height>area.width,columns=columnsOf(name,list,area);
+    const sizes=columns.map(function(c){const g=c[0].w.frameGeometry;return up?g.height:g.width;});
+    const total=sizes.reduce(function(a,b){return a+b;},0);
+    if(Math.abs(total-(up?area.height:area.width))<=4)
+        line(name).cols[sizes.length]=sizes.map(function(s){return s*sizes.length/total;});
+}
 function watch(w,existing){
     if(!w||!w.internalId)return;
-    let zone=null;
     if(w.interactiveMoveResizeStarted)w.interactiveMoveResizeStarted.connect(function(){
         const r=records[String(w.internalId)];if(r)stop(r);  // The person decides from here on.
-        zone=null;
     });
-    if(snapping&&w.normalWindow){
-        w.interactiveMoveResizeStepped.connect(function(){
-            zone=w.move&&w.resizeable?zoneAt(workspace.cursorPos):null;
-            if(zone)workspace.showOutline(zone.x,zone.y,zone.width,zone.height);else workspace.hideOutline();
-        });
-        w.interactiveMoveResizeFinished.connect(function(){
-            if(!zone)return;
-            const target=zone;zone=null;workspace.hideOutline();
-            if(!Number(w.maximizeMode)&&!w.fullScreen)w.frameGeometry=target;
-        });
-    }
+    if(AUTO.length){if(w.dock){panel(w);return;}follow(w);}
     const consider=function(){
-        const place=DATA.apps[key(w)];
-        if(place&&!records[String(w.internalId)])begin(w,place);
+        const id=String(w.internalId),place=DATA.apps[key(w)];
+        if(records[id]||tiles[id]||waiting[id]||!key(w)||!w.normalWindow)return;
+        const loose=LOOSE.indexOf(key(w))>=0;
+        if(place&&(loose||place.max||place.full||!isAuto(place.output)))begin(w,place);
+        else if(AUTO.length&&!loose)arrive(w);
     };
     if(existing){
-        if(NOW[key(w)]&&w===largest(key(w)))begin(w,NOW[key(w)]);
-        else if(DATA.apps[key(w)]&&program(w))
-            records[String(w.internalId)]={w:w,placed:true,done:true,timer:{stop:function(){},start:function(){}}};
+        const now=NOW[key(w)],mine=now&&w===largest(key(w));
+        if(mine&&(now.max||now.full||!isAuto(now.output)||LOOSE.indexOf(key(w))>=0)){begin(w,now);return;}
+        const name=mine&&connected(now.output)?now.output:w.output&&String(w.output.name);
+        if(isAuto(name)&&tileable(w)){adopt(w,name);return;}
+        if(DATA.apps[key(w)]&&program(w))
+            records[String(w.internalId)]={w:w,place:DATA.apps[key(w)],placed:true,done:true,timer:{stop:function(){},start:function(){}}};
         return;
     }
     if(w.windowClassChanged)w.windowClassChanged.connect(consider);
+    // Steam takes the time of its login to become the main window.
+    if(AUTO.length&&w.captionChanged&&key(w)==='steam')w.captionChanged.connect(consider);
     consider();
 }
 function largest(name){
@@ -182,13 +499,22 @@ function largest(name){
 }
 workspace.windowAdded.connect(function(w){watch(w,false);});
 workspace.windowRemoved.connect(function(w){
-    const id=String(w.internalId),r=records[id];if(r){stop(r);delete records[id];}
+    const id=String(w.internalId),r=records[id],t=tiles[id];
+    delete waiting[id];
+    if(r){r.done=true;r.timer.stop();delete records[id];}
+    if(t){leave(t);delete tiles[id];compose(t.home);}
 });
 if(workspace.screensChanged)workspace.screensChanged.connect(function(){
     Object.keys(records).forEach(function(id){const r=records[id];
         if(r.missing&&!r.done&&screenOf(r.place)){r.missing=false;r.ticks=0;step(r);}});
+    if(AUTO.length)after(700,returned);
 });
-all().slice().forEach(function(w){watch(w,true);});
+if(AUTO.length)['currentDesktopChanged','currentActivityChanged','virtualScreenGeometryChanged'].forEach(function(name){
+    if(workspace[name]&&workspace[name].connect)workspace[name].connect(function(){after(60,composeAll);});});
+// From left to right, so a window that is already in its part does not change place.
+all().slice().sort(function(a,b){return a.frameGeometry.x-b.frameGeometry.x||a.frameGeometry.y-b.frameGeometry.y;})
+    .forEach(function(w){watch(w,true);});
+AUTO.forEach(function(name){keepSizes(name);share(name);compose(name);});
 })();
 '''
 
@@ -246,11 +572,11 @@ def load():
     except ValueError as error:
         raise RuntimeError(f'O registro de lugares está danificado: {PLACES}') from error
     if (not isinstance(data, dict) or data.get('schema') != 1 or not isinstance(data.get('apps'), dict)
-            or not isinstance(data.get('divisions'), dict) or not all(map(valid_place, data['apps'].values()))
-            or not all(isinstance(item, dict) and isinstance(item.get('zones'), list) and all(map(valid_zone, item['zones']))
-                       for item in data['divisions'].values())):
+            or not all(map(valid_place, data['apps'].values()))
+            or not all(isinstance(data.get(name, []), list) and all(isinstance(item, str) for item in data.get(name, []))
+                       for name in ('auto', 'loose'))):
         raise RuntimeError(f'O registro de lugares não foi reconhecido: {PLACES}')
-    return data
+    return {**json.loads(json.dumps(EMPTY)), **data, 'divisions': {}}
 
 
 def slim(apps):
@@ -261,7 +587,7 @@ def slim(apps):
 def code_for(data, now=None):
     # DATA goes last: a program name is text of others and must not be replaced again.
     return (ENGINE.replace('__COMMON__', COMMON).replace('__NOW__', json.dumps(slim(now or {})))
-            .replace('__DATA__', json.dumps({'apps': slim(data['apps']), 'divisions': data['divisions']})))
+            .replace('__DATA__', json.dumps({'apps': slim(data['apps']), 'auto': data['auto'], 'loose': data['loose']})))
 
 
 def bus():
@@ -329,7 +655,7 @@ def survey():
     best = {}
     for window in received[0]['windows']:
         size = window['rect']['width'] * window['rect']['height']
-        if window['key'] != CENTRAL and (window['key'] not in best or size > best[window['key']][0]):
+        if window['key'] not in best or size > best[window['key']][0]:
             best[window['key']] = size, window
     return {'outputs': received[0]['outputs'], 'windows': [window for _size, window in best.values()]}
 
@@ -408,7 +734,7 @@ def enable(state):
 
 def apply(data, now=None, *, save=True):
     """Keep the choices, load them in this session and at every login."""
-    active = bool(data['apps'] or any(item.get('snap') for item in data['divisions'].values()))
+    active = bool(data['apps'] or data['auto'])
     if save:
         write(PLACES, json.dumps(data, ensure_ascii=False, indent=1) + '\n')
         if active:
@@ -416,7 +742,7 @@ def apply(data, now=None, *, save=True):
             write(PACKAGE / 'contents/code/main.js', code_for(data))
         enable(active)
         # Callas OS has a memory just for Discord. Two owners of one window would fight.
-        quiet('systemctl', '--user', 'stop' if 'discord' in data['apps'] else 'start', DISCORD_SERVICE)
+        quiet('systemctl', '--user', 'stop' if 'discord' in data['apps'] or data['auto'] else 'start', DISCORD_SERVICE)
     if active or now:
         path = STATE / 'janelas-sessao.js'
         write(path, code_for(data, now))
@@ -433,7 +759,7 @@ def state():
     for window in seen['windows']:
         window.update(describe(window, entries, by_class), leak=leak(window, seen['outputs']))
     return {**seen, 'windows': sorted(seen['windows'], key=lambda item: item['name'].casefold()),
-            'apps': data['apps'], 'divisions': data['divisions']}
+            'apps': data['apps'], 'auto': data['auto'], 'loose': data['loose']}
 
 
 def save_places(keys, *, only_new=False):
@@ -448,16 +774,38 @@ def save_places(keys, *, only_new=False):
         raise ValueError('Abra o programa e deixe a janela no lugar certo antes de guardar.')
     now = {}
     for window in chosen:
-        place = place_of(window, current['outputs'])
-        old = data['apps'].get(window['key'], {})
-        output = next(item for item in current['outputs'] if item['name'] == window['output'])
-        if old.get('zone') and old['output'] == place['output'] and same_as_zone(place, old['zone'], output):
-            place = {'output': old['output'], 'zone': old['zone']}  # Still in its part of the divided screen.
-        data['apps'][window['key']] = {**place, 'name': window['name'], 'icon': window['icon']}
+        learn(data, window, current['outputs'])
         if window['leak']:
             now[window['key']] = data['apps'][window['key']]
     apply(data, now)
     print('Lugar guardado: ' + ', '.join(window['name'] for window in chosen) + '.')
+
+
+def sides(output):
+    return SIDES_UP if output['rect']['height'] > output['rect']['width'] else SIDES
+
+
+def learn(data, window, outputs):
+    """The place where the program is now. In a screen with the automatic fit, that is the screen and the side."""
+    place, old = place_of(window, outputs), data['apps'].get(window['key'], {})
+    output = next(item for item in outputs if item['name'] == window['output'])
+    if output['name'] in data['auto'] and window['key'] not in data['loose']:
+        if not (old.get('max') and window['max']):
+            rect, area = window['rect'], output['area']
+            portrait = sides(output) is SIDES_UP
+            middle = ((rect['y'] + rect['height'] / 2 - area['y']) / area['height'] if portrait
+                      else (rect['x'] + rect['width'] / 2 - area['x']) / area['width'])
+            place = {'output': output['name'], 'zone': sides(output)['direita' if middle > .55 else 'esquerda']}
+            # A half chosen by the person stays a half; any other program fills what is free.
+            if not (old.get('zone') and not old.get('fill') and not old.get('max')):
+                place['fill'] = True
+                if .45 <= middle <= .55:
+                    place['zone'] = [0, 0, 1, 1]
+        else:
+            place = {**old, 'output': output['name']}
+    elif old.get('zone') and not old.get('fill') and old['output'] == place['output'] and same_as_zone(place, old['zone'], output):
+        place = {'output': old['output'], 'zone': old['zone']}
+    data['apps'][window['key']] = {**place, 'name': window['name'], 'icon': window['icon']}
 
 
 def same_as_zone(place, zone, output):
@@ -467,43 +815,69 @@ def same_as_zone(place, zone, output):
     return not place['max'] and not place['full'] and all(abs(a - b) <= 2 for a, b in zip(place['rect'], expected))
 
 
-def forget(key):
-    data = load()
-    if key not in data['apps']:
-        raise ValueError('Esse programa não tem lugar guardado.')
-    name = data['apps'].pop(key).get('name') or key
-    apply(data)
-    print(f'{name} volta a abrir onde o KDE escolher.')
+def other_tiler():
+    """Another extension that moves every window. Two of them would fight."""
+    settings = ConfigParser(interpolation=None, strict=False)
+    settings.optionxform = str
+    try:
+        settings.read(CONFIG / 'kwinrc', encoding='utf-8')
+    except (OSError, ConfigError, UnicodeDecodeError):
+        return ''
+    return next((name for name in OTHER_TILERS
+                 if settings.get('Plugins', name + 'Enabled', fallback='').strip().lower() == 'true'), '')
 
 
-def divide(request):
-    """Put programs side by side now and, when asked, every time they open."""
-    output, zones, keys = request.get('output'), request.get('zones'), request.get('apps')
-    if (not isinstance(output, str) or not isinstance(zones, list) or not 1 <= len(zones) <= 9
-            or not all(map(valid_zone, zones)) or not isinstance(keys, list) or len(keys) != len(zones)
-            or any(key is not None and not isinstance(key, str) for key in keys)):
-        raise ValueError('Divisão inválida.')
-    used = [key for key in keys if key]
-    if len(used) != len(set(used)):
-        raise ValueError('Escolha um programa diferente para cada parte da tela.')
-    current = state()
-    if output not in [item['name'] for item in current['outputs']]:
+def set_auto(names):
+    """Screens where the windows fit by themselves. Turning one on keeps each open program where it is."""
+    current, data = state(), load()
+    known = {item['name'] for item in current['outputs']}
+    new = [name for name in names if name not in data['auto']]
+    if not set(new) <= known:
         raise ValueError('Esse monitor não está ligado.')
-    data, now = load(), {}
-    known = {**data['apps'], **{window['key']: window for window in current['windows']}}
-    for key, zone in zip(keys, zones):
-        if not key:
-            continue
-        if key not in known:
-            raise ValueError('Um dos programas foi fechado. Escolha de novo.')
-        now[key] = {'output': output, 'zone': zone, 'name': known[key]['name'], 'icon': known[key]['icon']}
-    data['divisions'][output] = {'zones': zones, 'snap': bool(request.get('snap'))}
-    if request.get('always'):
-        data['apps'].update(now)
+    if names and (other := other_tiler()):
+        raise ValueError(f'A extensão {other} do KDE já organiza as janelas. Desligue-a em Configurações do KDE, '
+                         'Scripts do KWin, e tente de novo.')
+    # A screen that is off now keeps its choice.
+    data['auto'] = list(dict.fromkeys([*names, *(name for name in data['auto'] if name not in known)]))
+    for window in current['windows']:
+        if window['output'] in new and window['key'] not in data['loose']:
+            learn(data, window, current['outputs'])
+    apply(data)
+    if not names:
+        print('Encaixe automático desligado. As janelas ficam onde você deixar.')
+    else:
+        print('Encaixe automático ligado.' if new else 'Encaixe automático atualizado.')
+
+
+def choose(key, output, kind):
+    """Where one program opens: a screen and, when wanted, a side of it."""
+    current, data = state(), load()
+    window = next((item for item in current['windows'] if item['key'] == key), None)
+    known = window or data['apps'].get(key)
+    screen = next((item for item in current['outputs'] if item['name'] == output), None)
+    if known is None:
+        raise ValueError('Esse programa foi fechado. Abra de novo e escolha.')
+    if kind not in ('livre', 'solto') and screen is None:
+        raise ValueError('Esse monitor não está ligado.')
+    now = {}
+    if key in data['loose']:
+        data['loose'].remove(key)
+    if kind in ('livre', 'solto'):
+        data['apps'].pop(key, None)
+        if kind == 'solto':
+            data['loose'].append(key)
+    elif kind in ('tela', 'maximizado', *SIDES):
+        place = {'output': output, 'zone': sides(screen).get(kind, [0, 0, 1, 1])}
+        if kind == 'tela':
+            place['fill'] = True
+        if kind == 'maximizado':
+            place['max'] = True
+        data['apps'][key] = {**place, 'name': known['name'], 'icon': known['icon']}
+        now[key] = data['apps'][key]
+    else:
+        raise ValueError('Lugar inválido.')
     apply(data, now)
-    names = [item['name'] for item in now.values()]
-    print(('Pronto: ' + ' e '.join(filter(None, (', '.join(names[:-1]), names[-1]))) + (
-        ' na tela dividida.' if len(names) > 1 else ' no lugar.')) if names else 'Divisão guardada.')
+    print(f"{known['name']}: " + {'livre': 'abre onde o KDE escolher.', 'solto': 'fica solto, sem encaixar.'}.get(kind, 'lugar guardado.'))
 
 
 def renew():
@@ -538,10 +912,10 @@ def main(arguments):
             save_places(keys)
         case ['--guardar-novos', *keys] if keys:
             save_places(keys, only_new=True)
-        case ['--esquecer', key]:
-            forget(key)
-        case ['--dividir', request]:
-            divide(json.loads(request))
+        case ['--encaixe', *names]:
+            set_auto(names)
+        case ['--lugar', key, output, kind]:
+            choose(key, output, kind)
         case ['--renovar']:
             renew()
         case ['--remover']:

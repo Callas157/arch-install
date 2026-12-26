@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.77.0 — 2026-12-26
+
+- **Encaixe automático**: em **Monitores e janelas → Janelas**, ligue uma vez e as janelas abertas de cada monitor dividem a tela sozinhas. Abriu, fechou, minimizou ou saiu do maximizado, todas se ajustam. Arrastar uma para cima de outra troca as duas de lugar, e puxar a borda ajusta a vizinha. Jogos e telas cheias ficam de fora.
+- **Onde cada programa abre** agora é uma lista: escolha o monitor e a metade da tela, por exemplo Discord na metade direita do secundário.
+- Corrigido o Discord ir para o monitor principal: a tela Janelas já abria com o monitor principal marcado. A parte "Dividir a tela" saiu, e ligar o encaixe guarda cada programa no monitor em que ele está.
+- A própria Central também se encaixa e pode ter lugar guardado.
+- A barra larga de Janelas saiu da Estação de trabalho. Ela fica junto de Monitores, no mesmo quadro.
+
 ## 3.76.2 — 2026-12-26
 
 - Instalar ou atualizar o **Ventoy** pela Central também não para mais quando o limite de consultas do GitHub acaba: ela lê a versão e a verificação de segurança na página oficial do Ventoy.
