@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.87.2 — 2026-12-26
+
+- **Preparar para Fortnite**: as instruções da BIOS para placas ASUS só pedem **Secure Boot Mode → Custom** se essa opção aparecer. Placas como a TUF Gaming B550M-Plus não têm a opção e vão direto a **Key Management → Clear Secure Boot Keys**.
+
 ## 3.87.1 — 2026-12-26
 
 - **Instalador sem o limite de consultas do GitHub**: a instalação não usa mais as consultas que o GitHub limita a 60 por hora para cada internet. Antes, instalar várias vezes seguidas, ou dividir a internet com outros aparelhos, podia parar a instalação no começo.

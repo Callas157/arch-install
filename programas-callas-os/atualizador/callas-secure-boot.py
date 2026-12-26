@@ -581,8 +581,9 @@ def secure_boot_step():
 
 
 def firmware_steps():
-    clear = ('Em Boot → Secure Boot, mude Secure Boot Mode para Custom, abra Key Management e escolha '
-             'Clear Secure Boot Keys. Não reinstale as chaves padrão.' if asus_board() else
+    # Some ASUS boards, such as the TUF Gaming B550M-Plus, have no Secure Boot Mode option.
+    clear = ('Em Boot → Secure Boot, abra Key Management e escolha Clear Secure Boot Keys. Se aparecer a opção '
+             'Secure Boot Mode, mude-a antes para Custom. Não reinstale as chaves padrão.' if asus_board() else
              'Em Secure Boot, limpe as chaves (Clear Secure Boot Keys). Não restaure as chaves de fábrica.')
     return ['Ative TPM 2.0 (fTPM ou PTT) e IOMMU (AMD-Vi ou VT-d).', clear, secure_boot_step(), 'Salve e saia.']
 

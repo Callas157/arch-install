@@ -261,6 +261,7 @@ class EacSetupTests(unittest.TestCase):
         machine.vendor.write_text('ASUSTeK COMPUTER INC.\n')
         self.assertIn('OS Type para Windows UEFI Mode', boot.firmware_message())
         self.assertIn('Clear Secure Boot Keys', boot.firmware_message())
+        self.assertIn('Se aparecer a opção Secure Boot Mode', boot.firmware_message())
 
     def test_vendor_entry_joins_the_end_of_the_boot_order(self):
         """UEFI in the VM deleted an entry that existed outside BootOrder."""
