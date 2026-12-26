@@ -109,6 +109,44 @@ class DefaultsGuiTests(unittest.TestCase):
             run.call_args.args[2](0, 'ok', '')
             self.assertIn('Haruna desinstalado', refresh.call_args.kwargs['message'])
 
+    def test_each_program_asks_flatpak_or_native_before_downloading(self):
+        def program(key, title, flatpak):
+            options = [dict(id='native:' + key, source='repo', name=key), dict(id='flatpak:' + flatpak, source='flatpak', name=flatpak)]
+            return dict(ROWS[0], id='native:' + key, name=key, title=title, source='repo', options=options)
+        window = gui.Window(); dialog = gui.NativeAppsDialog(window); dialog.controller = window
+        dialog.apps = [program('okular', 'Okular', 'org.kde.okular'), program('ark', 'Ark', 'org.kde.ark'), dict(ROWS[0])]
+        dialog.render_cards()
+        def press(label): next(button for button in window.notice.buttons if button.text() == label).click()
+        with patch.object(dialog, 'run_helper') as run, patch.object(window, 'wait_for_operation', return_value=False):
+            dialog.launch_or_install(dialog.apps[0])
+            press('Cancelar'); run.assert_not_called()
+            dialog.launch_or_install(dialog.apps[0]); press('Flatpak')
+            self.assertEqual(run.call_args.args[0][2:], ['flatpak:org.kde.okular'])
+            everything = ['native:okular', 'native:ark', 'native:spotify']
+            dialog.install_ids(everything); press('Flatpak')
+            self.assertEqual(run.call_args.args[0][2:], ['flatpak:org.kde.okular', 'flatpak:org.kde.ark', 'native:spotify'])
+            dialog.install_ids(everything); press('Um a um'); press('Nativo'); press('Flatpak')
+            self.assertEqual(run.call_args.args[0][2:], ['native:okular', 'flatpak:org.kde.ark', 'native:spotify'])
+
+    def test_official_discord_and_its_flatpak_share_one_card(self):
+        def official(installed=False):
+            return dict(id='extra:discord', name='discord', title='Discord', source='extra', installed=installed, notice='Oficial.', missing=[])
+        flatpak = dict(id='flatpak:com.discordapp.Discord', name='com.discordapp.Discord', title='Discord', source='flatpak',
+                       installed=False, alternative='discord', missing=[])
+        card = official()
+        self.assertEqual(gui.join_versions([flatpak], [card]), [])
+        self.assertEqual([option['id'] for option in card['options']], ['extra:discord', 'flatpak:com.discordapp.Discord'])
+        self.assertIn('não detecta', gui.version_text(card, card['options'][1], False))
+        card = official(True)
+        self.assertEqual(gui.join_versions([flatpak], [card]), []); self.assertNotIn('options', card)
+        window = gui.Window(); dialog = gui.NativeAppsDialog(window); dialog.controller = window
+        card = official(); gui.join_versions([flatpak], [card])
+        with patch.object(dialog, 'run_helper') as run, patch.object(window, 'wait_for_operation', return_value=False):
+            dialog.launch_or_install(card); window.notice.buttons[0].click()
+            self.assertEqual(run.call_args.args[0], ['--install', 'discord'])
+            dialog.launch_or_install(card); window.notice.buttons[1].click()
+            self.assertEqual(run.call_args.args[0][2:], ['flatpak:com.discordapp.Discord'])
+
     def test_restore_uses_only_confirmed_ids_and_refreshes_after_failure(self):
         dialog = gui.NativeAppsDialog(); dialog.apps = [dict(ROWS[0])]; dialog.render_cards()
         with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.Yes), \

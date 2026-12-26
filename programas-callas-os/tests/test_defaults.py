@@ -130,6 +130,37 @@ class DefaultsTests(unittest.TestCase):
             self.helper.update_one('fixture', 'native:haruna')
             apps.return_value.install.assert_not_called()
 
+    def test_flatpak_choice_is_followed_and_survives_callas_os_update(self):
+        mission = next(entry for entry in self.helper.defaults() if entry['name'] == 'mission-center')
+        flatpak = 'io.missioncenter.MissionCenter'
+        installed = {'native': {}, 'flatpak': {}}
+        row = self.helper.offer(mission, installed, local_only=True)
+        self.assertEqual([option['id'] for option in row['options']], ['native:mission-center', 'flatpak:' + flatpak])
+        def install(entry, user): installed[self.apps.family(entry)][entry['name']] = '1'
+        def pending():
+            entries = [entry for entry in self.apps.catalog() if entry['name'] in ('mission-center', flatpak)]
+            settled = [entry for entry in entries if entry['state'] == 'absent']
+            return self.apps.plan(entries, installed, settled)
+        with tempfile.TemporaryDirectory() as temp, patch.object(self.apps, 'STATE', Path(temp)), \
+                patch.object(self.helper, 'apps_module', return_value=self.apps), \
+                patch.object(self.apps, 'inventory', side_effect=lambda: installed), \
+                patch.object(self.apps, 'install', side_effect=install):
+            self.helper.restore('fixture', ['flatpak:' + flatpak])
+            self.assertEqual(installed, {'native': {}, 'flatpak': {flatpak: '1'}})
+            self.assertEqual(pending(), [])
+            row = self.helper.offer(mission, installed, local_only=True)
+            self.assertEqual((row['id'], row['source'], row['installed']), ('flatpak:' + flatpak, 'flatpak', True))
+            self.assertNotIn('options', row)
+            with patch.object(self.apps, 'command') as command:
+                self.helper.update_one('fixture', 'flatpak:' + flatpak)
+            self.assertEqual(command.call_args.args[0][-1], 'app/' + flatpak)
+            # Back to the native package: Callas OS Update takes care of it again.
+            installed['flatpak'].clear()
+            self.apps.remember_removal('flatpak', flatpak)
+            self.helper.restore('fixture', ['native:mission-center'])
+            self.assertEqual(self.apps.removed_choices(), set())
+            self.assertEqual(pending(), [])
+
     def test_catalog_excludes_drivers_and_retired_apps(self):
         entries = self.helper.defaults()
         self.assertIn('spotify', [entry['name'] for entry in entries])

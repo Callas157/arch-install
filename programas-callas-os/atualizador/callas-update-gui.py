@@ -1081,6 +1081,31 @@ def program_notices(apps):
                    if app['source'] == 'native' and app.get('notice'))
 
 
+FLATPAK_NOTES = {'Discord': 'Em Flatpak, o Discord não detecta seus jogos.'}
+
+
+def version_kind(option):
+    return 'Flatpak' if option['source'] == 'flatpak' else 'Nativo'
+
+
+def version_text(app, option, recommended):
+    text = {'flatpak': 'vem do Flathub e roda separado do sistema.',
+            'aur': 'vem do AUR e é montado neste computador.',
+            'extra': app.get('notice', '')}.get(option['source'], 'pacote dos repositórios do seu sistema.')
+    if option['source'] == 'flatpak' and app['title'] in FLATPAK_NOTES: text += ' ' + FLATPAK_NOTES[app['title']]
+    return f'• {version_kind(option)}{" (recomendado)" if recommended else ""}: {text}'
+
+
+def join_versions(apps, extras):
+    """The Flatpak of a program the Central installs from its site becomes the other version of the same card."""
+    official = {app['name']: app for app in extras}
+    for app in apps:
+        extra = official.get(app.get('alternative'))
+        if extra and not extra['installed']:
+            extra['options'] = [{key: item.get(key) for key in ('id', 'source', 'name', 'missing')} for item in (extra, app)]
+    return [app for app in apps if not app.get('alternative')]
+
+
 def app_desktop_entry(app):
     output = subprocess.check_output(['/usr/bin/pacman', '-Qlq', '--', app['name']],
                                      text=True, timeout=4)
@@ -1307,11 +1332,47 @@ class NativeAppsDialog(QDialog):
         self.report(text)
 
     def ask(self, title, text, label, callback, refuse='Cancelar'):
+        self.ask_options(title, text, ((label, callback), (refuse, lambda: None)))
+
+    def ask_options(self, title, text, options):
         controller = getattr(self, 'controller', None)
         if controller is not None:
-            controller.show_notice(title, text, ((label, callback), (refuse, lambda: None)))
+            controller.show_notice(title, text, options)
         elif QMessageBox.question(self, title, text) == QMessageBox.Yes:
-            callback()
+            options[0][1]()
+
+    def choose_versions(self, apps, proceed):
+        """Ask Flatpak or native for each program that has both; proceed receives the chosen versions."""
+        password = '\n\nA senha de administrador pode ser pedida.'
+
+        def chosen(app, option): return dict(app, options=None, **option)
+
+        def same(kind):
+            proceed([next((chosen(app, option) for option in app.get('options') or () if version_kind(option) == kind), app)
+                     for app in apps])
+
+        def each(index=0, ready=()):
+            if index == len(apps):
+                proceed(list(ready)); return
+            app = apps[index]
+            if not app.get('options'):
+                each(index + 1, (*ready, app)); return
+            text = '\n\n'.join(version_text(app, option, not place) for place, option in enumerate(app['options']))
+            self.ask_options(f'{app["title"]}: qual versão?', text + password, (
+                *((version_kind(option), lambda option=option: each(index + 1, (*ready, chosen(app, option))))
+                  for option in app['options']), ('Cancelar', lambda: None)))
+
+        several = [app for app in apps if app.get('options')]
+        if len(several) < 2:
+            each(); return
+        text = 'Estes programas têm versão nativa e em Flatpak: ' + ', '.join(app['title'] for app in several) + '.'
+        single = [app['title'] for app in apps if app not in several]
+        if single: text += '\n\nCom uma versão só: ' + ', '.join(single) + '.'
+        text += ''.join('\n\n' + FLATPAK_NOTES[app['title']] for app in several if app['title'] in FLATPAK_NOTES)
+        first = version_kind(several[0]['options'][0])
+        kinds = (first, 'Flatpak' if first == 'Nativo' else 'Nativo')
+        self.ask_options(f'Instalar {len(apps)} programas: qual versão?', text + password, (
+            *((kind, lambda kind=kind: same(kind)) for kind in kinds), ('Um a um', each), ('Cancelar', lambda: None)))
 
     def offer_restart(self, title='Reiniciar o PC agora?', text=''):
         def restart():
@@ -1424,6 +1485,7 @@ class NativeAppsDialog(QDialog):
                   'claude': 'Anthropic', 'extra': app.get('origin', '')}[app['source']]
         system = app['source'] == 'native' and app.get('removal', {}).get('blocked') and not self.updatable(app)
         if system: source = 'Do sistema'
+        if app.get('options'): source = ' ou '.join(map(version_kind, app['options']))
         version = app['version'] if app['installed'] and app['version'] != 'Não informada' else ''
         pending = app.get('pending')
         if pending: version = 'sai ao reiniciar' if pending == 'remove' else 'falta reiniciar'
@@ -1497,7 +1559,9 @@ class NativeAppsDialog(QDialog):
                 'sai do sistema' if app['pending'] == 'remove' else 'aparece') + ' depois de reiniciar. ')
             return
         if not app['installed']:
-            if app['source'] in ('codex', 'claude', 'extra'):
+            if app['source'] == 'extra' and app.get('options'):
+                if not self.waiting(): self.choose_versions([app], self.install_chosen)
+            elif app['source'] in ('codex', 'claude', 'extra'):
                 self.change_program(app, 'Instalar', confirmed=False)
             else:
                 self.install_ids([app['id']])
@@ -1816,6 +1880,7 @@ class NativeAppsDialog(QDialog):
                              version='.'.join(map(str, version)) if version else '')
                 # The Codex installer prepares Arch dependencies.
                 extra = [codex] if installed or not PORTABLE else []
+                apps = join_versions(apps, extras)
                 pinned = [app for app in extras if app['name'] == 'smart-video']
                 extra += [app for app in extras if app not in pinned]
                 rows = [claude_program(), *pinned, *sorted([*apps, *extra], key=lambda app: app['title'].casefold())]
@@ -1849,7 +1914,24 @@ class NativeAppsDialog(QDialog):
         if self.busy or not ids or self.waiting(): return
         selected = [app for app in self.apps if app['id'] in ids and not app['installed']]
         if len(selected) != len(ids): return
-        if not confirmed and self.ask_missing(selected, lambda: self.install_ids(ids, True)):
+        if not confirmed and any(app.get('options') for app in selected):
+            self.choose_versions(selected, self.install_chosen)
+        else:
+            self.install_apps(selected, confirmed)
+
+    def install_chosen(self, selected):
+        """The question about the version already confirmed the installation; only what it did not say is asked."""
+        def proceed():
+            if selected[0]['source'] == 'extra': self.change_program(selected[0], 'Instalar', confirmed=True)
+            else: self.install_apps(selected, True)
+        if not self.ask_missing(selected, proceed):
+            if program_notices(selected): self.install_apps(selected)
+            else: proceed()
+
+    def install_apps(self, selected, confirmed=False):
+        if self.busy or self.waiting(): return
+        ids = [app['id'] for app in selected]
+        if not confirmed and self.ask_missing(selected, lambda: self.install_apps(selected, True)):
             return
         if not confirmed:
             one = len(selected) == 1
@@ -1858,7 +1940,7 @@ class NativeAppsDialog(QDialog):
             if not PORTABLE: text += ' O Callas OS Update volta a manter ' + ('este programa.' if one else 'estes programas.')
             notices = program_notices(selected)
             self.ask(f'Instalar {selected[0]["title"]}?' if one else f'Instalar {len(selected)} programas?',
-                     text + notices, 'Sim' if notices else 'Instalar', lambda: self.install_ids(ids, True),
+                     text + notices, 'Sim' if notices else 'Instalar', lambda: self.install_apps(selected, True),
                      'Não' if notices else 'Cancelar')
             return
         self.begin('Instalando ' + (selected[0]['title'] if len(selected) == 1 else f'{len(selected)} programas') + '…')

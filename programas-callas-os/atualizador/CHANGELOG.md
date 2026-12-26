@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 3.84.0 — 2026-12-26
+
+- **Flatpak ou nativo: agora a Central pergunta ao baixar um programa.** O cartão mostra "Nativo ou Flatpak", e a pergunta diz qual é o recomendado naquele sistema. Vale para o Callas OS e para as outras distribuições.
+- Só aparecem as versões que existem no sistema em uso. Onde há uma só, a Central instala direto, sem perguntar. No Bazzite, os programas continuam em Flatpak.
+- No Fedora, Debian, Ubuntu e openSUSE, a Central confere os repositórios ativos antes de oferecer a versão nativa. Se o Mission Center existir em um deles, a escolha aparece; se não, vem o Flatpak.
+- Discord e Epic Games também têm a escolha. A versão oficial do Discord segue recomendada, com o aviso de que em Flatpak ele não detecta seus jogos.
+- Ao marcar vários programas, dá para escolher uma versão para todos ou decidir um a um.
+- Atualizar e desinstalar seguem a versão escolhida, e o Callas OS Update não traz de volta a outra. Quem já tem um programa instalado continua com a mesma versão.
+
 ## 3.83.0 — 2026-12-26
 
 - **Mission Center nativo e já configurado**: o gerenciador de tarefas do Callas OS agora é o pacote oficial do Arch, no lugar do Flatpak. É só clicar e abrir, sem senha.

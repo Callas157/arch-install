@@ -16,7 +16,8 @@ BAZZITE = {'family': 'fedora', 'manager': 'rpm-ostree', 'immutable': True}
 FEDORA = {'family': 'fedora', 'manager': 'dnf', 'immutable': False}
 ENTRIES = {entry['name']: entry for entry in
            json.loads((ROOT / 'atualizador/callas-apps.json').read_text())['defaults']}
-SOURCES = json.loads((ROOT / 'central/callas-portable-apps.json').read_text())['applications']
+with patch.object(apps, 'CATALOG', ROOT / 'atualizador/callas-apps.json'):
+    SOURCES = apps.catalog()[1]
 
 
 def choose(name, platform, native=(), flatpaks=(), **options):
@@ -59,6 +60,57 @@ class SourceTests(unittest.TestCase):
     def test_programs_from_extra_repositories_are_not_offered_as_native(self):
         self.assertIsNone(choose('steam', FEDORA, flatpak=False))
         self.assertEqual(choose('gnome-disk-utility', FEDORA), ('native', 'gnome-disk-utility', False))
+
+    def versions(self, name, platform, **options):
+        return apps.versions(ENTRIES[name], SOURCES[name], platform, **options)
+
+    def test_both_versions_are_offered_only_where_they_exist(self):
+        mission, flatpak = 'mission-center', ('flatpak', 'io.missioncenter.MissionCenter')
+        self.assertEqual(self.versions(mission, ARCH), [('native', mission), flatpak])
+        self.assertEqual(self.versions(mission, BAZZITE), [flatpak])
+        # Fedora does not have it, unless a repository enabled by the person does.
+        self.assertEqual(self.versions(mission, FEDORA), [flatpak])
+        self.assertEqual(self.versions(mission, FEDORA, offered={'okular'}), [flatpak])
+        self.assertEqual(self.versions(mission, FEDORA, offered={mission}), [flatpak, ('native', mission)])
+        self.assertEqual(self.versions('okular', FEDORA), [('flatpak', 'org.kde.okular'), ('native', 'okular')])
+        self.assertEqual(self.versions('spotify', ARCH, aur=True), [('aur', 'spotify'), ('flatpak', 'com.spotify.Client')])
+
+    def test_flatpak_programs_keep_their_recommendation_on_arch(self):
+        bazaar = 'io.github.kolunmi.Bazaar'
+        self.assertEqual(self.versions(bazaar, ARCH, repository={'bazaar'}, aur=True),
+                         [('flatpak', bazaar), ('native', 'bazaar')])
+        # Not in this repository, and the AUR does not have it either.
+        self.assertEqual(self.versions(bazaar, ARCH, aur=True), [('flatpak', bazaar)])
+        self.assertEqual(self.versions('com.vysp3r.ProtonPlus', ARCH, aur=True)[1], ('aur', 'protonplus'))
+
+    def test_repositories_answer_which_packages_exist(self):
+        policy = ('okular:\n  Installed: (none)\n  Candidate: 4:25\n  Version table:\nsteam:\n  Installed: (none)\n'
+                  '  Candidate: (none)\nsteam-installer:\n  Installed: (none)\n  Candidate: 1:1\n')
+        xml = '<solvable status="not-installed" name="okular" kind="package"/>'
+        names = ['okular', 'steam', 'steam-installer']
+        with patch.object(apps, 'query', side_effect=[policy, '']):
+            self.assertEqual(apps.offered_packages('apt', names), {'okular'})
+        with patch.object(apps, 'query', side_effect=[policy, 'i386\n']):
+            self.assertEqual(apps.offered_packages('apt', names), {'okular', 'steam-installer'})
+        with patch.object(apps, 'query', return_value='okular\n'):
+            self.assertEqual(apps.offered_packages('dnf', names), {'okular'})
+        with patch.object(apps, 'query', return_value=xml):
+            self.assertEqual(apps.offered_packages('zypper', names), {'okular'})
+        with patch.object(apps, 'query', return_value=''):
+            self.assertIsNone(apps.offered_packages('dnf', names))
+
+    def test_the_picked_version_is_the_one_installed(self):
+        options = [dict(id='native:okular', source='native', name='okular', missing=[]),
+                   dict(id='flatpak:org.kde.okular', source='flatpak', name='org.kde.okular', missing=[])]
+        row = dict(options[0], title='Okular', installed=False, options=options)
+        with patch.object(apps, 'rows', return_value=[row]), patch.object(apps, 'run') as run, \
+                patch.object(apps, 'flathub_scope', return_value='system'), \
+                patch.object(apps, 'native_transaction') as native:
+            apps.install(['flatpak:org.kde.okular'])
+            self.assertEqual(run.call_args.args[0][-1], 'org.kde.okular')
+            native.assert_not_called()
+            apps.install(['native:okular'])
+            native.assert_called_once_with('install', 'okular')
 
     def test_unknown_selection_never_starts_an_installation(self):
         with patch.object(apps, 'rows', return_value=[]), patch.object(apps, 'run') as run:

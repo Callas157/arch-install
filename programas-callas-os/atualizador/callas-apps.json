@@ -108,7 +108,8 @@
       "name": "ark",
       "title": "Ark",
       "icon": "ark",
-      "description": "Compactador e extrator de arquivos"
+      "description": "Compactador e extrator de arquivos",
+      "flatpak": "org.kde.ark"
     },
     {
       "name": "brave-origin-bin",
@@ -122,28 +123,32 @@
       "name": "brave-bin",
       "title": "Brave",
       "icon": "brave-desktop",
-      "description": "Navegador de internet"
+      "description": "Navegador de internet",
+      "flatpak": "com.brave.Browser"
     },
     {
       "source": "repo",
       "name": "discord",
       "title": "Discord",
       "icon": "discord",
-      "description": "Conversas e comunidades"
+      "description": "Conversas e comunidades",
+      "flatpak": "com.discordapp.Discord"
     },
     {
       "source": "aur",
       "name": "epic-games-launcher-bin",
       "title": "Epic Games Launcher",
       "icon": "EpicGamesLauncher",
-      "description": "Launcher oficial da Epic Games Store para Linux, atualmente em Preview"
+      "description": "Launcher oficial da Epic Games Store para Linux, atualmente em Preview",
+      "flatpak": "com.epicgames.launcher"
     },
     {
       "source": "repo",
       "name": "gnome-boxes",
       "title": "Boxes",
       "icon": "org.gnome.Boxes",
-      "description": "Máquinas virtuais"
+      "description": "Máquinas virtuais",
+      "flatpak": "org.gnome.Boxes"
     },
     {
       "source": "repo",
@@ -157,56 +162,64 @@
       "name": "gpu-screen-recorder-ui",
       "title": "GPU Screen Recorder",
       "icon": "gpu-screen-recorder",
-      "description": "Gravação e replay de jogos"
+      "description": "Gravação e replay de jogos",
+      "flatpak": "com.dec05eba.gpu_screen_recorder"
     },
     {
       "source": "repo",
       "name": "gwenview",
       "title": "Gwenview",
       "icon": "gwenview",
-      "description": "Visualizador de imagens"
+      "description": "Visualizador de imagens",
+      "flatpak": "org.kde.gwenview"
     },
     {
       "source": "repo",
       "name": "haruna",
       "title": "Haruna",
       "icon": "haruna",
-      "description": "Reprodutor de vídeos"
+      "description": "Reprodutor de vídeos",
+      "flatpak": "org.kde.haruna"
     },
     {
       "source": "repo",
       "name": "okular",
       "title": "Okular",
       "icon": "okular",
-      "description": "Leitor de PDFs e documentos"
+      "description": "Leitor de PDFs e documentos",
+      "flatpak": "org.kde.okular"
     },
     {
       "source": "aur",
       "name": "oversteer",
       "title": "Oversteer",
       "icon": "io.github.berarma.Oversteer",
-      "description": "Configura volantes, pedais e câmbios, como os da Logitech"
+      "description": "Configura volantes, pedais e câmbios, como os da Logitech",
+      "flatpak": "io.github.berarma.Oversteer"
     },
     {
       "source": "repo",
       "name": "qbittorrent",
       "title": "qBittorrent",
       "icon": "qbittorrent",
-      "description": "Cliente de torrents"
+      "description": "Cliente de torrents",
+      "flatpak": "org.qbittorrent.qBittorrent"
     },
     {
       "source": "repo",
       "name": "shotcut",
       "title": "Shotcut",
       "icon": "org.shotcut.Shotcut",
-      "description": "Editor de vídeos"
+      "description": "Editor de vídeos",
+      "flatpak": "org.shotcut.Shotcut"
     },
     {
       "source": "repo",
       "name": "solaar",
       "title": "Solaar",
       "icon": "solaar",
-      "description": "Configuração de dispositivos Logitech"
+      "description": "Configuração de dispositivos Logitech",
+      "flatpak": "io.github.pwr_solaar.solaar"
     },
     {
       "source": "repo",
@@ -220,35 +233,40 @@
       "name": "spotify",
       "title": "Spotify",
       "icon": "spotify",
-      "description": "Música e podcasts"
+      "description": "Música e podcasts",
+      "flatpak": "com.spotify.Client"
     },
     {
       "source": "repo",
       "name": "steam",
       "title": "Steam",
       "icon": "steam",
-      "description": "Biblioteca e loja de jogos"
+      "description": "Biblioteca e loja de jogos",
+      "flatpak": "com.valvesoftware.Steam"
     },
     {
       "source": "flatpak",
       "name": "com.vysp3r.ProtonPlus",
       "title": "ProtonPlus",
       "icon": "com.vysp3r.ProtonPlus",
-      "description": "Gerenciador de ferramentas de compatibilidade"
+      "description": "Gerenciador de ferramentas de compatibilidade",
+      "aur": "protonplus"
     },
     {
       "source": "flatpak",
       "name": "io.github.kolunmi.Bazaar",
       "title": "Bazaar",
       "icon": "io.github.kolunmi.Bazaar",
-      "description": "Loja de aplicativos Flatpak"
+      "description": "Loja de aplicativos Flatpak",
+      "repo": "bazaar"
     },
     {
       "source": "repo",
       "name": "mission-center",
       "title": "Mission Center",
       "icon": "io.missioncenter.MissionCenter",
-      "description": "Monitor de recursos do computador"
+      "description": "Monitor de recursos do computador",
+      "flatpak": "io.missioncenter.MissionCenter"
     },
     {
       "source": "plasmoid",

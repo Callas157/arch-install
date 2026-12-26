@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 
 CATALOG = Path(__file__).with_name('callas-apps.json')
+OTHERS = ('repo', 'aur', 'flatpak')  # Optional catalog fields: package name of the other version.
 
 
 def apps_module():
@@ -38,13 +39,21 @@ def identity(entry):
     return kind + ':' + entry['name']
 
 
+def versions(entry):
+    """The version Callas OS brings and, when the catalog has one, the other the person may pick."""
+    base = {key: value for key, value in entry.items() if key not in OTHERS}
+    return [base, *(dict(base, source=key, name=entry[key]) for key in OTHERS if key in entry)]
+
+
 def defaults():
     data = json.loads(CATALOG.read_text())
     if data.get('schema') != 1 or not isinstance(data.get('defaults'), list):
         raise ValueError('Catálogo de aplicativos padrão inválido. Atualize a Central.')
     apps = apps_module(); seen = set()
-    for entry in data['defaults']:
-        if (not isinstance(entry, dict) or set(entry) != {'name', 'source', 'title', 'icon', 'description'}
+    if any(not isinstance(entry, dict) for entry in data['defaults']):
+        raise ValueError('Aplicativo padrão fora do escopo')
+    for entry in (version for entry in data['defaults'] for version in versions(entry)):
+        if (set(entry) != {'name', 'source', 'title', 'icon', 'description'}
                 or any(not isinstance(value, str) or not value or len(value) > 500 for value in entry.values())
                 or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9@_.+\-]*', entry['name'])
                 or entry['source'] not in ('repo', 'aur', 'flatpak', 'plasmoid')
@@ -143,18 +152,30 @@ def removals():
     return {key: {name: app[name] for name in ('kind', 'id', 'blocked', 'reason')} for key, app in found.items()}
 
 
+def offer(entry, installed, *, local_only=False):
+    """One row for each program: the installed version, or the recommended one with the choices."""
+    options = versions(entry)
+    current = next((option for option in options
+                    if option['name'] in installed.get(identity(option).split(':')[0], ())), None)
+    row = metadata(current or options[0], installed, local_only=local_only)
+    if current is None and len(options) > 1:
+        row['options'] = [dict(id=identity(option), source=option['source'], name=option['name']) for option in options]
+    return row
+
+
 def list_defaults(*, local_only=False):
     entries = defaults(); installed = apps_module().inventory()
     if local_only:
         known = removals()
-        rows = [metadata(entry, installed, local_only=True) for entry in entries]
+        rows = [offer(entry, installed, local_only=True) for entry in entries]
         return [dict(row, removal=known[row['id']]) if row['installed'] and row['id'] in known else row for row in rows]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        return list(pool.map(lambda entry: metadata(entry, installed), entries))
+        return list(pool.map(lambda entry: offer(entry, installed), entries))
 
 
 def restore(user, ids):
-    choices = {identity(entry): entry for entry in defaults()}
+    offers = [versions(entry) for entry in defaults()]
+    choices = {identity(option): option for options in offers for option in options}
     if not ids or len(ids) != len(set(ids)) or any(key not in choices for key in ids):
         raise ValueError('Seleção inválida. Nenhum aplicativo foi instalado.')
     apps = None
@@ -177,12 +198,19 @@ def restore(user, ids):
             apps.install(entry, user)
         if name not in apps.inventory()[kind]: raise RuntimeError('Instalação não confirmada: ' + entry['title'])
         apps.forget_removal(kind, name)
+        for other in next(options for options in offers if entry in options):
+            other_kind = identity(other).split(':')[0]
+            if other is entry or other['name'] in apps.inventory()[other_kind]: continue
+            # Callas OS Update must not bring back the version the person did not pick.
+            brought = any(e['name'] == other['name'] and apps.family(e) == other_kind and e['state'] == 'present'
+                          for e in apps.catalog())
+            (apps.remember_removal if brought else apps.forget_removal)(other_kind, other['name'])
         print(entry['title'] + ': instalado; escolha de desinstalação desfeita.', flush=True)
     print('Aplicativos selecionados restaurados. Os demais foram preservados.', flush=True)
 
 
 def update_one(user, key):
-    entry = next((entry for entry in defaults() if identity(entry) == key), None)
+    entry = next((option for entry in defaults() for option in versions(entry) if identity(option) == key), None)
     if entry is None or entry['source'] == 'plasmoid':
         raise ValueError('Aplicativo fora do catálogo de atualizações.')
     apps = apps_module()
