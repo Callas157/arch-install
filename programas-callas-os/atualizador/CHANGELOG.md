@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.82.1 — 2026-12-26
+
+- **Prévia de vidro ao arrastar uma janela**: o espaço onde ela vai ficar aparece transparente, com a cor do tema e uma borda fina, em vez de um bloco quase preto. Vale nos seis temas Glass, no encaixe automático e nas bordas da tela.
+- A causa: os temas da Central não tinham esse desenho, e o KDE usava o dele, escuro.
+- Ao abrir depois da atualização, a Central reaplica o tema uma vez para o vidro valer sem sair da sessão; a barra pode piscar por cerca de um segundo.
+
 ## 3.82.0 — 2026-12-26
 
 - **A Central agora salva sozinha onde você deixa cada janela**: arrastou, mudou o tamanho, maximizou ou trocou de monitor, fica gravado no disco em cerca de meio segundo. Vale ao reabrir o programa, ao reiniciar e depois de uma queda de energia, com ou sem o encaixe automático.

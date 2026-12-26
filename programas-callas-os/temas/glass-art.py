@@ -39,7 +39,7 @@ def svg(body, size):
             f'width="{size}" height="{size}">{body}</svg>\n').encode()
 
 
-def frame(surface, accent, opacity, *, horizontal_margin=16, vertical_margin=16):
+def frame(surface, accent, opacity, *, horizontal_margin=16, vertical_margin=16, rim='.46'):
     # Integer boundaries and filled edge strips avoid repeating antialiased
     # stroke ends. KSVG stretches the four borders and keeps the corner radius.
     parts = [('center', 'M16 16H18V18H16Z', '', ''),
@@ -50,7 +50,7 @@ def frame(surface, accent, opacity, *, horizontal_margin=16, vertical_margin=16)
         position = f' transform="{transform}"' if transform else ''
         elements.append(f'<g id="{name}"{position}><path d="{area}" fill="{surface}" fill-opacity="{opacity}"/>')
         if border:
-            elements.append(f'<path d="{border}" fill="{accent}" fill-opacity=".46"/>')
+            elements.append(f'<path d="{border}" fill="{accent}" fill-opacity="{rim}"/>')
         elements.append(f'</g><path id="mask-{name}"{position} d="{area}" fill="#000"/>')
     for edge in EDGES:
         elements.append(f'<rect id="hint-{edge}-margin" width="{horizontal_margin}" '
@@ -128,6 +128,8 @@ def install(stage, share, theme, palette, *, panel, menu, write, search=None,
         write(base / 'dialogs/background.svg', frame(menu, accent, menu_opacity))
         write(base / 'widgets/panel-background.svg',
               frame(panel, accent, panel_opacity, horizontal_margin=12, vertical_margin=6))
+    # Where a dragged window will go. Without this drawing Plasma uses its own, an almost black block.
+    write(style / 'widgets/translucentbackground.svg', frame(accent, highlight, '0.22', rim='.9'))
     if search is not None:
         write(style / 'widgets/lineedit.svg', search)
     icons = share / 'icons' / identifier

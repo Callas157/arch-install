@@ -512,6 +512,18 @@ class HelperTests(unittest.TestCase):
         self.m.remove_all()
         self.assertFalse(any(path.exists() for path in (self.m.PLACES, self.m.LAST, self.m.MEMORY_FILE, self.m.PACKAGE)))
 
+    def test_the_glass_preview_enters_the_open_session_once(self):
+        style = self.m.DATA / 'plasma/desktoptheme/Callas-violet/widgets/translucentbackground.svg'
+        self.m.write(self.m.CONFIG / 'plasmarc', '[Theme]\nname=Callas-violet\n')
+        sleep = patch.object(self.m.time, 'sleep'); sleep.start(); self.addCleanup(sleep.stop)
+        self.m.refresh_preview(); self.assertEqual(self.commands, [])  # The drawing has not arrived yet.
+        self.m.write(style, '')
+        self.m.refresh_preview(); self.m.refresh_preview()
+        self.assertEqual(self.commands, [('plasma-apply-desktoptheme', 'breeze-dark'), ('plasma-apply-desktoptheme', 'Callas-violet')])
+        self.m.PREVIEW.unlink(); self.commands.clear()
+        self.m.write(self.m.CONFIG / 'plasmarc', '[Theme]\nname=outro\n')
+        self.m.refresh_preview(); self.assertEqual(self.commands, [])
+
     def test_outside_kde_nothing_is_written(self):
         self.m.EMPTY['remember'] = True
         with patch.object(self.m, 'scripting', side_effect=RuntimeError), self.assertRaises(RuntimeError): self.m.renew()

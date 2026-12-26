@@ -41,6 +41,7 @@ NAME = 'callas-janelas'
 MEMORY = 'io.github.Callas157.Janelas'
 MEMORY_FILE = DATA / 'dbus-1/services' / f'{MEMORY}.service'
 PACKAGE = DATA / 'kwin/scripts' / NAME
+PREVIEW = STATE / 'previa-de-vidro'  # the open session already draws the glass preview
 TILES = STATE / 'divisoes-do-kde.json'  # the custom tiles of KDE, which Polonium replaces with its own
 DISCORD_SERVICE = 'callas-discord-memory.service'  # only in Callas OS
 OTHER_TILERS = ('fluid-tile', 'bismuth')
@@ -1379,8 +1380,29 @@ def choose(key, output, kind):
     print(f"{known['name']}: " + {'livre': 'abre onde você deixar por último.' if data['remember'] else 'abre onde o KDE escolher.', 'solto': 'fica solto, sem encaixar.'}.get(kind, 'lugar guardado.'))
 
 
+def refresh_preview():
+    """The preview of a dragged window comes from the theme. KWin only reads a new drawing when the theme changes."""
+    if PREVIEW.exists():
+        return
+    settings = ConfigParser(interpolation=None, strict=False)
+    try:
+        settings.read(CONFIG / 'plasmarc', encoding='utf-8')
+        theme = settings.get('Theme', 'name', fallback='')
+    except (OSError, ConfigError, UnicodeDecodeError):
+        return
+    if theme.startswith('Callas-') and any(
+            (folder / 'plasma/desktoptheme' / theme / 'widgets/translucentbackground.svg').is_file() for folder in shares()):
+        quiet('plasma-apply-desktoptheme', 'breeze-dark')
+        time.sleep(1)  # Two changes in a row would count as none.
+        if not quiet('plasma-apply-desktoptheme', theme):
+            quiet('kwriteconfig6', '--file', 'plasmarc', '--group', 'Theme', '--key', 'name', theme)
+            return
+        write(PREVIEW, '')
+
+
 def renew():
     """After an update of the Central, the script in the profile follows the new version."""
+    refresh_preview()
     data, main = load(), PACKAGE / 'contents/code/main.js'
     if data['remember'] or (PACKAGE / 'metadata.json').is_file():
         scripting('isScriptLoaded', NAME)  # Outside KDE nothing is written.
@@ -1412,7 +1434,7 @@ def remove_all():
     if PACKAGE.exists():
         enable(False)
         shutil.rmtree(PACKAGE)
-    for path in (PLACES, LAST, MEMORY_FILE):
+    for path in (PLACES, LAST, MEMORY_FILE, PREVIEW):
         path.unlink(missing_ok=True)
 
 

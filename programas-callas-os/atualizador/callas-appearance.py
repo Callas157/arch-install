@@ -52,7 +52,7 @@ SDDM_MAIN_CONFIG = Path('/etc/sddm.conf')
 SDDM_SYSTEM_CONFIG = Path('/usr/lib/sddm/sddm.conf.d')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
 SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
-VISUAL_REVISION = 7
+VISUAL_REVISION = 8
 MENU_ICON = Path('/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png')
 # The first one is the default. The Central offers them all, with the names in MENU_ICONS there.
 MENU_ICON_FILES = {'callas': 'callas-kde-menu.png', 'graphite': 'callas-kde-menu-black.png',

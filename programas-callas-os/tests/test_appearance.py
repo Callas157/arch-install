@@ -443,6 +443,10 @@ class AppearanceTests(unittest.TestCase):
                     self.assertIn(f'fill="{theme["panel"]}"', panel)
                     self.assertIn(f'fill="{theme["menu"]}"', menu)
                 self.assertEqual(len({theme['panel'], theme['menu'], theme['background']}), 3)
+                # The preview of a dragged window lets what is behind it show.
+                preview = (style / 'widgets/translucentbackground.svg').read_text()
+                self.assertIn(f'fill="{theme["accent"]}" fill-opacity="0.22"', preview)
+                self.assertIn(f'fill="{theme["highlight"]}" fill-opacity=".9"', preview)
         icons = root / 'usr/local/share/icons/Callas-sunset'
         original_logo = (stage / 'callas-plasma-icon.png').read_bytes()
         hicolor = root / 'usr/share/icons/hicolor'

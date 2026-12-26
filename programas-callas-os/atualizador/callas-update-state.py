@@ -103,6 +103,7 @@ REQUIRED['appearance'] += tuple(
     for relative in (
         'plasma/desktoptheme/Callas-{theme}/dialogs/background.svg',
         'plasma/desktoptheme/Callas-{theme}/widgets/panel-background.svg',
+        'plasma/desktoptheme/Callas-{theme}/widgets/translucentbackground.svg',
         'icons/Callas-{theme}/index.theme',
         'icons/Callas-{theme}/scalable/apps/callas-plasma-icon.png',
     )
