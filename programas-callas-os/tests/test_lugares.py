@@ -167,9 +167,85 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual((self.rect('c'), self.rect('d')), ([0, 0, 960, 1080], [960, 0, 960, 1080]))
         self.drag('c', 1500, 500)
         self.assertEqual((self.rect('c'), self.rect('d')), ([960, 0, 960, 1080], [0, 0, 960, 1080]))
-        self.drag('c', 1600, 900)
+        self.drag('c', 1600, 600)
         self.assertEqual(self.rect('c'), [960, 0, 960, 1080])
         self.assertTrue(self.js('outline===null').toBool())
+
+    def pull(self, name, x, y, width, height):
+        self.js(f"{name}.resize=true;{name}.interactiveMoveResizeStarted.emit();{name}.g={{x:{x},y:{y},width:{width},height:{height}}};"
+                f"{name}.interactiveMoveResizeStepped.emit();{name}.resize=false;{name}.interactiveMoveResizeFinished.emit();run(30);")
+
+    def glass(self, name, x, y):
+        """Hold the window over a point, look at the preview and drop it there: both must agree."""
+        self.js(f"{name}.move=true;{name}.interactiveMoveResizeStarted.emit();workspace.cursorPos={{x:900,y:10}};{name}.interactiveMoveResizeStepped.emit();"
+                f"workspace.cursorPos={{x:{x},y:{y}}};{name}.g={{x:{x}-200,y:{y}-10,width:{name}.g.width,height:{name}.g.height}};{name}.interactiveMoveResizeStepped.emit();")
+        seen = json.loads(self.js('JSON.stringify(outline)').toString())
+        self.js(f"{name}.move=false;{name}.interactiveMoveResizeFinished.emit();run(60);")
+        self.assertEqual(self.rect(name), [round(n) for n in seen])
+        return seen
+
+    def test_alone_the_glass_follows_the_mouse_and_the_size_stays(self):
+        self.start({}, ['HDMI-A-1'])
+        self.js("var d=win('discord',900,700);d.output=outputs[1];d.g={x:5,y:5,width:900,height:700};open(d);run(30);")
+        self.assertEqual(self.rect('d'), [0, 0, 1920, 1080])
+        for x, y, expected in ((960, 600, [480, 0, 960, 1080]), (30, 500, [0, 0, 960, 1080]), (1900, 40, [960, 0, 960, 1080]),
+                               (960, 1070, [0, 540, 1920, 540]), (1900, 1070, [960, 540, 960, 540]), (30, 80, [0, 0, 960, 540])):
+            self.assertEqual(self.glass('d', x, y), expected)
+        self.pull('d', 300, 100, 1000, 800)  # Its own size, and then its own place.
+        self.assertEqual(self.rect('d'), [300, 100, 1000, 800])
+        self.glass('d', 900, 500)
+        self.assertEqual(self.rect('d')[2:], [1000, 800])
+        self.js("var b=win('brave',900,700);b.output=outputs[1];b.g={x:5,y:5,width:900,height:700};open(b);run(30);")
+        self.assertEqual(self.rect('b')[2] + self.rect('d')[2], 1920)  # With company they still fit by themselves.
+        self.js("close(b);run(30);")
+        self.assertEqual(self.rect('d')[2:], [1000, 800])
+        self.js("d.maximizeMode=3;d.move=true;d.interactiveMoveResizeStarted.emit();workspace.cursorPos={x:900,y:0};d.interactiveMoveResizeStepped.emit();"
+                "d.move=false;d.interactiveMoveResizeFinished.emit();run(30);d.maximizeMode=0;d.maximizedChanged.emit();run(30);")
+        self.assertEqual(self.rect('d'), [0, 0, 1920, 1080])  # Taken to the top edge: the whole screen again.
+
+    def test_two_windows_one_above_the_other_in_half_of_the_screen(self):
+        self.start({}, ['HDMI-A-1'])
+        self.js("var d=win('discord',900,700),b=win('brave',900,700);[d,b].forEach(w=>{w.output=outputs[1];w.g={x:5,y:5,width:900,height:700};open(w);run(30);});")
+        self.assertEqual((self.rect('d'), self.rect('b')), ([0, 0, 960, 1080], [960, 0, 960, 1080]))
+        self.glass('b', 480, 900)
+        self.assertEqual((self.rect('d'), self.rect('b')), ([0, 0, 960, 540], [0, 540, 960, 540]))
+        self.pull('b', 0, 540, 1200, 540)  # The free side of the screen gives the width, to both.
+        self.assertEqual((self.rect('d'), self.rect('b')), ([0, 0, 1200, 540], [0, 540, 1200, 540]))
+        self.js("var k=win('kate',900,700);k.output=outputs[1];k.g={x:5,y:5,width:900,height:700};open(k);run(30);")
+        self.assertEqual((self.rect('d'), self.rect('b'), self.rect('k')), ([0, 0, 960, 540], [0, 540, 960, 540], [960, 0, 960, 1080]))
+        self.js("close(k);run(30);")
+        self.assertEqual(self.rect('b'), [0, 540, 1200, 540])
+        self.glass('b', 1600, 500)  # To the free part: side by side again.
+        self.assertEqual((self.rect('d'), self.rect('b')), ([0, 0, 960, 1080], [960, 0, 960, 1080]))
+
+    def cell(self, form, number):
+        spot = json.loads(self.js(f"JSON.stringify(bar({{x:0,y:0,width:1920,height:1080}}).cells.filter(c=>c.format==={form})[{number}])").toString())
+        return spot['x'] + spot['width'] / 2, spot['y'] + spot['height'] / 2
+
+    def test_formats_of_the_bar_and_the_others_take_what_is_left(self):
+        self.start({}, ['HDMI-A-1'])
+        self.js(self.m.COMMON.replace('function program', 'function program_') + self.m.FORMATS)
+        self.js("var all=['a','b','c','e'].map(n=>{var w=win(n,900,700);w.output=outputs[1];w.g={x:5,y:5,width:900,height:700};return w;}),[a,b,c,e]=all;open(a);run(30);")
+        self.glass('a', *self.cell(4, 1))  # Four parts, the one at the bottom left.
+        self.assertEqual(self.rect('a'), [0, 540, 960, 540])
+        for name, expected in (('b', [0, 0, 960, 540]), ('c', [960, 0, 960, 540]), ('e', [960, 540, 960, 540])):
+            self.js(f"open({name});run(30);")
+            self.assertEqual(self.rect(name), expected)  # Who opens later takes a free part.
+        self.glass('c', *self.cell(3, 0))  # One large and the others beside it.
+        self.assertEqual(self.rect('c'), [0, 0, 960, 1080])
+        self.assertEqual({self.rect(n)[3] for n in 'abe'}, {360})
+        self.js("close(e);close(b);run(30);")
+        self.glass('a', *self.cell(5, 1))
+        self.assertEqual((self.rect('a'), self.rect('c')), ([480, 0, 960, 1080], [0, 0, 480, 1080]))
+        self.glass('a', 1700, 500)  # The free part at the right.
+        self.assertEqual((self.rect('a'), self.rect('c')), ([1440, 0, 480, 1080], [0, 0, 480, 1080]))
+
+    def test_esc_leaves_everything_as_it_was(self):
+        self.start({}, ['HDMI-A-1'])
+        self.js("var d=win('d',900,700);d.output=outputs[1];d.g={x:5,y:5,width:900,height:700};open(d);run(30);"
+                "d.move=true;d.interactiveMoveResizeStarted.emit();[[900,10],[960,1070]].forEach(p=>{workspace.cursorPos={x:p[0],y:p[1]};d.interactiveMoveResizeStepped.emit();});"
+                "d.move=false;d.interactiveMoveResizeFinished.emit();run(30);")
+        self.assertEqual(self.rect('d'), [0, 0, 1920, 1080])
 
     def test_leaving_maximized_and_opening_beside_a_maximized_one(self):
         self.start({}, self.BOTH)
@@ -284,6 +360,22 @@ class MemoryTests(ScriptTests):
         self.start({key: {k: v for k, v in place.items() if k != 'desktop'} for key, place in saved['apps'].items()}, self.BOTH, before=self.CLOCK)
         self.js("var c=open(win('central',900,700)),a=open(win('claude',900,700));later();")
         self.assertEqual((self.rect('a')[0], self.rect('c')[0]), (1920, 2880))
+
+    def test_an_arrangement_comes_back_in_a_new_session(self):
+        self.start({}, ['HDMI-A-1'], before=self.CLOCK)
+        opened = "var o={};function up(n){var w=o[n]=win(n,900,700);w.output=outputs[1];w.g={x:5,y:5,width:900,height:700};open(w);later();}"
+        self.js(opened + "['discord','brave'].forEach(up);var d=o.discord,b=o.brave;")
+        self.glass('b', 480, 900); self.js('later();')
+        saved = self.told()
+        self.assertEqual(saved['looks'], {'HDMI-A-1': {'brave|discord': {'form': [2], 'box': [0, 0, .5, 1]}}})
+        self.assertEqual(self.m.valid_looks(saved['looks']['HDMI-A-1']), saved['looks']['HDMI-A-1'])
+        for order in (['brave', 'discord'], ['discord', 'brave']):
+            self.start({k: {n: v for n, v in p.items() if n != 'desktop'} for k, p in saved['apps'].items()}, ['HDMI-A-1'], before=self.CLOCK, looks=saved['looks'])
+            self.js(opened + f"{json.dumps(order)}.forEach(up);var d=o.discord,b=o.brave;")
+            self.assertEqual((self.rect('d'), self.rect('b')), ([0, 0, 960, 540], [0, 540, 960, 540]))
+        self.js("close(b);later();")
+        self.pull('d', 300, 100, 1000, 800); self.js('later();')
+        self.assertEqual(self.told()['looks']['HDMI-A-1']['discord'], {'box': [.1563, .0926, .5208, .7407]})
 
     def test_sleeping_screen_games_and_loading_windows_teach_nothing(self):
         kate = {'output': 'HDMI-A-1', 'rect': [300, 60, 800, 600], 'max': False, 'full': False}
@@ -435,7 +527,7 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.on & set(self.m.MANAGERS), {'polonium'})
         self.assertIn(('unloadScript', 'krohnkite'), self.calls)
         self.m.set_auto(['DP-3'])
-        self.assertEqual(self.on, {self.m.NAME})
+        self.assertEqual(self.on, {self.m.NAME, self.m.BAR_NAME})
         self.assertIsNotNone(self.m.version_of('polonium'))
 
     def test_changed_download_or_extension_that_does_not_load_changes_nothing(self):
@@ -493,6 +585,7 @@ class HelperTests(unittest.TestCase):
         last = self.m.left()
         self.assertEqual((last['apps']['central']['output'], last['apps']['central']['name'], last['cols']), ('DP-3', 'Central', {'DP-3': {'2': [.8, 1.2]}}))
         self.assertEqual(set(last['apps']), {'central', 'kate#2'})
+        self.assertTrue(self.m.bar_current(self.m.working(self.m.load())))
         main = (self.m.PACKAGE / 'contents/code/main.js').read_text()
         self.assertIn('"fixed": ["discord"]', main); self.assertIn('[0.8, 1.2]', main)
         self.m.renew(); self.assertEqual(len(self.scripts), count)
@@ -510,7 +603,7 @@ class HelperTests(unittest.TestCase):
         self.m.remember(json.dumps({'apps': {}})); self.assertFalse(self.m.LAST.exists())
         self.m.set_remember(True); self.assertEqual(list(self.m.left()['apps']), ['kate'])
         self.m.remove_all()
-        self.assertFalse(any(path.exists() for path in (self.m.PLACES, self.m.LAST, self.m.MEMORY_FILE, self.m.PACKAGE)))
+        self.assertFalse(any(path.exists() for path in (self.m.PLACES, self.m.LAST, self.m.MEMORY_FILE, self.m.PACKAGE, self.m.BAR_PACKAGE)))
 
     def test_the_glass_preview_enters_the_open_session_once(self):
         style = self.m.DATA / 'plasma/desktoptheme/Callas-violet/widgets/translucentbackground.svg'

@@ -1,11 +1,34 @@
 # Histórico do Callas OS
 
-## 3.83.1 — 2026-12-26
+## 3.86.1 — 2026-12-26
 
 - **Instalador sem o limite de consultas do GitHub**: a instalação não usa mais as consultas que o GitHub limita a 60 por hora para cada internet. Antes, instalar várias vezes seguidas, ou dividir a internet com outros aparelhos, podia parar a instalação no começo.
 - A conferência ficou mais forte: além de conferir cada arquivo, o instalador agora recalcula a lista de arquivos e confirma que ela pertence exatamente à versão escolhida. Se algo não bater, ele para antes de mexer no disco.
 - O comando de instalação continua o mesmo.
 - Corrigido: o firewall ficava desligado depois da instalação limpa, porque a checagem de outro firewall sempre respondia que já havia um ligado. Agora ele já inicia ligado. Quem instalou antes recebe a correção no Callas OS Update.
+
+## 3.86.0 — 2026-12-26
+
+- **Barra de formatos ao arrastar uma janela**: enquanto você segura uma janela, uma barra de vidro aparece no topo do monitor com os formatos (duas lado a lado, uma em cima da outra, três colunas, uma grande e duas pequenas, quatro partes, e uma no centro). Solte em cima da parte que quiser. As outras janelas ocupam o que sobrou, e uma parte vazia espera o próximo programa.
+- **Janela sozinha não precisa mais ocupar a tela toda**: solte no meio para ela ficar centralizada com metade do monitor, ou nos lados, embaixo e nos cantos. Puxando a borda, ela fica do tamanho que você quiser. Levar até o topo devolve a tela inteira.
+- **Uma em cima da outra**: solte uma janela na parte de baixo ou de cima de outra. As duas podem ocupar só metade do monitor, com o resto livre.
+- O vidro mostra exatamente onde a janela vai ficar, acompanhando o mouse. Esc cancela e deixa tudo como estava.
+- O formato escolhido é salvo sozinho e volta ao reabrir os programas ou reiniciar o computador. O encaixe automático continua igual para quem não escolher um formato.
+
+## 3.85.0 — 2026-12-26
+
+- **Aviso no canto da tela**: quando sai uma versão nova da Central, aparece uma notificação do KDE, como as do Discord. Clicar nela ou em Atualizar abre a Central já na pergunta de atualização.
+- O aviso aparece uma vez por versão, com a Central aberta, minimizada ou em segundo plano. O ponto azul no escudo continua até você atualizar.
+- Vale para o Callas OS e para as outras distribuições.
+
+## 3.84.0 — 2026-12-26
+
+- **Flatpak ou nativo: agora a Central pergunta ao baixar um programa.** O cartão mostra "Nativo ou Flatpak", e a pergunta diz qual é o recomendado naquele sistema. Vale para o Callas OS e para as outras distribuições.
+- Só aparecem as versões que existem no sistema em uso. Onde há uma só, a Central instala direto, sem perguntar. No Bazzite, os programas continuam em Flatpak.
+- No Fedora, Debian, Ubuntu e openSUSE, a Central confere os repositórios ativos antes de oferecer a versão nativa. Se o Mission Center existir em um deles, a escolha aparece; se não, vem o Flatpak.
+- Discord e Epic Games também têm a escolha. A versão oficial do Discord segue recomendada, com o aviso de que em Flatpak ele não detecta seus jogos.
+- Ao marcar vários programas, dá para escolher uma versão para todos ou decidir um a um.
+- Atualizar e desinstalar seguem a versão escolhida, e o Callas OS Update não traz de volta a outra. Quem já tem um programa instalado continua com a mesma versão.
 
 ## 3.83.0 — 2026-12-26
 

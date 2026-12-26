@@ -1,6 +1,6 @@
-"""Opt-in real KWin test: python programas-callas-os/tests/probes/lugares_native.py [--memoria].
+"""Opt-in real KWin test: python programas-callas-os/tests/probes/lugares_native.py [--memoria | --formatos].
 
-With --memoria it checks that each window goes back to where it was left.
+With --memoria it checks that each window goes back to where it was left; with --formatos, the shapes given with the mouse.
 
 Runs KWin with two virtual screens on a private D-Bus, with temporary HOME and
 XDG folders. The programs are synthetic Qt windows: "discord" shows a loading
@@ -16,7 +16,7 @@ if os.geteuid() == 0:
 HELPER = Path(__file__).resolve().parents[2] / 'janelas/callas-lugares.py'
 isolated = '--isolated' in sys.argv
 root = Path(os.environ['CALLAS_PROBE'] if isolated else tempfile.mkdtemp(prefix='callas-lugares-'))
-env = dict(os.environ, HOME=str(root), KWIN_COMPOSE='Q', LIBGL_ALWAYS_SOFTWARE='1', NO_AT_BRIDGE='1', XDG_SESSION_TYPE='wayland',
+env = dict(os.environ, HOME=str(root), QT_FORCE_STDERR_LOGGING='1', QT_LOGGING_RULES='kwin_scripting.debug=true', KWIN_COMPOSE='Q', LIBGL_ALWAYS_SOFTWARE='1', NO_AT_BRIDGE='1', XDG_SESSION_TYPE='wayland',
            XDG_CURRENT_DESKTOP='KDE', QT_QPA_PLATFORM='offscreen', CALLAS_PROBE=str(root),
            KWIN_WAYLAND_NO_PERMISSION_CHECKS='1')
 for name in ('runtime_dir', 'config_home', 'data_home', 'cache_home', 'state_home'):
@@ -217,6 +217,46 @@ def memory_scenario():
     check('ligar de novo já guarda as abertas', '"duas#2"' in remembered())
 
 
+def shapes_scenario():
+    """The glass, the bar with the formats, and an arrangement that comes back in a new session."""
+    start_kwin(); names = [o['name'] for o in sorted(json.loads(helper('--estado'))['outputs'], key=lambda o: o['rect']['x'])]
+    print(helper('--encaixe', *names)); mouse = Mouse()
+    launch('claude', 900, 700); time.sleep(4)
+    side = 0 if rects()['claude'][0] == names[0] else 1920
+    at = lambda name: (lambda r: (r[1] + r[3] // 2, r[2] + r[4] // 2))(rects()[name])
+    where = lambda name: (lambda r: (r[1] - side, *r[2:5]))(rects()[name])
+
+    def cell(form, number):
+        # The same bar that is on the screen: 6 formats of 96x54 in the middle, 30 px from the top.
+        columns = [[1, 1], [2], [1, 1, 1], [1, 2], [2, 2], [1, 1, 1]][form]
+        column, row, left = 0, number, 960 - (6 * 108 + 12) / 2 + 12 + form * 108
+        while row >= columns[column]: row -= columns[column]; column += 1
+        return side + left + 96 * (column + .5) / len(columns), 42 + 54 * (row + .5) / columns[column]
+
+    check('sozinha ocupa a tela', where('claude') == (0, 0, 1920, 1080), rects())
+    for name, to, expected in (('no meio', (980, 700), (480, 0, 960, 1080)), ('embaixo', (960, 1070), (0, 540, 1920, 540)),
+                               ('canto', (1900, 1060), (960, 540, 960, 540)), ('de lado', (30, 500), (0, 0, 960, 1080))):
+        start = at('claude'); mouse.drag(start if name != 'no meio' else (start[0], 200), (side + to[0], to[1]))
+        check('vidro: ' + name, where('claude') == expected, where('claude'))
+    launch('brave', 900, 700); time.sleep(3)
+    if rects()['brave'][0] != rects()['claude'][0]: mouse.drag(at('brave'), (side + 1500, 500))
+    check('a outra ocupa o que sobrou', where('brave') == (960, 0, 960, 1080), where('brave'))
+    mouse.drag(at('brave'), (side + 480, 900))
+    check('uma em cima da outra em metade da tela', (where('claude'), where('brave')) == ((0, 0, 960, 540), (0, 540, 960, 540)), rects())
+    time.sleep(1); before = rects(); close_all(); stop(kwin); start_kwin()
+    for name in ('brave', 'claude'): launch(name, 900, 700); time.sleep(.5)
+    time.sleep(6); check('volta depois de reiniciar', rects() == before, rects())
+    mouse = Mouse(); mouse.drag(at('claude'), cell(4, 3))
+    check('barra: quatro partes', where('claude') == (960, 540, 960, 540) and where('brave') == (0, 0, 960, 540), rects())
+    mouse.drag(at('brave'), cell(0, 1))
+    check('barra: duas lado a lado', where('brave') == (960, 0, 960, 1080) and where('claude') == (0, 0, 960, 1080), rects())
+    mouse.drag((side + 958, 500), (side + 700, 500))
+    check('puxar a borda ainda ajusta as duas', where('claude')[2] < 720 and where('claude')[2] + where('brave')[2] == 1920, rects())
+    # A mistake in the QML of the bar is silent: KWin only writes it in this log.
+    text = (root / 'log').read_text(errors='replace')
+    check('a barra foi carregada', 'Component failed to load' not in text and 'qml: ReferenceError' not in text, '')
+
+
 def places_scenario():
     start_kwin(); helper('--lembrar', 'nao')
     discord = launch('discord', 1074, 1080); time.sleep(4)
@@ -248,7 +288,7 @@ def places_scenario():
     print('MAXIMIZADA', seen('central')['max'])
     mouse.right_click(300, 500)
     expect('sair do maximizado encaixa', 'central', left, x=0, width=960)
-    mouse.drag((300, 500), (500, 1000))
+    mouse.drag((300, 500), (500, 650))
     expect('solta de qualquer jeito, volta para a parte dela', 'central', left, x=0, y=0, width=960)
     mouse.drag((300, 500), (1500, 500))
     expect('solta em cima da outra, troca', 'central', left, x=960, width=960)
@@ -290,7 +330,7 @@ def places_scenario():
 
 
 try:
-    memory_scenario() if '--memoria' in sys.argv else places_scenario()
+    (memory_scenario if '--memoria' in sys.argv else shapes_scenario if '--formatos' in sys.argv else places_scenario)()
 finally:
     for process in [*clients, kwin]:
         if process and process.poll() is None: process.kill()

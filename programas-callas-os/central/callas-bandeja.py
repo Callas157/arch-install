@@ -25,6 +25,7 @@ STATE = Path(os.environ.get('XDG_STATE_HOME') or HOME / '.local/state') / 'calla
 DATA = Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share')
 RUNTIME = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
 SETTINGS = STATE / 'configuracoes.json'
+ANNOUNCED = STATE / 'versao-avisada'
 AUTOSTART = CONFIG / 'autostart/io.github.Callas157.Central.Bandeja.desktop'
 LOCK = RUNTIME / 'callas-bandeja.lock'
 PORTABLE = HERE / 'portable.json'
@@ -36,6 +37,7 @@ INTERVAL = 60
 ICON, ICON_NEW = 'callas-central-bandeja', 'callas-central-bandeja-nova'
 ITEM, MENU = '/StatusNotifierItem', '/MenuBar'
 WATCHER = 'org.kde.StatusNotifierWatcher'
+NOTICES, NOTICES_PATH = 'org.freedesktop.Notifications', '/org/freedesktop/Notifications'
 
 
 # Choices of the person, also read and written by the Configurações page.
@@ -148,6 +150,22 @@ def newer(published, current):
     return values[0] > values[1]
 
 
+def claim_notice(version):
+    """True for only one of the window and the icon, and only once per version, even after a restart."""
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        with open(ANNOUNCED, 'a+', encoding='utf-8') as record:
+            fcntl.flock(record, fcntl.LOCK_EX)
+            record.seek(0)
+            if record.read().strip() == version:
+                return False
+            record.truncate(0)
+            record.write(version)
+    except (OSError, UnicodeError):
+        return False  # Without a record, the same notice would come back every minute.
+    return True
+
+
 # The shield of the Central in one colour. Plasma paints it with the colour of the panel,
 # so it is white on a dark panel and dark on a light one.
 
@@ -180,7 +198,7 @@ def write_icons():
 def remove():
     """Used when the Central is uninstalled."""
     stop()
-    for path in (AUTOSTART, SETTINGS, *(DATA / 'icons/hicolor/scalable/status' / f'{name}.svg'
+    for path in (AUTOSTART, SETTINGS, ANNOUNCED, *(DATA / 'icons/hicolor/scalable/status' / f'{name}.svg'
                                         for name in (ICON, ICON_NEW))):
         path.unlink(missing_ok=True)
 
@@ -405,6 +423,8 @@ class Tray:
         self.next_check = time.monotonic() + 20
         self.stamp = self.file_stamp()
         self.running = True
+        self.notice_request = self.notice = None  # Question to the notification service and the notice it made.
+        self.silent_until = 0
 
     @staticmethod
     def file_stamp():
@@ -479,8 +499,51 @@ class Tray:
         if kind == 'clicked' and action:
             self.act(action)
 
+    # Notice in the corner of the screen
+
+    def follow_notices(self):
+        self.bus.ask('AddMatch', 's', (f"type='signal',sender='{NOTICES}',interface='{NOTICES}'",))
+
+    def announce(self):
+        version = self.new_version()
+        if (newer(version, installed()[0]) and time.monotonic() >= self.silent_until and claim_notice(version)):
+            self.notify(version)
+
+    def notify(self, version):
+        self.notice_request = self.bus.send(
+            1, 'susssasa{sv}i',
+            ('Central Callas OS', 0, 'callas-update', 'Nova versão da Central Callas OS',
+             f'A versão {version} já está disponível.', ['default', 'Abrir a Central', 'update', 'Atualizar'],
+             {'desktop-entry': ('s', 'io.github.Callas157.AtualizadorDoSistema'), 'urgency': ('y', 1)}, -1),
+            path=NOTICES_PATH, interface=NOTICES, member='Notify', destination=NOTICES)
+
+    def notice_event(self, message):
+        """Follow the notice; True when nothing else is expected from it."""
+        body, member = message['body'], message['member']
+        if self.notice_request is not None and message['reply'] == self.notice_request:
+            self.notice_request = None
+            if message['kind'] == 2:
+                self.notice = body[0]
+                return False
+            ANNOUNCED.unlink(missing_ok=True)  # Nobody showed it: try again later.
+            return True
+        if (message['kind'] != 4 or message['interface'] != NOTICES or len(body) < 2
+                or self.notice is None or body[0] != self.notice):
+            return False
+        if member == 'ActivationToken':
+            self.token = body[1]
+        elif member == 'ActionInvoked':
+            self.notice = None
+            self.act('update')
+            return True
+        elif member == 'NotificationClosed' and body[1] != 1:  # 1: it left the screen, but stays in the KDE history.
+            self.notice = None
+            return True
+        return False
+
     def handle(self, message):
         body, member, bus = message['body'], message['member'], self.bus
+        self.notice_event(message)
         if message['kind'] == 4:
             # The panel restarted, or appeared after this icon at login.
             if (member == 'NameOwnerChanged' and message['sender'] == 'org.freedesktop.DBus'
@@ -564,11 +627,14 @@ class Tray:
             if commit and commit[1] != self.commit:
                 self.asked = commit[1]
                 self.ask(PUBLISHED.format(self.asked), 1024)
+            else:
+                self.announce()
             return
         before = self.new_version()
         self.commit, self.published = self.asked, text.strip()
         if self.new_version() != before:
             self.refresh()
+        self.announce()
 
     def renew(self):
         """The Central opened, perhaps after an update: follow the new file and look again."""
@@ -576,6 +642,8 @@ class Tray:
             # Ignored signals stay ignored through exec, so a second notice cannot end the new process.
             signal.signal(signal.SIGHUP, signal.SIG_IGN)
             os.execv(sys.executable, command())
+        # The window that has just opened asks about the update by itself.
+        self.silent_until = time.monotonic() + 15
         self.refresh()
         self.check()
 
@@ -585,6 +653,7 @@ class Tray:
         bus.ask('RequestName', 'su', (self.name, 4))
         bus.ask('AddMatch', 's', ("type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',"
                                   f"arg0='{WATCHER}'",))
+        self.follow_notices()
         if write_icons():
             bus.signal('/KIconLoader', 'org.kde.KIconLoader', 'iconChanged', 'i', (0,))
         self.register()
@@ -614,7 +683,26 @@ class Tray:
                 self.check()
 
 
+def show_notice(version):
+    """Notice asked by the open window. It waits for the click for some minutes and ends."""
+    tray = Tray(Bus())
+    tray.follow_notices()
+    tray.notify(version)
+    end = time.monotonic() + 10 * 60
+    while (left := end - time.monotonic()) > 0:
+        if select.select([tray.bus.link], [], [], left)[0]:
+            for message in tray.bus.receive():
+                if tray.notice_event(message):
+                    return
+
+
 def main(arguments):
+    if len(arguments) == 2 and arguments[0] == '--avisar':
+        try:
+            show_notice(arguments[1])
+        except (ConnectionError, TimeoutError, FileNotFoundError):
+            ANNOUNCED.unlink(missing_ok=True)
+        return 0
     if arguments == ['--remover']:
         remove()
         return 0

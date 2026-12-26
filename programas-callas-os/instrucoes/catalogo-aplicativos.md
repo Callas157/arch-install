@@ -41,6 +41,12 @@ O submenu mantém **Atualizar aplicativos** no fluxo anterior de atualização d
 
 Ícones em `assets/central-callas-os/default-app-icons.json` são distribuídos pelo mesmo estágio verificado e continuam visíveis mesmo sem o aplicativo instalado. Auxiliar, catálogo, interface, asset e checkpoints atendem instalação limpa e Update, sem alteração do instalador principal.
 
+### Versão nativa ou Flatpak
+
+Cada entrada de `defaults` pode ter um campo opcional `repo`, `aur` ou `flatpak` com o nome do pacote da outra versão. `source` e `name` continuam sendo a versão recomendada no Arch. Quando o programa não está instalado e há mais de uma versão, os auxiliares devolvem `options`, e a Central pergunta antes de baixar. Se uma delas já está instalada, só ela aparece: atualizar e desinstalar agem sobre ela. Ao instalar, `callas-defaults` registra como dispensada a outra versão que o catálogo traria, para o Update não a reinstalar.
+
+Fora do Callas OS, `central/callas-portable-apps.json` guarda os pacotes por família: `native` são os dos repositórios oficiais; `listed`, os que dependem de um repositório extra e só são oferecidos quando a consulta ao gerenciador confirma que existem. Sistemas atômicos oferecem Flatpak.
+
 ## Navegação da Central e ícones
 
 ### Relógio Moderno
