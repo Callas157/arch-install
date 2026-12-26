@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.76.1 — 2026-12-26
+
+- Atualizar a Central não falha mais com o aviso "rate limit exceeded". O GitHub só aceita 60 consultas por hora de cada internet no endereço que a Central usava; agora ela descobre a versão por outro caminho oficial, sem esse limite.
+- O Callas OS Update usa esse mesmo caminho quando o limite é atingido.
+
 ## 3.76.0 — 2026-12-26
 
 - Estação de trabalho ganhou **Janelas**. Deixe os programas onde você gosta e clique em Guardar: cada um volta a abrir na mesma tela, posição e tamanho, também depois de reiniciar o PC.

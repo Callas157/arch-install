@@ -10,9 +10,11 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 
 API = "https://api.github.com/repos/Callas157/arch-install"
+REFS = "https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack"
 RAW = "https://raw.githubusercontent.com/Callas157/arch-install"
 MAX_DOWNLOAD = 4 * 1024 * 1024
 GIT_ID = re.compile(r"[0-9a-f]{40}")
@@ -103,7 +105,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def request(url):
-    if not url.startswith((API + '/', RAW + '/')):
+    if url != REFS and not url.startswith((API + '/', RAW + '/')):
         raise ValueError("Endereço fora do repositório Callas OS")
     req = urllib.request.Request(url, headers={"User-Agent": "CallasOS-Updater",
         "Accept": "application/vnd.github+json", "Cache-Control": "no-cache"})
@@ -113,11 +115,51 @@ def request(url):
             raise ValueError("Resposta excedeu o limite")
         return data
 
+def limited(error):
+    """GitHub answers 60 API queries per hour for everybody behind the same internet."""
+    return error.code in (403, 429)
+
+
 def resolve_ref():
-    ref = json.loads(request(API + "/git/ref/heads/main"))["object"]["sha"]
+    try:
+        ref = json.loads(request(API + "/git/ref/heads/main"))["object"]["sha"]
+    except urllib.error.HTTPError as error:
+        if not limited(error):
+            raise
+        found = re.search(rb'(?m)^[0-9a-f]{4}([0-9a-f]{40}) refs/heads/main$', request(REFS))
+        ref = found[1].decode() if found else None
     if not isinstance(ref, str) or not GIT_ID.fullmatch(ref):
         raise ValueError("Commit inválido")
     return ref
+
+def git_tree(ref):
+    """The same list of the API, read with git; no file content is downloaded."""
+    with tempfile.TemporaryDirectory(prefix='callas-tree-') as folder:
+        env = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'HOME': folder, 'GIT_CONFIG_NOSYSTEM': '1',
+               'GIT_TERMINAL_PROMPT': '0'}
+        env.update({name: os.environ[name] for name in ('https_proxy', 'HTTPS_PROXY') if name in os.environ})
+
+        def git(*arguments):
+            return subprocess.run(['/usr/bin/git', '-C', folder, *arguments], env=env, check=True, timeout=120,
+                                  stdin=subprocess.DEVNULL, capture_output=True).stdout
+        git('init', '-q')
+        git('fetch', '-q', '--depth=1', '--filter=blob:none', REFS.partition('/info/')[0], ref)
+        entries = []
+        for record in git('ls-tree', '-rz', ref).split(b'\0')[:-1]:
+            metadata, name = record.split(b'\t', 1)
+            mode, kind, sha = metadata.decode().split()
+            entries.append({'path': name.decode(), 'mode': mode, 'type': kind, 'sha': sha})
+        return {'tree': entries}
+
+
+def published_tree(ref):
+    try:
+        return json.loads(request(API + "/git/trees/" + ref + "?recursive=1"))
+    except urllib.error.HTTPError as error:
+        if not limited(error):
+            raise
+    return git_tree(ref)
+
 
 def verify_blob(data, expected):
     actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
@@ -226,7 +268,7 @@ def stage_files(destination, ref, *, progress=True, cache=None, tree=None):
         print('Preparando Callas OS Update: consultando arquivos da versão verificada...', flush=True)
     destination = Path(destination)
     if tree is None:
-        tree = json.loads(request(API + "/git/trees/" + ref + "?recursive=1"))
+        tree = published_tree(ref)
     if tree.get("truncated"):
         raise ValueError("Árvore incompleta")
     blobs = {}

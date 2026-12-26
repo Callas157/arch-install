@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 import urllib.response
 from contextlib import redirect_stdout
@@ -33,6 +34,22 @@ class PreparationTests(unittest.TestCase):
                 release.stage_files(temp, 'a' * 40, progress=False, tree=tree)
                 self.assertEqual(helper.read_bytes(), body)
                 self.assertEqual(request.call_count, downloads)
+
+    def test_query_limit_of_github_uses_the_list_of_git(self):
+        ref, limit = 'c' * 40, 403
+
+        def request(url):
+            if url.startswith(release.API):
+                raise urllib.error.HTTPError(url, limit, 'rate limit exceeded', {}, None)
+            return f'003d{ref} refs/heads/main\n0000'.encode()
+        tree = {'tree': []}
+        with patch.object(release, 'request', request), patch.object(release, 'git_tree', return_value=tree) as listed:
+            self.assertEqual(release.resolve_ref(), ref)
+            self.assertIs(release.published_tree(ref), tree)
+            limit = 500  # Any other failure still stops the update.
+            for action in (release.resolve_ref, lambda: release.published_tree(ref)):
+                with self.assertRaises(urllib.error.HTTPError): action()
+        listed.assert_called_once_with(ref)
 
     def test_release_request_does_not_follow_a_redirect(self):
         start = release.API + '/git/ref/heads/main'

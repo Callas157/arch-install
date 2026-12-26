@@ -125,9 +125,12 @@ def update_central(runner=subprocess.run, opener=urllib.request.urlopen):
         raise ValueError('A Central é atualizada pela sua conta, sem senha de administrador.')
     print('Verificando a versão publicada no GitHub...', flush=True)
     try:
-        commit = json.loads(read(f'https://api.github.com/repos/{REPOSITORY}/git/ref/heads/main'))['object']['sha']
-        if not re.fullmatch('[0-9a-f]{40}', commit):
+        # The list git itself reads. The API of GitHub allows only 60 queries per hour for the whole house.
+        refs = read(f'https://github.com/{REPOSITORY}.git/info/refs?service=git-upload-pack')
+        found = re.search(rb'(?m)^[0-9a-f]{4}([0-9a-f]{40}) refs/heads/main$', refs)
+        if not found:
             raise ValueError('revisão inválida')
+        commit = found[1].decode()
         installer = read(f'https://raw.githubusercontent.com/{REPOSITORY}/{commit}/'
                          'programas-callas-os/central/instalar-central.sh')
     except (OSError, ValueError, KeyError, TypeError) as error:

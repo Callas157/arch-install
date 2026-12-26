@@ -2,7 +2,8 @@
 set -euo pipefail
 
 repo='Callas157/arch-install'
-api="https://api.github.com/repos/$repo/git/ref/heads/main"
+# A lista que o próprio git consulta; a API do GitHub só aceita 60 consultas por hora.
+refs="https://github.com/$repo.git/info/refs?service=git-upload-pack"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
@@ -60,7 +61,7 @@ if [[ -n $source_dir ]]; then
 else
     # A Central aberta informa o commit que já conferiu; o comando do README consulta o atual.
     commit="${CALLAS_CENTRAL_COMMIT:-}"
-    [[ -n $commit ]] || commit=$(curl -fsSL "$api" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')
+    [[ -n $commit ]] || commit=$(curl -fsSL --retry 3 "$refs" | python3 -c 'import re,sys; found = re.search(rb"(?m)^[0-9a-f]{4}([0-9a-f]{40}) refs/heads/main$", sys.stdin.buffer.read()); print(found[1].decode() if found else "")')
     [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail 'O GitHub retornou uma revisão inválida.'
     base="https://raw.githubusercontent.com/$repo/$commit"
     fetch() { curl -fsSL --retry 3 "$base/$1" -o "$tmp/$2" || fail "Não consegui baixar $1. Nada foi instalado."; }

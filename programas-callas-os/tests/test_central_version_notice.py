@@ -363,8 +363,9 @@ class PortableUpdateTests(unittest.TestCase):
 
         def opener(request, timeout):
             urls.append(request.full_url)
-            if request.full_url.startswith('https://api.github.com/'):
-                return BytesIO(json.dumps({'object': {'sha': commit or self.commit}}).encode())
+            if request.full_url.endswith('.git/info/refs?service=git-upload-pack'):
+                return BytesIO(f'001e# service=git-upload-pack\n0000003f{"b" * 40} refs/heads/main-antiga\n'
+                               f'003d{commit or self.commit} refs/heads/main\n0000'.encode())
             return BytesIO(installer)
         with patch.object(portable.os, 'geteuid', return_value=1000):
             try:
@@ -375,6 +376,7 @@ class PortableUpdateTests(unittest.TestCase):
     def test_installer_comes_from_the_resolved_commit(self):
         code, urls, runner = self.update(b'#!/usr/bin/env bash\ntrue\n')
         self.assertEqual(code, 0)
+        self.assertFalse([url for url in urls if 'api.github.com' in url])  # 60 queries per hour for a whole house.
         self.assertIn(f'/{self.commit}/programas-callas-os/central/instalar-central.sh', urls[1])
         self.assertEqual(runner.call_args.kwargs['env']['CALLAS_CENTRAL_COMMIT'], self.commit)
 
