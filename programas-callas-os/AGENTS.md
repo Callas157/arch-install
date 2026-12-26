@@ -121,9 +121,11 @@ redefinir a janela do Discord.
   interno do Discord.
 - Desde a 3.76.0, um lugar guardado em **Central → Janelas** (`janelas/callas-lugares.py`) vale
   sobre a memória automática: `callas-discord.py` sai de cena enquanto o Discord estiver nessa
-  lista ou o encaixe automático estiver ligado (3.77.0). O lugar só muda por um clique da pessoa na
-  Central (guardar, escolher na lista ou ligar o encaixe); nunca o aprenda sozinho.
-  Teste isolado: `python tests/probes/lugares_native.py`.
+  lista, o encaixe automático estiver ligado (3.77.0) ou a Central estiver lembrando as janelas.
+- Desde a 3.82.0, por pedido do usuário, a Central salva sozinha onde cada janela foi deixada, a cada
+  mudança e direto no disco. Só conta o que a pessoa faz: splash, login, encerramento, jogo, tela
+  cheia e monitor que apaga nunca viram preferência. Um lugar escolhido na lista fica fixo.
+  Testes isolados: `python tests/probes/lugares_native.py` e o mesmo com `--memoria`.
 - Testes simulados não comprovam restauração após reiniciar o PC. Registre quais
   cenários foram efetivamente verificados; não feche Discord, chamadas ou a sessão
   do usuário apenas para declarar um teste de boot concluído.

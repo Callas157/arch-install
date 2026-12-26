@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.82.0 — 2026-12-26
+
+- **A Central agora salva sozinha onde você deixa cada janela**: arrastou, mudou o tamanho, maximizou ou trocou de monitor, fica gravado no disco em cerca de meio segundo. Vale ao reabrir o programa, ao reiniciar e depois de uma queda de energia, com ou sem o encaixe automático.
+- Corrigido: ao reabrir depois de atualizar, a Central voltava para o monitor antigo. O lugar só era guardado ao clicar em guardar ou ligar o encaixe, então mover a janela depois não contava.
+- Com o encaixe ligado, também ficam salvos o lado, a ordem e a largura de cada janela.
+- Monitor que apaga, tela de carregamento, jogo e desligamento não mudam o que está salvo. Um lugar escolhido na lista continua fixo.
+- Vem ligado e pode ser desligado em **Monitores e janelas → Janelas**. Nada fica rodando parado. Vale para o Callas OS e para as outras distribuições; com o Krohnkite ou o Polonium, a Central lembra só o monitor.
+
 ## 3.81.0 — 2026-12-26
 
 - **Quem organiza as janelas**, em **Monitores e janelas → Janelas**: continue com o encaixe da própria Central ou experimente o **Krohnkite** ou o **Polonium**, duas extensões da comunidade para o KDE.

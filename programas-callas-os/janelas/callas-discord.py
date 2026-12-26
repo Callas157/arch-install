@@ -216,7 +216,7 @@ def chosen_in_central():
     path=Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')/'callas-central/janelas.json'
     try:
         data=json.loads(path.read_text())
-        return 'discord' in data['apps'] or bool(data.get('auto') or data.get('manager'))
+        return 'discord' in data['apps'] or bool(data.get('auto') or data.get('manager') or data.get('remember'))
     except (OSError,ValueError,KeyError,TypeError):return False
 
 

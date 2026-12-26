@@ -1,4 +1,6 @@
-"""Opt-in real KWin test: python programas-callas-os/tests/probes/lugares_native.py.
+"""Opt-in real KWin test: python programas-callas-os/tests/probes/lugares_native.py [--memoria].
+
+With --memoria it checks that each window goes back to where it was left.
 
 Runs KWin with two virtual screens on a private D-Bus, with temporary HOME and
 XDG folders. The programs are synthetic Qt windows: "discord" shows a loading
@@ -9,17 +11,19 @@ real PC and not the real Discord.
 import json, os, socket, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 
-if sys.argv[1:] != ['--isolated']:
-    raise SystemExit(subprocess.run(['dbus-run-session', '--', sys.executable, __file__, '--isolated']).returncode)
 if os.geteuid() == 0:
     raise SystemExit('Execute como usuário normal.')
 HELPER = Path(__file__).resolve().parents[2] / 'janelas/callas-lugares.py'
-root = Path(tempfile.mkdtemp(prefix='callas-lugares-'))
+isolated = '--isolated' in sys.argv
+root = Path(os.environ['CALLAS_PROBE'] if isolated else tempfile.mkdtemp(prefix='callas-lugares-'))
 env = dict(os.environ, HOME=str(root), KWIN_COMPOSE='Q', LIBGL_ALWAYS_SOFTWARE='1', NO_AT_BRIDGE='1', XDG_SESSION_TYPE='wayland',
-           XDG_CURRENT_DESKTOP='KDE', QT_QPA_PLATFORM='offscreen',
+           XDG_CURRENT_DESKTOP='KDE', QT_QPA_PLATFORM='offscreen', CALLAS_PROBE=str(root),
            KWIN_WAYLAND_NO_PERMISSION_CHECKS='1')
 for name in ('runtime_dir', 'config_home', 'data_home', 'cache_home', 'state_home'):
-    folder = root / name; folder.mkdir(mode=0o700); env['XDG_' + name.upper()] = str(folder)
+    folder = root / name; folder.mkdir(mode=0o700, exist_ok=True); env['XDG_' + name.upper()] = str(folder)
+if not isolated:
+    # D-Bus also starts with the temporary folders: it looks there for the programs that it opens.
+    raise SystemExit(subprocess.run(['dbus-run-session', '--', sys.executable, __file__, *sys.argv[1:], '--isolated'], env=env).returncode)
 env.pop('DISPLAY', None); env.pop('WAYLAND_DISPLAY', None)
 (root / 'config_home/kwinrulesrc').write_text(
     '[General]\nOrder=lembrar-discord\n\n[lembrar-discord]\nDescription=Lembrar janela do Discord\nmaximizehoriz=false\n'
@@ -140,8 +144,81 @@ def close_all():
 
 
 failures = []
-try:
+
+
+def check(title, good, *details):
+    print('OK  ' if good else 'FALHA', title, *details, flush=True)
+    if not good: failures.append(title)
+
+
+def rects():
+    return {w['key']: (w['output'], *w['rect'].values(), w['max']) for w in json.loads(helper('--estado'))['windows']}
+
+
+def remembered():
+    path = root / 'config_home/callas-central/janelas-ultimas.json'
+    return path.read_text() if path.exists() else ''
+
+
+def memory_scenario():
+    """Nobody clicks on anything in the Central here: only the mouse moves the windows."""
+    start_kwin(); helper('--renovar'); mouse = Mouse()
+    launch('central', 800, 600); launch('kate', 700, 500); time.sleep(4)
+    first = rects(); print('ABERTAS', first)
+    x, y = first['central'][1] + 100, first['central'][2] + 30
+    mouse.drag((x, y), (2700, 300)); before = rects(); time.sleep(1)
+    check('arrastar grava no disco', '"central"' in remembered(), before['central'])
+    close_all(); launch('central', 800, 600); time.sleep(3)
+    check('fechar e abrir volta para onde estava', rects()['central'] == before['central'], rects())
+    names = [o['name'] for o in sorted(json.loads(helper('--estado'))['outputs'], key=lambda o: o['rect']['x'])]
+    close_all(); print(helper('--encaixe', *names)); time.sleep(1)
+
+    # His case: Discord on one screen; the Central and another program side by side on the other one.
+    for name in ('discord', 'claude', 'central'): launch(name, 900, 700); time.sleep(3)
+    place = lambda name: (lambda r: (r[1] + r[3] // 2, r[2] + r[4] // 2))(rects()[name])
+    if place('discord')[0] > 1920: mouse.drag(place('discord'), (300, 500))
+    for name, to in (('claude', (2000, 500)), ('central', (3700, 500))):
+        if place(name)[0] < 1920: mouse.drag(place(name), to)
+    if place('central')[0] < place('claude')[0]: mouse.drag(place('central'), place('claude'))
+    time.sleep(1); before = rects(); print('LADO A LADO', before)
+    check('as duas dividem a tela', before['central'][0] == before['claude'][0] == names[1] and before['central'][1] == 2880, )
+    central = clients[-1]; stop(central); time.sleep(1)
+    launch('central', 900, 700); time.sleep(3)
+    check('a Central reabre ao lado, no mesmo monitor', rects() == before, rects())
+
+    mouse.drag((2878, 500), (2600, 500)); time.sleep(1.2); before = rects(); saved = remembered()
+    check('largura ajustada', before['claude'][3] < 800, before)
+    for process in list(clients): stop(process); time.sleep(.4)
+    time.sleep(1.5)
+    check('desligar fechando tudo não muda o que foi salvo', remembered() == saved)
+    stop(kwin); start_kwin()
+    for name in ('central', 'discord', 'claude'): launch(name, 900, 700); time.sleep(.5)
+    time.sleep(6)
+    check('reiniciar, abrindo em outra ordem', rects() == before, rects())
+
+    mouse = Mouse(); mouse.drag(place('central'), place('claude')); time.sleep(.4); before = rects()
+    kwin.kill(); kwin.wait()  # As in a power cut: nobody has the time to save anything.
+    for process in list(clients): process.kill(); process.wait(); clients.remove(process)
     start_kwin()
+    for name in ('claude', 'central', 'discord'): launch(name, 900, 700); time.sleep(.5)
+    time.sleep(6)
+    check('queda de energia logo depois de arrastar', rects() == before, before, rects())
+
+    # Without the fit: maximized, and two windows of one program.
+    close_all(); print(helper('--encaixe')); time.sleep(1)
+    launch('kate', 700, 500); time.sleep(3); mouse = Mouse()
+    mouse.right_click(*place('kate')); time.sleep(1); before = rects(); close_all()
+    launch('kate', 700, 500); time.sleep(3)
+    check('maximizada volta maximizada', rects()['kate'] == before['kate'] and before['kate'][5], before, rects())
+    close_all()
+    launch('duas', 700, 500); launch('duas', 600, 400); time.sleep(4)
+    print(helper('--lembrar', 'nao')); check('desligar a memória apaga o registro', not remembered() and not list((root / 'data_home/dbus-1/services').glob('*')))
+    print(helper('--lembrar', 'sim')); time.sleep(1.5)
+    check('ligar de novo já guarda as abertas', '"duas#2"' in remembered())
+
+
+def places_scenario():
+    start_kwin(); helper('--lembrar', 'nao')
     discord = launch('discord', 1074, 1080); time.sleep(4)
     before = json.loads(helper('--estado'))
     print('ANTES', before['windows'], [o['name'] for o in before['outputs']], flush=True)
@@ -157,7 +234,7 @@ try:
     # What he asked for: Discord in the right half of one screen and everything else fitting around it.
     print(helper('--lugar', 'discord', left, 'direita')); time.sleep(1)
     expect('metade direita', 'discord', left, x=960, width=960)
-    central = launch('central', 900, 700); time.sleep(1)
+    launch('central', 900, 700); time.sleep(1)
     print(helper('--encaixe', left, right)); time.sleep(1.5)
     where = seen('central')['output']
     print('CENTRAL ABRIU EM', where)
@@ -210,6 +287,10 @@ try:
     for key in list(data['apps']): helper('--lugar', key, '', 'livre')
     if (root / 'data_home/kwin/scripts/callas-janelas').exists() or 'callas-janelasEnabled' in (root / 'config_home/kwinrc').read_text():
         failures.append('sem escolhas, nada deveria restar no KWin')
+
+
+try:
+    memory_scenario() if '--memoria' in sys.argv else places_scenario()
 finally:
     for process in [*clients, kwin]:
         if process and process.poll() is None: process.kill()

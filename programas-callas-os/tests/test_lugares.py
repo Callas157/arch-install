@@ -27,10 +27,12 @@ SPOTIFY = {'key': 'spotify', 'desktop': 'spotify', 'output': 'HDMI-A-1', 'max': 
            'rect': dict(x=0, y=391, width=980, height=689), 'name': 'Spotify', 'icon': 'spotify', 'leak': 0}
 
 HARNESS = r'''
-var queue=[],outline=null,KWin={MaximizeArea:2};
+var told=[];function callDBus(){told.push(JSON.parse(arguments[4]));}
+var clock=1e6,queue=[],outline=null,KWin={MaximizeArea:2};
 function signal(){return {c:[],connect:function(f){this.c.push(f);},emit:function(){var a=arguments;this.c.forEach(f=>f.apply(null,a));}};}
 function QTimer(){this.timeout=signal();this.active=false;this.start=function(){if(!this.active){this.active=true;queue.push(this);}};this.stop=function(){this.active=false;};}
-function run(n){for(var i=0;i<n&&queue.length;i++){var t=queue.shift();if(t.active){t.active=false;t.timeout.emit();}}}
+function run(n){for(var i=0;i<n&&queue.length;i++){var t=queue.shift();if(t.active){t.active=false;clock+=t.interval;t.timeout.emit();}}}
+Date.now=()=>clock;
 var outputs=[{name:'DP-3',geometry:{x:1920,y:0,width:1920,height:1080}},{name:'HDMI-A-1',geometry:{x:0,y:0,width:1920,height:1080}}];
 var serial=0;
 function win(app,w,h){var o={normalWindow:true,transient:false,splash:false,popupWindow:false,skipTaskbar:false,resourceClass:app,caption:app,
@@ -63,10 +65,13 @@ class ScriptTests(unittest.TestCase):
     def setUp(self):
         self.m = load('/nao/existe')
 
-    def start(self, apps, auto=(), now=None, before='', loose=()):
+    REMEMBER = False
+    CLOCK = 'function later(){for(var i=0;i<9;i++){clock+=500;run(20);}}'
+
+    def start(self, apps, auto=(), now=None, before='', loose=(), **more):
         self.e = QJSEngine()
         self.js(HARNESS + before)
-        self.js(self.m.code_for({'apps': apps, 'auto': list(auto), 'loose': list(loose)}, now))
+        self.js(self.m.code_for({'apps': apps, 'auto': list(auto), 'loose': list(loose), 'remember': self.REMEMBER, **more}, now))
 
     def js(self, code):
         result = self.e.evaluate(code)
@@ -240,14 +245,88 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(self.rect('d')[0], 846)
 
 
+class MemoryTests(ScriptTests):
+    """The script with the memory on. The tests above also run here: nothing else may change with it."""
+    REMEMBER = True
+
+    def told(self):
+        return json.loads(self.js('JSON.stringify(told.length?told[told.length-1]:{})').toString())
+
+    def test_each_change_is_told_and_counts_when_the_program_opens_again(self):
+        self.start({}, before=self.CLOCK)
+        self.js("var k=open(win('kate',900,700));later();")
+        self.assertEqual(self.told()['apps']['kate']['rect'], [80, 50, 900, 700])
+        self.js("k.g={x:300,y:60,width:800,height:600};k.output=outputs[1];k.interactiveMoveResizeFinished.emit();later();close(k);k=open(win('kate',900,700));later();")
+        self.assertEqual((self.told()['apps']['kate']['output'], self.rect('k')), ('HDMI-A-1', [300, 60, 800, 600]))
+        self.js("k.setMaximize(true,true);k.maximizedChanged.emit();later();")
+        self.assertEqual((self.told()['apps']['kate']['max'], self.told()['apps']['kate']['rect']), (True, [300, 60, 800, 600]))
+
+    def test_moved_and_closed_at_once_still_counts(self):
+        self.start({}, before=self.CLOCK)
+        self.js("var k=open(win('kate',900,700));later();k.g={x:300,y:60,width:800,height:600};k.output=outputs[1];k.frameGeometryChanged.emit();close(k);")
+        self.assertEqual(self.told()['apps']['kate']['rect'], [300, 60, 800, 600])
+
+    def test_the_central_reopens_beside_the_other_window(self):
+        # What happened on his PC: saved on one screen, dragged to the other, and it came back to the first.
+        old = {'output': 'HDMI-A-1', 'zone': [0, 0, 1, 1], 'fill': True}
+        self.start({'central': old}, self.BOTH, before=self.CLOCK)
+        self.js("var d=win('discord',900,700);d.output=outputs[1];d.g={x:5,y:5,width:900,height:700};open(d);var a=open(win('claude',900,700)),c=open(win('central',900,700));later();")
+        self.assertEqual(self.js('c.output.name').toString(), 'HDMI-A-1')
+        self.drag('c', 3700, 300); self.js('later();')
+        self.assertEqual((self.rect('a'), self.rect('c')), ([1920, 0, 960, 1036], [2880, 0, 960, 1036]))
+        self.js("close(c);later();c=open(win('central',900,700));later();")
+        self.assertEqual(self.rect('c'), [2880, 0, 960, 1036])
+        self.assertEqual(self.told()['apps']['central']['zone'], [.5, 0, .5, 1])
+        saved = self.told()
+        self.js('var before=told.length;close(d);later();close(a);later();close(c);later();')
+        self.assertEqual(self.js('told.length-before').toInt(), 0)  # A shutdown closes one by one.
+        # A new session, opening in another order.
+        self.start({key: {k: v for k, v in place.items() if k != 'desktop'} for key, place in saved['apps'].items()}, self.BOTH, before=self.CLOCK)
+        self.js("var c=open(win('central',900,700)),a=open(win('claude',900,700));later();")
+        self.assertEqual((self.rect('a')[0], self.rect('c')[0]), (1920, 2880))
+
+    def test_sleeping_screen_games_and_loading_windows_teach_nothing(self):
+        kate = {'output': 'HDMI-A-1', 'rect': [300, 60, 800, 600], 'max': False, 'full': False}
+        self.start({'kate': kate}, before=self.CLOCK)
+        self.js("""var k=open(win('kate',900,700)),s=win('app',300,350);s.resizeable=false;open(s);open(win('steam_app_730',1920,1080));
+            var f=win('video',900,700);f.fullScreen=true;open(f);later();var off=outputs.pop();clock+=1000;workspace.screensChanged.emit();
+            k.output=outputs[0];k.g={x:2000,y:60,width:800,height:600};k.outputChanged.emit();k.frameGeometryChanged.emit();later();""")
+        self.assertEqual(self.told(), {})
+        self.js('outputs.push(off);clock+=60000;workspace.screensChanged.emit();k.output=outputs[1];k.g={x:9,y:9,width:800,height:600};k.frameGeometryChanged.emit();later();')
+        self.assertEqual(self.told(), {})
+
+    def test_what_was_chosen_in_the_list_stays(self):
+        self.start({'discord': self.HALF}, self.BOTH, before=self.CLOCK, fixed=['discord'])
+        self.js("var d=open(win('discord',900,700));later();")
+        self.drag('d', 2500, 300); self.js("later();close(d);d=open(win('discord',900,700));later();")
+        self.assertEqual(self.rect('d'), [960, 0, 960, 1080])
+        self.assertNotIn('discord', self.told().get('apps', {}))
+
+    def test_second_window_has_its_own_place_only_when_both_open_together(self):
+        one, two = ({'output': 'HDMI-A-1', 'rect': [x, 60, 800, 600], 'max': False, 'full': False} for x in (100, 900))
+        for wait, expected in (('', 900), ('clock+=60000;', 2000)):
+            self.start({'brave': one, 'brave#2': two}, before=self.CLOCK)
+            self.js(f"var a=open(win('brave',900,700));run(30);{wait}var b=open(win('brave',900,700));later();")
+            self.assertEqual((self.rect('a')[0], self.rect('b')[0]), (100, expected))
+
+    def test_with_another_extension_only_the_screen_is_remembered(self):
+        self.start({'kate': {'output': 'DP-3', 'zone': [0, 0, 1, 1], 'fill': True}}, before=self.CLOCK, manager=True)
+        self.js("var k=open(win('kate',900,700));later();k.g={x:2500,y:9,width:400,height:300};k.frameGeometryChanged.emit();later();")
+        self.assertEqual(self.told(), {})
+        self.js("k.output=outputs[1];k.g={x:5,y:9,width:400,height:300};k.frameGeometryChanged.emit();later();")
+        self.assertEqual((self.told()['apps']['kate']['output'], self.told()['apps']['kate']['zone']), ('HDMI-A-1', [0, 0, 1, 1]))
+
+
 class HelperTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
         self.m = load(folder.name)
         self.scripts, self.commands = [], []
         self.windows = [dict(DISCORD), dict(SPOTIFY)]
+        self.m.EMPTY['remember'] = False
         for name, value in (('run_script', lambda name, path: self.scripts.append(path.read_text())),
                             ('scripting', lambda method, *args: True),
+                            ('reload_services', lambda: self.commands.append(('reload',))),
                             ('quiet', lambda *command: self.commands.append(command) or True),
                             ('state', lambda: {'outputs': OUTPUTS, 'windows': self.windows})):
             patcher = patch.object(self.m, name, value); patcher.start(); self.addCleanup(patcher.stop)
@@ -397,6 +476,47 @@ class HelperTests(unittest.TestCase):
         (self.m.PACKAGE / 'contents/code/main.js').write_text('antigo')
         self.m.renew(); self.assertEqual(len(self.scripts), count + 1)
 
+    def test_the_memory_goes_to_the_disk_and_to_the_next_login(self):
+        self.m.EMPTY['remember'] = True
+        # From the version before: only what was chosen in the list is a choice; the rest follows the window.
+        half = {'output': 'HDMI-A-1', 'zone': [.5, 0, .5, 1], 'name': 'Discord', 'icon': 'discord'}
+        full = {'output': 'HDMI-A-1', 'zone': [0, 0, 1, 1], 'fill': True, 'name': 'Central', 'icon': 'central'}
+        self.m.write(self.m.PLACES, json.dumps({'schema': 1, 'apps': {'discord': half, 'central': full}, 'auto': ['DP-3']}))
+        self.m.renew()
+        self.assertEqual((list(self.m.load()['apps']), list(self.m.left()['apps'])), (['discord'], ['central']))
+        self.assertIn('--memoria', self.m.MEMORY_FILE.read_text())
+        self.assertIn(('systemctl', '--user', 'stop', self.m.DISCORD_SERVICE), self.commands)
+        count = len(self.scripts)
+        zone = {'output': 'DP-3', 'zone': [.5, 0, .5, 1], 'fill': True, 'desktop': ''}
+        self.m.remember(json.dumps({'apps': {'central': zone, 'discord': zone, 'ruim': {'output': 1}, 'kate#2': zone}, 'cols': {'DP-3': {'2': [.8, 1.2]}, 'X': 5}}))
+        self.assertEqual(len(self.scripts), count)  # The session is not disturbed.
+        last = self.m.left()
+        self.assertEqual((last['apps']['central']['output'], last['apps']['central']['name'], last['cols']), ('DP-3', 'Central', {'DP-3': {'2': [.8, 1.2]}}))
+        self.assertEqual(set(last['apps']), {'central', 'kate#2'})
+        main = (self.m.PACKAGE / 'contents/code/main.js').read_text()
+        self.assertIn('"fixed": ["discord"]', main); self.assertIn('[0.8, 1.2]', main)
+        self.m.renew(); self.assertEqual(len(self.scripts), count)
+        self.m.choose('discord', '', 'livre'); self.assertEqual(self.m.load()['apps'], {})
+        self.m.LAST.write_text('{'); self.assertEqual(self.m.left()['apps'], {})
+        self.assertTrue(self.m.LAST.with_suffix('.danificado').exists())
+
+    def test_turning_the_memory_off_keeps_the_places_and_removing_leaves_nothing(self):
+        self.m.EMPTY['remember'] = True
+        self.m.renew()
+        self.m.remember(json.dumps({'apps': {'kate': {'output': 'DP-3', 'rect': [1, 2, 300, 400], 'max': False, 'full': False}}}))
+        self.m.set_remember(False)
+        self.assertEqual(self.m.load()['apps']['kate']['rect'], [1, 2, 300, 400])
+        self.assertFalse(self.m.LAST.exists() or self.m.MEMORY_FILE.exists())
+        self.m.remember(json.dumps({'apps': {}})); self.assertFalse(self.m.LAST.exists())
+        self.m.set_remember(True); self.assertEqual(list(self.m.left()['apps']), ['kate'])
+        self.m.remove_all()
+        self.assertFalse(any(path.exists() for path in (self.m.PLACES, self.m.LAST, self.m.MEMORY_FILE, self.m.PACKAGE)))
+
+    def test_outside_kde_nothing_is_written(self):
+        self.m.EMPTY['remember'] = True
+        with patch.object(self.m, 'scripting', side_effect=RuntimeError), self.assertRaises(RuntimeError): self.m.renew()
+        self.assertFalse(self.m.PLACES.exists() or self.m.PACKAGE.exists())
+
     def test_discord_memory_of_callas_os_gives_way(self):
         spec = importlib.util.spec_from_file_location('discord_way', ROOT / 'janelas/callas-discord.py')
         memory = importlib.util.module_from_spec(spec); spec.loader.exec_module(memory)
@@ -404,15 +524,16 @@ class HelperTests(unittest.TestCase):
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.m.CONFIG)), patch.object(memory, 'watch_discord') as watch:
             memory.run_watch(); watch.assert_not_called()
             self.m.PLACES.write_text('{"apps": {}, "auto": ["DP-3"]}'); self.assertTrue(memory.chosen_in_central())
+            self.m.PLACES.write_text('{"apps": {}, "remember": true}'); self.assertTrue(memory.chosen_in_central())
             self.m.PLACES.unlink(); self.assertFalse(memory.chosen_in_central())
 
 
 class PageTests(unittest.TestCase):
-    def page(self, apps=None, auto=(), loose=(), manager='', **installed):
+    def page(self, apps=None, auto=(), loose=(), manager='', fixed=(), remember=False, **installed):
         managers = [dict(id='krohnkite', name='Krohnkite', version='0.9.11.1', installed=installed.get('krohnkite'), removable=True, outdated='krohnkite' in installed),
                     dict(id='polonium', name='Polonium', version='1.2.2', installed=installed.get('polonium'), removable=True, outdated=False)]
         with patch.object(gui.QTimer, 'singleShot'), patch.object(gui, 'monitor_model', return_value=''):
-            page = gui.WindowsPage(); page.state = {'outputs': OUTPUTS, 'windows': [DISCORD, SPOTIFY], 'apps': apps or {}, 'auto': list(auto), 'loose': list(loose), 'manager': manager, 'managers': managers}
+            page = gui.WindowsPage(); page.state = {'outputs': OUTPUTS, 'windows': [DISCORD, SPOTIFY], 'apps': apps or {}, 'auto': list(auto), 'loose': list(loose), 'fixed': list(fixed), 'remember': remember, 'manager': manager, 'managers': managers}
             page.show_state()
         self.addCleanup(page.deleteLater)
         return page
@@ -450,6 +571,17 @@ class PageTests(unittest.TestCase):
             choice.activated.emit(choice.currentIndex()); act.assert_not_called()
             choice.activated.emit(choice.findText('DP-3, maximizado')); act.assert_called_once_with('--lugar', 'discord', 'DP-3', 'maximizado')
 
+    def test_the_memory_needs_no_button(self):
+        half = {'output': 'HDMI-A-1', 'zone': [.5, 0, .5, 1], 'name': 'Discord', 'icon': 'discord'}
+        left = {'output': 'DP-3', 'rect': [0, 0, 960, 1036], 'max': False, 'full': False, 'name': 'Kate', 'icon': 'kate'}
+        page = self.page({'discord': half, 'spotify': left, 'kate': left}, ['HDMI-A-1'], fixed=['discord'], remember=True)
+        self.assertEqual(self.choice(page, 'Discord').currentText(), 'HDMI-A-1, metade direita')
+        self.assertEqual(self.choice(page, 'Spotify').currentText(), 'Onde deixei por último')
+        self.assertEqual(len(page.findChildren(gui.PlaceChoice)), 2)  # Closed programs do not fill the list.
+        self.assertTrue(page.save_all.isHidden() and page.memory.isChecked())
+        with patch.object(page, 'act') as act: page.memory.click()
+        act.assert_called_once_with('--lembrar', 'nao')
+
     def test_who_organizes_the_windows(self):
         def buttons(page): return {b.accessibleName() for b in page.findChildren(gui.QPushButton) if ': ' in b.accessibleName()}
         half = {'output': 'HDMI-A-1', 'zone': [.5, 0, .5, 1], 'name': 'Discord', 'icon': 'discord'}
@@ -465,7 +597,7 @@ class PageTests(unittest.TestCase):
                           'Opções: Polonium', 'Desinstalar: Polonium'})
         self.assertEqual(self.choice(page, 'Discord').currentText(), 'HDMI-A-1')
         self.assertEqual(self.choice(page, 'Discord').count(), 3)
-        self.assertEqual(page.findChildren(gui.QCheckBox), [])
+        self.assertEqual(page.findChildren(gui.QCheckBox), [page.memory])
         with patch.object(page, 'act') as act: page.switch.click()
         act.assert_called_once_with('--encaixe')
 
@@ -475,7 +607,7 @@ class PageTests(unittest.TestCase):
             self.assertEqual(page.switch.text(), text)
             with patch.object(page, 'act') as act: page.switch.click()
             act.assert_called_once_with('--encaixe', *sent)
-        with patch.object(page, 'act') as act: page.findChildren(gui.QCheckBox)[0].click()
+        with patch.object(page, 'act') as act: next(c for c in page.findChildren(gui.QCheckBox) if c.text() == 'HDMI-A-1').click()
         act.assert_called_once_with('--encaixe', 'HDMI-A-1', 'DP-3')
 
 

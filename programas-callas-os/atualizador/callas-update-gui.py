@@ -4101,7 +4101,7 @@ class WindowsPage(HelperPage):
     def __init__(self, parent=None):
         super().__init__('Janelas', parent, icon='windows', description='As janelas se encaixam sozinhas e cada programa abre no seu lugar.')
         self.content.insertLayout(1, desk_tabs(self, 'Janelas'))
-        self.state = {'outputs': [], 'windows': [], 'apps': {}, 'auto': [], 'loose': [], 'manager': '', 'managers': []}
+        self.state = {'outputs': [], 'windows': [], 'apps': {}, 'auto': [], 'loose': [], 'fixed': [], 'remember': True, 'manager': '', 'managers': []}
         fit = panel_layout(self.content)
         head = QHBoxLayout(); text = QVBoxLayout(); text.setSpacing(3)
         self.fit_title = QLabel('Encaixe automático', objectName='stage'); text.addWidget(self.fit_title)
@@ -4131,9 +4131,14 @@ class WindowsPage(HelperPage):
         self.save_all.clicked.connect(lambda: self.act('--guardar'))
         head.addWidget(self.save_all)
         places.addLayout(head)
+        self.memory = QCheckBox('Lembrar sozinha onde deixei cada janela'); self.memory.setChecked(True)
+        self.memory.clicked.connect(lambda checked: self.act('--lembrar', 'sim' if checked else 'nao'))
+        places.addWidget(self.memory)
+        self.memory_text = QLabel('Arrastou, mudou o tamanho ou trocou de monitor: fica salvo na hora e vale ao reabrir e ao reiniciar.', objectName='subtitle')
+        self.memory_text.setWordWrap(True); places.addWidget(self.memory_text)
         self.rows = QVBoxLayout(); self.rows.setSpacing(8); places.addLayout(self.rows)
         self.content.addStretch()
-        self.fixed = [self.switch, self.reload_button, self.save_all]
+        self.fixed = [self.switch, self.reload_button, self.save_all, self.memory]
         self.controls = list(self.fixed)
         self.show_fit()
         QTimer.singleShot(0, self.refresh)
@@ -4158,7 +4163,7 @@ class WindowsPage(HelperPage):
         on = bool(self.state['auto'] or used)
         self.fit_title.setText('Encaixe automático ligado' if on else 'Encaixe automático desligado')
         self.fit_text.setText(
-            f'O {used} organiza as janelas. A Central só leva cada programa para o monitor que você escolher.' if used else
+            f'O {used} organiza as janelas. A Central só leva cada programa para o monitor dele.' if used else
             'Arraste uma janela para cima de outra e elas trocam de lugar. Puxe a borda e a vizinha se ajusta.' if on else
             'Ligue e as janelas abertas dividem a tela sozinhas: abriu, fechou ou mudou uma, as outras se ajustam.')
         self.switch.setText('Desligar' if on else 'Ligar')
@@ -4173,6 +4178,10 @@ class WindowsPage(HelperPage):
         self.show_engines()
         self.map.show_state(outputs, windows)
         if self.state['manager']: auto = []
+        remember, chosen = self.state['remember'], self.state['fixed']
+        self.memory.setChecked(remember); self.memory_text.setVisible(remember); self.save_all.setVisible(not remember)
+        # What follows the window has no choice to show.
+        if remember: apps = {key: place for key, place in apps.items() if key in chosen}
         self.save_all.setEnabled(bool(windows)); self.switch.setEnabled(bool(outputs))
         if auto and len(outputs) > 1:
             self.screens.addWidget(QLabel('Encaixar em:', objectName='programInfo'))
@@ -4229,7 +4238,7 @@ class WindowsPage(HelperPage):
 
     def choices(self, place):
         """What can be chosen for a program, in plain words, with the choice it has now."""
-        items = [('Onde o KDE escolher', ('', 'livre'))]
+        items = [('Onde deixei por último' if self.state['remember'] else 'Onde o KDE escolher', ('', 'livre'))]
         current = 0
         for output in sorted(self.state['outputs'], key=lambda item: item['rect']['x']):
             name, screen = output['name'], monitor_model(output['name']) or output['name']
@@ -5015,7 +5024,7 @@ class Window(QWidget):
             Finding('Encaixe automático', 'Monitores e janelas · Janelas', 'windows',
                     lambda: self.open_page(WindowsPage), 'dividir tela tiling lado metade organizar'),
             Finding('Onde cada programa abre', 'Monitores e janelas · Janelas', 'windows',
-                    lambda: self.open_page(WindowsPage), 'lugar posicao guardar discord monitor'),
+                    lambda: self.open_page(WindowsPage), 'lugar posicao guardar salvar lembrar memoria reiniciar discord monitor'),
             Finding('Quem organiza as janelas', 'Monitores e janelas · Janelas', 'windows',
                     lambda: self.open_page(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe'),
             Finding('Histórico', 'O que a Central já fez e os logs', 'appointment-soon',

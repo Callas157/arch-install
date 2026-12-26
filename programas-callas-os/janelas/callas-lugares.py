@@ -8,15 +8,20 @@ owner of each window.
 
 The work is done by a KWin script in the profile of the person. KWin loads it
 before any program at login, so there is no service to start and nothing to
-race with. Only what the person saves is kept: positions are never learned from
-a splash screen, a login or a shutdown.
+race with. It also remembers where each window is left: a script of KWin cannot
+write files, so it hands the change over D-Bus to this program, which D-Bus opens
+only for that, writes to the disk at once and leaves. Only what the person does
+counts: never a splash screen, a login, a shutdown or a screen that went to sleep.
 """
 from configparser import ConfigParser, Error as ConfigError
+import contextlib
+import fcntl
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -31,7 +36,10 @@ DATA = Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share')
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config')
 STATE = Path(os.environ.get('XDG_STATE_HOME') or HOME / '.local/state') / 'callas-central'
 PLACES = CONFIG / 'callas-central/janelas.json'
+LAST = CONFIG / 'callas-central/janelas-ultimas.json'  # where each window was left, written on every change
 NAME = 'callas-janelas'
+MEMORY = 'io.github.Callas157.Janelas'
+MEMORY_FILE = DATA / 'dbus-1/services' / f'{MEMORY}.service'
 PACKAGE = DATA / 'kwin/scripts' / NAME
 TILES = STATE / 'divisoes-do-kde.json'  # the custom tiles of KDE, which Polonium replaces with its own
 DISCORD_SERVICE = 'callas-discord-memory.service'  # only in Callas OS
@@ -48,7 +56,7 @@ MANAGERS = {
         'link': 'https://github.com/zeroxoneafour/polonium/releases/download/v1.2.2/polonium.kwinscript',
         'sha256': '2609ae7a85d90bd16144dd1fef6dbab44d5f48c25169da264c15809e7763d7f7'}}
 # 'divisions' is from 3.76: it stays empty so that version can still read the file.
-EMPTY = {'schema': 1, 'apps': {}, 'divisions': {}, 'auto': [], 'loose': []}
+EMPTY = {'schema': 1, 'apps': {}, 'divisions': {}, 'auto': [], 'loose': [], 'remember': True}
 SIDES = {'esquerda': [0, 0, .5, 1], 'direita': [.5, 0, .5, 1]}
 SIDES_UP = {'esquerda': [0, 0, 1, .5], 'direita': [0, .5, 1, .5]}  # a screen in portrait
 METADATA = {
@@ -71,7 +79,7 @@ function program(w){
 
 ENGINE = r'''(function(){
 const DATA=__DATA__,NOW=__NOW__,TICK=120,SETTLE=50,WAIT=250;
-const AUTO=DATA.auto,LOOSE=DATA.loose;
+const AUTO=DATA.auto,LOOSE=DATA.loose,FIXED=DATA.fixed||[],REMEMBER=Boolean(DATA.remember);
 __COMMON__
 const records=Object.create(null);
 function fit(rect,area){
@@ -105,19 +113,30 @@ function stop(r){
     // Placed, maximized for example: it still has a part of the screen for when it is restored.
     if(r.placed&&!r.w.deleted&&isAuto(r.place.output)&&tileable(r.w))adopt(r.w,r.place.output);
 }
-function holder(w){
-    // The first window of a program has the place; a second one goes where KWin puts it.
-    return Object.keys(records).some(function(id){const r=records[id];
-        return r.w!==w&&r.placed&&key(r.w)===key(w);})||
-        Object.keys(tiles).some(function(id){const t=tiles[id];return t.w!==w&&t.first&&key(t.w)===key(w);});
+// Two windows of a program have two places. The second one only counts when both open together,
+// as in a restored session: later on, a new window or a login window stays where KWin puts it.
+const slots=Object.create(null);
+function slot(w){
+    const id=String(w.internalId);
+    if(slots[id])return slots[id];
+    const same=Object.keys(slots).map(function(i){return slots[i];}).filter(function(s){return s.key===key(w);});
+    let n=1;
+    while(same.some(function(s){return s.n===n;}))++n;
+    return {key:key(w),n:n,born:Date.now(),late:n>1&&same.some(function(s){return Date.now()-s.born>20000;})};
 }
+function take(w){return slots[String(w.internalId)]=slot(w);}
+function entry(s){return s.n>1?s.key+'#'+s.n:s.key;}
+function saved(w){const s=slot(w);return !s.late&&DATA.apps[entry(s)]||null;}
 function ready(r){
-    const w=r.w,place=r.place;
-    if(!program(w)||holder(w))return false;
+    const w=r.w,place=saved(w)||r.place;
+    // Another window has the place for now: this one waits for it.
+    if(!program(w)||!r.asked&&!saved(w))return false;
     // Update and loading screens have a fixed size.
     if(!w.resizeable&&!w.fullScreen&&!Number(w.maximizeMode))return false;
     const size=w.frameGeometry;
     if(place.rect&&size.width<place.rect[2]/2&&size.height<place.rect[3]/2&&r.ticks<12)return false;
+    if(!r.asked)r.place=saved(w);
+    take(w);
     return true;
 }
 function put(r,screen){
@@ -158,14 +177,16 @@ function step(r){
         if(!ready(r)){if(r.ticks>WAIT)stop(r);else r.timer.start();return;}
         r.placed=true;r.ticks=0;
     }
+    // Maximized some time after it was placed: that was the person.
+    if(REMEMBER&&r.ticks>20&&!r.place.max&&!r.place.full&&mode(r.w)===3){stop(r);touch(r.w,true);return;}
     if(!put(r,screen)&&++r.changes>=12){stop(r);return;}
     // Programs such as Discord apply their own size a little after opening.
     if(r.ticks>=(r.place.max?12:SETTLE))stop(r);else r.timer.start();
 }
-function begin(w,place){
+function begin(w,place,asked){
     const old=records[String(w.internalId)];if(old)stop(old);
     const timer=new QTimer();timer.interval=TICK;timer.singleShot=true;
-    const r={w:w,place:place,timer:timer,ticks:0,changes:0,placed:false,missing:false,done:false};
+    const r={w:w,place:place,asked:asked,timer:timer,ticks:0,changes:0,placed:false,missing:false,done:false};
     records[String(w.internalId)]=r;
     timer.timeout.connect(function(){step(r);});
     step(r);
@@ -188,7 +209,7 @@ function tileable(w){
     const most=w.maxSize;
     return !(most&&(most.width>0&&most.width<600||most.height>0&&most.height<400));
 }
-function line(name){return lines[name]||(lines[name]={order:[],cols:{},first:false,timer:null});}
+function line(name){return lines[name]||(lines[name]={order:[],cols:DATA.cols&&DATA.cols[name]||{},first:false,timer:null});}
 function here(w){
     const screen=w.output,now=typeof workspace.currentDesktopForScreen==='function'&&screen?
         workspace.currentDesktopForScreen(screen):workspace.currentDesktop;
@@ -311,12 +332,30 @@ function share(name){
     const list=shown(name);
     if(list.length>1)list.forEach(function(t){if(mode(t.w)&&!t.w.fullScreen)t.w.setMaximize(false,false);});
 }
+function rank(t){
+    const p=t.place,screen=screenNamed(t.home);
+    if(!screen||!p||!p.zone||p.max||t.moved||p.output!==t.home)return null;
+    const x=p.zone[0]+p.zone[2]/2,y=p.zone[1]+p.zone[3]/2,up=screen.geometry.height>screen.geometry.width;
+    return up?[y,x]:[x,y];
+}
+function beyond(t,mine,own){
+    if(t.firm)return t.hint>0;
+    const other=rank(t);
+    if(!other)return own<0;
+    return other[0]-mine[0]>.08||Math.abs(other[0]-mine[0])<=.08&&other[1]-mine[1]>.02;
+}
 function insert(t,name,at){
     const order=line(name).order;
     const p=t.place,own=p&&!t.moved&&p.output===name?side(p,screenNamed(name)):0;
-    tiles[t.id]=t;t.home=name;t.weight=1;
+    tiles[t.id]=t;t.home=name;t.weight=!t.moved&&p&&p.output===name&&p.weight||1;
     // Firm: a half chosen by the person, not only the side where the window was.
     t.hint=own;t.firm=Boolean(own&&!p.fill);
+    const mine=rank(t);
+    if(at===undefined&&mine&&p.fill){
+        // Back to the same column and row, whatever opens first.
+        at=order.length;
+        while(at>0&&beyond(tiles[order[at-1]],mine,own))--at;
+    }
     if(at===undefined){
         at=own<0?0:order.length;
         if(!own)while(at>0&&tiles[order[at-1]].hint>0)--at;
@@ -337,8 +376,9 @@ function leave(t){
 function adopt(w,name,at){
     const id=String(w.internalId);
     if(tiles[id])return;
-    const place=DATA.apps[key(w)],first=!holder(w);
-    const t={id:id,w:w,place:first&&place||null,first:first,home:name,goal:null,tries:0,total:0,told:false,least:null,moved:false,born:Date.now()};
+    const place=saved(w);
+    take(w);
+    const t={id:id,w:w,place:place,home:name,goal:null,tries:0,total:0,told:false,least:null,moved:false,born:Date.now()};
     insert(t,name,at);
     return t;
 }
@@ -358,7 +398,7 @@ function arrive(w){
         if(w.deleted||tiles[id]||!waiting[id]){delete waiting[id];return;}
         if(!tileable(w)){if(++ticks<WAIT)after(TICK,look);else delete waiting[id];return;}
         delete waiting[id];
-        const place=holder(w)?null:DATA.apps[key(w)];
+        const place=saved(w);
         const name=place&&connected(place.output)?place.output:w.output&&String(w.output.name);
         if(!isAuto(name))return;
         adopt(w,name);share(name);compose(name);
@@ -386,7 +426,7 @@ function spot(w,p){
 function drop(w,p){
     const id=String(w.internalId),t=tiles[id],to=spot(w,p),screen=screenAt(p);
     if(!t){
-        if(to&&!w.fullScreen&&!mode(w)&&tileable(w)){adopt(w,to.name,to.at).moved=true;share(to.name);compose(to.name);}
+        if(to&&!w.fullScreen&&!mode(w)&&tileable(w)){adopt(w,to.name,to.at).moved=true;share(to.name);compose(to.name);touchScreen(to.name);}
         return;
     }
     if(!to){if(screen&&!isAuto(String(screen.name)))transfer(t,String(screen.name));else compose(t.home);return;}
@@ -394,6 +434,7 @@ function drop(w,p){
     if(to.trade){
         const o=to.trade,order=line(t.home).order,a=order.indexOf(id),b=order.indexOf(o.id);
         order[a]=o.id;order[b]=id;
+        if(REMEMBER)t.moved=o.moved=true;
         ['weight','hint','firm'].forEach(function(what){const mine=t[what];t[what]=o[what];o[what]=mine;});
     }else if(to.name!==t.home){t.moved=true;transfer(t,to.name,to.at);return;}
     compose(t.home);
@@ -424,11 +465,12 @@ function follow(w){
         kind=w.resize?'resize':'move';at=null;
         if(kind==='resize')return;
         const p=workspace.cursorPos;at={x:p.x,y:p.y};
+        if(!AUTO.length)return;
         const to=(tiles[id]||tileable(w))&&spot(w,at);
         if(to)workspace.showOutline(to.rect.x,to.rect.y,to.rect.width,to.rect.height);else workspace.hideOutline();
     });
     listen('interactiveMoveResizeFinished',function(){
-        workspace.hideOutline();
+        if(AUTO.length)workspace.hideOutline();
         const p=at,resized=kind==='resize',t=tiles[id];
         kind='';at=null;
         // KWin first applies what its own screen edges do.
@@ -437,15 +479,19 @@ function follow(w){
             if(resized){if(t&&tiles[id]===t){if(!mode(w)&&!w.fullScreen)pulled(t);compose(t.home);}}
             else if(p)drop(w,p);
             else if(t)compose(t.home);
+            const now=tiles[id];
+            if(t)touchScreen(t.home);
+            if(now)touchScreen(now.home);else touch(w,true);
         });
     });
     listen('frameGeometryChanged',function(){
         const t=tiles[id];
         if(t&&t.goal&&!busy(w)&&!w.fullScreen&&!mode(w)&&!near(w.frameGeometry,t.goal))later(t.home);
+        if(!t)touch(w);
     });
     ['minimizedChanged','fullScreenChanged','desktopsChanged','activitiesChanged','tileChanged'].forEach(function(name){listen(name,again);});
     listen('minimizedChanged',function(){const t=tiles[id];if(t&&!w.minimized){share(t.home);compose(t.home);}});
-    listen('maximizedChanged',function(){const t=tiles[id];if(t&&!mode(w)&&!busy(w))compose(t.home);});
+    listen('maximizedChanged',function(){const t=tiles[id];if(t&&!mode(w)&&!busy(w))compose(t.home);if(!t)touch(w);});
     listen('outputChanged',function(){
         // Wait: a screen that went to sleep is still in the list for a moment.
         after(300,function(){
@@ -455,9 +501,74 @@ function follow(w){
             if(t.home===name)return;
             if(!connected(t.home)){t.from=t.from||t.home;transfer(t,name);}
             else if(Date.now()-t.born<8000)compose(t.home);  // The program chose its own place while opening.
-            else{t.moved=true;transfer(t,name);}
+            else{const old=t.home;t.moved=true;transfer(t,name);touchScreen(old);touchScreen(name);}
         });
     });
+}
+
+// --- Memory: where each window was left ---------------------------------------------
+const touched=Object.create(null),news={},births=Object.create(null);
+let memory=null,blink=0,widths={};
+function touch(w,hand){
+    if(!REMEMBER||!w||w.deleted||!w.internalId)return;
+    const id=String(w.internalId);
+    touched[id]={w:w,hand:hand||touched[id]&&touched[id].hand};
+    if(!memory){memory=new QTimer();memory.interval=500;memory.singleShot=true;memory.timeout.connect(remember);}
+    if(!memory.active)memory.start();
+}
+function touchScreen(name){
+    if(!REMEMBER||!isAuto(name))return;
+    widths[name]=line(name).cols;
+    shown(name).forEach(function(t){touch(t.w,true);});
+}
+function remember(){
+    let wait=false,changed=false;
+    Object.keys(touched).forEach(function(id){
+        const w=touched[id].w,r=records[id];
+        if(!w.deleted&&!(r&&r.missing)&&(busy(w)||r&&!r.done||Date.now()-(births[id]||0)<2500&&!touched[id].hand)){wait=true;return;}
+        if(!w.deleted&&note(w,touched[id].hand))changed=true;
+        delete touched[id];
+    });
+    if(changed)tell();
+    if(wait)memory.start();
+}
+function tell(){callDBus(__MEMORY__,'/Janelas',__MEMORY__,'guardar',JSON.stringify({apps:news,cols:widths}));}
+function note(w,hand){
+    const id=String(w.internalId),t=tiles[id],output=t?t.home:w.output&&String(w.output.name),screen=screenNamed(output);
+    // A screen that turns off or on moves windows by itself: that is not a choice of the person.
+    if(!screen||!hand&&Date.now()-blink<5000)return false;
+    if(!program(w)||NEVER.test(key(w))||w.fullScreen||w.minimized||/picture.in.picture|imagem em imagem/i.test(String(w.caption)))return false;
+    if(!w.resizeable&&!mode(w))return false;
+    const name=entry(take(w)),old=DATA.apps[name];
+    if(FIXED.indexOf(name)>=0||t&&t.from&&!hand)return false;
+    if(old&&old.output!==output&&!connected(old.output)&&!hand)return false;
+    const area=usable(screen);
+    let place;
+    if(DATA.manager){
+        // Another extension decides the side: only the screen counts.
+        if(old&&old.output===output)return false;
+        place={output:output,zone:[0,0,1,1],fill:true};
+    }else if(t){
+        if(t.cell&&t.goal){
+            const g=t.goal,round=function(n){return Math.round(n*10000)/10000;};
+            place={output:output,zone:[round((g.x-area.x)/area.width),round((g.y-area.y)/area.height),
+                round(g.width/area.width),round(g.height/area.height)],fill:true};
+            if(Math.abs(t.weight-1)>.01)place.weight=round(t.weight);
+        }else if(old&&old.output===output&&old.zone)return false;  // Alone in the screen, the side it had still counts.
+        else place={output:output,zone:[0,0,1,1],fill:true};
+    }else{
+        if(isAuto(output)&&tileable(w))return false;  // On its way to the fit.
+        const g=screen.geometry,full=mode(w)===3;
+        const now=fit(plain(w.frameGeometry),area);
+        place={output:output,rect:full&&old&&old.output===output&&old.rect||
+            [Math.round(now.x-g.x),Math.round(now.y-g.y),Math.round(now.width),Math.round(now.height)],max:full,full:false};
+        if(place.rect[2]<1||place.rect[3]<1)return false;
+    }
+    if(t){t.place=place;t.moved=false;t.hint=side(place,screen);t.firm=false;}
+    if(old&&JSON.stringify(old)===JSON.stringify(place))return false;
+    DATA.apps[name]=place;
+    news[name]=Object.assign({desktop:String(w.desktopFileName||'')},place);
+    return true;
 }
 function panel(w){
     // The panel can come after the first windows, and the usable part of the screen changes.
@@ -487,21 +598,24 @@ function watch(w,existing){
     if(w.interactiveMoveResizeStarted)w.interactiveMoveResizeStarted.connect(function(){
         const r=records[String(w.internalId)];if(r)stop(r);  // The person decides from here on.
     });
-    if(AUTO.length){if(w.dock){panel(w);return;}follow(w);}
+    if(AUTO.length&&w.dock){panel(w);return;}
+    births[String(w.internalId)]=existing?0:Date.now();
+    if(AUTO.length||REMEMBER)follow(w);
     const consider=function(){
-        const id=String(w.internalId),place=DATA.apps[key(w)];
+        const id=String(w.internalId),place=saved(w)||!slot(w).late&&DATA.apps[key(w)];
         if(records[id]||tiles[id]||waiting[id]||!key(w)||!w.normalWindow)return;
         const loose=LOOSE.indexOf(key(w))>=0;
         if(place&&(loose||place.max||place.full||!isAuto(place.output)))begin(w,place);
         else if(AUTO.length&&!loose)arrive(w);
+        if(!place)touch(w);
     };
     if(existing){
         const now=NOW[key(w)],mine=now&&w===largest(key(w));
-        if(mine&&(now.max||now.full||!isAuto(now.output)||LOOSE.indexOf(key(w))>=0)){begin(w,now);return;}
+        if(mine&&(now.max||now.full||!isAuto(now.output)||LOOSE.indexOf(key(w))>=0)){begin(w,now,true);return;}
         const name=mine&&connected(now.output)?now.output:w.output&&String(w.output.name);
         if(isAuto(name)&&tileable(w)){adopt(w,name);return;}
-        if(DATA.apps[key(w)]&&program(w))
-            records[String(w.internalId)]={w:w,place:DATA.apps[key(w)],placed:true,done:true,timer:{stop:function(){},start:function(){}}};
+        if(saved(w)&&program(w))
+            records[String(w.internalId)]={w:w,place:saved(w),placed:true,done:true,timer:{stop:function(){},start:function(){}}};
         return;
     }
     if(w.windowClassChanged)w.windowClassChanged.connect(consider);
@@ -518,21 +632,27 @@ function largest(name){
 workspace.windowAdded.connect(function(w){watch(w,false);});
 workspace.windowRemoved.connect(function(w){
     const id=String(w.internalId),r=records[id],t=tiles[id];
-    delete waiting[id];
+    if(touched[id]&&!(r&&!r.done)){const hand=touched[id].hand;delete touched[id];if((hand||births[id]===0||Date.now()-births[id]>2500)&&note(w,hand))tell();}
+    delete waiting[id];delete touched[id];delete births[id];
     if(r){r.done=true;r.timer.stop();delete records[id];}
     if(t){leave(t);delete tiles[id];compose(t.home);}
+    delete slots[id];
 });
 if(workspace.screensChanged)workspace.screensChanged.connect(function(){
+    blink=Date.now();
     Object.keys(records).forEach(function(id){const r=records[id];
         if(r.missing&&!r.done&&screenOf(r.place)){r.missing=false;r.ticks=0;step(r);}});
     if(AUTO.length)after(700,returned);
 });
 if(AUTO.length)['currentDesktopChanged','currentActivityChanged','virtualScreenGeometryChanged'].forEach(function(name){
     if(workspace[name]&&workspace[name].connect)workspace[name].connect(function(){after(60,composeAll);});});
+all().filter(program).sort(function(a,b){return b.frameGeometry.width*b.frameGeometry.height-a.frameGeometry.width*a.frameGeometry.height;}).forEach(take);
 // From left to right, so a window that is already in its part does not change place.
 all().slice().sort(function(a,b){return a.frameGeometry.x-b.frameGeometry.x||a.frameGeometry.y-b.frameGeometry.y;})
     .forEach(function(w){watch(w,true);});
 AUTO.forEach(function(name){keepSizes(name);share(name);compose(name);});
+// What is already open is where the person left it.
+if(REMEMBER)all().forEach(function(w){touch(w);});
 })();
 '''
 
@@ -563,8 +683,15 @@ def write(path, text):
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())  # A power cut a moment later must not lose it.
         os.chmod(name, 0o644)
         os.replace(name, path)
+        folder = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
     finally:
         Path(name).unlink(missing_ok=True)
 
@@ -599,20 +726,134 @@ def load():
     if (not isinstance(data, dict) or data.get('schema') != 1 or not isinstance(data.get('apps'), dict)
             or not all(map(valid_place, data['apps'].values()))
             or not all(isinstance(data.get(name, []), list) and all(isinstance(item, str) for item in data.get(name, []))
-                       for name in ('auto', 'loose'))):
+                       for name in ('auto', 'loose')) or type(data.get('remember', True)) is not bool):
         raise RuntimeError(f'O registro de lugares não foi reconhecido: {PLACES}')
     return {**json.loads(json.dumps(EMPTY)), **data, 'divisions': {}}
 
 
+def left():
+    """Where each window was left. This file writes itself, so a damaged one is set aside and begins again."""
+    try:
+        data = json.loads(LAST.read_text(encoding='utf-8'))
+        if data['schema'] == 1 and isinstance(data['apps'], dict) and isinstance(data['cols'], dict):
+            return {'schema': 1, 'apps': {key: place for key, place in data['apps'].items() if valid_place(place)},
+                    'cols': {name: cols for name, cols in data['cols'].items() if valid_cols(cols)}}
+    except FileNotFoundError:
+        return {'schema': 1, 'apps': {}, 'cols': {}}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    with contextlib.suppress(OSError):
+        LAST.replace(LAST.with_suffix('.danificado'))
+    return {'schema': 1, 'apps': {}, 'cols': {}}
+
+
+def valid_cols(cols):
+    return isinstance(cols, dict) and all(
+        key in ('1', '2', '3') and isinstance(sizes, list) and len(sizes) == int(key)
+        and all(type(size) in (int, float) and .01 < size < 10 for size in sizes) for key, sizes in cols.items())
+
+
+def fixed(place):
+    """Chosen in the list by the person: it does not follow the window."""
+    return bool(place.get('fixed') or place.get('zone') and not place.get('fill'))
+
+
+def places(data):
+    """Everything that has a place now: what was chosen, and where the other windows were left."""
+    if not data['remember']:
+        return data['apps']
+    return {**{key: place for key, place in data['apps'].items() if not fixed(place)}, **left()['apps'],
+            **{key: place for key, place in data['apps'].items() if fixed(place)}}
+
+
+@contextlib.contextmanager
+def alone():
+    """The page of the Central and the memory never write at the same time."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / 'janelas.lock').open('w') as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
+
+
+def remember(text):
+    """What the script tells: the windows that changed. From here to the disk, and to the next login."""
+    seen = json.loads(text)
+    with alone():
+        data = load()
+        if not data['remember']:
+            return
+        last, entries, by_class = left(), {}, {}
+        for key, place in seen['apps'].items():
+            if not valid_place(place) or len(key) > 200 or fixed(data['apps'].get(key, {})):
+                continue
+            place = {name: place[name] for name in ('output', 'zone', 'fill', 'weight', 'rect', 'max', 'full', 'desktop') if name in place}
+            old, desktop = last['apps'].pop(key, {}), str(place.pop('desktop', ''))
+            if not old.get('name'):
+                entries = entries or launchers()
+                old = describe({'key': key.split('#')[0], 'desktop': desktop}, entries, by_class)
+            last['apps'][key] = {**place, 'name': old['name'], 'icon': old['icon']}
+        last['cols'].update({name: cols for name, cols in seen.get('cols', {}).items() if valid_cols(cols)})
+        last['apps'] = dict(list(last['apps'].items())[-300:])
+        write(LAST, json.dumps(last, ensure_ascii=False, indent=1) + '\n')
+        if (PACKAGE / 'metadata.json').is_file():
+            write(PACKAGE / 'contents/code/main.js', code_for(working(data)))
+
+
+def memory():
+    """Opened by D-Bus when a window changes. It leaves after a moment without news."""
+    from PySide6.QtCore import QCoreApplication, QObject, QTimer, Slot, ClassInfo
+    from PySide6.QtDBus import QDBusConnection
+    application = QCoreApplication([])
+    rest = QTimer(interval=10000, singleShot=True)
+    rest.timeout.connect(application.quit)
+
+    @ClassInfo({'D-Bus Interface': MEMORY})
+    class Receiver(QObject):
+        @Slot(str)
+        def guardar(self, text):
+            rest.start()
+            try:
+                remember(text)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as error:
+                print(f'O lugar das janelas não foi guardado: {error}', file=sys.stderr)
+
+    receiver, connection = Receiver(), bus()
+    if connection.registerObject('/Janelas', receiver, QDBusConnection.RegisterOption.ExportAllSlots) and connection.registerService(MEMORY):
+        rest.start()
+        application.exec()
+        connection.unregisterService(MEMORY)
+
+
+def offer_memory(state):
+    """Let D-Bus open this program when the script calls. Nothing stays running."""
+    text = ('[D-BUS Service]\nName=' + MEMORY + '\nExec=' + shlex.join([sys.executable, str(Path(__file__).resolve()), '--memoria']) + '\n')
+    if state:
+        if MEMORY_FILE.is_file() and MEMORY_FILE.read_text(encoding='utf-8') == text:
+            return
+        write(MEMORY_FILE, text)
+    elif MEMORY_FILE.exists():
+        MEMORY_FILE.unlink()
+    else:
+        return
+    reload_services()
+
+
+def reload_services():
+    from PySide6.QtDBus import QDBusMessage
+    bus().call(QDBusMessage.createMethodCall('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'ReloadConfig'))
+
+
 def slim(apps):
-    return {key: {name: value for name, value in place.items() if name not in ('name', 'icon')}
+    return {key: {name: value for name, value in place.items() if name not in ('name', 'icon', 'fixed')}
             for key, place in apps.items()}
 
 
 def code_for(data, now=None):
     # DATA goes last: a program name is text of others and must not be replaced again.
-    return (ENGINE.replace('__COMMON__', COMMON).replace('__NOW__', json.dumps(slim(now or {})))
-            .replace('__DATA__', json.dumps({'apps': slim(data['apps']), 'auto': data['auto'], 'loose': data['loose']})))
+    return (ENGINE.replace('__COMMON__', COMMON).replace('__MEMORY__', json.dumps(MEMORY))
+            .replace('__NOW__', json.dumps(slim(now or {})))
+            .replace('__DATA__', json.dumps({name: slim(data['apps']) if name == 'apps' else data.get(name) for name in (
+                'apps', 'auto', 'loose', 'fixed', 'cols', 'remember', 'manager')})))
 
 
 def bus():
@@ -797,26 +1038,38 @@ def manager():
 
 def working(data):
     """What the script does now. With another extension in charge, it only takes a program to its screen."""
-    if not manager():
-        return data
-    return {**data, 'auto': [], 'loose': [], 'apps': {
-        key: {**place, 'zone': [0, 0, 1, 1], 'fill': True, 'max': False, 'full': False} for key, place in data['apps'].items()}}
+    apps = places(data)
+    does = {**data, 'apps': apps, 'fixed': [key for key in data['apps'] if fixed(data['apps'][key])],
+            'cols': left()['cols'] if data['remember'] else {}, 'manager': bool(manager() or plugins() & set(OTHER_TILERS))}
+    if not does['manager']:
+        return does
+    return {**does, 'auto': [], 'loose': [], 'apps': {
+        key: {'output': place['output'], 'zone': [0, 0, 1, 1], 'fill': True} for key, place in apps.items()}}
 
 
 def apply(data, now=None):
     """Keep the choices, load them in this session and at every login."""
     data['manager'] = manager()  # The memory of Discord in Callas OS reads this.
-    does = working(data)
     if data['manager']:
         now = None
-    active = bool(does['apps'] or does['auto'])
-    write(PLACES, json.dumps(data, ensure_ascii=False, indent=1) + '\n')
-    if active:
-        write(PACKAGE / 'metadata.json', json.dumps(METADATA, ensure_ascii=False, indent=1) + '\n')
-        write(PACKAGE / 'contents/code/main.js', code_for(does))
+    with alone():
+        if data['remember']:
+            # Here stays only what was chosen; the rest goes with the windows.
+            last = left()
+            moved = {key: place for key, place in data['apps'].items() if not fixed(place)}
+            if moved:
+                write(LAST, json.dumps({**last, 'apps': {**last['apps'], **moved}}, ensure_ascii=False, indent=1) + '\n')
+                data['apps'] = {key: place for key, place in data['apps'].items() if fixed(place)}
+        does = working(data)
+        active = bool(does['apps'] or does['auto'] or data['remember'])
+        write(PLACES, json.dumps(data, ensure_ascii=False, indent=1) + '\n')
+        if active:
+            write(PACKAGE / 'metadata.json', json.dumps(METADATA, ensure_ascii=False, indent=1) + '\n')
+            write(PACKAGE / 'contents/code/main.js', code_for(does))
+    offer_memory(data['remember'])
     enable(active)
     # Callas OS has a memory just for Discord. Two owners of one window would fight.
-    owned = 'discord' in data['apps'] or data['auto'] or data['manager']
+    owned = 'discord' in data['apps'] or data['auto'] or data['manager'] or data['remember']
     quiet('systemctl', '--user', 'stop' if owned else 'start', DISCORD_SERVICE)
     if active or now:
         path = STATE / 'janelas-sessao.js'
@@ -834,7 +1087,9 @@ def state():
     for window in seen['windows']:
         window.update(describe(window, entries, by_class), leak=leak(window, seen['outputs']))
     return {**seen, 'windows': sorted(seen['windows'], key=lambda item: item['name'].casefold()),
-            'apps': data['apps'], 'auto': data['auto'], 'loose': data['loose'],
+            'apps': {key: place for key, place in places(data).items() if '#' not in key},
+            'fixed': [key for key, place in data['apps'].items() if fixed(place)], 'remember': data['remember'],
+            'auto': data['auto'], 'loose': data['loose'],
             'manager': manager(), 'managers': [
                 {'id': name, 'name': item['name'], 'version': item['version'],
                  'installed': (found := version_of(name)) and found[0], 'removable': bool(found and found[1]),
@@ -847,7 +1102,7 @@ def save_places(keys, *, only_new=False):
     current = state()
     data = load()
     chosen = [window for window in current['windows'] if (not keys or window['key'] in keys)
-              and not (only_new and window['key'] in data['apps'])]
+              and not (only_new and window['key'] in places(data))]
     if not chosen:
         if only_new:
             return print('Janelas: os programas abertos já têm lugar.' if current['windows'] else 'Janelas: nenhum programa aberto.')
@@ -885,6 +1140,8 @@ def learn(data, window, outputs):
             place = {**old, 'output': output['name']}
     elif old.get('zone') and not old.get('fill') and old['output'] == place['output'] and same_as_zone(place, old['zone'], output):
         place = {'output': old['output'], 'zone': old['zone']}
+    if old.get('fixed'):
+        place['fixed'] = True
     data['apps'][window['key']] = {**place, 'name': window['name'], 'icon': window['icon']}
 
 
@@ -1081,7 +1338,8 @@ def set_auto(names):
     # A screen that is off now keeps its choice.
     data['auto'] = list(dict.fromkeys([*names, *(name for name in data['auto'] if name not in known)]))
     for window in current['windows']:
-        if window['output'] in new and window['key'] not in data['loose']:
+        if window['output'] in new and window['key'] not in data['loose'] and (
+                not data['remember'] or fixed(data['apps'].get(window['key'], {}))):
             learn(data, window, current['outputs'])
     apply(data)
     if not names:
@@ -1094,7 +1352,7 @@ def choose(key, output, kind):
     """Where one program opens: a screen and, when wanted, a side of it."""
     current, data = state(), load()
     window = next((item for item in current['windows'] if item['key'] == key), None)
-    known = window or data['apps'].get(key)
+    known = window or places(data).get(key)
     screen = next((item for item in current['outputs'] if item['name'] == output), None)
     if known is None:
         raise ValueError('Esse programa foi fechado. Abra de novo e escolha.')
@@ -1108,7 +1366,7 @@ def choose(key, output, kind):
         if kind == 'solto':
             data['loose'].append(key)
     elif kind in ('tela', 'maximizado', *SIDES):
-        place = {'output': output, 'zone': sides(screen).get(kind, [0, 0, 1, 1])}
+        place = {'output': output, 'zone': sides(screen).get(kind, [0, 0, 1, 1]), 'fixed': True}
         if kind == 'tela':
             place['fill'] = True
         if kind == 'maximizado':
@@ -1118,17 +1376,30 @@ def choose(key, output, kind):
     else:
         raise ValueError('Lugar inválido.')
     apply(data, now)
-    print(f"{known['name']}: " + {'livre': 'abre onde o KDE escolher.', 'solto': 'fica solto, sem encaixar.'}.get(kind, 'lugar guardado.'))
+    print(f"{known['name']}: " + {'livre': 'abre onde você deixar por último.' if data['remember'] else 'abre onde o KDE escolher.', 'solto': 'fica solto, sem encaixar.'}.get(kind, 'lugar guardado.'))
 
 
 def renew():
     """After an update of the Central, the script in the profile follows the new version."""
-    if not PLACES.is_file():
-        return
     data, main = load(), PACKAGE / 'contents/code/main.js'
-    if (PACKAGE / 'metadata.json').is_file() and (
-            not main.is_file() or main.read_text(encoding='utf-8') != code_for(working(data))):
-        apply(data)
+    if data['remember'] or (PACKAGE / 'metadata.json').is_file():
+        scripting('isScriptLoaded', NAME)  # Outside KDE nothing is written.
+        if not main.is_file() or main.read_text(encoding='utf-8') != code_for(working(data)):
+            apply(data)
+        elif data['remember']:
+            offer_memory(True)
+
+
+def set_remember(state):
+    data = load()
+    if not state:
+        # What was remembered until now stays as it is.
+        data['apps'] = {key: place for key, place in places(data).items() if '#' not in key}
+    data['remember'] = state
+    apply(data)
+    if not state:
+        LAST.unlink(missing_ok=True)
+    print('A Central lembra onde você deixa cada janela.' if state else 'A Central parou de lembrar onde você deixa as janelas.')
 
 
 def remove_all():
@@ -1141,7 +1412,8 @@ def remove_all():
     if PACKAGE.exists():
         enable(False)
         shutil.rmtree(PACKAGE)
-    PLACES.unlink(missing_ok=True)
+    for path in (PLACES, LAST, MEMORY_FILE):
+        path.unlink(missing_ok=True)
 
 
 def main(arguments):
@@ -1164,6 +1436,10 @@ def main(arguments):
             remove_manager(name)
         case ['--lugar', key, output, kind]:
             choose(key, output, kind)
+        case ['--lembrar', ('sim' | 'nao') as choice]:
+            set_remember(choice == 'sim')
+        case ['--memoria']:
+            memory()
         case ['--renovar']:
             renew()
         case ['--remover']:
