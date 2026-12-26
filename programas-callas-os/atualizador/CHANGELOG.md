@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.82.2 — 2026-12-26
+
+- O escudo da Central ao lado do relógio agora fica entre o ícone de bateria do Callas Periféricos e o de internet, e continua nesse lugar depois de reiniciar o PC. Vale para o Callas OS e para as outras distribuições.
+
 ## 3.82.1 — 2026-12-26
 
 - **Prévia de vidro ao arrastar uma janela**: o espaço onde ela vai ficar aparece transparente, com a cor do tema e uma borda fina, em vez de um bloco quase preto. Vale nos seis temas Glass, no encaixe automático e nas bordas da tela.

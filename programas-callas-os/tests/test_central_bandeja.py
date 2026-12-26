@@ -188,6 +188,19 @@ class IconTests(Folder):
         self.choose('Configurações')
         self.until(lambda: self.opened()[1:] == ["(['--configuracoes'], None)"])
 
+    def test_stays_between_the_battery_and_the_network(self):
+        source = (ROOT / 'perifericos/app/callas_perifericos/item.py').read_text(encoding='utf-8')
+        battery = source.split("TITULO = '")[1].split("'")[0]
+        self.assertIn("'Category': ('s', 'Hardware')", source)
+        for language, network in (('pt_BR.UTF-8', 'Redes'), ('es_ES.UTF-8', 'Redes'), ('en_US.UTF-8', 'Networks'),
+                                  ('de_DE.UTF-8', 'Netzwerke'), ('C', 'Networks')):
+            with patch.dict(os.environ, {'LC_ALL': '', 'LC_MESSAGES': '', 'LANGUAGE': '', 'LANG': language}):
+                shield = self.tray.place_name()
+            self.assertEqual(sorted((battery, network, shield))[1], shield, language)
+        self.start()
+        self.assertEqual(self.item()['Category'], ('s', 'Hardware'))
+        self.assertEqual(self.item()['ToolTip'][1][2], 'Central Callas OS')
+
     def test_open_window_is_reused(self):
         self.start()
         with socket.socket(socket.AF_UNIX) as window:
