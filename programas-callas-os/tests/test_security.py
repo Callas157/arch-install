@@ -160,14 +160,15 @@ class ShellTests(unittest.TestCase):
 
     def test_remote_session_only_postpones_the_firewall_of_the_running_system(self):
         text = (UPDATER / 'callas-security.sh').read_text()
-        start = text.index('  if systemctl is-active --quiet firewalld')
+        start = text.index('  # Keep another configured firewall')
         block = text[start:text.index('  # No server is enabled by this migration.', start)]
         for chroot, enabled in ((True, True), (False, False)):
             with self.subTest(chroot=chroot), tempfile.TemporaryDirectory() as temp:
                 base = Path(temp)
                 (base / 'default').write_text('IPV6=no\n'); (base / 'ufw.conf').write_text('ENABLED=no\n')
                 script = block.replace('/etc/default/ufw', str(base / 'default')).replace('/etc/ufw/ufw.conf', str(base / 'ufw.conf'))
-                fakes = ('systemctl() { [[ $1 != is-active ]] && echo "$*" >> "$CALLS"; }\n'
+                fakes = (# Real systemctl ignores is-active in a chroot and returns 0 for every service.
+                         f'systemctl() {{ [[ $1 == is-active ]] && return {0 if chroot else 3}; echo "$*" >> "$CALLS"; }}\n'
                          'ufw() { :; }\n'
                          f'systemd-detect-virt() {{ return {0 if chroot else 1}; }}\n')
                 subprocess.run(['bash', '-c', 'set -Eeuo pipefail\n' + fakes + script], check=True, capture_output=True,
