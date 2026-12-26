@@ -2,6 +2,7 @@
 """KDE updater frontend. All privileged operations stay in existing helpers."""
 import base64
 import codecs
+import difflib
 from configparser import ConfigParser, Error as ConfigError
 import errno
 import fcntl
@@ -502,6 +503,7 @@ def option_icon(name):
         'drive-harddisk': '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 14h18m-13 3h.1m4 0h.1"/>',
         'input-gaming': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M3 10h7m4 0h7m-9 4v7"/>',
         'copy': '<rect x="7" y="7" width="14" height="14" rx="2"/><path d="M3 17V3h14"/>',
+        'edit-find': '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
         'window-close': '<path d="m6 6 12 12M18 6 6 18"/>',
         'go-next': '<path d="M3 12h18m-7-7 7 7-7 7"/>',
     }
@@ -1774,6 +1776,8 @@ class NativeAppsDialog(QDialog):
                 if rows != self.apps:
                     self.apps = rows
                     self.render_cards()
+                    search = getattr(getattr(self, 'controller', None), 'search', None)
+                    if search is not None and search.hasFocus() and search.text(): search.search()
                 self.catalog_stale = False
                 self.report(message)
             except (ValueError, RuntimeError) as exc:
@@ -2564,6 +2568,16 @@ CENTRAL_STYLE = '''
     QPushButton#toolTile:pressed { background: #102a40; }
     QPushButton#toolTile:disabled { background: #0a0c0e; border-color: #171c21; }
     QLabel#groupTitle { font-size: 15px; font-weight: 650; color: #d2f3ff; padding-left: 2px; }
+    QLineEdit#centralSearch { background: rgba(5, 5, 6, 120); border: 1px solid #2c5878; border-radius: 10px;
+        padding: 8px 6px; color: #f1f6ff; }
+    QLineEdit#centralSearch:hover { border-color: #3289ab; }
+    QLineEdit#centralSearch:focus { background: rgba(5, 5, 6, 190); border-color: #57cff4; }
+    QFrame#searchResults { background: #0f1317; border: 1px solid #287b9e; border-radius: 12px; }
+    QPushButton#searchResult { background: transparent; border: 1px solid transparent; border-radius: 8px; }
+    QPushButton#searchResult[current="true"] { background: #102a40; border-color: #287b9e; }
+    QLabel#searchTitle { font-weight: 600; }
+    QLabel#searchPlace { font-size: 12px; color: palette(placeholder-text); }
+    QLabel#searchEmpty { color: #c1c9d2; padding: 12px; }
     QLabel#factName { font-size: 12px; color: #9fb4c8; }
     QLabel#factValue { font-size: 14px; font-weight: 600; }
     QLabel#meterTitle { font-size: 12px; color: #9fb4c8; }
@@ -2870,7 +2884,7 @@ class HelperPage(QDialog):
         self.worker = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea(objectName='homeScroll')
+        scroll = self.scroll = QScrollArea(objectName='homeScroll')
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         surface = QWidget()
@@ -3237,6 +3251,7 @@ class AppearancePage(HelperPage):
                          description='Escolha um tema e veja como fica antes de aplicar.')
         self.themes = read_json_file(THEME_CATALOG, [])
         self.active_theme = None
+        self.wanted_theme, self.first_reading = None, True
         self.theme_buttons = QButtonGroup(self)
         self.desktop_preview = ThemePreview()
         self.login_preview = ThemePreview(login=True)
@@ -3370,6 +3385,12 @@ class AppearancePage(HelperPage):
                          self.undo_options, self.apply_options]
         QTimer.singleShot(0, self, lambda: self.run([APPEARANCE_HELPER, 'status'], self.loaded))
 
+    def choose_theme(self, index):
+        """Show a theme that was searched; applying it is still up to the person."""
+        if self.first_reading: self.wanted_theme = index  # The first reading would select the one in use.
+        self.theme_buttons.button(index).setChecked(True)
+        self.controller.spotlight(self.theme_buttons.button(index), self.scroll)
+
     def choose_icon(self, _):
         """Picking an icon is also asking to change it."""
         save_choice('menu_icon_name', self.icon_list.currentData())
@@ -3500,6 +3521,9 @@ class AppearancePage(HelperPage):
             if theme['id'] == active:
                 self.theme_buttons.button(index).setChecked(True)
                 break
+        if self.wanted_theme is not None:
+            self.theme_buttons.button(self.wanted_theme).setChecked(True)
+        self.wanted_theme, self.first_reading = None, False
         if settings.get('error'):
             self.feedback.setText('A última rotação falhou: ' + settings['error'])
         elif self.rotate.isChecked():
@@ -4249,6 +4273,202 @@ class ToolTile(QPushButton):
             draw_progress(painter, QRectF(14, self.height() - 6, self.width() - 28, 3), self.percent)
 
 
+class Spotlight(QWidget):
+    """Lights up what was searched for a moment, so the eye finds it on the page."""
+    SECONDS = 2.2
+
+    def __init__(self, target):
+        super().__init__(target)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(target.rect())
+        self.started = time.monotonic()
+        self.motion = frame_timer(self, self.advance)
+        self.motion.start()
+        self.show(); self.raise_()
+
+    def advance(self):
+        if time.monotonic() - self.started >= self.SECONDS:
+            self.motion.stop(); self.hide(); self.deleteLater()
+        else:
+            self.setGeometry(self.parentWidget().rect())
+            self.update()
+
+    def paintEvent(self, _event):
+        moment = min(1, (time.monotonic() - self.started) / self.SECONDS)
+        strength = min(1, moment * 8, (1 - moment) * 3)
+        color = QColor('#57cff4')
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        color.setAlphaF(strength)
+        painter.setPen(QPen(color, 2))
+        color.setAlphaF(strength * .13)
+        painter.setBrush(color)
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10)
+
+
+class Finding:
+    """One thing of the Central that the search can take the person to."""
+    def __init__(self, title, place, icon, open_it, words='', actions=False):
+        self.title, self.place, self.icon, self.open, self.actions = title, place, icon, open_it, actions
+        self.title_words = re.findall(r'\w+', plain(title))
+        self.words = self.title_words + re.findall(r'\w+', plain(f'{place} {words}'))
+
+    def rank(self, asked):
+        """Smaller is better; None when it is not what was asked."""
+        asked = [word for word in asked if word not in SEARCH_FILLERS] or asked
+        if self.actions:
+            # "instalar steam" and "abrir discord" look for the program.
+            asked = [word for word in asked if word not in SEARCH_ACTIONS] or asked
+        title = ' '.join(self.title_words)
+        if not all(any(known.startswith(word) for known in self.words) or len(word) > 2 and word in title for word in asked):
+            return None
+        if title.startswith(' '.join(asked)): return 0
+        return 1 + sum(not any(known.startswith(word) for known in self.title_words) for word in asked) / len(asked)
+
+    def resembles(self, asked):
+        """How close a mistyped name is, from 0 to 1."""
+        asked = [word for word in asked if word not in SEARCH_FILLERS] or asked
+        return min(max(difflib.SequenceMatcher(None, word, known).ratio() for known in self.title_words) for word in asked)
+
+
+SEARCH_FILLERS = {'a', 'o', 'as', 'os', 'ao', 'de', 'da', 'do', 'das', 'dos', 'e', 'em', 'na', 'no', 'um', 'uma',
+                  'para', 'pra', 'com', 'como', 'meu', 'minha', 'quero'}
+SEARCH_ACTIONS = {'abrir', 'atualizar', 'baixar', 'configurar', 'desinstalar', 'instalar', 'programa', 'remover'}
+# What a person may call each tool, besides its name and description.
+SEARCH_WORDS = {
+    'Atualizar sistema': 'atualizacao update upgrade distro bazzite fedora arch versao',
+    'Limpeza segura': 'limpar cache lixo temporarios memoria espaco',
+    'Diagnóstico': 'erro problema relatorio informacoes logs tpm secure boot placa',
+    'Kernel Linux': 'nucleo cachyos lts zen anticheat eac',
+    'Atualizar Flatpaks': 'atualizacao programas flathub',
+    'Desinstalar aplicativos': 'remover apagar excluir programas',
+    'Abrir ao ligar o PC': 'iniciar inicializacao autostart startup boot automatico',
+    'Diagnóstico de jogo': 'jogos travou fechou logs steam proton',
+    'Monitores e janelas': 'telas monitor display posicao',
+    'Armazenamento': 'discos hd ssd nvme montar particao espaco',
+    'Configurações do KDE': 'audio wifi internet bluetooth mouse teclado energia idioma sistema ajustes resolucao',
+}
+
+
+class CentralSearch(QLineEdit):
+    """Search in the whole Central. The results open under the field, over the page."""
+    LIMIT = 7
+
+    def __init__(self, owner):
+        super().__init__(objectName='centralSearch')
+        self.owner = owner
+        self.found = []
+        self.rows = []
+        self.current = 0
+        self.setPlaceholderText('Pesquisar na Central')
+        self.setAccessibleName('Pesquisar na Central')
+        self.setToolTip('Ferramentas, programas, temas e opções (Ctrl+F)')
+        self.setMinimumWidth(190); self.setMaximumWidth(330)
+        self.addAction(option_icon('edit-find'), QLineEdit.LeadingPosition)
+        self.erase = self.addAction(option_icon('window-close'), QLineEdit.TrailingPosition)
+        self.erase.setToolTip('Limpar pesquisa'); self.erase.setVisible(False)
+        self.erase.triggered.connect(self.clear)
+        self.results = QFrame(owner.frame, objectName='searchResults')
+        self.results.hide()
+        self.list = QVBoxLayout(self.results)
+        self.list.setContentsMargins(6, 6, 6, 6); self.list.setSpacing(2)
+        self.textChanged.connect(self.search)
+
+    def search(self, *_):
+        asked = re.findall(r'\w+', plain(self.text()))
+        self.erase.setVisible(bool(self.text()))
+        self.found, self.current = [], 0
+        if asked:
+            findings = self.owner.findings()
+            ranked = [(rank, index) for index, finding in enumerate(findings)
+                      if (rank := finding.rank(asked)) is not None]
+            if not ranked:
+                ranked = [(-close, index) for index, finding in enumerate(findings)
+                          if (close := finding.resembles(asked)) >= .75]
+            self.found = [findings[index] for _rank, index in sorted(ranked)[:self.LIMIT]]
+        self.show_results(bool(asked))
+
+    def show_results(self, visible=True):
+        clear_layout(self.list)
+        self.rows = []
+        if not visible or not self.hasFocus():
+            self.results.hide()
+            return
+        for index, finding in enumerate(self.found):
+            row = QPushButton(objectName='searchResult')
+            row.setFocusPolicy(Qt.NoFocus)
+            row.setFixedHeight(50)
+            row.setCursor(Qt.PointingHandCursor)
+            row.setAccessibleName(f'{finding.title}, {finding.place}')
+            line = QHBoxLayout(row); line.setContentsMargins(10, 4, 10, 4); line.setSpacing(12)
+            glyph = QLabel(); glyph.setFixedSize(24, 24)
+            icon = option_icon(finding.icon) if isinstance(finding.icon, str) else finding.icon()
+            glyph.setPixmap(icon.pixmap(24, 24))
+            line.addWidget(glyph)
+            words = QVBoxLayout(); words.setSpacing(0)
+            words.addWidget(ElidedLabel(finding.title, objectName='searchTitle'))
+            words.addWidget(ElidedLabel(finding.place, objectName='searchPlace'))
+            line.addLayout(words, 1)
+            for label in row.findChildren(QLabel): label.setAttribute(Qt.WA_TransparentForMouseEvents)
+            row.clicked.connect(lambda _checked=False, position=index: self.choose(position))
+            row.installEventFilter(self)
+            self.list.addWidget(row)
+            self.rows.append(row)
+        if not self.found:
+            text = ('Ainda lendo a lista de programas…' if self.owner.programs_loading() else
+                    f'Nada encontrado para “{self.text().strip()}”.')
+            empty = QLabel(text, objectName='searchEmpty')
+            empty.setTextFormat(Qt.PlainText); empty.setWordWrap(True)
+            self.list.addWidget(empty)
+        self.mark(self.current)
+        self.place()
+        self.results.show(); self.results.raise_()
+
+    def place(self):
+        frame = self.owner.frame
+        corner = self.mapTo(frame, self.rect().bottomLeft())
+        width = min(max(self.width(), 340), frame.width() - 24)
+        margins = self.list.contentsMargins()
+        height = margins.top() + margins.bottom() + (len(self.rows) * 52 - 2 if self.rows else 64)
+        self.results.setGeometry(min(corner.x(), frame.width() - width - 12), corner.y() + 7, width, height)
+
+    def mark(self, position):
+        self.current = position
+        for index, row in enumerate(self.rows):
+            row.setProperty('current', index == position)
+            row.style().unpolish(row); row.style().polish(row)
+
+    def choose(self, position):
+        if not 0 <= position < len(self.found): return
+        finding = self.found[position]
+        self.clear(); self.clearFocus()
+        # After this click ends, because the row that was clicked is closed.
+        QTimer.singleShot(0, self.owner, finding.open)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Enter and watched in self.rows: self.mark(self.rows.index(watched))
+        return super().eventFilter(watched, event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            if self.text(): self.clear()
+            else: self.clearFocus()
+        elif event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.choose(self.current)
+        elif event.key() in (Qt.Key_Down, Qt.Key_Up):
+            if self.rows: self.mark((self.current + (1 if event.key() == Qt.Key_Down else -1)) % len(self.rows))
+        else:
+            super().keyPressEvent(event)
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        if self.text(): self.search()
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        if event.reason() != Qt.PopupFocusReason: self.results.hide()
+
+
 class Window(QWidget):
     def __init__(self):
         super().__init__()
@@ -4386,7 +4606,11 @@ class Window(QWidget):
         self.home_heading = QLabel(version_label(), objectName='subtitle')
         self.home_heading.setWordWrap(True)
         branding.addWidget(self.home_heading)
-        header.addLayout(branding, 1)
+        header.addLayout(branding)
+        self.search = CentralSearch(self)
+        header.addSpacing(8)
+        header.addWidget(self.search, 1)
+        header.addStretch()
         self.facts = QHBoxLayout()
         self.facts.setSpacing(22)
         header.addLayout(self.facts)
@@ -4420,7 +4644,8 @@ class Window(QWidget):
         columns.setSpacing(14)
         self.buttons = []
         self.tiles = {}
-        for heading, tools in self.workstation_tools():
+        self.tool_groups = self.workstation_tools()
+        for heading, tools in self.tool_groups:
             column = QVBoxLayout()
             column.setSpacing(8)
             column.addWidget(QLabel(heading, objectName='groupTitle'))
@@ -4443,6 +4668,7 @@ class Window(QWidget):
         self.show_category('home')
 
         layout.addStretch()
+        self.home_scroll.verticalScrollBar().valueChanged.connect(self.search.results.hide)
 
         self.timer = QTimer(self); self.timer.setInterval(150); self.timer.timeout.connect(self.poll)
         QApplication.instance().installEventFilter(self)
@@ -4459,6 +4685,8 @@ class Window(QWidget):
             notice.setGeometry(self.frame.rect())
         if watched is getattr(self, 'banner', None) and event.type() == QEvent.Resize:
             self.fit_facts()
+            if self.search.results.isVisible():
+                QTimer.singleShot(0, self.search, self.search.place)
         if (event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease)
                 and not (notice is not None and notice.isVisible())
                 and isinstance(watched, QWidget) and watched.window() is self
@@ -4560,6 +4788,105 @@ class Window(QWidget):
                  lambda _checked=False: self.launch_system_settings()),
                 *driver)))
 
+    def findings(self):
+        """Everything the search knows. Nothing here changes the computer: it only takes the person there."""
+        def tool(title):
+            def reveal():
+                self.navigate('home')
+                tile = next(tile for tile in self.buttons if tile.text() == title)
+                if tile.opens_page: tile.click()
+                else: self.spotlight(tile, self.home_scroll)
+            return reveal
+
+        def look(widget):
+            def reveal():
+                self.navigate('appearance')
+                if isinstance(self.active_page, AppearancePage): widget(self.active_page)
+            return reveal
+
+        def option(name):
+            return look(lambda page: self.spotlight(getattr(page, name), page.scroll))
+
+        def program(key):
+            def reveal():
+                self.navigate('apps')
+                page = self.active_page
+                card = next((card for app, card in page.card_widgets if app['id'] == key), None) \
+                    if isinstance(page, NativeAppsDialog) else None
+                if card is not None: self.spotlight(card, page.scroll)
+            return reveal
+
+        found = [Finding(title, f'{heading} · {description}', icon, tool(title), SEARCH_WORDS.get(title, ''))
+                 for heading, tools in self.tool_groups for title, icon, description, _slot in tools]
+        found += [
+            Finding('Monitor principal', 'Monitores e janelas', 'video-display', self.monitors, 'tela primaria trocar'),
+            Finding('Encaixe automático', 'Monitores e janelas · Janelas', 'windows',
+                    lambda: self.open_page(WindowsPage), 'dividir tela tiling lado metade organizar'),
+            Finding('Onde cada programa abre', 'Monitores e janelas · Janelas', 'windows',
+                    lambda: self.open_page(WindowsPage), 'lugar posicao guardar discord monitor'),
+            Finding('Histórico', 'O que a Central já fez e os logs', 'appointment-soon',
+                    lambda: self.history_button.click(), 'registros erros atividade'),
+            Finding('Atualizar a Central', 'No topo da janela', 'system-software-update',
+                    lambda: self.spotlight(self.update_button), 'atualizacao versao nova procurar callas os update'),
+        ]
+        if not PORTABLE:
+            def repair(title):
+                def reveal():
+                    self.maintenance()
+                    if isinstance(self.active_page, MaintenanceDialog):
+                        self.spotlight(next(tile for tile in self.active_page.findChildren(ToolTile) if tile.text() == title))
+                return reveal
+            found += [Finding(title, f'Diagnóstico · {description}', icon, repair(title))
+                      for title, icon, description, _action in MAINTENANCE_ACTIONS]
+        found += [Finding(theme['name'], 'Aparência · Tema', 'preferences-desktop-theme',
+                          look(lambda page, index=index: page.choose_theme(index)), 'cor cores glass vidro visual')
+                  for index, theme in enumerate(read_json_file(THEME_CATALOG, []))]
+        found += [Finding(title, f'Aparência · {group}', 'preferences-desktop-theme', option(name), words)
+                  for title, group, name, words in (
+                      ('Wallpaper', 'Personalizar', 'wallpapers', 'papel de parede fundo imagem'),
+                      ('Dock flutuante', 'Personalizar', 'layout_choice', 'barra tarefas painel'),
+                      ('Ícone do menu', 'Personalizar', 'icon_choice', 'iniciar logo'),
+                      ('Tela de bloqueio', 'Personalizar', 'lock_choice', 'login senha'),
+                      ('Vidro no Dolphin', 'Personalizar', 'dolphin_choice', 'transparencia arquivos pastas'),
+                      ('Alternar o tema ao ligar', 'Troca automática', 'rotate', 'rotacao automatico'),
+                      ('Trocar também o wallpaper', 'Troca automática', 'rotate_wallpaper', 'rotacao papel de parede'))]
+        for app in self.programs_page.apps if self.programs_page is not None else ():
+            found.append(Finding(app['title'], 'Programas · ' + ('Instalado' if app['installed'] else 'Disponível para instalar'),
+                                 lambda app=app: option_icon('codex') if app['source'] == 'codex' else default_app_icon(app['icon']), program(app['id']), f'{app["name"]} {app["description"]}', True))
+        return found
+
+    def programs_loading(self):
+        return self.programs_page is None or not self.programs_page.apps and self.programs_page.process is not None
+
+    def spotlight(self, widget, scroll=None):
+        def light():
+            if not (isValid(widget) and widget.isVisible()): return
+            if scroll is not None: scroll.ensureWidgetVisible(widget, 0, 40)
+            Spotlight(widget)
+        # The page that has just opened only has its places after the layout runs.
+        QTimer.singleShot(60, widget, light)
+
+    def start_search(self, text=''):
+        """Go to the search from anywhere, except from a page that has its own."""
+        if self.pending_confirmation or self.page_busy() or getattr(self.active_page, 'search', None) is not None:
+            return False
+        if self.pages.currentWidget() is not self.home_page: self.navigate('home')
+        self.home_scroll.verticalScrollBar().setValue(0)
+        self.search.setFocus(); self.search.selectAll()
+        if text: self.search.insert(text)
+        return True
+
+    def keyPressEvent(self, event):
+        text = event.text()
+        if event.matches(QKeySequence.Find) and self.start_search():
+            return
+        # Typing in the first tab already searches, as in Programas.
+        if (self.pages.currentWidget() is self.home_page and text.strip() and text.isprintable()
+                and not event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)):
+            self.start_search(text)
+            return
+        super().keyPressEvent(event)
+
     def prepare_readings(self):
         """Fill what is instant now and ask the slower programs without holding the window."""
         cpuinfo = ''
@@ -4635,7 +4962,7 @@ class Window(QWidget):
     def fit_facts(self):
         """Show as many facts as fit beside the title, without growing the banner."""
         margins = self.banner.layout().contentsMargins()
-        room = (self.banner.width() - margins.left() - margins.right() - 48 - 2 * 14 - 12
+        room = (self.banner.width() - margins.left() - margins.right() - 48 - 5 * 14 - 8 - 240
                 - max(self.home_title.sizeHint().width(), self.home_heading.sizeHint().width()))
         for box, _label in (self.fact_widgets[name] for name in self.fact_order if name in self.fact_widgets):
             room -= box.sizeHint().width() + self.facts.spacing()

@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.79.0 — 2026-12-26
+
+- **Pesquisa em toda a Central**: um campo novo na faixa azul da Estação de trabalho encontra ferramentas, programas, temas e opções das três abas. Escreva o nome ou para que serve, como "papel de parede" ou "wifi"; acentos não importam e pequenos erros de digitação são aceitos.
+- Escolher um resultado leva até o lugar dele e o destaca por um instante. A pesquisa nunca começa uma atualização, limpeza ou instalação sozinha.
+- **Ctrl+F** abre a pesquisa, e na Estação de trabalho basta começar a digitar. Em Programas, Ctrl+F continua na busca da própria lista.
+
 ## 3.78.0 — 2026-12-26
 
 - Com a Central aberta, mesmo minimizada, o botão do topo percebe sozinho quando sai uma versão nova: ele acende e mostra **Nova versão** com o número. Antes, isso só acontecia ao abrir a Central ou ao clicar em Procurar atualização.
