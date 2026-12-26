@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 3.81.0 — 2026-12-26
+
+- **Quem organiza as janelas**, em **Monitores e janelas → Janelas**: continue com o encaixe da própria Central ou experimente o **Krohnkite** ou o **Polonium**, duas extensões da comunidade para o KDE.
+- Nenhum dos dois vem baixado. **Baixar** pega a versão oficial testada, confere o arquivo e já troca para ela; depois disso o botão vira **Desinstalar**.
+- Só um organiza de cada vez: a Central desliga o anterior antes de ligar o novo e guarda os lugares dos programas. Ao desinstalar o que estava em uso, o encaixe da Central volta.
+- Com um deles em uso, a Central só leva cada programa para o monitor escolhido. As divisões de tela feitas no KDE são devolvidas quando o Polonium sai.
+
 ## 3.80.0 — 2026-12-26
 
 - **Configurações da Central**: um botão de engrenagem no canto inferior direito, nas três abas, abre as opções da própria Central. A pesquisa também leva até elas.
@@ -855,7 +862,6 @@ Validação: 289 testes offline executados, 288 aprovados e um opcional ignorado
 
 Validação: 284 testes offline executados, 283 aprovados e um opcional ignorado; sintaxe Python/Bash e diff conferidos. Varredura real somente de leitura nesta máquina (AMD/NVIDIA), sem pendências no catálogo; demais combinações de fabricantes simuladas. Sem transações de pacotes, execução de Update completo, instalação limpa ou validação de boot nesta entrega.
 
-
 ## 3.9.1 — 2026-11-15
 
 - Corrige os dois atalhos GPU Screen Recorder deixados pela migração da interface GTK para o overlay nativo. O Update remove somente `gpu-screen-recorder-gtk` quando a interface nova está instalada e a antiga está fechada; mantém motor de captura, replay, serviços e configurações. Falhas ou interface antiga em uso interrompem a etapa para nova tentativa.
@@ -863,13 +869,11 @@ Validação: 284 testes offline executados, 283 aprovados e um opcional ignorado
 
 Validação: 271 testes offline executados, 270 aprovados e um opcional ignorado; sintaxe Bash/Python conferida. Remoção real apenas do pacote GTK nesta máquina, com overlay e captura/replay mantendo os mesmos PIDs; cache do menu KDE atualizado. Sem execução de Update completo, instalação limpa ou alteração de kernel/NVIDIA.
 
-
 ## 3.9.0 — 2026-11-15
 
 - Torna as atualizações exclusivamente manuais pela Central. Instalação limpa, Callas OS Update e reaplicação do modo manual desativam os timers atuais e antigos, sem criar nova agenda nem reativar atualizações ao reiniciar.
 - Chamadas automáticas antigas e pendentes passam a encerrar sem atualizar pacotes. Atualizações manuais não recalculam datas; históricos existentes são preservados. Mantém limpeza periódica, kernel/NVIDIA e validações dos fluxos manuais.
 - Substitui Reparar agendamento por Reaplicar modo manual na manutenção. Sincroniza a cópia embutida e registra a nova política nas instruções. Backup 3.8.0 do instalador confirmado no Google Drive por SHA-256 antes da edição.
-
 
 Validação: 270 testes offline executados, 269 aprovados e um opcional ignorado. Inclui chamadas automáticas antigas inertes, migração no sistema e em chroot sem reativar timers, preservação das datas históricas e notificações manuais após sucesso. Sintaxe Python/Bash e cópia embutida conferidas. Timer real desativado nesta máquina; não foi executada atualização de pacotes, instalação Arch limpa ou validação de boot.
 
@@ -950,7 +954,6 @@ Validação: 225 testes offline aprovados e um ignorado por namespace indisponí
 - Libera o autostart somente ao detectar outro boot do sistema; o mesmo estado é compartilhado pelos dois aplicativos e protegido contra chamadas simultâneas. Depois dessa reinicialização, o autostart segue normal nos próximos boots.
 - O Callas OS Update distribui o auxiliar corrigido sem armar bloqueio em perfis existentes; reparos de configuração não rearmam o bloqueio. Sincroniza a mensagem e a cópia da preparação de sessão embutida no instalador.
 
-
 Validação: 223 testes aprovados e um ignorado por namespace indisponível. Inclui chamadas reais simultâneas ao auxiliar com perfil temporário e mudança simulada de boot ID; chamadas de aplicativos são substituídas por criação de arquivos temporários. Sintaxe Bash/Python e cópia embutida conferidas. Primeira sessão de uma instalação KDE real não foi executada neste ambiente.
 
 ## 3.4.1 — 2026-11-14
@@ -960,7 +963,6 @@ Validação: 223 testes aprovados e um ignorado por namespace indisponível. Inc
 - Aplica a mesma proteção PreTransaction às instalações nativas e às transações AUR `-S`/`-U`, incluindo dependências, remoções e substituições de pacotes protegidos. Se o aplicativo exigir kernel, NVIDIA ou base protegida, a transação inteira é recusada, sem atualização geral como alternativa.
 - Implanta os hooks permanentes antes de qualquer pacote ou saída `--helpers-only`. Limpa autorizações de kernel herdadas fora do comando geral e exige hooks íntegros antes da atualização geral. Não muda a NVIDIA nem executa recuperação/downgrade de kernel.
 - Mantém instalador e cópia embutida do atualizador alinhados; disponibiliza a política compartilhada antes do AUR na instalação limpa. Acrescenta Haruna às verificações de presença das etapas concluídas.
-
 
 Validação: 219 testes aprovados e um ignorado por user namespace indisponível. Inclui pacman 7.0.0/libalpm 15 reais em banco privado com pacotes artificiais: dependência de kernel, arquivo de kernel e substituição/remoção são bloqueados antes de qualquer instalação, enquanto o aplicativo isolado instala. O harness sem privilégios simula UID/chroot e suprime ldconfig; os pacotes só contêm arquivos temporários. Sintaxe Bash/Python e cópia embutida conferidas. Não valida um sistema Arch completo, boot, VM ou compilação NVIDIA real.
 

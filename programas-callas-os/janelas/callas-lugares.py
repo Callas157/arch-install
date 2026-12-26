@@ -12,6 +12,8 @@ race with. Only what the person saves is kept: positions are never learned from
 a splash screen, a login or a shutdown.
 """
 from configparser import ConfigParser, Error as ConfigError
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
 
 HOME = Path.home()
 DATA = Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share')
@@ -27,8 +33,20 @@ STATE = Path(os.environ.get('XDG_STATE_HOME') or HOME / '.local/state') / 'calla
 PLACES = CONFIG / 'callas-central/janelas.json'
 NAME = 'callas-janelas'
 PACKAGE = DATA / 'kwin/scripts' / NAME
+TILES = STATE / 'divisoes-do-kde.json'  # the custom tiles of KDE, which Polonium replaces with its own
 DISCORD_SERVICE = 'callas-discord-memory.service'  # only in Callas OS
-OTHER_TILERS = ('krohnkite', 'polonium', 'fluid-tile', 'bismuth')
+OTHER_TILERS = ('fluid-tile', 'bismuth')
+# Extensions of other authors that can take the place of the automatic fit. Nothing of them comes with the
+# Central: the person downloads each one. Version and SHA-256 go together, after a test in a real KWin.
+MANAGERS = {
+    'krohnkite': {
+        'name': 'Krohnkite', 'version': '0.9.11.1',
+        'link': 'https://codeberg.org/anametologin/Krohnkite/releases/download/0.9.11.1/krohnkite-0.9.11.1.kwinscript',
+        'sha256': '161930160cd071f79f2825af647092fcddfe1845dea85e66588e2a5946fa64f3'},
+    'polonium': {
+        'name': 'Polonium', 'version': '1.2.2', 'plasma': (6, 4), 'wayland': True,
+        'link': 'https://github.com/zeroxoneafour/polonium/releases/download/v1.2.2/polonium.kwinscript',
+        'sha256': '2609ae7a85d90bd16144dd1fef6dbab44d5f48c25169da264c15809e7763d7f7'}}
 # 'divisions' is from 3.76: it stays empty so that version can still read the file.
 EMPTY = {'schema': 1, 'apps': {}, 'divisions': {}, 'auto': [], 'loose': []}
 SIDES = {'esquerda': [0, 0, .5, 1], 'direita': [.5, 0, .5, 1]}
@@ -105,6 +123,7 @@ function ready(r){
 function put(r,screen){
     const w=r.w,place=r.place,mode=Number(w.maximizeMode);
     const target=wanted(place,screen,w),here=w.output&&String(w.output.name)===place.output;
+    if(place.fill&&here)return true;
     if(place.full){
         if(here&&w.fullScreen)return true;
         w.fullScreen=false;workspace.sendClientToScreen(w,screen);w.frameGeometry=target;w.fullScreen=true;return false;
@@ -128,7 +147,6 @@ function put(r,screen){
         if(now.width>usable(screen).width||now.height>usable(screen).height)return true;
     }
     if(near(now,goal))return true;
-    if(place.fill&&here)return true;
     w.frameGeometry=goal;return false;
 }
 function step(r){
@@ -518,6 +536,13 @@ AUTO.forEach(function(name){keepSizes(name);share(name);compose(name);});
 })();
 '''
 
+# The extensions keep the windows that they fit below the others, and leave them there when they stop.
+RELEASE = r'''(function(){
+__COMMON__
+all().forEach(function(w){if(program(w)&&w.keepBelow)w.keepBelow=false;});
+})();
+'''
+
 LISTING = r'''(function(){
 __COMMON__
 const windows=[];
@@ -726,30 +751,80 @@ def quiet(*command):
         return False
 
 
-def enable(state):
-    command = ['kwriteconfig6', '--file', 'kwinrc', '--group', 'Plugins', '--key', NAME + 'Enabled']
+def enable(state, name=NAME):
+    command = ['kwriteconfig6', '--file', 'kwinrc', '--group', 'Plugins', '--key', name + 'Enabled']
     if not quiet(*command, *(('--type', 'bool', 'true') if state else ('--delete', ''))):
         raise RuntimeError('Não consegui gravar a configuração do KWin.')
 
 
-def apply(data, now=None, *, save=True):
+def kwinrc():
+    settings = ConfigParser(interpolation=None, strict=False, delimiters=('=',), comment_prefixes=('#',))
+    settings.optionxform = str
+    try:
+        settings.read(CONFIG / 'kwinrc', encoding='utf-8')
+    except (OSError, ConfigError, UnicodeDecodeError):
+        settings.clear()
+    return settings
+
+
+def plugins():
+    """What is turned on among the extensions of KWin."""
+    settings = kwinrc()
+    items = settings['Plugins'].items() if settings.has_section('Plugins') else ()
+    return {key.removesuffix('Enabled') for key, value in items if key.endswith('Enabled') and value.strip().lower() == 'true'}
+
+
+def shares():
+    return DATA, *map(Path, (os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share').split(':'))
+
+
+def version_of(name):
+    """(version, whether it is of this person) of an extension of KWin, or None."""
+    for folder in shares():
+        try:
+            details = json.loads((folder / 'kwin/scripts' / name / 'metadata.json').read_text(encoding='utf-8'))
+            return str(details['KPlugin']['Version']), folder == DATA
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return None
+
+
+def manager():
+    """The extension that organizes the windows now, or nothing when that is up to the Central."""
+    on = plugins()
+    return next((name for name in MANAGERS if name in on and version_of(name)), '')
+
+
+def working(data):
+    """What the script does now. With another extension in charge, it only takes a program to its screen."""
+    if not manager():
+        return data
+    return {**data, 'auto': [], 'loose': [], 'apps': {
+        key: {**place, 'zone': [0, 0, 1, 1], 'fill': True, 'max': False, 'full': False} for key, place in data['apps'].items()}}
+
+
+def apply(data, now=None):
     """Keep the choices, load them in this session and at every login."""
-    active = bool(data['apps'] or data['auto'])
-    if save:
-        write(PLACES, json.dumps(data, ensure_ascii=False, indent=1) + '\n')
-        if active:
-            write(PACKAGE / 'metadata.json', json.dumps(METADATA, ensure_ascii=False, indent=1) + '\n')
-            write(PACKAGE / 'contents/code/main.js', code_for(data))
-        enable(active)
-        # Callas OS has a memory just for Discord. Two owners of one window would fight.
-        quiet('systemctl', '--user', 'stop' if 'discord' in data['apps'] or data['auto'] else 'start', DISCORD_SERVICE)
+    data['manager'] = manager()  # The memory of Discord in Callas OS reads this.
+    does = working(data)
+    if data['manager']:
+        now = None
+    active = bool(does['apps'] or does['auto'])
+    write(PLACES, json.dumps(data, ensure_ascii=False, indent=1) + '\n')
+    if active:
+        write(PACKAGE / 'metadata.json', json.dumps(METADATA, ensure_ascii=False, indent=1) + '\n')
+        write(PACKAGE / 'contents/code/main.js', code_for(does))
+    enable(active)
+    # Callas OS has a memory just for Discord. Two owners of one window would fight.
+    owned = 'discord' in data['apps'] or data['auto'] or data['manager']
+    quiet('systemctl', '--user', 'stop' if owned else 'start', DISCORD_SERVICE)
     if active or now:
         path = STATE / 'janelas-sessao.js'
-        write(path, code_for(data, now))
+        write(path, code_for(does, now))
         run_script(NAME, path)
     elif scripting('isScriptLoaded', NAME):
         scripting('unloadScript', NAME)
-    if save and not active:
+    if not active:
         shutil.rmtree(PACKAGE, ignore_errors=True)
 
 
@@ -759,7 +834,12 @@ def state():
     for window in seen['windows']:
         window.update(describe(window, entries, by_class), leak=leak(window, seen['outputs']))
     return {**seen, 'windows': sorted(seen['windows'], key=lambda item: item['name'].casefold()),
-            'apps': data['apps'], 'auto': data['auto'], 'loose': data['loose']}
+            'apps': data['apps'], 'auto': data['auto'], 'loose': data['loose'],
+            'manager': manager(), 'managers': [
+                {'id': name, 'name': item['name'], 'version': item['version'],
+                 'installed': (found := version_of(name)) and found[0], 'removable': bool(found and found[1]),
+                 'outdated': bool(found and found[1] and numbers(found[0]) < numbers(item['version']))}
+                for name, item in MANAGERS.items()]}
 
 
 def save_places(keys, *, only_new=False):
@@ -815,28 +895,189 @@ def same_as_zone(place, zone, output):
     return not place['max'] and not place['full'] and all(abs(a - b) <= 2 for a, b in zip(place['rect'], expected))
 
 
-def other_tiler():
-    """Another extension that moves every window. Two of them would fight."""
-    settings = ConfigParser(interpolation=None, strict=False)
-    settings.optionxform = str
+def numbers(version):
+    return tuple(int(part) for part in version.split('.') if part.isdecimal())
+
+
+def fetch(item):
+    """The official package, only when it is exactly the one that was tested."""
+    request = urllib.request.Request(item['link'], headers={'User-Agent': 'CallasOS-Central'})
     try:
-        settings.read(CONFIG / 'kwinrc', encoding='utf-8')
-    except (OSError, ConfigError, UnicodeDecodeError):
-        return ''
-    return next((name for name in OTHER_TILERS
-                 if settings.get('Plugins', name + 'Enabled', fallback='').strip().lower() == 'true'), '')
+        with urllib.request.urlopen(request, timeout=60) as response:
+            content = response.read(8 * 1024 * 1024)
+    except (urllib.error.URLError, TimeoutError) as error:
+        raise RuntimeError(f"Não consegui baixar o {item['name']} da página oficial. Nada foi alterado. ({error})") from error
+    if hashlib.sha256(content).hexdigest() != item['sha256']:
+        raise RuntimeError(f"O download do {item['name']} veio incompleto ou alterado. Nada foi alterado.")
+    return content
+
+
+def unpack(name, content):
+    """Put the package in the profile. One of them keeps its files in a folder called pkg."""
+    target = DATA / 'kwin/scripts' / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.callas-', dir=target.parent) as folder:
+        folder = Path(folder)
+        with zipfile.ZipFile(io.BytesIO(content)) as bundle:
+            if sum(member.file_size for member in bundle.infolist()) > 32 * 1024 * 1024:
+                raise RuntimeError('O pacote é maior do que deveria. Nada foi alterado.')
+            bundle.extractall(folder / 'novo')
+        source = next((path for path in (folder / 'novo', folder / 'novo/pkg') if (path / 'metadata.json').is_file()), None)
+        if source is None or json.loads((source / 'metadata.json').read_text(encoding='utf-8'))['KPlugin']['Id'] != name:
+            raise RuntimeError('O pacote mudou de estrutura. Nada foi alterado.')
+        if target.exists():
+            target.rename(folder / 'antigo')
+        source.rename(target)
+
+
+def plasma():
+    try:
+        answer = subprocess.run(['plasmashell', '--version'], capture_output=True, text=True, timeout=20, check=False,
+                                env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'}).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        answer = []
+    return numbers(answer[-1]) if answer else ()
+
+
+def suits(name):
+    """Say it before the download when an extension does not work in this session."""
+    item = MANAGERS[name]
+    if item.get('wayland') and os.environ.get('XDG_SESSION_TYPE') == 'x11':
+        raise ValueError(f"O {item['name']} só funciona na sessão Wayland do KDE.")
+    least, found = item.get('plasma', ()), plasma()
+    if found and found < least:
+        raise ValueError(f"O {item['name']} precisa do KDE Plasma {'.'.join(map(str, least))} ou mais novo.")
+
+
+def reconfigure():
+    from PySide6.QtDBus import QDBusMessage
+    bus().call(QDBusMessage.createMethodCall('org.kde.KWin', '/KWin', 'org.kde.KWin', 'reconfigure'))
+
+
+def write_setting(groups, key, value):
+    quiet('kwriteconfig6', '--file', 'kwinrc', *(word for group in groups for word in ('--group', group)), '--key', key, '--', value)
+
+
+def keep_tiles():
+    """Polonium writes over the screen divisions made in KDE (Meta+T): keep them for when it leaves."""
+    if TILES.exists():
+        return
+    settings = kwinrc()
+    write(TILES, json.dumps({name: dict(settings[name]) for name in settings.sections() if name.startswith('Tiling][')}))
+
+
+def return_tiles():
+    if not TILES.exists():
+        return
+    time.sleep(1)  # KWin still saves the last change of the extension.
+    for name, values in json.loads(TILES.read_text(encoding='utf-8')).items():
+        for key, value in values.items():
+            write_setting(name.split(']['), key, value)
+    TILES.unlink()
+
+
+def stop_manager(name):
+    enable(False, name)
+    if scripting('isScriptLoaded', name):
+        scripting('unloadScript', name)
+        path = STATE / 'janelas-soltar.js'
+        write(path, RELEASE.replace('__COMMON__', COMMON))
+        run_script('callas-soltar', path)
+        scripting('unloadScript', 'callas-soltar')
+    if name == 'polonium':
+        return_tiles()
+
+
+def set_manager(name):
+    """Only one organizes the windows: the others stop before it starts."""
+    for other in MANAGERS:
+        if other != name and other in plugins():
+            stop_manager(other)
+    if name == 'polonium':
+        keep_tiles()
+        if plasma() >= (6, 7) and not kwinrc().has_option('Script-polonium', 'KWinVersion'):
+            write_setting(['Script-polonium'], 'KWinVersion', '1')  # its option for KDE Plasma 6.7 and newer
+    if name:
+        enable(True, name)
+    reconfigure()
+    if not name:
+        return
+    if not scripting('isScriptLoaded', name):
+        # KWin keeps its list of extensions for a while and does not see one that has just arrived.
+        path = next(folder / 'kwin/scripts' / name / 'contents/ui/main.qml' for folder in shares()
+                    if (folder / 'kwin/scripts' / name / 'metadata.json').is_file())
+        scripting('loadDeclarativeScript', str(path), name)
+        scripting('start')
+    time.sleep(.5)  # A broken extension leaves the list right after it is started.
+    if not scripting('isScriptLoaded', name):
+        stop_manager(name)
+        raise RuntimeError(f"O KDE não carregou o {MANAGERS[name]['name']}. O encaixe de antes foi mantido.")
+
+
+def check_tilers():
+    if other := next((name for name in OTHER_TILERS if name in plugins()), ''):
+        raise ValueError(f'A extensão {other} do KDE já organiza as janelas. Desligue-a em Configurações do KDE, '
+                         'Scripts do KWin, e tente de novo.')
+
+
+def use_manager(name):
+    """Download when needed, and give the windows to this extension."""
+    item = MANAGERS.get(name)
+    if item is None:
+        raise ValueError('Opção inválida.')
+    check_tilers()
+    suits(name)
+    data, found = load(), version_of(name)
+    if not found:
+        unpack(name, fetch(item))
+    try:
+        # The script of the Central lets go first, so nobody fights for a window.
+        if scripting('isScriptLoaded', NAME):
+            scripting('unloadScript', NAME)
+        set_manager(name)
+    finally:
+        apply(data)
+    print(f"{item['name']} {'em uso' if found else 'baixado e em uso'}." + (
+        ' Ele só encaixa as janelas que você abrir a partir de agora.' if name == 'polonium' else ''))
+
+
+def update_manager(name):
+    item, found = MANAGERS.get(name), version_of(name)
+    if item is None or not found or not found[1]:
+        raise ValueError('Essa opção não foi baixada pela Central.')
+    if numbers(found[0]) >= numbers(item['version']):
+        return print(f"{item['name']} já está na versão mais nova testada pela Central.")
+    unpack(name, fetch(item))
+    print(f"{item['name']} atualizado para {item['version']}. Ele entra em uso quando você reiniciar ou sair da sessão.")
+
+
+def remove_manager(name):
+    item, found = MANAGERS.get(name), version_of(name)
+    if item is None or not found:
+        raise ValueError('Essa opção não está instalada.')
+    if not found[1]:
+        raise ValueError(f"O {item['name']} foi instalado pelo sistema. Remova por lá.")
+    data, used = load(), manager() == name
+    stop_manager(name)
+    shutil.rmtree(DATA / 'kwin/scripts' / name)
+    if used:
+        reconfigure()
+        apply(data)
+    print(f"{item['name']} desinstalado." + (' O encaixe da Central voltou.' if used and data['auto'] else ''))
 
 
 def set_auto(names):
     """Screens where the windows fit by themselves. Turning one on keeps each open program where it is."""
     current, data = state(), load()
     known = {item['name'] for item in current['outputs']}
-    new = [name for name in names if name not in data['auto']]
+    before = manager()
+    new = [name for name in names if before or name not in data['auto']]
     if not set(new) <= known:
         raise ValueError('Esse monitor não está ligado.')
-    if names and (other := other_tiler()):
-        raise ValueError(f'A extensão {other} do KDE já organiza as janelas. Desligue-a em Configurações do KDE, '
-                         'Scripts do KWin, e tente de novo.')
+    if names:
+        check_tilers()
+    if before:
+        set_manager('')
     # A screen that is off now keeps its choice.
     data['auto'] = list(dict.fromkeys([*names, *(name for name in data['auto'] if name not in known)]))
     for window in current['windows']:
@@ -885,7 +1126,8 @@ def renew():
     if not PLACES.is_file():
         return
     data, main = load(), PACKAGE / 'contents/code/main.js'
-    if (PACKAGE / 'metadata.json').is_file() and (not main.is_file() or main.read_text(encoding='utf-8') != code_for(data)):
+    if (PACKAGE / 'metadata.json').is_file() and (
+            not main.is_file() or main.read_text(encoding='utf-8') != code_for(working(data))):
         apply(data)
 
 
@@ -914,6 +1156,12 @@ def main(arguments):
             save_places(keys, only_new=True)
         case ['--encaixe', *names]:
             set_auto(names)
+        case ['--usar', name]:
+            use_manager(name)
+        case ['--atualizar', name]:
+            update_manager(name)
+        case ['--desinstalar', name]:
+            remove_manager(name)
         case ['--lugar', key, output, kind]:
             choose(key, output, kind)
         case ['--renovar']:

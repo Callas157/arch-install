@@ -4101,17 +4101,23 @@ class WindowsPage(HelperPage):
     def __init__(self, parent=None):
         super().__init__('Janelas', parent, icon='windows', description='As janelas se encaixam sozinhas e cada programa abre no seu lugar.')
         self.content.insertLayout(1, desk_tabs(self, 'Janelas'))
-        self.state = {'outputs': [], 'windows': [], 'apps': {}, 'auto': [], 'loose': []}
+        self.state = {'outputs': [], 'windows': [], 'apps': {}, 'auto': [], 'loose': [], 'manager': '', 'managers': []}
         fit = panel_layout(self.content)
         head = QHBoxLayout(); text = QVBoxLayout(); text.setSpacing(3)
         self.fit_title = QLabel('Encaixe automático', objectName='stage'); text.addWidget(self.fit_title)
         self.fit_text = QLabel(objectName='subtitle'); self.fit_text.setWordWrap(True); text.addWidget(self.fit_text)
         head.addLayout(text, 1)
         self.switch = QPushButton(objectName='install'); self.switch.setMinimumWidth(110)
-        self.switch.clicked.connect(lambda: self.act('--encaixe', *([] if self.state['auto'] else self.names())))
+        self.switch.clicked.connect(lambda: self.act('--encaixe', *([] if self.state['auto'] or self.state['manager'] else self.names())))
         head.addWidget(self.switch, alignment=Qt.AlignTop); fit.addLayout(head)
         self.map = DeskMap(); fit.addWidget(self.map)
         self.screens = QHBoxLayout(); self.screens.setSpacing(18); fit.addLayout(self.screens)
+
+        engines = panel_layout(self.content)
+        engines.addWidget(QLabel('Quem organiza as janelas', objectName='stage'))
+        note = QLabel('Um de cada vez. Os da comunidade só são baixados se você quiser.', objectName='subtitle')
+        note.setWordWrap(True); engines.addWidget(note)
+        self.engines = QVBoxLayout(); self.engines.setSpacing(8); engines.addLayout(self.engines)
 
         places = panel_layout(self.content)
         head = QHBoxLayout()
@@ -4148,9 +4154,11 @@ class WindowsPage(HelperPage):
                  lambda output: QTimer.singleShot(900, self, lambda: self.refresh(output.strip())))
 
     def show_fit(self):
-        on = bool(self.state['auto'])
+        used = next((item['name'] for item in self.state['managers'] if item['id'] == self.state['manager']), '')
+        on = bool(self.state['auto'] or used)
         self.fit_title.setText('Encaixe automático ligado' if on else 'Encaixe automático desligado')
         self.fit_text.setText(
+            f'O {used} organiza as janelas. A Central só leva cada programa para o monitor que você escolher.' if used else
             'Arraste uma janela para cima de outra e elas trocam de lugar. Puxe a borda e a vizinha se ajusta.' if on else
             'Ligue e as janelas abertas dividem a tela sozinhas: abriu, fechou ou mudou uma, as outras se ajustam.')
         self.switch.setText('Desligar' if on else 'Ligar')
@@ -4158,11 +4166,13 @@ class WindowsPage(HelperPage):
         self.switch.style().unpolish(self.switch); self.switch.style().polish(self.switch)
 
     def show_state(self):
-        clear_layout(self.rows); clear_layout(self.screens)
+        clear_layout(self.rows); clear_layout(self.screens); clear_layout(self.engines)
         self.controls = list(self.fixed)
         outputs, windows, apps, auto = (self.state[key] for key in ('outputs', 'windows', 'apps', 'auto'))
         self.show_fit()
+        self.show_engines()
         self.map.show_state(outputs, windows)
+        if self.state['manager']: auto = []
         self.save_all.setEnabled(bool(windows)); self.switch.setEnabled(bool(outputs))
         if auto and len(outputs) > 1:
             self.screens.addWidget(QLabel('Encaixar em:', objectName='programInfo'))
@@ -4179,6 +4189,44 @@ class WindowsPage(HelperPage):
         if not rows:
             self.rows.addWidget(QLabel('Nenhum programa aberto. Abra os que você usa e clique em Atualizar.', objectName='subtitle'))
 
+    def show_engines(self):
+        used, auto = self.state['manager'], self.state['auto']
+        about = {'krohnkite': 'Muitos formatos de divisão e atalhos de teclado', 'polonium': 'Usa a divisão de telas do próprio KDE'}
+        self.add_engine('Central Callas OS', 'Já vem com a Central e lembra o lado de cada programa', bool(auto) and not used,
+                        [('Usar', 'install', ('--encaixe', *self.names()))])
+        for item in self.state['managers']:
+            key, version = item['id'], item['installed']
+            text = about.get(key, '') + (f' · versão {version}' if version else '')
+            if not version:
+                actions = [('Baixar', 'install', ('--usar', key))]
+            else:
+                actions = [] if key == used else [('Usar', 'install', ('--usar', key))]
+                if item['removable']:
+                    if item['outdated']: actions.insert(0, ('Atualizar', 'link', ('--atualizar', key)))
+                    actions.append(('Desinstalar', 'cardRemove', ('--desinstalar', key)))
+            self.add_engine(item['name'], text, key == used, actions, settings=key == used)
+
+    def add_engine(self, name, text, used, actions, settings=False):
+        line = QHBoxLayout(); line.setSpacing(10)
+        words = QVBoxLayout(); words.setSpacing(1)
+        words.addWidget(ElidedLabel(name, objectName='programTitle')); words.addWidget(ElidedLabel(text, objectName='programInfo'))
+        line.addLayout(words, 1)
+        if settings:
+            options = QPushButton('Opções', objectName='link'); options.setAccessibleName('Opções: ' + name)
+            options.setToolTip('Abre os scripts do KWin nas Configurações do KDE')
+            options.clicked.connect(lambda: self.controller.launch_system_settings('kcm_kwin_scripts'))
+            line.addWidget(options)
+        if used:
+            mark = QLabel('Em uso', objectName='programInfo'); mark.setStyleSheet('color: #57cff4; font-weight: 650;'); line.addWidget(mark)
+        for title, kind, command in actions:
+            if used and title == 'Usar': continue
+            button = QPushButton(title, objectName=kind); button.setAccessibleName(f'{title}: {name}')
+            if kind != 'link': button.setMinimumWidth(110)
+            if kind == 'cardRemove': button.setStyleSheet('padding: 7px 14px;')
+            button.clicked.connect(lambda _checked=False, command=command: self.act(*command))
+            line.addWidget(button); self.controls.append(button)
+        self.engines.addLayout(line)
+
     def choices(self, place):
         """What can be chosen for a program, in plain words, with the choice it has now."""
         items = [('Onde o KDE escolher', ('', 'livre'))]
@@ -4186,6 +4234,10 @@ class WindowsPage(HelperPage):
         for output in sorted(self.state['outputs'], key=lambda item: item['rect']['x']):
             name, screen = output['name'], monitor_model(output['name']) or output['name']
             up = output['rect']['height'] > output['rect']['width']
+            if self.state['manager']:  # The side is up to the extension.
+                items.append((screen, (name, 'tela')))
+                if place and place['output'] == name: current = len(items) - 1
+                continue
             for kind, text in (('tela', 'encaixe automático' if name in self.state['auto'] else 'qualquer posição'),
                                ('esquerda', 'metade de cima' if up else 'metade esquerda'),
                                ('direita', 'metade de baixo' if up else 'metade direita'), ('maximizado', 'maximizado')):
@@ -4215,7 +4267,7 @@ class WindowsPage(HelperPage):
             line.addWidget(fix); self.controls.append(fix)
         choice = PlaceChoice(); choice.setAccessibleName('Onde abre: ' + app['name']); choice.setFixedWidth(270)
         items, current = self.choices(place)
-        if self.state['auto']:
+        if self.state['auto'] and not self.state['manager']:
             items.append(('Sempre solto, sem encaixar', ('', 'solto')))
             if app['key'] in self.state['loose']: current = len(items) - 1
         for label, data in items: choice.addItem(label, data)
@@ -4964,6 +5016,8 @@ class Window(QWidget):
                     lambda: self.open_page(WindowsPage), 'dividir tela tiling lado metade organizar'),
             Finding('Onde cada programa abre', 'Monitores e janelas · Janelas', 'windows',
                     lambda: self.open_page(WindowsPage), 'lugar posicao guardar discord monitor'),
+            Finding('Quem organiza as janelas', 'Monitores e janelas · Janelas', 'windows',
+                    lambda: self.open_page(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe'),
             Finding('Histórico', 'O que a Central já fez e os logs', 'appointment-soon',
                     lambda: self.history_button.click(), 'registros erros atividade'),
             Finding('Atualizar a Central', 'No topo da janela', 'system-software-update',

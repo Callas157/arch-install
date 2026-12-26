@@ -1,5 +1,7 @@
 """Janelas: places of the programs and divided screens, without touching the live KWin."""
 import importlib.util
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -7,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 ROOT = Path(__file__).resolve().parents[1]
@@ -303,9 +306,82 @@ class HelperTests(unittest.TestCase):
 
     def test_another_tiling_extension_is_not_mixed(self):
         self.m.CONFIG.mkdir(parents=True, exist_ok=True)
-        (self.m.CONFIG / 'kwinrc').write_text('[Plugins]\nkrohnkiteEnabled=true\n')
-        with self.assertRaisesRegex(ValueError, 'krohnkite'): self.m.set_auto(['DP-3'])
+        (self.m.CONFIG / 'kwinrc').write_text('[Plugins]\nfluid-tileEnabled=true\n')
+        with self.assertRaisesRegex(ValueError, 'fluid-tile'): self.m.set_auto(['DP-3'])
+        with self.assertRaisesRegex(ValueError, 'fluid-tile'): self.m.use_manager('krohnkite')
         self.assertEqual(self.m.load()['auto'], [])
+
+    def package(self, name, prefix='', **changes):
+        """An extension as it comes from its page, and KWin settings that answer to the helper."""
+        body = io.BytesIO()
+        with zipfile.ZipFile(body, 'w') as bundle:
+            bundle.writestr(prefix + 'metadata.json', json.dumps({'KPlugin': {'Id': changes.get('id', name), 'Version': self.m.MANAGERS[name]['version']}}))
+            bundle.writestr(prefix + 'contents/ui/main.qml', '')
+        self.m.MANAGERS[name]['sha256'] = hashlib.sha256(body.getvalue()).hexdigest()
+        self.calls = []
+
+        def scripting(method, *arguments):
+            self.calls.append((method, *arguments))
+            return method != 'isScriptLoaded' or changes.get('loads', True)
+        for target, value in (('scripting', scripting), ('reconfigure', lambda: None), ('plasma', lambda: (6, 8, 4)),
+                              ('plugins', lambda: self.on), ('enable', lambda state, name=self.m.NAME: (self.on.add if state else self.on.discard)(name))):
+            patcher = patch.object(self.m, target, value); patcher.start(); self.addCleanup(patcher.stop)
+        for patcher in (patch.object(self.m.time, 'sleep'), patch.dict(os.environ, XDG_DATA_DIRS='/nao', XDG_SESSION_TYPE='wayland')):
+            patcher.start(); self.addCleanup(patcher.stop)
+        return patch.object(self.m.urllib.request, 'urlopen', side_effect=lambda *_args, **_more: io.BytesIO(body.getvalue()))
+
+    on = frozenset()
+
+    def test_download_use_and_uninstall_an_extension(self):
+        self.on = set()
+        for name, prefix in (('krohnkite', ''), ('polonium', 'pkg/')):
+            with self.package(name, prefix) as page:
+                self.m.set_auto(['HDMI-A-1']); self.m.choose('discord', 'HDMI-A-1', 'direita')
+                self.assertFalse(page.called)  # Nothing is downloaded before the person asks.
+                self.m.use_manager(name)
+            self.assertEqual(self.m.manager(), name)
+            does = self.m.working(self.m.load())
+            self.assertEqual((does['auto'], does['apps']['discord']['zone'], does['apps']['discord']['fill']), ([], [0, 0, 1, 1], True))
+            self.assertIn('"auto": []', self.scripts[-1])
+            self.assertEqual((self.m.load()['auto'], self.m.load()['apps']['discord']['zone']), (['HDMI-A-1'], [.5, 0, .5, 1]))
+            self.m.use_manager(name)  # Already here: no download.
+            self.m.remove_manager(name)
+            self.assertEqual((self.m.manager(), self.m.version_of(name)), ('', None))
+            self.assertIn('"auto": ["HDMI-A-1"]', self.scripts[-1])
+
+    def test_only_one_organizes(self):
+        self.on = set()
+        with self.package('krohnkite'): self.m.use_manager('krohnkite')
+        with self.package('polonium', 'pkg/'): self.m.use_manager('polonium')
+        self.assertEqual(self.on & set(self.m.MANAGERS), {'polonium'})
+        self.assertIn(('unloadScript', 'krohnkite'), self.calls)
+        self.m.set_auto(['DP-3'])
+        self.assertEqual(self.on, {self.m.NAME})
+        self.assertIsNotNone(self.m.version_of('polonium'))
+
+    def test_changed_download_or_extension_that_does_not_load_changes_nothing(self):
+        self.on = set()
+        with self.package('krohnkite'):
+            self.m.MANAGERS['krohnkite']['sha256'] = '0' * 64
+            with self.assertRaisesRegex(RuntimeError, 'alterado'): self.m.use_manager('krohnkite')
+        with self.package('krohnkite', id='outro'), self.assertRaisesRegex(RuntimeError, 'estrutura'): self.m.use_manager('krohnkite')
+        self.assertIsNone(self.m.version_of('krohnkite'))
+        with self.package('krohnkite', loads=False), self.assertRaisesRegex(RuntimeError, 'não carregou'): self.m.use_manager('krohnkite')
+        self.assertEqual(self.m.manager(), '')
+        with patch.dict(os.environ, XDG_SESSION_TYPE='x11'), self.assertRaisesRegex(ValueError, 'Wayland'): self.m.use_manager('polonium')
+        with patch.object(self.m, 'plasma', lambda: (6, 3)), self.assertRaisesRegex(ValueError, '6.4'): self.m.use_manager('polonium')
+
+    def test_divisions_made_in_kde_come_back_after_polonium(self):
+        self.on = set()
+        group = '[Tiling][mesa][tela]\n'
+        self.m.CONFIG.mkdir(parents=True, exist_ok=True)
+        (self.m.CONFIG / 'kwinrc').write_text(group + 'padding=4\ntiles={"tiles":[{"width":0.25}]}\n')
+        with self.package('polonium', 'pkg/'): self.m.use_manager('polonium')
+        (self.m.CONFIG / 'kwinrc').write_text(group + 'tiles={"tiles":[]}\n')
+        self.m.remove_manager('polonium')
+        self.assertIn(('kwriteconfig6', '--file', 'kwinrc', '--group', 'Tiling', '--group', 'mesa', '--group', 'tela',
+                       '--key', 'tiles', '--', '{"tiles":[{"width":0.25}]}'), self.commands)
+        self.assertFalse(self.m.TILES.exists())
 
     def test_damaged_record_is_kept(self):
         self.m.PLACES.parent.mkdir(parents=True)
@@ -332,9 +408,11 @@ class HelperTests(unittest.TestCase):
 
 
 class PageTests(unittest.TestCase):
-    def page(self, apps=None, auto=(), loose=()):
+    def page(self, apps=None, auto=(), loose=(), manager='', **installed):
+        managers = [dict(id='krohnkite', name='Krohnkite', version='0.9.11.1', installed=installed.get('krohnkite'), removable=True, outdated='krohnkite' in installed),
+                    dict(id='polonium', name='Polonium', version='1.2.2', installed=installed.get('polonium'), removable=True, outdated=False)]
         with patch.object(gui.QTimer, 'singleShot'), patch.object(gui, 'monitor_model', return_value=''):
-            page = gui.WindowsPage(); page.state = {'outputs': OUTPUTS, 'windows': [DISCORD, SPOTIFY], 'apps': apps or {}, 'auto': list(auto), 'loose': list(loose)}
+            page = gui.WindowsPage(); page.state = {'outputs': OUTPUTS, 'windows': [DISCORD, SPOTIFY], 'apps': apps or {}, 'auto': list(auto), 'loose': list(loose), 'manager': manager, 'managers': managers}
             page.show_state()
         self.addCleanup(page.deleteLater)
         return page
@@ -371,6 +449,25 @@ class PageTests(unittest.TestCase):
             choice = self.choice(page, 'Discord')
             choice.activated.emit(choice.currentIndex()); act.assert_not_called()
             choice.activated.emit(choice.findText('DP-3, maximizado')); act.assert_called_once_with('--lugar', 'discord', 'DP-3', 'maximizado')
+
+    def test_who_organizes_the_windows(self):
+        def buttons(page): return {b.accessibleName() for b in page.findChildren(gui.QPushButton) if ': ' in b.accessibleName()}
+        half = {'output': 'HDMI-A-1', 'zone': [.5, 0, .5, 1], 'name': 'Discord', 'icon': 'discord'}
+        page = self.page(auto=['DP-3'])
+        self.assertLessEqual({'Baixar: Krohnkite', 'Baixar: Polonium'}, buttons(page))
+        self.assertNotIn('Usar: Central Callas OS', buttons(page))
+        with patch.object(page, 'act') as act:
+            next(b for b in page.findChildren(gui.QPushButton) if b.accessibleName() == 'Baixar: Polonium').click()
+            act.assert_called_once_with('--usar', 'polonium')
+        page = self.page({'discord': half}, ['DP-3'], manager='polonium', polonium='1.2.2', krohnkite='0.9.10.0')
+        self.assertEqual({b for b in buttons(page) if b.split(': ')[1] in ('Krohnkite', 'Polonium', 'Central Callas OS')},
+                         {'Usar: Central Callas OS', 'Atualizar: Krohnkite', 'Usar: Krohnkite', 'Desinstalar: Krohnkite',
+                          'Opções: Polonium', 'Desinstalar: Polonium'})
+        self.assertEqual(self.choice(page, 'Discord').currentText(), 'HDMI-A-1')
+        self.assertEqual(self.choice(page, 'Discord').count(), 3)
+        self.assertEqual(page.findChildren(gui.QCheckBox), [])
+        with patch.object(page, 'act') as act: page.switch.click()
+        act.assert_called_once_with('--encaixe')
 
     def test_one_click_turns_the_fit_on_and_off(self):
         for auto, sent, text in (((), ('HDMI-A-1', 'DP-3'), 'Ligar'), (('DP-3',), (), 'Desligar')):
