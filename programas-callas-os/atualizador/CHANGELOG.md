@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.79.1 — 2026-12-26
+
+- Com a Central aberta ou minimizada, o botão do topo agora procura versão nova a cada 1 minuto, em vez de 5.
+- A versão nova aparece assim que é publicada: a Central não depende mais de um endereço do GitHub que repetia a resposta antiga por até 5 minutos.
+
 ## 3.79.0 — 2026-12-26
 
 - **Pesquisa em toda a Central**: um campo novo na faixa azul da Estação de trabalho encontra ferramentas, programas, temas e opções das três abas. Escreva o nome ou para que serve, como "papel de parede" ou "wifi"; acentos não importam e pequenos erros de digitação são aceitos.

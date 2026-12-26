@@ -96,9 +96,11 @@ LOGIN_WALLPAPER = THEME_CATALOG.parent / 'wallpapers/desktop/callas-wallpaper-mo
 GLASS_SDDM = Path('/etc/sddm.conf.d/90-callas-glass.conf')
 GLASS_SDDM_AFTER_LEGACY = GLASS_SDDM.with_name('99-callas-os-glass.conf')
 OS_RELEASE = Path('/etc/callas-os/release.json')
-PUBLISHED_VERSION = ('https://raw.githubusercontent.com/Callas157/arch-install/main/'
-                     'programas-callas-os/atualizador/VERSION')
-VERSION_INTERVAL = 5 * 60 * 1000  # GitHub keeps the same answer for 5 minutes; asking more often shows nothing new.
+# The address of the branch repeats an old answer for 5 minutes; the list git reads does not, and it has no
+# limit of 60 queries per hour like the API. The version then comes from the exact commit.
+PUBLISHED_REFS = 'https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack'
+PUBLISHED_VERSION = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/programas-callas-os/atualizador/VERSION'
+VERSION_INTERVAL = 60 * 1000
 PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
 PORTABLE_HELPER = Path(__file__).resolve().with_name('callas-central-portable.py')
 _PORTABLE_PLATFORM = None
@@ -4532,6 +4534,7 @@ class Window(QWidget):
         root.addWidget(self.pages, 1)
         self.notice = UpdateNotice(self.frame)
         self.version_query = None
+        self.version_seen = (None, '')  # Last commit and its version.
         self.relaunch = False
         self.navigation = {}
         for title, icon, category in (
@@ -5264,14 +5267,35 @@ class Window(QWidget):
             self.update_button.setEnabled(False)
         if running:
             return
-        query = self.version_query = QProcess(self)
 
-        def finish(code):
-            if self.version_query is not query:
-                return
-            self.version_query = None
-            published = bytes(query.readAllStandardOutput()).decode(errors='replace').strip()
-            query.deleteLater()
+        def ask(url, limit, answer):
+            query = self.version_query = QProcess(self)
+
+            def finish(code):
+                if self.version_query is not query:
+                    return
+                self.version_query = None
+                text = bytes(query.readAllStandardOutput()).decode(errors='replace').strip()
+                query.deleteLater()
+                answer(code, text)
+            query.finished.connect(lambda code, _status: finish(code))
+            query.errorOccurred.connect(lambda error: finish(1) if error == QProcess.FailedToStart else None)
+            query.start('curl', ['-fsSL', '--proto', '=https', '--max-time', '15', '--max-filesize', str(limit), url])
+
+        def found(code, refs):
+            commit = re.search(r'(?m)^[0-9a-f]{4}([0-9a-f]{40}) refs/heads/main$', refs) if code == 0 else None
+            commit = commit[1] if commit else None
+            if commit and commit == self.version_seen[0]:
+                finish(0, self.version_seen[1])
+            elif not commit and self.version_seen[0]:
+                finish(1, '')  # The branch address could repeat an older answer than the one already known.
+            else:
+                ask(PUBLISHED_VERSION.format(commit or 'main'), 1024,
+                    lambda code, published: finish(code, published, commit))
+
+        def finish(code, published, commit=None):
+            if code == 0 and commit:
+                self.version_seen = (commit, published)
             self.update_button.setEnabled(self.process is None)
             # Without internet, the Central opens normally and asks another time.
             if code == 0 and (newer_version(published, installed_version()) or unfinished_update()):
@@ -5286,10 +5310,7 @@ class Window(QWidget):
                 self.show_notice(*(('Central atualizada', f'A versão {installed_version()} é a mais nova.') if code == 0 else
                                    ('Não consegui verificar', 'Confira a internet e tente de novo.')),
                                  (('Entendi', lambda: None),))
-        query.finished.connect(lambda code, _status: finish(code))
-        query.errorOccurred.connect(lambda error: finish(1) if error == QProcess.FailedToStart else None)
-        query.start('curl', ['-fsSL', '--proto', '=https', '--max-time', '15', '--max-filesize', '1024',
-                             PUBLISHED_VERSION])
+        ask(PUBLISHED_REFS, 1024 * 1024, found)
 
     def show_notice(self, title, text, options):
         self.notice.setGeometry(self.frame.rect())

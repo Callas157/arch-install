@@ -132,7 +132,7 @@ class VersionNoticeTests(unittest.TestCase):
                 with patch.object(gui.QProcess, 'start', lambda process, program, arguments: original(
                         process, str(fake) if program == 'curl' else program, arguments)):
                     window.check_version()
-                self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
+                    self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
                 self.assertEqual(window.notice.isVisible(), visible)
 
     def test_button_keeps_the_new_version_after_no_and_answers_when_asked(self):
@@ -148,7 +148,7 @@ class VersionNoticeTests(unittest.TestCase):
                 with patch.object(portable_gui.QProcess, 'start', lambda process, program, arguments: original(
                         process, str(fake) if program == 'curl' else program, arguments)):
                     window.update_button.click()
-                self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
+                    self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
                 return window.notice.title.text()
             self.assertEqual(ask('exit 6\n'), 'Não consegui verificar')
             window.notice.buttons[0].click()
@@ -177,10 +177,10 @@ class VersionNoticeTests(unittest.TestCase):
                         with patch.object(module.QProcess, 'start', lambda process, program, arguments: original(
                                 process, str(fake) if program == 'curl' else program, arguments)):
                             window.version_timer.timeout.emit()
-                        self.assertTrue(window.update_button.isEnabled())
-                        if click:
-                            window.request_update()
-                        self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
+                            self.assertTrue(window.update_button.isEnabled())
+                            if click:
+                                window.request_update()
+                            self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
                         self.assertTrue(window.update_button.isEnabled())
                         return window.update_button.text(), window.update_button.objectName()
                     idle, lit = ('Procurar atualização', 'quiet'), ('Nova versão 3.51.0', 'primary')
@@ -201,6 +201,37 @@ class VersionNoticeTests(unittest.TestCase):
                     window.version_timer.timeout.emit()
                 check.assert_not_called()
                 window.process = None
+
+    def test_version_comes_from_the_newest_commit_and_is_downloaded_once(self):
+        window = self.window()
+        old, new = 'a' * 40, 'b' * 40
+        with tempfile.TemporaryDirectory() as temporary:
+            fake, log = Path(temporary) / 'curl', Path(temporary) / 'log'
+            original = gui.QProcess.start
+
+            def tick(commit, version):
+                log.write_text('')
+                fake.write_text(f'''#!/bin/sh
+for url; do :; done
+echo "$url" >> "{log}"
+case "$url" in
+  *info/refs*) printf '003d{old} refs/heads/main-antiga\\n003d{commit} refs/heads/main\\n0000';;
+  */{commit}/*) echo {version};;
+  *) exit 22;;
+esac
+''')
+                fake.chmod(0o755)
+                with patch.object(gui.QProcess, 'start', lambda process, program, arguments: original(
+                        process, str(fake) if program == 'curl' else program, arguments)):
+                    window.version_timer.timeout.emit()
+                    self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
+                self.assertNotIn('api.github.com', log.read_text())
+                return window.update_button.text(), len(log.read_text().split())
+            self.assertEqual(tick(old, '3.50.0'), ('Procurar atualização', 2))
+            self.assertEqual(tick(old, '3.50.0'), ('Procurar atualização', 1))
+            self.assertEqual(tick(new, '3.51.0'), ('Nova versão 3.51.0', 2))
+            self.assertEqual(tick(new, '3.51.0'), ('Nova versão 3.51.0', 1))
+            self.assertEqual(tick('sem-commit', '3.50.0'), ('Nova versão 3.51.0', 1))
 
     def test_callas_os_resumes_an_update_that_stopped_halfway(self):
         with tempfile.TemporaryDirectory() as temporary:
