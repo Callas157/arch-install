@@ -93,7 +93,12 @@ class IconTests(Folder):
     def setUp(self):
         super().setUp()
         self.address = f'unix:path={self.root}/bus'.replace(' ', '%20')
-        daemon = subprocess.Popen(['dbus-daemon', '--session', '--nofork', '--nosyslog', '--address=' + self.address],
+        # Without the services of the computer, which would start the real Plasma.
+        rules = self.root / 'bus.conf'
+        rules.write_text(f'<busconfig><type>session</type><listen>{self.address}</listen><policy context="default">'
+                         '<allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/>'
+                         '</policy></busconfig>')
+        daemon = subprocess.Popen(['dbus-daemon', '--nofork', '--nosyslog', f'--config-file={rules}'],
                                   stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: (daemon.kill(), daemon.wait()))
         self.environment['DBUS_SESSION_BUS_ADDRESS'] = self.address
@@ -224,6 +229,63 @@ class IconTests(Folder):
         self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON))
         self.assertIsNone(process.poll())
 
+    def notification(self):
+        """Answer as the notification service of KDE and return what was asked."""
+        message = self.message(lambda message: message['member'] == 'Notify')
+        self.client.reply(message, 'u', (7,))
+        return message['body']
+
+    def notices(self):
+        return [message for message in self.queue if message['member'] == 'Notify']
+
+    def tell(self, member, signature, values):
+        self.client.signal(self.tray.NOTICES_PATH, self.tray.NOTICES, member, signature, values)
+
+    def quick_start(self):
+        """The first question right away, instead of after 20 seconds."""
+        script = self.app / 'callas-bandeja.py'
+        script.write_text(script.read_text().replace('time.monotonic() + 20', 'time.monotonic()')
+                          .replace('INTERVAL = 60', 'INTERVAL = 1'))
+        return self.start()
+
+    def test_new_version_is_announced_once_and_the_click_opens_the_update(self):
+        self.client.ask('RequestName', 'su', (self.tray.NOTICES, 4))
+        self.publish('3.81.0')
+        process = self.quick_start()
+        name, _, icon, title, text, actions, hints, _ = self.notification()
+        self.assertEqual((name, icon, title), ('Central Callas OS', 'callas-update', 'Nova versão da Central Callas OS'))
+        self.assertIn('3.81.0', text)
+        self.assertEqual(actions[::2], ['default', 'update'])
+        self.tell('ActionInvoked', 'us', (8, 'default'))  # Of another program.
+        self.tell('NotificationClosed', 'uu', (7, 1))
+        self.tell('ActivationToken', 'us', (7, 'permit'))
+        self.tell('ActionInvoked', 'us', (7, 'default'))
+        self.until(lambda: self.opened() == ["([], 'permit')"])
+        # Neither the next questions nor a restart repeat it; another version does.
+        process.kill(); process.wait()
+        self.start()
+        time.sleep(2.5)
+        self.item()
+        self.assertFalse(self.notices())
+        self.publish('3.82.0')
+        self.assertIn('3.82.0', self.notification()[4])
+
+    def test_notice_asked_by_the_window_ends_with_the_click_or_when_dismissed(self):
+        self.client.ask('RequestName', 'su', (self.tray.NOTICES, 4))
+        for member, signature, values, opened in (('NotificationClosed', 'uu', (7, 2), 0), ('ActionInvoked', 'us', (7, 'update'), 1)):
+            process = subprocess.Popen([*self.tray.command(), '--avisar', '3.81.0'], env=self.environment)
+            self.addCleanup(lambda process=process: (process.kill(), process.wait()))
+            self.notification()
+            self.tell(member, signature, values)
+            self.assertEqual(process.wait(5), 0)
+            self.until(lambda: len(self.opened()) == opened)
+
+    def test_notice_that_nobody_showed_is_tried_again(self):
+        self.tray.claim_notice('3.81.0')
+        subprocess.run([*self.tray.command(), '--avisar', '3.81.0'], env=self.environment, check=True, timeout=5)
+        self.assertTrue(self.tray.claim_notice('3.81.0'))
+        self.assertFalse(self.tray.claim_notice('3.81.0'))
+
     def test_a_new_file_takes_over_and_the_panel_can_restart(self):
         process = self.start()
         with (self.app / 'callas-bandeja.py').open('a') as program:
@@ -303,6 +365,14 @@ class SettingsPageTests(Folder):
         QTest.mouseClick(page.background, Qt.LeftButton)
         self.assertFalse(page.background.isChecked() or page.startup.isChecked() or self.tray.AUTOSTART.exists())
         self.tray.stop.assert_called_once()
+
+    def test_window_announces_only_what_it_did_not_ask_inside(self):
+        with patch.object(gui, 'load_tray', return_value=self.tray), patch.object(gui.QProcess, 'startDetached') as start:
+            gui.announce_version('3.81.0', False)
+            gui.announce_version('3.81.0', True)
+            start.assert_not_called()
+            gui.announce_version('3.82.0', True)
+            self.assertEqual(start.call_args.args[1][-2:], ['--avisar', '3.82.0'])
 
     def test_failure_to_save_is_said_and_the_switch_tells_the_truth(self):
         window = self.window()

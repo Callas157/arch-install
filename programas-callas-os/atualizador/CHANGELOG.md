@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.85.0 — 2026-12-26
+
+- **Aviso no canto da tela**: quando sai uma versão nova da Central, aparece uma notificação do KDE, como as do Discord. Clicar nela ou em Atualizar abre a Central já na pergunta de atualização.
+- O aviso aparece uma vez por versão, com a Central aberta, minimizada ou em segundo plano. O ponto azul no escudo continua até você atualizar.
+- Vale para o Callas OS e para as outras distribuições.
+
 ## 3.84.0 — 2026-12-26
 
 - **Flatpak ou nativo: agora a Central pergunta ao baixar um programa.** O cartão mostra "Nativo ou Flatpak", e a pergunta diz qual é o recomendado naquele sistema. Vale para o Callas OS e para as outras distribuições.

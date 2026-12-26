@@ -186,6 +186,14 @@ def start_tray(tray):
     QProcess.startDetached(command[0], command[1:])
 
 
+def announce_version(version, show):
+    """Notice of KDE in the corner of the screen, once per version. The question inside the window also counts."""
+    tray = load_tray()
+    if tray is not None and tray.claim_notice(version) and show:
+        command = tray.command()
+        QProcess.startDetached(command[0], [*command[1:], '--avisar', version])
+
+
 def claude_program():
     """Return the Claude row; packages made by third parties can only be opened."""
     folder = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share') / 'callas-claude'
@@ -5590,6 +5598,8 @@ class Window(QWidget):
             if code == 0 and (newer_version(published, installed_version()) or unfinished_update()):
                 if published != self.published:
                     self.show_published(published)
+                    if newer_version(published, installed_version()):
+                        announce_version(published, self.version_quiet)
                 if not self.version_quiet:
                     self.offer_update(published)
                 return
