@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.99.4 — 2026-12-27
+
+- **Brave Origin sem a barra preta no topo**: minimizar, maximizar e fechar voltam a ser os botões do próprio navegador, ao lado das abas. A barra com o nome gigante da página vinha de um ajuste nosso e saiu. O Brave normal também recebe a correção.
+- **Pode atualizar com o navegador aberto**: a mudança entra sozinha quando ele for fechado. Abas, senhas, favoritos e extensões ficam como estão.
+- **A sua escolha fica**: se depois você ligar a barra do sistema nas configurações do Brave, a Central não desfaz.
+
 ## 3.99.3 — 2026-12-27
 
 - **Armazenamento sem sair da página**: em Limpeza e manutenção, os discos aparecem embaixo dos botões, com a barra de espaço de cada um. Em janela grande, ficam lado a lado.

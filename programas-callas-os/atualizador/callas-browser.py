@@ -2,17 +2,21 @@
 """Shared Brave/Origin policies and visual defaults, preserving personal data."""
 import argparse
 import configparser
+import fcntl
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import tempfile
+import time
 
 VARIANTS = {'brave-bin': ('Brave-Browser', 'brave-flags.conf'),
             'brave-origin-bin': ('Brave-Origin', 'brave-origin-flags.conf')}
 EXTENSIONS = {'ExtensionSettings': {name: {'installation_mode': 'normal_installed',
     'update_url': 'https://clients2.google.com/service/update2/crx'} for name in
     ('dlnejlppicbjfcfcedcflplfjajinajd', 'kdbmhfkmnlmbkgbabkdealhhbfhlmmon')}}
+FRAMED, WAITING = 'brave-botoes.json', 'brave-pendente'
 RECOMMENDED = dict(RestoreOnStartup=5, ShowHomeButton=True, HomepageIsNewTabPage=True, BookmarkBarEnabled=True)
 
 
@@ -36,8 +40,10 @@ def atomic(path, data, before=None, guard=None, mode=0o644):
     finally: Path(temporary).unlink(missing_ok=True)
 
 
-def visual(data):
-    data.setdefault('browser', {})['custom_chrome_frame'] = False
+def visual(data, frame=True):
+    # True: the browser draws its own buttons beside the tabs. False: the KDE title bar appears above them.
+    if frame: data.setdefault('browser', {})['custom_chrome_frame'] = True
+    data.setdefault('browser', {})
     data['browser']['show_home_button'] = True; data['homepage_is_newtabpage'] = True
     data.setdefault('bookmark_bar', {})['show_on_all_tabs'] = True
     data.setdefault('intl', {})['accept_languages'] = 'pt-BR,pt,en-US,en'
@@ -49,12 +55,12 @@ def visual(data):
     return data
 
 
-def repair(path, guard=None):
+def repair(path, guard=None, frame=True):
     check_path(path); before = path.stat() if path.exists() else None
     data = json.loads(path.read_text()) if before else {}
     if not isinstance(data, dict): raise ValueError('Preferências inválidas; arquivo preservado.')
     mode = stat.S_IMODE(before.st_mode) if before else 0o644
-    return atomic(path, json.dumps(visual(data), ensure_ascii=False, separators=(',', ':')) + '\n', before, guard, mode)
+    return atomic(path, json.dumps(visual(data, frame), ensure_ascii=False, separators=(',', ':')) + '\n', before, guard, mode)
 
 
 def configure_system(root=Path('/')):
@@ -84,6 +90,17 @@ def running(package, proc=Path('/proc')):
     return False
 
 
+def state_file(name, home=None):
+    return (home or Path.home()) / '.local/state/callas-central' / name
+
+
+def framed(home):
+    """Profiles that already received their own buttons: from then on, the choice made in the browser stays."""
+    try: value = json.loads(state_file(FRAMED, home).read_text())
+    except (OSError, ValueError): return []
+    return value if isinstance(value, list) else []
+
+
 def configure_user(home=None, config=None):
     home = home or Path.home(); config = config or home / '.config'; pending = False
     for package, (profile, flags) in VARIANTS.items():
@@ -97,10 +114,37 @@ def configure_user(home=None, config=None):
                        if p.is_dir() and (p.name == 'Default' or p.name.startswith('Profile ')) and (p / 'Preferences').exists()] if folder.exists() else []
         if not preferences: continue
         if running(package):
-            print(profile + ' aberto: perfil preservado; feche-o e repita o Update.'); pending = True; continue
+            print(profile + ' aberto: perfil preservado; o ajuste entra quando ele for fechado.'); pending = True; continue
         for pref in preferences:
-            if not repair(pref, guard=lambda: running(package)): pending = True
+            done = framed(home)
+            if not repair(pref, guard=lambda: running(package), frame=str(pref) not in done): pending = True
+            elif str(pref) not in done: atomic(state_file(FRAMED, home), json.dumps([*done, str(pref)]) + '\n')
+    waiting = state_file(WAITING, home)
+    if pending: atomic(waiting, '')
+    else: waiting.unlink(missing_ok=True)
     return pending
+
+
+def finish(home=None, config=None, pause=1, farewell=8):
+    """What an open browser left for later: the Central calls this, and it waits for the browser to close.
+
+    An open browser writes its own preferences when it closes, so nothing changed before that would last."""
+    waiting = state_file(WAITING, home)
+    if not waiting.is_file(): return False
+    with open(waiting.with_name(WAITING + '.lock'), 'w') as lock:
+        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: return True  # Another one is already waiting.
+        limit, before = [], None
+        # At the end of the session the browser closes together with this: give it time to save.
+        signal.signal(signal.SIGTERM, lambda *_: limit or limit.append(time.monotonic() + farewell))
+        while waiting.is_file():
+            # One of the two may close while the other stays open.
+            still = {package for package in VARIANTS if running(package)}
+            if (still != before or not still) and not configure_user(home, config): return False
+            before = still
+            if limit and time.monotonic() > limit[0]: return True
+            time.sleep(pause)
+    return False
 
 
 def default_browser(config, desktop='brave-origin.desktop'):
@@ -121,6 +165,7 @@ def default_browser(config, desktop='brave-origin.desktop'):
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('--system', action='store_true')
     parser.add_argument('--user', action='store_true')
+    parser.add_argument('--when-closed', action='store_true')
     default = parser.add_mutually_exclusive_group()
     default.add_argument('--default-origin', action='store_true')
     default.add_argument('--default-brave', action='store_true')
@@ -131,6 +176,7 @@ def main():
     if args.user and not args.system:
         if os.geteuid() == 0: raise ValueError('Configure o perfil como usuário normal.')
         config = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
+        if args.when_closed: return 2 if finish(config=config) else 0
         pending = configure_user(config=config)
         if args.default_origin or args.default_brave:
             applications = Path('/usr/share/applications')

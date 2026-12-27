@@ -1,7 +1,9 @@
 """Browser configuration in disposable roots; never touches actual profiles."""
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -22,7 +24,7 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(set(policies['ExtensionSettings']),{'dlnejlppicbjfcfcedcflplfjajinajd','kdbmhfkmnlmbkgbabkdealhhbfhlmmon'})
             a=json.loads((root/'opt/brave-bin/initial_preferences').read_text())
             b=json.loads((root/'opt/brave-origin-bin/initial_preferences').read_text())
-            self.assertEqual(a,b);self.assertFalse(a['browser']['custom_chrome_frame'])
+            self.assertEqual(a,b);self.assertTrue(a['browser']['custom_chrome_frame'])
 
     def test_profiles_keep_accounts_extensions_flags_and_default_choice_on_update(self):
         browser=load()
@@ -52,6 +54,58 @@ class BrowserTests(unittest.TestCase):
             with patch.object(browser,'running',return_value=False):
                 with self.assertRaises(ValueError):browser.configure_user(home)
             self.assertEqual(pref.read_text(),'{invalid')
+
+    def origin(self,home,text='{"account":"keep","browser":{"custom_chrome_frame":false}}'):
+        pref=home/'.config/BraveSoftware/Brave-Origin/Default/Preferences';pref.parent.mkdir(parents=True)
+        pref.write_text(text);return pref
+
+    def test_own_buttons_arrive_once_and_the_later_choice_of_the_person_stays(self):
+        browser=load()
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp);pref=self.origin(home);frame=lambda:json.loads(pref.read_text())['browser']['custom_chrome_frame']
+            with patch.object(browser,'running',return_value=False):
+                browser.configure_user(home);self.assertTrue(frame())
+                self.assertEqual(json.loads(pref.read_text())['account'],'keep')
+                pref.write_text('{"browser":{"custom_chrome_frame":false}}')
+                browser.configure_user(home);self.assertFalse(frame())
+
+    def test_open_browser_receives_the_buttons_when_it_closes(self):
+        browser=load()
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp);pref=self.origin(home);before=pref.read_bytes();open_=[True]
+            running=lambda package,*_:package=='brave-origin-bin' and open_[0]
+            def closes(_):
+                self.assertEqual(pref.read_bytes(),before)
+                # The browser saves its own preferences while closing.
+                pref.write_text('{"account":"new","browser":{"custom_chrome_frame":false}}');open_[0]=False
+            with patch.object(browser,'running',side_effect=running),patch.object(browser.signal,'signal'),\
+                 patch.object(browser.time,'sleep',side_effect=closes) as sleep:
+                self.assertFalse(browser.finish(home));sleep.assert_not_called()  # Nothing was left for later.
+                self.assertTrue(browser.configure_user(home))
+                self.assertFalse(browser.finish(home));sleep.assert_called_once()
+            data=json.loads(pref.read_text())
+            self.assertEqual((data['account'],data['browser']['custom_chrome_frame']),('new',True))
+            self.assertFalse(browser.state_file(browser.WAITING,home).exists())
+
+    def test_waiting_gives_up_at_the_end_of_the_session_and_tries_again_later(self):
+        browser=load()
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp);pref=self.origin(home);before=pref.read_bytes()
+            with patch.object(browser,'running',return_value=True),patch.object(browser.signal,'signal') as signal:
+                browser.configure_user(home)
+                with patch.object(browser.time,'sleep',side_effect=lambda _:signal.call_args.args[1]()):
+                    self.assertTrue(browser.finish(home,farewell=-1))
+            self.assertEqual(pref.read_bytes(),before)
+            self.assertTrue(browser.state_file(browser.WAITING,home).exists())
+
+    def test_update_finishes_with_the_browser_open(self):
+        source=(UP/'callas-config-update.sh').read_text()
+        block=source.split('# CALLAS_PHASE_BEGIN browser\n',1)[1].split('# CALLAS_PHASE_END browser',1)[0]
+        script='set -euo pipefail\nCALLAS_RELEASE_DIR=x\nphase_needed(){ :; }\nasset(){ :; }\npython(){ :; }\naviso(){ echo "$1"; }\n'\
+               'erro(){ echo erro; exit 1; }\nphase_done(){ echo "done $1"; }\ncomo_usuario(){ return $STATUS; }\n'+block
+        for status,done in (('0',True),('2',True),('1',False)):
+            result=subprocess.run(['bash','-c',script],env=dict(os.environ,STATUS=status),capture_output=True,text=True)
+            self.assertEqual('done browser' in result.stdout,done,result.stdout+result.stderr)
 
     def test_clean_install_default_preserves_other_mime_associations(self):
         browser=load()

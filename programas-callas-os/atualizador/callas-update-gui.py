@@ -222,6 +222,7 @@ EXTRAS_HELPER = Path(__file__).resolve().with_name('callas-extras.py')
 WINDOWS_HELPER = Path(__file__).resolve().with_name('callas-lugares.py')
 TRAY_HELPER = Path(__file__).resolve().with_name('callas-bandeja.py')
 GAME_ICONS_HELPER = Path(__file__).resolve().with_name('callas-icones-steam.py')
+BROWSER_HELPER = Path('/usr/local/libexec/callas-browser')
 
 
 def load_tray():
@@ -7777,6 +7778,9 @@ def main():
         # Overlays, login and lock screens follow the main screen without waiting for the next login.
         screens = helper_command(MONITORS_HELPER, '--session')
         QTimer.singleShot(4200, window, lambda: QProcess.startDetached(screens[0], screens[1:]))
+    if not PORTABLE and BROWSER_HELPER.is_file():
+        # Brave was open during the update: its settings are applied as soon as it closes.
+        QTimer.singleShot(3000, window, lambda: QProcess.startDetached(str(BROWSER_HELPER), ['--user', '--when-closed']))
     if GAME_ICONS_HELPER.is_file():
         # Steam games that came from another disk receive their own icons in the shortcuts.
         icons = helper_command(GAME_ICONS_HELPER, '--iniciar')

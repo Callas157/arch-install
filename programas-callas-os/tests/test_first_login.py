@@ -147,7 +147,7 @@ class FirstLoginTests(unittest.TestCase):
                     else:
                         data=json.loads(pref.read_bytes())
                         self.assertEqual(data['account'],'keep'); self.assertEqual(data['extensions'],{'settings':{'id':'keep'}})
-                        self.assertFalse(data['browser']['custom_chrome_frame'])
+                        self.assertTrue(data['browser']['custom_chrome_frame'])
                         self.assertIn('kActionTabSearch',data['toolbar']['pinned_actions'])
             pref.unlink()
 

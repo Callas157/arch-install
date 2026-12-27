@@ -325,7 +325,7 @@ done
             locker = base/'home/fixture/.config/kscreenlockerrc'
             self.assertIn('file:///usr/share/callas-os/lockscreen/background.jpg', locker.read_text())
             preferences=json.loads((base/'opt/brave-bin/initial_preferences').read_text())
-            self.assertFalse(preferences['browser']['custom_chrome_frame'])
+            self.assertTrue(preferences['browser']['custom_chrome_frame'])
             self.assertIn('kActionTabSearch',preferences['toolbar']['pinned_actions'])
             self.assertEqual(preferences,json.loads((base/'opt/brave-origin-bin/initial_preferences').read_text()))
             self.assertIn('brave-origin.desktop',(base/'home/fixture/.config/mimeapps.list').read_text())

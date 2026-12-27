@@ -523,7 +523,6 @@ fi
 
 # CALLAS_PHASE_BEGIN browser
 if phase_needed browser; then
-browser_pending=0
 # Browser extensions also apply to installations with the older boot layout.
 # Use the same extension IDs; existing profiles and extension settings stay intact.
 # Stable Brave and Origin share policies; profile/flags remain separate.
@@ -534,18 +533,14 @@ if como_usuario /usr/local/libexec/callas-browser --user; then
 else
   browser_status=$?
   if [[ $browser_status == 2 ]]; then
-    browser_pending=1
-    aviso 'Um navegador Brave está aberto: perfil preservado. Feche-o e repita o Update.'
+    # The Central waits for the browser to close and then finishes (callas-browser --user --when-closed).
+    aviso 'Um navegador Brave está aberto: os ajustes dele entram quando for fechado. Não precisa atualizar de novo.'
   else
     erro 'Não consegui configurar os navegadores Brave; preferências inválidas ou alteradas foram preservadas.'
   fi
 fi
 
-if (( ! browser_pending )); then
-  phase_done browser
-else
-  printf 'Preferências do Brave/Origin pendentes; os demais passos foram aplicados.\n'
-fi
+phase_done browser
 fi
 # CALLAS_PHASE_END browser
 
