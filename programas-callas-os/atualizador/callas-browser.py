@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import signal
 import stat
+import subprocess
 import tempfile
 import time
 
@@ -17,6 +18,8 @@ EXTENSIONS = {'ExtensionSettings': {name: {'installation_mode': 'normal_installe
     'update_url': 'https://clients2.google.com/service/update2/crx'} for name in
     ('dlnejlppicbjfcfcedcflplfjajinajd', 'kdbmhfkmnlmbkgbabkdealhhbfhlmmon')}}
 FRAMED, WAITING = 'brave-botoes.json', 'brave-pendente'
+# Without GNOME, the default answer has only the close button, so the browser would hide the other two.
+BUTTONS = "[org.gnome.desktop.wm.preferences]\nbutton-layout=':minimize,maximize,close'\n"
 RECOMMENDED = dict(RestoreOnStartup=5, ShowHomeButton=True, HomepageIsNewTabPage=True, BookmarkBarEnabled=True)
 
 
@@ -63,6 +66,18 @@ def repair(path, guard=None, frame=True):
     return atomic(path, json.dumps(visual(data, frame), ensure_ascii=False, separators=(',', ':')) + '\n', before, guard, mode)
 
 
+def window_buttons(root):
+    """Default of the computer, so a browser opened before the Central already shows the three buttons."""
+    schemas = root / 'usr/share/glib-2.0/schemas'; path = schemas / '90_callas-window-buttons.gschema.override'
+    if not (schemas / 'org.gnome.desktop.wm.preferences.gschema.xml').is_file(): return
+    if path.is_file() and path.read_text() == BUTTONS: return
+    atomic(path, BUTTONS)
+    try: subprocess.run(['glib-compile-schemas', str(schemas)], check=True, umask=0o022)
+    except (OSError, subprocess.SubprocessError):
+        path.unlink()  # Tried again next time.
+        print('Aviso: os botões de minimizar e maximizar entram ao abrir a Central.')
+
+
 def configure_system(root=Path('/')):
     # Both stable builds read this policy directory (including Origin).
     for relative, data in (('managed/callas-bonjourr.json', EXTENSIONS), ('recommended/callas-defaults.json', RECOMMENDED)):
@@ -70,6 +85,7 @@ def configure_system(root=Path('/')):
     for package in VARIANTS:
         folder = root / 'opt' / package
         if folder.is_dir(): repair(folder / 'initial_preferences')
+    window_buttons(root)
 
 
 def running(package, proc=Path('/proc')):

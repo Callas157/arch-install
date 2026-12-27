@@ -98,6 +98,17 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(pref.read_bytes(),before)
             self.assertTrue(browser.state_file(browser.WAITING,home).exists())
 
+    def test_three_buttons_are_the_default_of_the_computer(self):
+        browser=load()
+        with tempfile.TemporaryDirectory() as temp,patch.object(browser.subprocess,'run') as run:
+            root=Path(temp);schemas=root/'usr/share/glib-2.0/schemas';override=schemas/'90_callas-window-buttons.gschema.override'
+            browser.configure_system(root);run.assert_not_called();self.assertFalse(schemas.exists())
+            schemas.mkdir(parents=True);(schemas/'org.gnome.desktop.wm.preferences.gschema.xml').touch()
+            run.side_effect=OSError;browser.configure_system(root);self.assertFalse(override.exists())
+            run.side_effect=None;run.reset_mock()
+            for _ in range(2):browser.configure_system(root)
+            run.assert_called_once();self.assertIn("':minimize,maximize,close'",override.read_text())
+
     def test_update_finishes_with_the_browser_open(self):
         source=(UP/'callas-config-update.sh').read_text()
         block=source.split('# CALLAS_PHASE_BEGIN browser\n',1)[1].split('# CALLAS_PHASE_END browser',1)[0]

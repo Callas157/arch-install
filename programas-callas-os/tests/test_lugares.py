@@ -658,6 +658,7 @@ class HelperTests(unittest.TestCase):
 
     def test_buttons_of_programs_that_draw_their_own_title_bar(self):
         for desktop, now, sent in (('KDE', "'appmenu:close'", ':minimize,maximize,close'), ('GNOME', "'appmenu:close'", None),
+                                   ('KDE', "':minimize,maximize,close'", ':minimize,maximize,close'),
                                    ('KDE', "'close,minimize:'", None), ('KDE', '', None)):
             with patch.dict(os.environ, XDG_CURRENT_DESKTOP=desktop), patch.object(self.m, 'quiet_output', return_value=now + '\n'), \
                     patch.object(self.m, 'quiet') as quiet:

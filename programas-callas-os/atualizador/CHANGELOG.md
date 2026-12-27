@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.99.5 — 2026-12-27
+
+- **Brave e Brave Origin já vêm com os três botões**: minimizar, maximizar e fechar do próprio navegador aparecem desde a primeira vez que ele abre, na instalação limpa e ao baixar pela Central. Antes, em um sistema novo, podia aparecer só o de fechar até a Central ser aberta.
+
 ## 3.99.4 — 2026-12-27
 
 - **Brave Origin sem a barra preta no topo**: minimizar, maximizar e fechar voltam a ser os botões do próprio navegador, ao lado das abas. A barra com o nome gigante da página vinha de um ajuste nosso e saiu. O Brave normal também recebe a correção.

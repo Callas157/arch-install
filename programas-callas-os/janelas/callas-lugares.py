@@ -1943,8 +1943,8 @@ def window_buttons():
         return
     schema = ('org.gnome.desktop.wm.preferences', 'button-layout')
     now = quiet_output('gsettings', 'get', *schema)
-    if now.strip().strip("'") not in ('appmenu:close', ':close', 'close', 'menu:close'):
-        return  # Not installed, or already chosen.
+    if now.strip().strip("'") not in ('appmenu:close', ':close', 'close', 'menu:close', ':minimize,maximize,close'):
+        return  # Not installed, or already chosen. The last one is the default that callas-browser gives to the system.
     decoration = 'org.kde.kdecoration2'
     chosen = kwinrc()
     names = {'I': 'minimize', 'A': 'maximize', 'X': 'close'}
