@@ -838,12 +838,12 @@ class NavigationTests(unittest.TestCase):
         page = window.active_page
         page.apps = [dict(kind='native',id='spotify',name='Spotify',icon='spotify',version='1',
                           source='Nativo / AUR',blocked=False,reason='Aplicativo')]
-        page.filter_apps(); page.table.selectRow(0)
+        page.render_cards()
         with patch.object(page, 'run_helper') as run:
-            page.uninstall(); self.assertFalse(window.notice.isHidden())
+            page.card_widgets[0][1].remove.click(); self.assertFalse(window.notice.isHidden())
             window.notice.buttons[-1].click(); run.assert_not_called()
             self.assertIs(window.pages.currentWidget(), page)
-            page.uninstall(); window.notice.buttons[0].click()
+            page.card_widgets[0][1].remove.click(); window.notice.buttons[0].click()
             self.assertEqual(run.call_args.args[:2], (['--remove', 'native', 'spotify'], True))
             self.assertEqual(run.call_count, 1)
 
@@ -865,14 +865,16 @@ class NavigationTests(unittest.TestCase):
         QTest.keyClick(window.notice, gui.Qt.Key_Return)
         self.assertFalse(window.notice.isVisible()); self.assertEqual(calls, [])
 
-    def test_uninstall_name_cell_has_icon_and_keeps_package_identity(self):
+    def test_uninstall_card_has_icon_and_keeps_package_identity(self):
         with patch.object(gui.QTimer, 'singleShot'):
             page = gui.UninstallDialog()
         page.apps = [dict(kind='native',id='spotify',name='Spotify',icon='spotify',version='1',
                           source='Nativo / AUR',blocked=False,reason='Aplicativo')]
-        page.filter_apps(); page.table.selectRow(0)
-        self.assertFalse(page.table.item(0,0).icon().isNull())
-        self.assertEqual(page.selected()['id'], 'spotify')
-        self.assertGreaterEqual(page.table.iconSize().width(), 28)
+        page.render_cards()
+        card = page.card_widgets[0][1]
+        self.assertGreaterEqual(card.findChild(gui.QLabel).pixmap().width(), 28)
+        with patch.object(page, 'uninstall') as uninstall:
+            card.remove.click()
+        self.assertEqual(uninstall.call_args.args[0]['id'], 'spotify')
 
 if __name__ == '__main__': unittest.main()

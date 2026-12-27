@@ -28,6 +28,12 @@ def wait(dialog):
     assert dialog.process is None, 'GUI process did not finish'
 
 
+def shown(dialog): return [app['name'] for app, card in dialog.card_widgets if not card.isHidden()]
+
+
+def texts(card): return [label.text() for label in card.findChildren(gui.QLabel) if label.text()]
+
+
 class UninstallGuiTests(unittest.TestCase):
     def setUp(self):
         # The options remembered on this computer must not decide the result.
@@ -62,19 +68,29 @@ class UninstallGuiTests(unittest.TestCase):
                 parent = gui.Window(); dialog = gui.UninstallDialog(parent)
                 self.assertEqual(dialog.size(), parent.size())
                 dialog.refresh(); wait(dialog)
-                self.assertEqual(dialog.table.rowCount(), 1)
-                dialog.table.selectRow(0)
-                self.assertTrue(dialog.remove.isEnabled())
+                dialog.show(); APP.processEvents()
+                self.assertEqual(shown(dialog), ['Example'])
+                card = dialog.card_widgets[0][1]
+                for text in ('Example', '1.0', 'Flatpak do usuário', 'Aplicativo'): self.assertIn(text, texts(card))
+                self.assertEqual([button.text() for button in dialog.filters.values()], ['Todos 2', 'Aplicativos 1', 'Protegidos 1'])
                 with patch.object(gui.QMessageBox, 'exec', return_value=gui.QMessageBox.No), \
                      patch.object(dialog, 'run_helper') as run:
-                    dialog.uninstall(); run.assert_not_called()
-                dialog.protected.setChecked(True)
-                self.assertEqual(dialog.table.rowCount(), 2)
-                dialog.table.selectRow(1)
-                self.assertFalse(dialog.remove.isEnabled())
-                self.assertIn('Componente essencial', dialog.info.text())
+                    card.remove.click(); run.assert_not_called()
+                dialog.filters['all'].click()
+                self.assertEqual(shown(dialog), ['Example', 'Plasma'])
+                dialog.filters['protected'].click()
+                self.assertEqual(shown(dialog), ['Plasma'])
+                system = dialog.card_widgets[1][1]
+                self.assertIn('Protegido', texts(system))
+                self.assertEqual(system.findChildren(gui.QPushButton), [])
+                self.assertIn('Componente essencial', system.toolTip())
+                with patch.object(dialog, 'run_helper') as run:
+                    dialog.uninstall(APPS[1], True); run.assert_not_called()
+                dialog.filters['all'].click()
                 dialog.search.setText('example')
-                self.assertEqual(dialog.table.rowCount(), 1)
+                self.assertEqual(shown(dialog), ['Example'])
+                dialog.search.setText('nada disso')
+                self.assertEqual((shown(dialog), dialog.empty.isHidden()), ([], False))
                 dialog.close(); parent.close()
 
     def test_user_removal_refreshes_and_uses_no_sudo(self):
@@ -83,11 +99,11 @@ class UninstallGuiTests(unittest.TestCase):
             with patch.object(gui, 'UNINSTALL_HELPER', str(helper)), \
                     patch.dict(os.environ, {'CALLAS_KERNEL_UPDATE_CONTEXT': 'general'}):
                 dialog = gui.UninstallDialog()
-                dialog.refresh(); wait(dialog); dialog.table.selectRow(0)
+                dialog.refresh(); wait(dialog)
                 with patch.object(gui.QMessageBox, 'exec', return_value=gui.QMessageBox.Yes), \
                      patch.object(gui.subprocess, 'run'):
-                    dialog.uninstall(); wait(dialog)
-                self.assertEqual(dialog.table.rowCount(), 0)
+                    dialog.card_widgets[0][1].remove.click(); wait(dialog)
+                self.assertEqual(shown(dialog), [])
                 self.assertIn('Example desinstalado', dialog.status.text())
                 self.assertIn('Remoção simulada', dialog.details.toPlainText())
                 dialog.close()
@@ -99,7 +115,7 @@ class UninstallGuiTests(unittest.TestCase):
             with patch.object(gui.QDialog, 'reject') as reject:
                 dialog.reject(); reject.assert_not_called()
             self.assertFalse(dialog.back.isEnabled())
-            self.assertFalse(dialog.remove.isEnabled())
+            self.assertFalse(dialog.cards.isEnabled())
             dialog.set_busy(False)
             with patch.object(gui, 'UNINSTALL_HELPER', '/nonexistent/callas-uninstall'):
                 dialog.refresh()

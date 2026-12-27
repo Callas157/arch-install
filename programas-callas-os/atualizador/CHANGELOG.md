@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.1 — 2026-12-27
+
+- **Desinstalar aplicativos de cara nova**: agora combina com Programas. Cada aplicativo é um cartão com ícone, versão, situação e origem.
+- **Desinstalar no próprio cartão**: não precisa mais escolher na lista e procurar o botão embaixo. A Central continua perguntando antes de remover.
+- **Todos, Aplicativos e Protegidos** ficam ao lado da busca. Os protegidos fazem parte do sistema: aparecem em cinza e sem botão.
+
 ## 4.0.0 — 2026-12-27
 
 - **A Central agora é 4.0**: o número deixou de subir a cada ajuste. Ele muda uma vez por mês: 4.0, depois 4.1, 4.2, até 4.9, e então 5.0.

@@ -1534,6 +1534,79 @@ OPERATIONS = {'sistema': ('Atualizar sistema', 'Sistema'), 'flatpaks': ('Atualiz
               'hd500': ('HD500G', 'Manutenção'), 'disks': ('Discos a cada início', 'Manutenção')}
 
 
+class WrappingHeader(QWidget):
+    """Top of a page: one line on a large window, and the same pieces in two or three lines when they do not fit."""
+    def __init__(self):
+        super().__init__()
+        rows = QVBoxLayout(self); rows.setContentsMargins(0, 0, 0, 0); rows.setSpacing(10)
+        self.lines = []; self.shape = None
+        for _ in range(3):
+            line = QHBoxLayout(); line.setSpacing(8); rows.addLayout(line); self.lines.append(line)
+
+    def arrange(self, room, start, tools, actions, end=()):
+        """The search goes down first, with the first action beside it, and then the other actions."""
+        def width(widgets):
+            return sum(max(widget.sizeHint().width(), 280 if isinstance(widget, QLineEdit) else 0) + 8 for widget in widgets)
+        if not tools or width([*start, *tools, *actions, *end]) <= room:
+            shape = ([*start, *tools, None, *actions, *end], [], [])
+        elif width([*start, *actions[1:], *end]) <= room and width([*tools, actions[0]]) <= room:
+            shape = ([*start, None, *actions[1:], *end], [*tools, None, actions[0]], [])
+        else:
+            shape = ([*start, None, *end], [*tools, None], [*actions, None])
+        if shape == self.shape: return
+        self.shape = shape
+        order = []
+        for line, widgets in zip(self.lines, shape):
+            while line.count(): line.takeAt(0)
+            for widget in widgets:
+                if widget is None: line.addStretch(1)
+                else: line.addWidget(widget, 2 if isinstance(widget, QLineEdit) else 0); order.append(widget)
+        for before, after in zip(order, order[1:]): self.setTabOrder(before, after)
+
+
+def program_search(text, changed):
+    """(search, button that erases it) of a page of programs."""
+    search = QLineEdit(objectName='programSearch')
+    search.setPlaceholderText(text)
+    search.addAction(option_icon('edit-find'), QLineEdit.LeadingPosition)
+    search.setMinimumWidth(160); search.setMaximumWidth(420)
+    search.textChanged.connect(changed)
+    erase = search.addAction(option_icon('window-close'), QLineEdit.TrailingPosition)
+    erase.setToolTip('Limpar busca'); erase.setVisible(False)
+    erase.triggered.connect(search.clear)
+    return search, erase
+
+
+def filter_buttons(parent, filters, chosen, slot):
+    """(group, {key: button}) with the choices together, in the colors of the cards below."""
+    frame = QFrame(objectName='filterGroup')
+    line = QHBoxLayout(frame); line.setContentsMargins(3, 3, 3, 3); line.setSpacing(2)
+    group, buttons = QButtonGroup(parent), {}
+    for key, label in filters:
+        button = QPushButton(label, objectName='filter')
+        button.setProperty('kind', key)
+        button.setCheckable(True); button.setChecked(key == chosen)
+        button.clicked.connect(lambda checked=False, value=key: slot(value))
+        group.addButton(button); line.addWidget(button); buttons[key] = button
+    return frame, buttons
+
+
+def card_columns(width):
+    # Three across on a full screen, where the whole list of Programas fits without scrolling.
+    return 1 + (width >= 740) + (width >= 1400) + (width >= 2300)
+
+
+def card_picture(picture):
+    icon = QLabel()
+    image = picture.pixmap(40, 40)
+    if 0 < image.deviceIndependentSize().width() < 40:  # Some icons only exist smaller than the space.
+        ratio = image.devicePixelRatio()
+        image = image.scaled(round(40 * ratio), round(40 * ratio), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    icon.setPixmap(image)
+    icon.setFixedSize(40, 40); icon.setAlignment(Qt.AlignCenter)
+    return icon
+
+
 class NativeAppsDialog(QDialog):
     FILTERS = (('all', 'Todos'), ('installed', 'Instalados'), ('available', 'Não instalados'))
     UPDATES_INTERVAL = 30 * 60  # Seconds until opening the page asks again what has a newer version.
@@ -1555,34 +1628,11 @@ class NativeAppsDialog(QDialog):
         self.update_button = QPushButton(option_icon('system-software-update'), 'Atualizar programas')
         self.update_button.setToolTip('Mostra só o que tem versão nova')
         self.update_button.clicked.connect(lambda: self.update_all() if self.updates_shown() else self.show_updates())
-        # One line on a large window; the same pieces go to two or three lines when they do not fit.
-        self.header = QWidget(); layout.addWidget(self.header)
-        self.header_rows = QVBoxLayout(self.header)
-        self.header_rows.setContentsMargins(0, 0, 0, 0); self.header_rows.setSpacing(10)
-        self.header_lines = []
-        for _ in range(3):
-            line = QHBoxLayout(); line.setSpacing(8); self.header_rows.addLayout(line); self.header_lines.append(line)
-        self.header_shape = None
+        self.header = WrappingHeader(); layout.addWidget(self.header)
         self.back = back_button(self.go_back)
         self.heading = QLabel('Programas', objectName='title'); self.heading.setContentsMargins(6, 0, 8, 0)
-        self.search = QLineEdit(objectName='programSearch')
-        self.search.setPlaceholderText('Buscar programas')
-        self.search.addAction(option_icon('edit-find'), QLineEdit.LeadingPosition)
-        self.search.setMinimumWidth(160); self.search.setMaximumWidth(420)
-        self.search.textChanged.connect(self.filter_cards)
-        self.erase = self.search.addAction(option_icon('window-close'), QLineEdit.TrailingPosition)
-        self.erase.setToolTip('Limpar busca'); self.erase.setVisible(False)
-        self.erase.triggered.connect(self.search.clear)
-        self.filter_group = QFrame(objectName='filterGroup')
-        choices = QHBoxLayout(self.filter_group); choices.setContentsMargins(3, 3, 3, 3); choices.setSpacing(2)
-        self.filters = {}
-        group = QButtonGroup(self)
-        for key, label in self.FILTERS:
-            button = QPushButton(label, objectName='filter')
-            button.setProperty('kind', key)  # Blue and purple, the same colors of the programs below.
-            button.setCheckable(True); button.setChecked(key == 'all')
-            button.clicked.connect(lambda checked=False, value=key: self.show_only(value))
-            group.addButton(button); choices.addWidget(button); self.filters[key] = button
+        self.search, self.erase = program_search('Buscar programas', self.filter_cards)
+        self.filter_group, self.filters = filter_buttons(self, self.FILTERS, 'all', self.show_only)
         self.uninstall_button = QPushButton(option_icon('edit-delete'), 'Desinstalar aplicativos', objectName='link')
         self.uninstall_button.setToolTip('Lista completa do sistema, com os programas que a Central não instalou')
         self.uninstall_button.clicked.connect(self.open_uninstall)
@@ -1661,38 +1711,16 @@ class NativeAppsDialog(QDialog):
         self.arrange_header()
 
     def arrange_header(self):
-        """Everything in one line where it fits; the search and then the other actions go down as the window shrinks."""
         updates = self.updates_shown()
         tools = [] if updates else [self.search, self.filter_group]
         actions = [self.reload] if updates else [self.reload, *([self.discover] if self.discover else []), self.uninstall_button]
         for widget in (self.search, self.filter_group, self.uninstall_button, self.discover):
             if widget is not None: widget.setVisible(widget in (*tools, *actions))
-        start, end = [self.back, self.heading], [self.update_button]
-
-        def width(widgets):
-            return sum(max(widget.sizeHint().width(), 280 if widget is self.search else 0) + 8 for widget in widgets)
-        room = self.width() - 48
-        if updates or width([*start, *tools, *actions, *end]) <= room:
-            shape = ([*start, *tools, None, *actions, *end], [], [])
-        elif width([*start, *actions[1:], *end]) <= room and width([*tools, self.reload]) <= room:
-            shape = ([*start, None, *actions[1:], *end], [*tools, None, self.reload], [])
-        else:
-            shape = ([*start, None, *end], [*tools, None], [*actions, None])
-        if shape == self.header_shape: return
-        self.header_shape = shape
-        order = []
-        for line, widgets in zip(self.header_lines, shape):
-            while line.count(): line.takeAt(0)
-            for widget in widgets:
-                if widget is None: line.addStretch(1)
-                else: line.addWidget(widget, 2 if widget is self.search else 0); order.append(widget)
-        for before, after in zip(order, order[1:]): self.setTabOrder(before, after)
+        self.header.arrange(self.width() - 48, [self.back, self.heading], tools, actions, [self.update_button])
 
     def eventFilter(self, watched, event):
         if watched is self.scroll.viewport() and event.type() == QEvent.Resize:
-            width = event.size().width()
-            # Three across on a full screen, where the whole list fits without scrolling.
-            columns = 1 + (width >= 740) + (width >= 1400) + (width >= 2300)
+            columns = card_columns(event.size().width())
             if self.columns != columns:
                 self.columns = columns
                 self.filter_cards()
@@ -1891,15 +1919,8 @@ class NativeAppsDialog(QDialog):
         card.setFixedHeight(76)
         line = QHBoxLayout(card)
         line.setContentsMargins(14, 0, 10, 0); line.setSpacing(6)
-        icon = QLabel()
         picture = option_icon('codex') if app['source'] == 'codex' else default_app_icon(app['icon'])
-        image = picture.pixmap(40, 40)
-        if image.deviceIndependentSize().width() < 40:  # Some icons only exist smaller than the space.
-            ratio = image.devicePixelRatio()
-            image = image.scaled(round(40 * ratio), round(40 * ratio), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        icon.setPixmap(image)
-        icon.setFixedSize(40, 40); icon.setAlignment(Qt.AlignCenter)
-        line.addWidget(icon); line.addSpacing(8)
+        line.addWidget(card_picture(picture)); line.addSpacing(8)
         names = QVBoxLayout(); names.setSpacing(1)
         source = {'repo': 'Arch', 'aur': 'AUR', 'flatpak': 'Flatpak',
                   'native': 'Nativo', 'local': 'Instalado por você',
@@ -2608,6 +2629,11 @@ class NativeAppsDialog(QDialog):
 
 class UninstallDialog(QDialog):
     """Keep inventory and package-manager work off the GUI thread."""
+    FILTERS = (('all', 'Todos'), ('apps', 'Aplicativos'), ('protected', 'Protegidos'))
+    HINTS = {'apps': 'Seus arquivos pessoais são preservados, e nenhum outro programa sai junto.',
+             'all': 'Seus arquivos pessoais são preservados. Os protegidos fazem parte do sistema e não podem sair por aqui.',
+             'protected': 'Fazem parte do sistema: aqui é só consulta.'}
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Desinstalar aplicativos — Central Callas OS')
@@ -2618,85 +2644,162 @@ class UninstallDialog(QDialog):
         self._output = bytearray()
         self._error = bytearray()
         self.busy = False
-        layout = QVBoxLayout(self); layout.setContentsMargins(28, 25, 28, 24); layout.setSpacing(14)
+        self.card_widgets = []; self.columns = 0; self.shown = 'apps'
+        root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0)
+        page = AreaPage(); root.addWidget(page)
+        layout = QVBoxLayout(page); layout.setContentsMargins(24, 14, 24, 14); layout.setSpacing(12)
+        self.header = WrappingHeader(); layout.addWidget(self.header)
         self.back = back_button(self.reject)
-        page_heading(layout, 'Desinstalar aplicativos', 'edit-delete', back=self.back)
-        intro = QLabel('Escolha um aplicativo para remover. Seus arquivos pessoais serão preservados.\n'
-                       'Componentes essenciais ficam protegidos; dependências não são removidas em cascata.')
-        intro.setWordWrap(True); layout.addWidget(intro)
-        self.search = QLineEdit(); self.search.setPlaceholderText('Buscar por nome, pacote ou origem…')
-        self.search.textChanged.connect(self.filter_apps); layout.addWidget(self.search)
-        self.protected = QCheckBox('Mostrar componentes protegidos (somente consulta)')
-        remember(self.protected, 'show_protected')
-        self.protected.toggled.connect(self.filter_apps); layout.addWidget(self.protected)
-        self.table = QTableWidget(0, 4)
-        self.table.setAlternatingRowColors(True)
-        self.table.setShowGrid(False)
-        self.table.setIconSize(QSize(32, 32)); self.table.verticalHeader().setDefaultSectionSize(44)
-        self.table.setHorizontalHeaderLabels(['Aplicativo', 'Origem', 'Versão', 'Situação'])
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.table.itemSelectionChanged.connect(self.selection_changed)
-        layout.addWidget(self.table, 1)
-        self.info = QLabel(''); self.info.setWordWrap(True); self.info.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.info)
-        self.status = QLabel(''); self.status.setWordWrap(True); self.status.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.status)
-        self.progress = QProgressBar(); self.progress.setRange(0, 0); self.progress.setTextVisible(False)
-        layout.addWidget(self.progress)
+        self.heading = QLabel('Desinstalar aplicativos', objectName='title'); self.heading.setContentsMargins(6, 0, 8, 0)
+        self.search, self.erase = program_search('Buscar por nome, pacote ou origem', self.filter_apps)
+        self.filter_group, self.filters = filter_buttons(self, self.FILTERS, self.shown, self.show_only)
+        self.filter_group.hide()
+        self.reload = QPushButton(option_icon('system-software-update'), 'Recarregar lista', objectName='link')
+        self.reload.clicked.connect(self.refresh)
+        self.hint = QLabel(self.HINTS[self.shown], objectName='programText'); self.hint.setWordWrap(True)
+        self.hint.setContentsMargins(4, 0, 0, 0)
+        layout.addWidget(self.hint)
+        self.empty = QLabel('', objectName='subtitle')
+        self.empty.setTextFormat(Qt.PlainText); self.empty.setAlignment(Qt.AlignHCenter | Qt.AlignTop); self.empty.setWordWrap(True)
+        self.empty.setContentsMargins(0, 28, 0, 0); self.empty.hide()
+        layout.addWidget(self.empty, 1)
+        self.scroll = QScrollArea(objectName='programScroll')
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.viewport().installEventFilter(self)
+        self.cards = QWidget()
+        column = QVBoxLayout(self.cards); column.setContentsMargins(0, 0, 4, 0)
+        self.grid = QGridLayout(); column.addLayout(self.grid)
+        column.addStretch(1)
+        self.grid.setHorizontalSpacing(14); self.grid.setVerticalSpacing(9)
+        self.scroll.setWidget(self.cards); see_through(self.scroll)
+        layout.addWidget(self.scroll, 1)
+        self.activity = QFrame(objectName='card')
+        activity = QVBoxLayout(self.activity); activity.setContentsMargins(14, 8, 8, 8); activity.setSpacing(8)
+        line = QHBoxLayout()
+        self.status = QLabel('', objectName='feedback'); self.status.setWordWrap(True); self.status.setTextFormat(Qt.PlainText)
+        line.addWidget(self.status, 1)
+        self.details_button = QPushButton('Ver detalhes', objectName='quiet')
+        self.details_button.clicked.connect(lambda: self.show_details(self.details.isHidden())); self.details_button.hide()
+        line.addWidget(self.details_button)
+        self.dismiss = QPushButton('Fechar', objectName='quiet'); self.dismiss.clicked.connect(lambda: self.report(''))
+        line.addWidget(self.dismiss)
+        activity.addLayout(line)
+        self.progress = QProgressBar(); self.progress.setRange(0, 0); self.progress.setTextVisible(False); self.progress.hide()
+        activity.addWidget(self.progress)
         self.details = QPlainTextEdit(); self.details.setReadOnly(True)
-        self.details.setMaximumBlockCount(3000); self.details.setMaximumHeight(140); self.details.hide()
-        layout.addWidget(self.details)
-        row = QHBoxLayout()
-        self.reload = QPushButton('Atualizar lista'); self.reload.clicked.connect(self.refresh)
-        self.remove = QPushButton('Desinstalar'); self.remove.setObjectName('danger')
-        self.remove.setIcon(option_icon('edit-delete')); self.remove.clicked.connect(self.uninstall)
-        row.addWidget(self.reload); row.addStretch(); row.addWidget(self.remove)
-        layout.addLayout(row)
+        self.details.setMaximumBlockCount(3000); self.details.setFixedHeight(125); self.details.hide()
+        activity.addWidget(self.details)
+        self.activity.hide()
+        layout.addWidget(self.activity)
+        self.arrange_header()
         QTimer.singleShot(0, self.refresh)
 
-    def selected(self):
-        row = self.table.currentRow()
-        return self.table.item(row, 0).data(Qt.UserRole) if row >= 0 and self.table.item(row, 0) else None
+    def arrange_header(self):
+        tools = [self.search] if self.filter_group.isHidden() else [self.search, self.filter_group]
+        self.header.arrange(self.width() - 48, [self.back, self.heading], tools, [self.reload])
 
-    def selection_changed(self):
-        app = self.selected()
-        self.remove.setEnabled(bool(app) and not app['blocked'] and not self.busy)
-        self.info.setText((app['id'] + '\n' + app['reason']) if app else 'Selecione um aplicativo para ver os detalhes.')
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.arrange_header()
+
+    def eventFilter(self, watched, event):
+        if watched is self.scroll.viewport() and event.type() == QEvent.Resize:
+            columns = card_columns(event.size().width())
+            if self.columns != columns:
+                self.columns = columns
+                self.filter_apps()
+        return super().eventFilter(watched, event)
+
+    def report(self, text):
+        """The strip under the list: what is running or how it ended."""
+        self.status.setText(text)
+        self.activity.setVisible(bool(text))
+        if not text: self.show_details(False); self.details_button.hide()
+
+    def show_details(self, visible):
+        self.details.setVisible(visible)
+        self.details_button.setText('Ocultar detalhes' if visible else 'Ver detalhes')
+
+    def show_only(self, key):
+        self.shown = key
+        self.filters[key].setChecked(True)
+        self.hint.setText(self.HINTS[key])
+        self.filter_apps()
+        self.scroll.verticalScrollBar().setValue(0)
+
+    def app_card(self, app):
+        """Icon, name, version, origin and situation, with the button of that program beside them."""
+        card = QFrame(self.cards, objectName='programCard')
+        card.setProperty('here', True); card.setProperty('locked', app['blocked'])
+        card.setMinimumWidth(1); card.setFixedHeight(76)
+        card.setToolTip(app['id'] + '\n' + app['reason'])
+        line = QHBoxLayout(card); line.setContentsMargins(14, 0, 12, 0); line.setSpacing(6)
+        line.addWidget(card_picture(application_icon(app))); line.addSpacing(8)
+        names = QVBoxLayout(); names.setSpacing(3)
+        first = QHBoxLayout(); first.setSpacing(8)
+        first.addWidget(NameLabel(app['name'], objectName='programTitle'))
+        first.addWidget(VersionLabel(app.get('version') or '', objectName='programInfo'), 1, Qt.AlignBottom)
+        second = QHBoxLayout(); second.setSpacing(8)
+        situation = QLabel('Protegido' if app['blocked'] else 'Aplicativo', objectName='situation')
+        situation.setProperty('locked', app['blocked'])
+        second.addWidget(situation)
+        second.addWidget(ElidedLabel(app['source'].replace(' — ', ' do '), objectName='programText'), 1)
+        names.addStretch(1); names.addLayout(first); names.addLayout(second); names.addStretch(1)
+        line.addLayout(names, 1)
+        if not app['blocked']:
+            line.addSpacing(4)
+            card.remove = QPushButton(option_icon('edit-delete'), 'Desinstalar', objectName='uninstall')
+            card.remove.setAccessibleName('Desinstalar ' + app['name'])
+            card.remove.clicked.connect(lambda checked=False, item=app: self.uninstall(item))
+            line.addWidget(card.remove)
+        return card
+
+    def render_cards(self):
+        position = self.scroll.verticalScrollBar().value()
+        while self.grid.count(): self.grid.takeAt(0)
+        for _, card in self.card_widgets: card.hide(); card.deleteLater()
+        self.card_widgets = [(app, self.app_card(app)) for app in self.apps]
+        self.filter_apps()
+        # The new cards only have their size after the layout runs.
+        QTimer.singleShot(0, self.scroll, lambda: self.scroll.verticalScrollBar().setValue(position))
 
     def filter_apps(self, *_):
-        selected = self.selected()
-        query = self.search.text().casefold().strip()
-        visible = [app for app in self.apps if (self.protected.isChecked() or not app['blocked'])
-                   and query in (app['name'] + ' ' + app['id'] + ' ' + app['source']).casefold()]
-        self.table.setRowCount(0)
-        for app in visible:
-            row = self.table.rowCount(); self.table.insertRow(row)
-            for col, value in enumerate((app['name'], app['source'], app.get('version', ''),
-                                         'Protegido' if app['blocked'] else 'Aplicativo')):
-                item = QTableWidgetItem(value); item.setToolTip(app['reason'])
-                if col == 0:
-                    item.setData(Qt.UserRole, app); item.setIcon(application_icon(app))
-                self.table.setItem(row, col, item)
-            if selected and (app['kind'], app['id']) == (selected['kind'], selected['id']):
-                self.table.selectRow(row)
-        self.selection_changed()
+        words = plain(self.search.text()).split()
+        self.erase.setVisible(bool(self.search.text()))
+        columns = self.columns or 3
+        for column in range(4): self.grid.setColumnStretch(column, int(column < columns))
+        count = dict.fromkeys(self.filters, 0)
+        # What can be removed first; the protected ones stay together at the end.
+        for app, card in sorted(self.card_widgets, key=lambda item: item[0]['blocked']):
+            text = plain(' '.join((app['name'], app['id'], app['source'])))
+            groups = ('all', 'protected' if app['blocked'] else 'apps') if all(word in text for word in words) else ()
+            self.grid.removeWidget(card)
+            if self.shown in groups:
+                self.grid.addWidget(card, count[self.shown] // columns, count[self.shown] % columns)
+            card.setVisible(self.shown in groups)
+            for group in groups: count[group] += 1
+        for key, label in self.FILTERS:
+            self.filters[key].setText(f'{label} {count[key]}' if self.card_widgets else label)
+        # Outside Callas OS only what can be removed is listed, so there is nothing to separate.
+        self.filter_group.setVisible(any(app['blocked'] for app in self.apps))
+        empty = bool(self.card_widgets) and not count[self.shown]
+        self.empty.setText(f'Nada encontrado para “{self.search.text().strip()}”.' if words else 'Nada para mostrar aqui.')
+        self.empty.setVisible(empty); self.scroll.setVisible(not empty)
+        self.arrange_header()
 
     def set_busy(self, busy):
         self.busy = busy
         self.reload.setEnabled(not busy); self.back.setEnabled(not busy)
-        self.table.setEnabled(not busy); self.search.setEnabled(not busy); self.protected.setEnabled(not busy)
-        self.progress.setVisible(busy); self.selection_changed()
+        self.cards.setEnabled(not busy); self.search.setEnabled(not busy); self.filter_group.setEnabled(not busy)
+        self.dismiss.setEnabled(not busy)
+        self.progress.setVisible(busy)
 
     def run_helper(self, args, privileged, callback, *, helper=None):
         if self.process is not None: return
         helper = helper or UNINSTALL_HELPER
         if not Path(helper).is_file():
-            self.status.setText('Atualize a Central pelo Callas OS Update para instalar o auxiliar de desinstalação.')
+            self.report('Atualize a Central pelo Callas OS Update para instalar o auxiliar de desinstalação.')
             self.set_busy(False); return
         self.set_busy(True)
         process = QProcess(self); self.process = process
@@ -2727,7 +2830,7 @@ class UninstallDialog(QDialog):
 
     def refresh(self, *_ , message=''):
         if self.busy: return
-        self.status.setText('Identificando aplicativos instalados…')
+        self.report((message + '\n' if message else '') + 'Identificando aplicativos instalados…')
         def loaded(code, output, error):
             if code: show(code, output, error, [])
             else: with_extras(self, lambda extras: show(code, output, error, extras))
@@ -2746,24 +2849,22 @@ class UninstallDialog(QDialog):
                     apps.append(dict(claude, kind='claude', name=claude['title'], source='Anthropic', blocked=False,
                                      reason='Remove o aplicativo. Preserva conversas e configurações.'))
                 apps.sort(key=lambda app: app['name'].casefold())
-                self.apps = apps; self.filter_apps()
-                count = sum(not app['blocked'] for app in apps)
-                self.status.setText((message + '\n' if message else '') + f'{count} aplicativos disponíveis. Componentes protegidos ficam ocultos.')
+                self.apps = apps; self.render_cards()
+                self.report(message)
             except (ValueError, RuntimeError) as exc:
-                self.apps = []; self.filter_apps(); self.status.setText(str(exc))
+                self.apps = []; self.render_cards(); self.report(str(exc))
         self.run_helper(['--list-removable' if PORTABLE else '--list'], False, loaded)
 
-    def uninstall(self, confirmed=False):
-        app = self.selected()
-        if self.busy or not app: return
+    def uninstall(self, app, confirmed=False):
+        if self.busy: return
         if getattr(self, 'controller', None) and self.controller.wait_for_operation(): return
         if app['blocked']:
-            self.status.setText(app['reason']); return
+            self.report(app['reason']); return
         admin = app['kind'] in ('native', 'flatpak-system')
         if not confirmed:
             confirmation = QMessageBox(self)
             confirmation.setWindowTitle('Confirmar desinstalação'); confirmation.setTextFormat(Qt.PlainText)
-            confirmation.setText(f"Desinstalar {app['name']}?\n\nOrigem: {app['source']}\n{app['id']}\n\n"
+            confirmation.setText(f"Desinstalar {app['name']}?\n\nOrigem: {app['source']}\n{app['id']}\n{app['reason']}\n\n"
                                  'Feche o aplicativo antes de continuar. Seus dados pessoais serão preservados.\n' +
                                  ('' if PORTABLE else 'O Callas OS Update respeitará esta escolha.') +
                                  ('\nA autorização administrativa será solicitada se necessário.' if admin and PORTABLE else ''))
@@ -2772,17 +2873,18 @@ class UninstallDialog(QDialog):
             confirmation.button(QMessageBox.Yes).setText('Desinstalar')
             confirmation.button(QMessageBox.No).setText('Cancelar')
             if getattr(self, 'controller', None):
-                self.controller.confirm_action(confirmation.windowTitle(), confirmation.text(), lambda: self.uninstall(True), 'Desinstalar')
+                self.controller.confirm_action(confirmation.windowTitle(), confirmation.text(), lambda: self.uninstall(app, True), 'Desinstalar')
                 confirmation.deleteLater(); return
             if confirmation.exec() != QMessageBox.Yes: return
-        self.details.clear(); self.details.show()
-        self.status.setText('Desinstalando ' + app['name'] + '…')
+        self.details.clear(); self.show_details(False); self.details_button.show()
+        self.report('Desinstalando ' + app['name'] + '…')
         def removed(code, output, error):
             self.details.setPlainText((output + '\n' + error).strip())
             if not write_log(f"Desinstalar: {app['name']} | {app['kind']} | {app['id']}\nCódigo: {code}\n{output}\n{error}"):
                 self.details.appendPlainText('Não foi possível salvar o log em Documentos.')
             if code:
-                self.status.setText('Desinstalação não concluída. A autorização pode ter sido cancelada. Veja os detalhes.')
+                self.report('Desinstalação não concluída. A autorização pode ter sido cancelada. Veja os detalhes.')
+                self.show_details(True)
                 if not getattr(self, 'controller', None):
                     QMessageBox.warning(self, 'Desinstalação não concluída', error or output or 'Não foi possível iniciar a operação.')
             if getattr(self, 'controller', None):
@@ -2802,7 +2904,7 @@ class UninstallDialog(QDialog):
 
     def closeEvent(self, event):
         if self.busy:
-            self.status.setText('Aguarde a operação terminar antes de fechar esta janela.'); event.ignore()
+            self.report('Aguarde a operação terminar antes de fechar esta janela.'); event.ignore()
         else: event.accept()
 
 
@@ -3356,6 +3458,12 @@ CENTRAL_STYLE = '''
         background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0c0b14, stop:1 #1d1740); }
     QFrame#programCard[here="true"] { border-color: #1b3040;
         background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0a1016, stop:1 #0b2236); }
+    QFrame#programCard[locked="true"] { border-color: #20272e;
+        background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0b0d0f, stop:1 #11161b); }
+    QLabel#situation { font-size: 12px; font-weight: 600; color: #91e3ff; background: #102a40; border-radius: 7px; padding: 1px 8px; }
+    QLabel#situation[locked="true"] { color: #aeb8c2; background: #1c232a; }
+    QPushButton#uninstall { background: #10263a; color: #d2f3ff; border-color: #1e4159; text-align: center; font-weight: 600; }
+    QPushButton#uninstall:hover, QPushButton#uninstall:focus { background: #3a1a25; color: #ffe4e8; border-color: #c06a7c; }
     QFrame#programCard[chosen="true"] { border-color: #9c8bff; }
     QFrame#programCard QPushButton { padding: 6px 10px; font-size: 13px; }
     QFrame#programCard QPushButton#install { background: #1f1a40; color: #ddd6ff; border-color: #4b3f94; font-weight: 600; }

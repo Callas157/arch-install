@@ -130,9 +130,8 @@ class ClaudeGuiTests(unittest.TestCase):
         with patch.object(dialog, 'run_helper') as run:
             dialog.refresh()
             run.call_args.args[2](0, '[]', '')
-            dialog.table.selectRow(0)
-            self.assertEqual(dialog.selected()['name'], 'Claude Code')
-            dialog.uninstall(True)
+            self.assertEqual(dialog.apps[0]['name'], 'Claude Code')
+            dialog.uninstall(dialog.apps[0], True)
             self.assertEqual(run.call_args.args[:2], ([str(gui.CLAUDE_SCRIPT), '--remover'], False))
 
 
