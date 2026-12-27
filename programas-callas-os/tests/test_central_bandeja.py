@@ -329,7 +329,7 @@ class SettingsPageTests(Folder):
         APP.processEvents()
         return window
 
-    def test_button_floats_in_the_corner_of_the_three_tabs_only(self):
+    def test_button_stays_in_the_title_of_every_page(self):
         window = self.window()
         for size in ((690, 620), (900, 770), (1900, 1000)):
             window.resize(*size)
@@ -337,12 +337,13 @@ class SettingsPageTests(Folder):
                 window.navigate(tab)
                 APP.processEvents()
                 self.assertTrue(window.gear.isVisible())
-                gap = window.frame.rect().bottomRight() - window.gear.geometry().bottomRight()
-                self.assertTrue(15 < gap.x() < 45 and 10 < gap.y() < 45, (tab, gap))
+                self.assertIs(window.gear.window().childAt(window.gear.mapTo(window, window.gear.rect().center())), window.gear)
         window.show_activity()
-        self.assertFalse(window.gear.isVisible())
-        window.close_activity()
         self.assertTrue(window.gear.isVisible())
+        window.show_notice('Pergunta', '', (('Sim', lambda: None), ('Não', lambda: None)))
+        self.assertFalse(window.gear.isEnabled())
+        window.notice.hide()
+        self.assertTrue(window.gear.isEnabled())
 
     def test_going_back_returns_to_the_tab_it_came_from(self):
         window = self.window()
@@ -350,10 +351,9 @@ class SettingsPageTests(Folder):
             window.navigate(tab)
             QTest.mouseClick(window.gear, Qt.LeftButton)
             self.assertIsInstance(window.active_page, gui.SettingsPage)
-            self.assertFalse(window.gear.isVisible())
             self.assertTrue(window.leave_subpage())
-            self.assertTrue(window.navigation[tab].isChecked())
-            self.assertTrue(window.gear.isVisible())
+            self.assertEqual((window.category, isinstance(window.active_page, gui.AppearancePage)),
+                             ('apps' if tab == 'apps' else 'home', tab == 'appearance'))
 
     def test_choices_are_saved_at_the_click(self):
         window = self.window()

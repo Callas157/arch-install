@@ -91,6 +91,7 @@ resources=(
     programas-callas-os/central/smart-video-pt_BR.po
     programas-callas-os/perifericos/callas-perifericos.tar.gz
     assets/central-callas-os/default-app-icons.json
+    assets/logo/callas-plasma-icon.png
 )
 # Usados só para gerar os temas; a Central guarda as cópias finais no perfil.
 theme_files=(

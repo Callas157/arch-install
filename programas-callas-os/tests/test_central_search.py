@@ -129,15 +129,13 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(window.search.text(), 'st')
         self.assertTrue(window.search.results.isVisible())
 
-    def test_fits_in_the_banner_and_the_results_stay_inside_the_window(self):
+    def test_fits_in_the_first_screen_and_the_results_stay_inside_the_window(self):
         window = self.window()
         for width in (690, 900, 1500):
             window.resize(width, 770); APP.processEvents()
             self.ask(window, 'tela'); APP.processEvents()
-            self.assertLessEqual(window.search.width(), 330)
-            self.assertGreaterEqual(window.search.x(), window.home_title.geometry().right())
+            self.assertTrue(window.cover.rect().contains(window.search.geometry()))
             self.assertTrue(window.frame.rect().contains(window.search.results.geometry()))
-            self.assertEqual(window.home_scroll.horizontalScrollBar().maximum(), 0)
 
     def test_programs_that_arrive_later_join_the_open_results(self):
         window = self.window()

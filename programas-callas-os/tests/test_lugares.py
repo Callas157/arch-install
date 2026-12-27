@@ -795,11 +795,9 @@ class PageTests(unittest.TestCase):
             with patch.object(gui, 'PORTABLE', portable), patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
                     patch.object(gui.WindowsPage, 'refresh'), patch.object(gui.MonitorDialog, 'detect'):
                 window = gui.Window(); window.show(); APP.processEvents()
-                tiles = window.tools_panel.findChildren(gui.ToolTile)
-                self.assertEqual(len(tiles), 9 if portable else 12)
-                self.assertEqual(len(window.workstation.findChildren(gui.ToolTile)), len(tiles))
-                self.assertLess(max(tile.width() for tile in tiles), window.width() / 2)
-                next(tile for tile in tiles if tile.text() == 'Monitores e janelas').click()
+                plates = window.cover.plates
+                self.assertLess(max(plate.width() for plate in plates), window.width() / 2)
+                next(tile for tile in plates if tile.text() == 'Monitores e janelas').click()
                 for title, kind in (('Janelas', gui.WindowsPage), ('Monitores', gui.MonitorDialog)):
                     next(b for b in window.active_page.findChildren(gui.QPushButton) if b.text() == title).click()
                     APP.processEvents()

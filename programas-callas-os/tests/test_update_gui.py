@@ -631,7 +631,7 @@ class UpdaterGuiTests(unittest.TestCase):
                         with patch.object(gui, 'package_state', return_value={}):
                             window.poll()
                         self.assertIn('pendente', window.stage.text().lower())
-                        self.assertIn('pendente', window.home_heading.text())
+                        self.assertIn('pendente', window.cover.version.text())
                         self.assertFalse(window.reboot_pending)
                         self.assertTrue(window.restart_panel.isHidden())
                         self.assertIs(window.pages.currentWidget(), window.activity_page)

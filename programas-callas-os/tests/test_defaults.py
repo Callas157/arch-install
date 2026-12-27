@@ -97,6 +97,18 @@ class DefaultsTests(unittest.TestCase):
             row = self.helper.metadata(self.haruna, {'native': {'haruna': '1.0'}, 'flatpak': {}})
         self.assertEqual(row['size'], '10 MiB'); self.assertEqual(row['version'], '1.0')
 
+    def test_any_installed_flatpak_is_updated_alone_and_nothing_else_enters(self):
+        with patch.object(self.helper, 'defaults', return_value=[self.haruna]), \
+                patch.object(self.helper, 'apps_module') as apps:
+            apps.return_value.inventory.return_value = {'native': {'linux': '7'}, 'flatpak': {'org.x.Y': '1'}}
+            self.helper.update_one('fixture', 'flatpak:org.x.Y')
+            self.assertEqual(apps.return_value.command.call_args.args[0],
+                             ['/usr/bin/flatpak', 'update', '--system', '--noninteractive', '--assumeyes', '--', 'app/org.x.Y'])
+            apps.return_value.command.reset_mock()
+            for key in ('flatpak:org.not.Here', 'flatpak:--user', 'flatpak:', 'native:linux', 'flatpak'):
+                with self.assertRaises(ValueError): self.helper.update_one('fixture', key)
+            apps.return_value.command.assert_not_called()
+
     def test_targeted_update_respects_the_catalog_and_uses_only_the_selected_package(self):
         with patch.object(self.helper, 'defaults', return_value=[self.haruna]), \
                 patch.object(self.helper, 'apps_module') as apps, \

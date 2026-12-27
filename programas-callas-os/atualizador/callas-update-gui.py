@@ -13,10 +13,12 @@ import io
 import tempfile
 import urllib
 import json
+import math
 import os
 from pathlib import Path
 import pty
 import pwd
+import random
 import re
 import shutil
 import subprocess
@@ -144,12 +146,12 @@ if __name__ == '__main__' and __spec__ is None:
 
 from shiboken6 import isValid
 from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QFileSystemWatcher, QProcess, QProcessEnvironment
-from PySide6.QtGui import QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QBrush, QImage, QRadialGradient
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
     QGridLayout, QPushButton, QComboBox, QLabel, QProgressBar, QPlainTextEdit, QFrame,
     QLineEdit, QMessageBox, QStyle, QStyleOptionButton, QStylePainter, QDialog, QCheckBox,
-    QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QScrollArea, QStackedWidget, QToolButton, QButtonGroup, QSizePolicy)
+    QBoxLayout, QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QScrollArea, QStackedWidget, QToolButton, QButtonGroup, QSizePolicy)
 
 BACKEND = '/usr/local/libexec/put-update'
 KERNEL_POLICY = '/usr/local/libexec/callas-kernel-policy'
@@ -1474,7 +1476,7 @@ def write_log(text, category='Aplicativos'):
 
 
 # Name and log folder of what runs in the first tab.
-OPERATIONS = {'sistema': ('Atualizar sistema', 'Sistema'), 'flatpaks': ('Atualizar Flatpaks', 'Aplicativos'),
+OPERATIONS = {'sistema': ('Atualizar sistema', 'Sistema'), 'flatpaks': ('Atualizar programas', 'Aplicativos'),
               'clean': ('Limpeza segura', 'Manutenção'), 'report': ('Diagnóstico', 'Manutenção'),
               'central': ('Atualizar a Central', 'Central'), 'dolphin-glass': ('Vidro do Dolphin', 'Aplicativos'),
               'codex': ('Codex', 'Aplicativos'), 'callas': ('Atualizar Callas OS', 'Sistema'),
@@ -1493,14 +1495,16 @@ class NativeAppsDialog(QDialog):
         self.columns = 0; self.shown = 'all'
         self.refresh_pending = False
         self.catalog_stale = True
+        self.updates = None; self.updates_wanted = self.updates_from_area = False
         root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0)
         self.stack = QStackedWidget(); root.addWidget(self.stack)
         self.content = QWidget(); self.stack.addWidget(self.content); self.config_pages = {}
         layout = QVBoxLayout(self.content); layout.setContentsMargins(24, 16, 24, 12); layout.setSpacing(12)
-        self.update_button = QPushButton(option_icon('system-software-update'), 'Atualizar todos')
-        self.update_button.setToolTip('Atualiza os programas instalados desta lista')
-        self.update_button.clicked.connect(lambda: self.update_all())
-        page_heading(layout, 'Programas', 'applications-all', action=self.update_button)
+        self.update_button = QPushButton(option_icon('system-software-update'), 'Atualizar programas')
+        self.update_button.setToolTip('Mostra só o que tem versão nova')
+        self.update_button.clicked.connect(lambda: self.update_all() if self.updates_shown() else self.show_updates())
+        self.heading = page_heading(layout, 'Programas', 'applications-all', back=back_button(self.go_back),
+                                    action=self.update_button)
         self.catalog_panel = QWidget(); panel = QVBoxLayout(self.catalog_panel)
         panel.setContentsMargins(0, 0, 0, 0); panel.setSpacing(12)
         toolbar = QHBoxLayout(); toolbar.setSpacing(6)
@@ -1552,6 +1556,14 @@ class NativeAppsDialog(QDialog):
         self.selection.hide()
         panel.addWidget(self.selection)
         layout.addWidget(self.catalog_panel, 1)
+        self.updates_panel = QScrollArea(objectName='programScroll')
+        self.updates_panel.setWidgetResizable(True)
+        self.updates_panel.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.updates_list = QWidget(); self.updates_panel.setWidget(self.updates_list)
+        self.updates_layout = QVBoxLayout(self.updates_list)
+        self.updates_layout.setContentsMargins(0, 0, 4, 0); self.updates_layout.setSpacing(8)
+        self.updates_panel.hide()
+        layout.addWidget(self.updates_panel, 1)
         self.activity = QFrame(objectName='card')
         activity = QVBoxLayout(self.activity); activity.setContentsMargins(14, 8, 8, 8); activity.setSpacing(8)
         line = QHBoxLayout()
@@ -1586,7 +1598,6 @@ class NativeAppsDialog(QDialog):
         self.reload = QPushButton('Recarregar lista', objectName='link')
         self.reload.clicked.connect(self.refresh)
         footer.addWidget(self.reload)
-        footer.addSpacing(52)  # The settings button floats in this corner.
         layout.addLayout(footer)
 
     def eventFilter(self, watched, event):
@@ -1604,11 +1615,15 @@ class NativeAppsDialog(QDialog):
         focused = QApplication.focusWidget()
         if event.key() == Qt.Key_Escape and not on_list:
             self.close_config()
+        elif event.key() == Qt.Key_Escape and self.updates_shown():
+            self.leave_updates()
         elif event.key() == Qt.Key_Escape and self.filtered():
             self.reset_view()
         elif event.key() in (Qt.Key_Return, Qt.Key_Enter):
             # Without this, Enter in the search would press the first button of the page.
             if isinstance(focused, QPushButton): focused.click()
+        elif on_list and self.updates_shown():
+            super().keyPressEvent(event)
         elif on_list and event.matches(QKeySequence.Find):
             self.search.setFocus(); self.search.selectAll()
         elif (on_list and event.text().strip() and event.text().isprintable() and focused is not self.search
@@ -1697,6 +1712,7 @@ class NativeAppsDialog(QDialog):
     def reset_view(self):
         """The whole list again, from the top."""
         self.close_config()
+        self.show_updates(False)
         self.search.clear()
         self.show_only('all')
 
@@ -1746,7 +1762,8 @@ class NativeAppsDialog(QDialog):
     def updatable(app):
         """Whether this program is updated alone, instead of together with the system."""
         if app['source'] in ('claude', 'extra'): return app['managed']
-        return app.get('updatable', app['source'] in ('repo', 'aur', 'flatpak', 'codex'))
+        # On Callas OS a native program never moves without the rest of the system.
+        return app.get('updatable', app['source'] in ('flatpak', 'codex'))
 
     @staticmethod
     def uninstaller(app):
@@ -1824,13 +1841,13 @@ class NativeAppsDialog(QDialog):
             primary.setEnabled(False)
             primary.setToolTip('Funciona sozinho, sem janela para abrir.')
         elif system:
-            primary.setToolTip(f'Vem com o sistema: é atualizado em Estação de trabalho e não pode ser removido.')
+            primary.setToolTip(f'Vem com o sistema: é atualizado em Atualizar e não pode ser removido.')
         primary.clicked.connect(lambda checked=False, item=app: self.launch_or_install(item))
         actions = QHBoxLayout(); actions.setSpacing(6)
         actions.addWidget(primary, 1)
         extra = []
         if app['installed'] and not system:
-            if self.updatable(app) or app['source'] == 'native':
+            if self.updatable(app) or app['source'] in ('native', 'repo', 'aur'):
                 extra.append(('Atualizar', 'system-software-update', 'cardAction', self.update_program))
             if self.uninstaller(app) or app['source'] in ('repo', 'aur', 'flatpak') and not app.get('removal'):
                 extra.append(('Desinstalar', 'edit-delete', 'cardRemove', self.uninstall_program))
@@ -1900,60 +1917,219 @@ class NativeAppsDialog(QDialog):
             self.change_program(app, 'Atualizar', confirmed=False)
         elif getattr(self, 'controller', None):
             self.ask('Atualizado junto com o sistema',
-                     f'{app["title"]} recebe versões novas quando o sistema é atualizado, em Estação de trabalho. Abrir agora?',
-                     'Abrir', lambda: self.controller.navigate('home'))
+                     f'{app["title"]} recebe versões novas quando o sistema é atualizado, em Atualizar. Abrir agora?',
+                     'Abrir', lambda: self.controller.open_area('Atualizar'))
+
+    # What has a newer version
+
+    def updates_shown(self):
+        return not self.updates_panel.isHidden()
+
+    def go_back(self):
+        """An update of a program goes on by itself, so this page can always be left."""
+        controller = getattr(self, 'controller', None)
+        if self.updates_shown(): self.leave_updates()
+        elif controller is not None: controller.navigate('home')
+        else: self.reject()
+
+    def show_updates(self, shown=True, *, from_area=False):
+        """The list of what has a newer version, in the place of the catalog."""
+        self.updates_from_area = shown and from_area
+        self.updates_panel.setVisible(shown); self.catalog_panel.setVisible(not shown)
+        self.heading.setText('Atualizar programas' if shown else 'Programas')
+        self.update_button.setText('Atualizar todos' if shown else 'Atualizar programas')
+        self.update_button.setObjectName('primary' if shown else '')
+        self.update_button.setIcon(QIcon() if shown else option_icon('system-software-update'))
+        self.update_button.setToolTip('Atualiza agora tudo o que não depende do sistema' if shown else
+                                      'Mostra só o que tem versão nova')
+        self.update_button.style().unpolish(self.update_button); self.update_button.style().polish(self.update_button)
+        self.reload.setText('Procurar de novo' if shown else 'Recarregar lista')
+        if shown:
+            self.render_updates()
+            self.read_updates()
+        else:
+            self.updates_wanted = False
+        self.set_catalog_controls()
+
+    def leave_updates(self):
+        controller = getattr(self, 'controller', None)
+        if self.updates_from_area and controller is not None: controller.open_area('Atualizar')
+        self.show_updates(False)
+
+    def read_updates(self):
+        """Ask every source what is new. Only a question: nothing is downloaded or changed."""
+        if self.busy or self.process is not None:
+            self.updates_wanted = True
+            return
+        self.updates_wanted = False
+
+        def loaded(code, output, error):
+            try:
+                found = json.loads(output) if code == 0 else None
+                if not isinstance(found, dict): raise ValueError('Resposta inválida')
+                version = codex_installed_version()
+                if version and version < tuple(map(int, CODEX_TARGET_VERSION.split('.'))): found['central'].append('codex')
+                self.updates = found
+            except (ValueError, KeyError):
+                self.updates = {'failed': ['as versões novas']}
+            self.reload.setText('Procurar de novo' if self.updates_shown() else 'Recarregar lista')
+            self.render_updates()
+            self.set_catalog_controls()
+            if self.refresh_pending:
+                self.refresh_pending = False
+                self.refresh()
+        self.reload.setText('Procurando…')
+        self.run_helper(['--atualizacoes'], False, loaded, helper=EXTRAS_HELPER, background=True)
+
+    def alone(self):
+        """[(row, action)] of what is updated right here, without moving the system."""
+        found = self.updates or {}
+        known = {app['id']: app for app in self.apps}
+        rows = [(dict(app, kind='Flatpak'), lambda app=app: self.update_flatpak(app)) for app in found.get('flatpak', ())]
+        # Outside Callas OS the update of the system does not reach the AUR; only the programs of the list are known here.
+        rows += [(dict(app, kind='AUR'), lambda app=app: self.change_program(known['aur:' + app['id']], 'Atualizar', confirmed=True))
+                 for app in found.get('aur', ()) if 'aur:' + app['id'] in known]
+        rows += [(dict(known[key], kind=known[key].get('origin') or 'Central', new=''),
+                  lambda key=key: self.change_program(known[key], 'Atualizar', confirmed=not (key == 'claude' and claude_tasks())))
+                 for key in found.get('central', ()) if key in known]
+        return rows
+
+    def render_updates(self):
+        clear_layout(self.updates_layout)
+        found = self.updates
+        if found is None:
+            waiting = QLabel('Procurando versões novas…', objectName='subtitle')
+            waiting.setAlignment(Qt.AlignCenter); waiting.setContentsMargins(0, 40, 0, 0)
+            self.updates_layout.addWidget(waiting); self.updates_layout.addStretch()
+            return
+
+        def section(title, text, rows, button=None):
+            line = QHBoxLayout()
+            words = QVBoxLayout(); words.setSpacing(1)
+            words.addWidget(QLabel(title, objectName='groupTitle'))
+            hint = QLabel(text, objectName='programText'); hint.setWordWrap(True); hint.setContentsMargins(2, 0, 0, 0)
+            words.addWidget(hint); line.addLayout(words, 1)
+            if button is not None: line.addWidget(button, alignment=Qt.AlignVCenter)
+            self.updates_layout.addLayout(line)
+            grid = QGridLayout(); grid.setSpacing(8)
+            columns = 2 if self.width() >= 1100 else 1
+            for column in range(columns): grid.setColumnStretch(column, 1)
+            for place, row in enumerate(rows): grid.addWidget(row, place // columns, place % columns)
+            self.updates_layout.addLayout(grid)
+            self.updates_layout.addSpacing(12)
+
+        alone = self.alone()
+        parts, others, native = found.get('parts', 0), found.get('others', 0), found.get('native', ())
+        if alone or parts:
+            text = 'Não mexem no sistema. Pode atualizar um por um ou todos.'
+            if parts: text += (' Atualizar todos inclui ' +
+                               ('1 componente compartilhado dos Flatpaks.' if parts == 1 else f'{parts} componentes compartilhados dos Flatpaks.'))
+            section('Atualizam agora', text, [self.update_row(row, action) for row, action in alone])
+        if native or others:
+            system = QPushButton('Atualizar sistema', objectName='open')
+            system.clicked.connect(lambda: self.controller.start('sistema'))
+            text = 'Programas nativos vão junto com o sistema. Atualizar só um deles pode quebrar os outros.'
+            if others: text += f' Há mais {others} {"pacote" if others == 1 else "pacotes"} do sistema.'
+            section('Atualizam com o sistema', text, [self.update_row(dict(app, kind='Nativo')) for app in native], system)
+        failed = found.get('failed', ())
+        if not (alone or parts or native or others):
+            done = QLabel('Tudo atualizado.' if not failed else 'Nenhuma versão nova encontrada.', objectName='panelTitle')
+            done.setAlignment(Qt.AlignCenter); done.setContentsMargins(0, 40, 0, 0)
+            self.updates_layout.addWidget(done)
+        if failed:
+            text = QLabel(f'Não consegui consultar: {", ".join(failed)}. Confira a internet e use Procurar de novo.',
+                          objectName='programText')
+            text.setTextFormat(Qt.PlainText); text.setWordWrap(True)
+            if not (alone or parts or native or others): text.setAlignment(Qt.AlignCenter)
+            self.updates_layout.addWidget(text)
+        self.updates_layout.addStretch()
+
+    def update_row(self, app, action=None):
+        card = QFrame(objectName='card'); card.setMinimumWidth(1)
+        line = QHBoxLayout(card); line.setContentsMargins(12, 9, 10, 9); line.setSpacing(12)
+        icon = QLabel(); icon.setFixedSize(32, 32)
+        name = app.get('icon', '')
+        picture = QIcon(name) if name.startswith('/') else option_icon('codex') if name == 'codex' else default_app_icon(name)
+        icon.setPixmap(picture.pixmap(32, 32)); line.addWidget(icon)
+        words = QVBoxLayout(); words.setSpacing(1)
+        title = ElidedLabel(app['title'], objectName='programTitle'); title.setTextFormat(Qt.PlainText)
+        words.addWidget(title)
+        old, new = app.get('version', ''), app.get('new', '')
+        change = 'tem versão nova' if action and not new else f'{old} para {new}' if old and new and old != new else f'versão {new or old}' if new or old else ''
+        words.addWidget(ElidedLabel(app['kind'] + (' · ' + change if change else ''), objectName='programInfo'))
+        line.addLayout(words, 1)
+        if action is not None:
+            button = QPushButton('Atualizar', objectName='open')
+            button.setAccessibleName('Atualizar ' + app['title'])
+            button.clicked.connect(lambda: action())
+            line.addWidget(button)
+        return card
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.updates_shown() and (event.oldSize().width() >= 1100) != (event.size().width() >= 1100):
+            QTimer.singleShot(0, self, self.render_updates)
+
+    def update_flatpak(self, app):
+        if self.busy or self.waiting(): return
+        self.begin(f'Atualizando {app["title"]}…')
+
+        def finished(code, output, error):
+            if not write_log(f'Atualizar: {app["title"]} | flatpak:{app["id"]}\nCódigo: {code}\n{output}\n{error}'):
+                self.details.appendPlainText('Não foi possível salvar o log em Documentos.')
+            lines = (error or output).strip().splitlines()
+            if code: self.show_details(True)
+            self.refresh(message=f'{app["title"]} atualizado.' if not code else
+                         f'{app["title"]} não foi atualizado. {lines[-1] if lines else ""}'.strip())
+        if PORTABLE or app['scope'] == 'user':
+            self.run_helper(['update', '--' + app['scope'], '--noninteractive', '--assumeyes', 'app/' + app['id']], False,
+                            finished, helper=shutil.which('flatpak') or '/usr/bin/flatpak', stream=True)
+        else:
+            self.run_helper(['--update', pwd.getpwuid(os.getuid()).pw_name, 'flatpak:' + app['id']], True, finished)
 
     def update_all(self, confirmed=False):
-        """Update every installed program of the list, one source at a time."""
+        """Everything of the list that does not depend on the system, one source at a time."""
         if self.busy or self.waiting(): return
-        apps = [app for app in self.apps if app['installed']]
-        chosen = [app for app in apps if self.updatable(app)]
-        if not chosen:
-            self.report('Nenhum programa instalado para atualizar.'); return
-        if not confirmed:
-            system = [app['title'] for app in apps if app['source'] == 'native' and app not in chosen]
-            text = ('Os programas instalados desta lista serão atualizados, um de cada vez. '
-                    'Feche os que estiverem abertos.' + PASSWORD_NOTE)
-            if any(app['source'] == 'claude' for app in chosen):
-                text += '\n\nO Claude não precisa ser fechado: a Central o fecha e abre de novo.'
-            if system: text += f'\n\nEstes são atualizados junto com o sistema, em Estação de trabalho: ' + ', '.join(system) + '.'
-            tasks = claude_tasks() if any(app['source'] == 'claude' for app in chosen) else []
-            if tasks: text += f'\n\n{claude_busy_text(tasks)}\n\nSe continuar, isso será interrompido. Tem certeza?'
-            self.ask('Atualizar todos os programas?', text, 'Atualizar todos', lambda: self.update_all(True))
-            return
-        user = pwd.getpwuid(os.getuid()).pw_name
-        sources = {app['source'] for app in chosen}
+        found = self.updates or {}
+        known = {app['id'] for app in self.apps}
+        central = [key for key in found.get('central', ()) if key in known]
         steps = []
-        if PORTABLE:
-            ids = [app['id'] for app in chosen if app['source'] not in ('claude', 'codex', 'extra')]
-            if ids: steps.append(('aplicativos', ['--update', user, *ids], True, None))
-        else:
-            # The same helper of Atualizar sistema: backup, protections and logs included.
-            if sources & {'repo', 'aur'}: steps.append(('aplicativos', ['--manual', 'nativos'], True, BACKEND))
-            if 'flatpak' in sources: steps.append(('Flatpaks', ['--manual', 'flatpaks'], True, BACKEND))
-        if 'extra' in sources: steps.append(('itens da Central', ['--update-all'], False, EXTRAS_HELPER))
-        if 'claude' in sources and CLAUDE_SCRIPT.is_file():
+        if found.get('flatpak') or found.get('parts'):
+            steps.append(('Flatpaks', ['--flatpak-update'], False, PORTABLE_HELPER) if PORTABLE else
+                         ('Flatpaks', ['--manual', 'flatpaks'], True, BACKEND))
+        aur = ['aur:' + app['id'] for app in found.get('aur', ()) if 'aur:' + app['id'] in known]
+        if aur: steps.append(('programas do AUR', ['--update', pwd.getpwuid(os.getuid()).pw_name, *aur], True, None))
+        titles = {app['id']: app['title'] for app in self.apps}
+        steps += [(titles[key], ['--install', key.partition(':')[2]], False, EXTRAS_HELPER)
+                  for key in central if key.startswith('extra:')]
+        if 'claude' in central and CLAUDE_SCRIPT.is_file():
+            tasks = claude_tasks()
+            if tasks and not confirmed:
+                self.ask('O Claude está trabalhando', f'{claude_busy_text(tasks)}\n\nPara atualizar, a Central fecha o Claude '
+                         'e abre de novo. O que está em andamento será interrompido.', 'Atualizar mesmo assim',
+                         lambda: self.update_all(True))
+                return
             steps.append(('Claude Code', [str(CLAUDE_SCRIPT)], False, shutil.which('bash') or '/bin/bash'))
-        if 'codex' in sources:
+        if 'codex' in central:
             steps.append(('Codex', [str(Path(__file__).resolve()), '--update-codex-program'], False, '/usr/bin/python3'))
+        if not steps:
+            self.report('Nada para atualizar aqui.'); return
         self.begin('')
-        failed, waiting = [], False
+        failed = []
 
         def step(index):
             if index == len(steps):
-                message = ('Não foram atualizados: ' + '; '.join(failed) if failed else
-                           'Alguns programas aguardam a atualização do sistema, em Estação de trabalho.' if waiting else
-                           'Programas atualizados.')
-                self.show_details(bool(failed) or waiting)
-                self.refresh(message=message)
+                self.show_details(bool(failed))
+                result = 'Não foram atualizados: ' + '; '.join(failed) if failed else 'Programas atualizados.'
+                if not write_log(f'Atualizar: programas\nCódigo: {int(bool(failed))}\n{self.details.toPlainText()}\n{result}'):
+                    self.details.appendPlainText('Não foi possível salvar o log em Documentos.')
+                self.refresh(message=result)
                 return
             name, arguments, privileged, helper = steps[index]
             self.report(f'Atualizando {name}… ({index + 1} de {len(steps)})')
 
             def finished(code, output, error):
-                nonlocal waiting
-                if code == 2 and helper == BACKEND: waiting = True
-                elif code:
+                if code:
                     lines = (error or output).strip().splitlines()
                     failed.append(lines[-1].removeprefix('Não foram atualizados: ') if lines else name)
                 step(index + 1)
@@ -2079,7 +2255,7 @@ class NativeAppsDialog(QDialog):
     def set_busy(self, busy):
         self.busy = busy
         for widget in (self.cards, self.search, *self.filters.values(), self.select_all, self.clear, self.reload,
-                       self.uninstall_button, self.update_button): widget.setEnabled(not busy)
+                       self.uninstall_button, self.update_button, self.updates_list): widget.setEnabled(not busy)
         self.dismiss.setVisible(not busy)
         self.progress.setVisible(busy)
         if not busy: self.set_catalog_controls()
@@ -2145,8 +2321,10 @@ class NativeAppsDialog(QDialog):
 
     def set_catalog_controls(self):
         available = self.process is None and not self.catalog_stale
-        for widget in (self.cards, self.select_all, self.clear, self.update_button):
+        for widget in (self.cards, self.select_all, self.clear, self.updates_list):
             widget.setEnabled(available)
+        self.update_button.setEnabled(available and (not self.updates_shown() or bool(
+            self.alone() or (self.updates or {}).get('parts'))))
         self.reload.setEnabled(self.process is None)
         self.selection_changed()
 
@@ -2165,7 +2343,8 @@ class NativeAppsDialog(QDialog):
             self.refresh_pending = True
             return
         # A result stays readable while the list is read again.
-        self.reload.setText('Recarregando…')
+        self.updates_wanted = self.updates_shown()
+        self.reload.setText('Procurando…' if self.updates_shown() else 'Recarregando…')
         if message or not self.apps: self.report(message or 'Consultando programas instalados…')
         def loaded(code, output, error):
             if code: show(code, output, error, [])
@@ -2198,11 +2377,13 @@ class NativeAppsDialog(QDialog):
             except (ValueError, RuntimeError) as exc:
                 self.report(str(exc))
                 self.catalog_stale = True
-            self.reload.setText('Recarregar lista')
+            self.reload.setText('Procurar de novo' if self.updates_shown() else 'Recarregar lista')
             self.set_catalog_controls()
             if self.refresh_pending:
                 self.refresh_pending = False
                 self.refresh(message=message)
+            elif self.updates_wanted:
+                self.read_updates()
 
         def local_loaded(code, output, error):
             if code and 'Use --list ou --restore' in error:
@@ -2971,7 +3152,11 @@ CENTRAL_STYLE = '''
     QWidget#updateOverlay { background: rgba(0, 0, 0, 170); }
     QFrame#updateCard { background: #0f1317; border: 1px solid #3289ab; border-radius: 14px; }
     QFrame#updateCard QPushButton { text-align: center; }
-    QFrame#navigation { background: #0b0c0e; border-bottom: 1px solid #23272b; }
+    QWidget#titleBar { background: #08090b; border-top-left-radius: 14px; border-top-right-radius: 14px; }
+    QLabel#coverTitle { color: #ffffff; font-weight: 700; }
+    QLabel#coverVersion { color: #a9bdd0; }
+    QFrame#instruments { background: rgba(9, 14, 20, 225); border: 1px solid #1d2c39; border-radius: 14px; }
+    QFrame#instrumentDivider { background: #22323f; }
     QLabel#headingIcon { background: #102a40; border: 1px solid #224866; border-radius: 12px; }
     QLabel#feedback { color: #c1c9d2; }
     QFrame#updateDivider { background: #2a3035; }
@@ -3002,13 +3187,19 @@ CENTRAL_STYLE = '''
     QPushButton#toolTile { background: #0e1319; border: 1px solid #1f2830; border-radius: 10px; }
     QPushButton#tileCancel { text-align: center; background: transparent; border: 1px solid #2a3540; border-radius: 7px; padding: 0; }
     QPushButton#tileCancel:hover, QPushButton#tileCancel:focus { background: #3a1a25; border-color: #c06a7c; }
+    QPushButton#toolTile[wing="left"] { border-radius: 12px; border-color: #1f4a66;
+        background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0a1119, stop:1 #0b2c49); }
+    QPushButton#toolTile[wing="right"] { border-radius: 12px; border-color: #352f63;
+        background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0a1119, stop:1 #211a44); }
+    QPushButton#toolTile[wing="left"]:hover, QPushButton#toolTile[wing="right"]:hover { background: #122031; border-color: #57cff4; }
+    QPushButton#toolTile[wing="left"]:disabled, QPushButton#toolTile[wing="right"]:disabled { background: #0a0c0e; border-color: #171c21; }
     QPushButton#toolTile:hover { background: #122031; border-color: #287b9e; }
     QPushButton#toolTile:focus { border-color: #57cff4; }
     QPushButton#toolTile:pressed { background: #102a40; }
     QPushButton#toolTile:disabled { background: #0a0c0e; border-color: #171c21; }
     QLabel#groupTitle { font-size: 15px; font-weight: 650; color: #d2f3ff; padding-left: 2px; }
-    QLineEdit#centralSearch { background: rgba(5, 5, 6, 120); border: 1px solid #2c5878; border-radius: 10px;
-        padding: 8px 6px; color: #f1f6ff; }
+    QLineEdit#centralSearch { background: rgba(5, 8, 14, 190); border: 1px solid #2f5f80; border-radius: 19px;
+        padding: 8px 10px; color: #f1f6ff; }
     QLineEdit#centralSearch:hover { border-color: #3289ab; }
     QLineEdit#centralSearch:focus { background: rgba(5, 5, 6, 190); border-color: #57cff4; }
     QFrame#searchResults { background: #0f1317; border: 1px solid #287b9e; border-radius: 12px; }
@@ -3017,15 +3208,10 @@ CENTRAL_STYLE = '''
     QLabel#searchTitle { font-weight: 600; }
     QLabel#searchPlace { font-size: 12px; color: palette(placeholder-text); }
     QLabel#searchEmpty { color: #c1c9d2; padding: 12px; }
-    QLabel#factName { font-size: 12px; color: #9fb4c8; }
-    QLabel#factValue { font-size: 14px; font-weight: 600; }
-    QLabel#meterTitle { font-size: 12px; color: #9fb4c8; }
-    QLabel#meterValue { font-size: 22px; font-weight: 650; }
-    QLabel#meterSide { font-size: 12px; color: palette(placeholder-text); padding-bottom: 3px; }
-    QLabel#meterNote { font-size: 12px; color: palette(placeholder-text); }
-    QProgressBar#meterBar { max-height: 4px; border-radius: 2px; }
-    QProgressBar#meterBar::chunk { border-radius: 2px; }
-    QProgressBar#meterBar[high="true"]::chunk { background: #ffb454; }
+    QLabel#factName, QLabel#meterTitle { font-size: 13px; color: #8fa3b6; }
+    QLabel#factValue { font-size: 15px; font-weight: 600; color: #f1f6ff; }
+    QLabel#meterValue { font-size: 18px; font-weight: 600; color: #f1f6ff; }
+    QLabel#meterSide { font-size: 13px; color: #a3b4c6; }
     QLabel#title { font-size: 27px; font-weight: 680; }
     QLabel#subtitle { color: palette(placeholder-text); }
     QLabel#stage { font-size: 17px; font-weight: 600; }
@@ -3033,9 +3219,8 @@ CENTRAL_STYLE = '''
         border-radius: 8px; background: palette(button); text-align: left; }
     QPushButton:hover, QPushButton:focus { border-color: palette(highlight); }
     QPushButton:disabled { color: palette(placeholder-text); background: palette(window); }
-    QPushButton#gear { background: #102a40; border: 1px solid #287b9e; border-radius: 23px; padding: 0; text-align: center; }
-    QPushButton#gear:hover, QPushButton#gear:focus { background: #17435a; border-color: #57cff4; }
-    QPushButton#navItem { background: transparent; border-color: transparent; }
+    QPushButton#navItem { background: transparent; border-color: transparent; padding: 6px 10px; font-size: 13px; }
+    QWidget#titleBar QPushButton#quiet, QWidget#titleBar QPushButton#primary { padding: 6px 13px; font-size: 13px; }
     QPushButton#navItem:hover, QPushButton#navItem:focus { border-color: #287b9e; }
     QPushButton#navItem:checked { background: #102a40; border-color: #287b9e; color: #d2f3ff; }
     QPushButton#primary, QPushButton#install { background: #57cff4; color: #031419;
@@ -3673,7 +3858,7 @@ class ThemeTile(QToolButton):
 
 class AppearancePage(HelperPage):
     def __init__(self, parent):
-        super().__init__('Aparência', parent, show_back=False,
+        super().__init__('Aparência', parent,
                          description='Escolha um tema e veja como fica antes de aplicar.')
         self.themes = read_json_file(THEME_CATALOG, [])
         self.active_theme = None
@@ -4117,6 +4302,33 @@ def graphics_driver(vendor, device):
         return ''
 
 
+class Segments(QWidget):
+    """Thin row of small lights: how many are on is how much is in use."""
+    COUNT = 24
+
+    def __init__(self):
+        super().__init__()
+        self.percent = None
+        self.setFixedHeight(6)
+
+    def show_percent(self, percent):
+        self.percent = percent
+        self.update()
+
+    def paintEvent(self, _event):
+        if self.percent is None: return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        width = (self.width() - (self.COUNT - 1) * 3) / self.COUNT
+        lit = max(1, round(min(100, self.percent) * self.COUNT / 100))
+        for index in range(self.COUNT):
+            part = index / self.COUNT
+            painter.setBrush(QColor('#1a2632') if index >= lit else QColor('#ffb454') if self.percent >= 90 else
+                             QColor(int(79 + part * 70), int(200 - part * 80), 247))
+            painter.drawRoundedRect(QRectF(index * (width + 3), 0, width, 6), 1.5, 1.5)
+
+
 class Meter(QWidget):
     """One reading of the computer: what it is, how much is in use and a thin bar."""
     def __init__(self, title):
@@ -4124,39 +4336,25 @@ class Meter(QWidget):
         # The four readings keep the same width, whatever their numbers are.
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 10, 10, 12)
-        layout.setSpacing(2)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(1)
         layout.addWidget(QLabel(title, objectName='meterTitle'))
         row = QHBoxLayout()
-        row.setSpacing(8)
+        row.setSpacing(9)
         self.value = QLabel('…', objectName='meterValue')
-        self.side = QLabel('', objectName='meterSide')
+        self.side = ElidedLabel('', objectName='meterSide')
         row.addWidget(self.value)
-        row.addWidget(self.side, 1, Qt.AlignLeft | Qt.AlignBottom)
+        row.addWidget(self.side, 1)
         layout.addLayout(row)
-        self.note = ElidedLabel('', objectName='meterNote')
-        layout.addWidget(self.note)
-        layout.addSpacing(4)
-        self.bar = QProgressBar(objectName='meterBar')
-        self.bar.setTextVisible(False)
-        self.bar.setRange(0, 100)
+        layout.addSpacing(5)
+        self.bar = Segments()
         layout.addWidget(self.bar)
 
     def show_reading(self, value, side='', note='', percent=None):
         self.value.setText(value)
-        self.side.setText(side)
-        self.note.set_full(note)
-        policy = self.bar.sizePolicy()
-        policy.setRetainSizeWhenHidden(True)
-        self.bar.setSizePolicy(policy)
-        self.bar.setVisible(percent is not None)
-        if percent is not None:
-            self.bar.setValue(max(0, min(100, round(percent))))
-            high = percent >= 90
-            if self.bar.property('high') != high:
-                self.bar.setProperty('high', high)
-                self.bar.style().unpolish(self.bar)
-                self.bar.style().polish(self.bar)
+        self.side.set_full(side)
+        self.setToolTip(note)
+        self.bar.show_percent(percent)
 
 
 def draw_progress(painter, track, percent):
@@ -4480,9 +4678,9 @@ def read_record(path):
     title, state, summary = fields.get('Operação'), None, fields.get('Resumo', '')
     if 'Resultado' in fields:
         state = {'concluída': 'done', 'cancelada': 'cancelled'}.get(fields['Resultado'].split()[0], 'failed')
-    program = re.match(r'(Desinstalar|Restaurar): ([^|\n]+)', body)
+    program = re.match(r'(Desinstalar|Restaurar|Atualizar): ([^|\n]+)', body)
     if program:
-        title = {'Desinstalar': 'Desinstalar', 'Restaurar': 'Instalar'}[program[1]] + ' ' + program_names(program[2], body)
+        title = {'Restaurar': 'Instalar'}.get(program[1], program[1]) + ' ' + program_names(program[2], body)
         code = re.search(r'^Código: (-?\d+)$', body, re.MULTILINE)
         state = state or (('done' if code[1] == '0' else 'failed') if code else None)
         body = re.sub(r'\A[^\n]*\n(?:Código: -?\d+\n)?', '', body)
@@ -5230,7 +5428,7 @@ SEARCH_WORDS = {
     'Limpeza segura': 'limpar cache lixo temporarios memoria espaco',
     'Diagnóstico': 'erro problema relatorio informacoes logs tpm secure boot placa',
     'Kernel Linux': 'nucleo cachyos lts zen anticheat eac',
-    'Atualizar Flatpaks': 'atualizacao programas flathub',
+    'Atualizar programas': 'atualizacao aplicativos flatpak flatpaks flathub todos versao nova',
     'Desinstalar aplicativos': 'remover apagar excluir programas',
     'Abrir ao ligar o PC': 'iniciar inicializacao autostart startup boot automatico',
     'Diagnóstico de jogo': 'jogos travou fechou logs steam proton registros',
@@ -5253,7 +5451,6 @@ class CentralSearch(QLineEdit):
         self.setPlaceholderText('Pesquisar na Central')
         self.setAccessibleName('Pesquisar na Central')
         self.setToolTip('Ferramentas, programas, temas e opções (Ctrl+F)')
-        self.setMinimumWidth(190); self.setMaximumWidth(330)
         self.addAction(option_icon('edit-find'), QLineEdit.LeadingPosition)
         self.erase = self.addAction(option_icon('window-close'), QLineEdit.TrailingPosition)
         self.erase.setToolTip('Limpar pesquisa'); self.erase.setVisible(False)
@@ -5270,12 +5467,12 @@ class CentralSearch(QLineEdit):
         self.found, self.current = [], 0
         if asked:
             findings = self.owner.findings()
-            ranked = [(rank, index) for index, finding in enumerate(findings)
+            ranked = [(rank, plain(finding.title) != ' '.join(asked), index) for index, finding in enumerate(findings)
                       if (rank := finding.rank(asked)) is not None]
             if not ranked:
-                ranked = [(-close, index) for index, finding in enumerate(findings)
+                ranked = [(-close, False, index) for index, finding in enumerate(findings)
                           if (close := finding.resembles(asked)) >= .75]
-            self.found = [findings[index] for _rank, index in sorted(ranked)[:self.LIMIT]]
+            self.found = [findings[index] for _rank, _other, index in sorted(ranked)[:self.LIMIT]]
         self.show_results(bool(asked))
 
     def show_results(self, visible=True):
@@ -5320,7 +5517,10 @@ class CentralSearch(QLineEdit):
         width = min(max(self.width(), 340), frame.width() - 24)
         margins = self.list.contentsMargins()
         height = margins.top() + margins.bottom() + (len(self.rows) * 52 - 2 if self.rows else 64)
-        self.results.setGeometry(min(corner.x(), frame.width() - width - 12), corner.y() + 7, width, height)
+        top = corner.y() + 7
+        if top + height > frame.height() - 8:  # With the field low on the screen, the results open over it.
+            top = max(8, corner.y() - self.height() - 7 - height)
+        self.results.setGeometry(min(corner.x(), frame.width() - width - 12), top, width, height)
 
     def mark(self, position):
         self.current = position
@@ -5444,6 +5644,18 @@ class SettingsPage(HelperPage):
     def __init__(self, parent=None):
         super().__init__('Configurações', parent, icon='configure', description='Como a Central funciona neste computador.')
         self.tray = load_tray()
+        self.content.addWidget(QLabel('Temas', objectName='groupTitle'))
+        card = panel_layout(self.content)
+        row = QHBoxLayout(); row.setSpacing(12); card.addLayout(row)
+        self.looks, group = {}, QButtonGroup(self)
+        for name, title in (*((name, title) for name, (title, _text) in LOOKS.items()), (RANDOM_LOOK, 'Aleatório')):
+            choice = self.looks[name] = LookChoice(name, title)
+            choice.clicked.connect(lambda _checked=False, name=name: self.choose_look(name))
+            group.addButton(choice); row.addWidget(choice, 1)
+        self.look_text = QLabel('', objectName='programText'); self.look_text.setWordWrap(True)
+        card.addWidget(self.look_text)
+        saved = saved_choices().get('central_look')
+        self.show_look(saved if saved in self.looks else next(iter(LOOKS)))
         self.content.addWidget(QLabel('Segundo plano', objectName='groupTitle'))
         card = panel_layout(self.content)
         self.background = self.option(
@@ -5475,6 +5687,21 @@ class SettingsPage(HelperPage):
         for switch in (self.background, self.startup):
             switch.setEnabled(self.tray is not None)
         self.show_choices()
+
+    def show_look(self, name):
+        self.looks[name].setChecked(True)
+        self.look_text.setText(LOOKS[name][1] if name in LOOKS else
+                               'Cada vez que você fecha e abre a Central, ela já aparece com o outro tema. Vale também '
+                               'para quando ela fica ao lado do relógio e para quando você liga o computador.')
+
+    def choose_look(self, name):
+        save_choice('central_look', name)
+        controller = getattr(self, 'controller', None)
+        if controller is not None:
+            if name in LOOKS: controller.cover.show_look(name)
+            # What is on the screen now is the one that the next opening leaves out.
+            save_choice('central_look_last', controller.cover.look)
+        self.show_look(name)
 
     @staticmethod
     def option(layout, title, text):
@@ -5509,6 +5736,328 @@ class SettingsPage(HelperPage):
             else:
                 self.tray.stop()
         self.show_choices()
+
+
+# How the first screen can look. Aleatório is not a look: it chooses one of the others at each opening.
+LOOKS = {'asas': ('Asas', 'As áreas abrem como asas em volta do emblema.'),
+         'colunas': ('Colunas', 'Emblema no topo e as áreas em duas colunas.')}
+RANDOM_LOOK = 'aleatorio'
+
+
+def opening_look():
+    """The look of this opening. Closing the window ends the program, so each opening passes here once,
+    before anything is on the screen, also when it comes from the icon beside the clock."""
+    choices = saved_choices()
+    chosen = choices.get('central_look')
+    if chosen == RANDOM_LOOK:
+        # The one from the last time stays out, so the change can always be seen.
+        chosen = random.choice([name for name in LOOKS if name != choices.get('central_look_last')])
+        save_choice('central_look_last', chosen)
+    return chosen if chosen in LOOKS else next(iter(LOOKS))
+
+
+def emblem():
+    """The dragon of Callas OS; without its file, the icon of the program."""
+    for path in (Path(__file__).resolve().with_name('callas-plasma-icon.png'),
+                 Path('/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png')):
+        picture = QPixmap(str(path)) if path.is_file() else QPixmap()
+        if not picture.isNull(): return picture
+    return central_icon().pixmap(256, 256)
+
+
+AREA_ICONS = {
+    'Atualizar': '<path d="M12 15V4m-4.500 4.500L12 4l4.500 4.500"/><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+    'Programas': '<rect x="3.500" y="3.500" width="7" height="7" rx="2"/><rect x="13.500" y="3.500" width="7" height="7" rx="2"/><rect x="3.500" y="13.500" width="7" height="7" rx="2"/><path d="M17 13.500v7M13.500 17h7"/>',
+    'Aparência': '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4 2 2 0 0 1 1-3h3a3 3 0 0 0 3-3 9 9 0 0 0-9-8z"/><path d="M7.500 11h.01M10.500 7.200h.01M15 7.500h.01"/>',
+    'Jogos e vídeo': '<path d="M7.500 7h9a5 5 0 0 1 4.900 4.200l.6 3.900a2.600 2.600 0 0 1-4.500 2.100L15.500 15h-7l-2 2.200A2.600 2.600 0 0 1 2 15.100l.6-3.900A5 5 0 0 1 7.500 7z"/><path d="M8.500 9.500v3M7 11h3M15 10h.01M17 12h.01"/>',
+    'Monitores e janelas': '<rect x="2.500" y="4" width="19" height="13" rx="2"/><path d="M12 4v13M8.500 20.500h7M12 17v3.500"/>',
+    'Cuidar do PC': '<path d="M12 3l7.500 2.800v5.400c0 4.600-3 8-7.500 9.800-4.500-1.800-7.500-5.200-7.500-9.800V5.800z"/><path d="M8.500 12l2.500 2.500 4.500-5"/>',
+}
+
+
+def paint_emblem(painter, area, picture):
+    """Reduced beforehand: drawn straight from the big picture, a small emblem gets jagged."""
+    ratio = painter.device().devicePixelRatioF()
+    side = max(1, round(area.width() * ratio))
+    small = picture if side >= picture.width() else picture.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    painter.drawPixmap(area, small, QRectF(small.rect()))
+
+
+def paint_glow(painter, area, middle, reach, strength=1):
+    for side, name, light in ((-1, '#1487d8', 74), (1, '#6a3fe0', 66)):
+        glow = QRadialGradient(middle.x() + side * min(190, area.width() * .1), middle.y(), reach)
+        color = QColor(name)
+        for place, part in ((0, 1), (.35, .5), (.7, .13), (1, 0)):
+            color.setAlpha(int(light * part * strength)); glow.setColorAt(place, color)
+        painter.fillRect(area, glow)
+
+
+def plate_shape(area, lean, corner):
+    """Four soft corners; with lean, the sides fall inwards like a feather."""
+    left, right = max(lean, 0), max(-lean, 0)
+    points = (QPointF(area.left() + left, area.top()), QPointF(area.right() - right, area.top()),
+              QPointF(area.right() - left, area.bottom()), QPointF(area.left() + right, area.bottom()))
+    shape = QPainterPath()
+    for index, point in enumerate(points):
+        ends = []
+        for other in (points[index - 1], points[(index + 1) % 4]):
+            way = other - point
+            ends.append(point + way * (corner / math.hypot(way.x(), way.y())))
+        shape.moveTo(ends[0]) if index == 0 else shape.lineTo(ends[0])
+        shape.quadTo(point, ends[1])
+    shape.closeSubpath()
+    return shape
+
+
+def paint_plate(painter, area, *, left, lean, corner=12, active=False, focused=False):
+    shape = plate_shape(area, lean, corner)
+    fill, edge = (QLinearGradient(area.left(), 0, area.right(), 0) for _ in range(2))
+    near, far = (1, 0) if left else (0, 1)
+    fill.setColorAt(far, QColor('#0f1c28' if active else '#0a1119'))
+    fill.setColorAt(near, QColor(('#104d80' if active else '#0b3a62') if left else ('#40308a' if active else '#2f2363')))
+    edge.setColorAt(far, QColor('#35526a' if active else '#1b2935'))
+    edge.setColorAt(near, QColor('#4fc3f2' if left else '#8f7dff'))
+    painter.setBrush(fill)
+    painter.setPen(QPen(QColor('#e4f5ff'), 2) if focused else QPen(QBrush(edge), 1.4))
+    painter.drawPath(shape)
+
+
+class Plate(QPushButton):
+    """One area of the Central, as a feather of the emblem."""
+    def __init__(self, title, description, left, slot, parent):
+        super().__init__(title, parent)
+        self.description, self.left = description, left
+        self.lean, self.mirrored = 0, False
+        self.setAccessibleDescription(description)
+        self.setCursor(Qt.PointingHandCursor)
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="76" height="76" viewBox="0 0 24 24"><g fill="none" stroke="'
+               f'{"#8fdcfc" if left else "#b9adff"}" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">'
+               f'{AREA_ICONS[title]}</g></svg>')
+        self.glyph = QPixmap(); self.glyph.loadFromData(svg.encode(), 'SVG')
+        self.clicked.connect(lambda _checked=False: slot())
+
+    def settle(self, area, lean, mirrored):
+        self.lean, self.mirrored = lean, mirrored
+        self.setGeometry(area.toRect())
+        self.update()
+
+    def hitButton(self, point):
+        return plate_shape(QRectF(self.rect()), self.lean, 12).contains(QPointF(point))
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        area = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        pressed = 1 if self.isDown() else 0
+        paint_plate(painter, area, left=self.left, lean=self.lean, active=self.underMouse() or self.isDown(),
+                    focused=self.hasFocus())
+        size = min(38, self.height() * .5)
+        inset = 24 + abs(self.lean)
+        x = area.right() - inset - size if self.mirrored else area.left() + inset
+        painter.drawPixmap(QRectF(x, area.center().y() - size / 2 + pressed, size, size), self.glyph, QRectF(self.glyph.rect()))
+        room = QRectF(area.left() + abs(self.lean), 0, x - 20 - area.left() - abs(self.lean), 0) if self.mirrored else \
+            QRectF(x + size + 20, 0, area.right() - abs(self.lean) - 10 - x - size - 20, 0)
+        side = (Qt.AlignRight if self.mirrored else Qt.AlignLeft) | Qt.AlignVCenter
+        low = self.height() < 62
+        for text, pixels, weight, color, top in ((self.text(), 16 if low else 18, QFont.DemiBold, '#f5f8ff', -22 if low else -25),
+                                                 (self.description, 12 if low else 13, QFont.Normal, '#a3b4c6', -3 if low else 1)):
+            font = QFont(self.font()); font.setPixelSize(pixels); font.setWeight(weight)
+            painter.setFont(font); painter.setPen(QColor(color))
+            painter.drawText(QRectF(room.left(), area.center().y() + top + pressed, room.width(), 25), side,
+                             QFontMetrics(font).elidedText(text, Qt.ElideRight, int(room.width())))
+
+
+class Cover(QWidget):
+    """The first screen: the emblem in the middle, the areas around it and the instruments of the computer below."""
+    MARGIN = 22
+
+    def __init__(self, look):
+        super().__init__()
+        self.look = look
+        self.plates = []
+        self.picture = emblem()
+        self.emblem_area = QRectF()
+        self.backdrop = None
+        self.title = QLabel('Central Callas OS', self, objectName='coverTitle')
+        self.version = QLabel('', self, objectName='coverVersion')
+        for label in (self.title, self.version):
+            label.setAlignment(Qt.AlignCenter); label.setTextFormat(Qt.PlainText)
+        self.setFocusPolicy(Qt.ClickFocus)
+        self.search = None
+        self.instruments = QFrame(self, objectName='instruments')
+        self.gauges = QBoxLayout(QBoxLayout.LeftToRight, self.instruments)
+        self.facts_box, self.meters_box = QWidget(), QWidget()
+        self.facts = QHBoxLayout(self.facts_box); self.readings = QHBoxLayout(self.meters_box)
+        self.divider = QFrame(objectName='instrumentDivider'); self.divider.setFixedWidth(1)
+        for row in (self.facts, self.readings): row.setContentsMargins(0, 0, 0, 0)
+        for part in (self.facts_box, self.divider, self.meters_box): self.gauges.addWidget(part)
+
+    def show_look(self, look):
+        self.look = look
+        self.arrange()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.arrange()
+
+    def arrange(self):
+        width, height, margin = self.width(), self.height(), self.MARGIN
+        if self.search is None or width < 100: return
+        wide = width >= 1250
+        self.arrange_instruments(wide)
+        band = 104 if wide else 146
+        top = height - band - 4
+        self.instruments.setGeometry(margin, top, width - 2 * margin, band)
+        wings = self.look == 'asas' and wide and height >= 640
+        big = wings or wide and height >= 800
+        title, version, field = (50, 26, 40) if big else (38, 22, 38)
+        self.title.setStyleSheet(f'font-size: {36 if big else 28}px;')
+        self.version.setStyleSheet(f'font-size: {15 if big else 14}px;')
+        middle = width / 2
+        words = title + version + field + 26
+        if wings:
+            size = min(270, top - words - 60)
+            above = max(16, (top - size - words) * .42)
+        else:
+            left_over = top - words - 40
+            size = max(56, min(200 if big else 112, left_over * .33))
+            plate = max(46, min(92 if big else 74, (left_over - size - 18) / 3))
+            above = 8 + max(0, (left_over - size - 3 * plate - 18) * .42)
+        self.emblem_area = QRectF(middle - size / 2, above, size, size)
+        y = above + size + (8 if wings else 2)
+        self.title.setGeometry(0, int(y), width, title); y += title
+        self.version.setGeometry(0, int(y), width, version); y += version + 12
+        field_width = 420 if big else 360
+        self.search.setGeometry(int(middle - field_width / 2), int(y), field_width, field); y += field
+        for index, plate_button in enumerate(self.plates):
+            left, row = index < 3, index % 3
+            if wings:
+                # Three feathers on each side; the one on top is the longest.
+                tall, gap, lean = 98, 18, 30
+                off = min(width * .145, 278) + (18, 0, 18)[row]
+                longest = min(560, middle - min(width * .145, 278) - 18 - margin)
+                length = longest - row * (68 if longest >= 540 else longest * .07)
+                start = above + size / 2 - (tall * 3 + gap * 2) / 2 + 34
+                x = middle - off - length if left else middle + off
+            else:
+                gap, tall = 9, plate
+                lean = 18 if self.look == 'asas' else 0
+                full = (min(width - 2 * margin, 1180) - 14) / 2
+                length = full - (row * (26 if width >= 800 else 12) if lean else 0)
+                start = y + 18
+                x = middle - 7 - length if left else middle + 7
+            plate_button.settle(QRectF(x, start + row * (tall + gap), length, tall),
+                                (-lean if left else lean), not left and self.look == 'asas')
+        self.backdrop = None
+        self.update()
+
+    def arrange_instruments(self, wide):
+        self.gauges.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
+        self.gauges.setContentsMargins(*((28, 18, 28, 18) if wide else (20, 10, 20, 14)))
+        self.gauges.setSpacing(30 if wide else 8)
+        self.divider.setVisible(wide)
+        self.gauges.setStretch(0, 0); self.gauges.setStretch(2, 1 if wide else 0)
+        for row in (self.facts, self.readings): row.setSpacing(30 if wide else 18)
+        for index in range(self.facts.count()):
+            self.facts.setStretch(index, 0 if wide else 1)
+            box = self.facts.itemAt(index).widget()
+            box.setSizePolicy(QSizePolicy.Maximum if wide else QSizePolicy.Ignored, QSizePolicy.Preferred)
+
+    def paint_backdrop(self):
+        ratio = self.devicePixelRatioF()
+        picture = QPixmap(self.size() * ratio); picture.setDevicePixelRatio(ratio); picture.fill(Qt.transparent)
+        painter = QPainter(picture)
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        middle = self.emblem_area.center()
+        paint_glow(painter, self.rect(), middle, max(360, self.width() * .27))
+        # A little grain keeps the soft light from showing steps.
+        grain = bytes(value for level in random.Random(4).choices(range(8), k=160 * 160) for value in (level,) * 4)
+        painter.fillRect(self.rect(), QBrush(QPixmap.fromImage(QImage(grain, 160, 160, QImage.Format_ARGB32_Premultiplied))))
+        paint_emblem(painter, self.emblem_area, self.picture)
+        painter.end()
+        return picture
+
+    def paintEvent(self, _event):
+        if self.backdrop is None or self.backdrop.devicePixelRatio() != self.devicePixelRatioF():
+            self.backdrop = self.paint_backdrop()
+        QPainter(self).drawPixmap(0, 0, self.backdrop)
+
+
+class AreaPage(QWidget):
+    """What is inside one area, under the same light of the first screen."""
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        paint_glow(painter, self.rect(), QPointF(self.width() / 2, 130), max(360, self.width() * .3), .55)
+
+
+class LookChoice(QPushButton):
+    """A look of the Central in miniature."""
+    def __init__(self, name, title):
+        super().__init__(title)
+        self.name = name
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(150)
+        self.setMinimumWidth(150)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    @staticmethod
+    def miniature(painter, area, look):
+        painter.save()
+        painter.translate(area.center().x(), area.top())
+        height = area.height()
+        size = height * (.46 if look == 'asas' else .3)
+        top = height * (.14 if look == 'asas' else .06)
+        paint_emblem(painter, QRectF(-size / 2, top, size, size), LookChoice.picture())
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor('#dbe9f5'))
+        painter.drawRoundedRect(QRectF(-20, top + size + 3, 40, 3), 1.5, 1.5)
+        for index in range(6):
+            left, row = index < 3, index % 3
+            if look == 'asas':
+                wide, tall = (62, 54, 46)[row], 12
+                x, y = (-34 - wide if left else 34), height * .16 + row * 16
+            else:
+                wide, tall = 62, 10
+                x, y = (-3 - wide if left else 3), height * .52 + row * 12
+            paint_plate(painter, QRectF(x, y, wide, tall), left=left, corner=2.5,
+                        lean=(-5 if left else 5) if look == 'asas' else 0)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor('#1a2a38'))
+        painter.drawRoundedRect(QRectF(-94, height - 8, 188, 6), 2, 2)
+        painter.restore()
+
+    @staticmethod
+    def picture():
+        if not hasattr(LookChoice, 'dragon'): LookChoice.dragon = emblem()
+        return LookChoice.dragon
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        area = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        lit = self.isChecked()
+        painter.setBrush(QColor('#0d1b29' if lit else '#080b0f'))
+        painter.setPen(QPen(QColor('#57cff4' if lit or self.hasFocus() else '#287b9e' if self.underMouse() else '#1f2830'),
+                            2 if lit else 1))
+        painter.drawRoundedRect(area, 11, 11)
+        stage = area.adjusted(10, 10, -10, -38)
+        if self.name == RANDOM_LOOK:
+            for look, side in (('asas', -1), ('colunas', 1)):
+                painter.save()
+                half = QPainterPath(); slant = 12
+                middle = stage.center().x()
+                edge = stage.left() if side < 0 else stage.right()
+                half.moveTo(edge, stage.top()); half.lineTo(middle + slant, stage.top())
+                half.lineTo(middle - slant, stage.bottom()); half.lineTo(edge, stage.bottom()); half.closeSubpath()
+                painter.setClipPath(half)
+                self.miniature(painter, stage, look)
+                painter.restore()
+            painter.setPen(QPen(QColor('#57cff4'), 1.4))
+            painter.drawLine(QPointF(stage.center().x() + 12, stage.top()), QPointF(stage.center().x() - 12, stage.bottom()))
+        else:
+            self.miniature(painter, stage, self.name)
+        font = QFont(self.font()); font.setPixelSize(14); font.setWeight(QFont.DemiBold)
+        painter.setFont(font); painter.setPen(QColor('#d2f3ff' if lit else '#f1f6ff'))
+        painter.drawText(QRectF(area.left(), area.bottom() - 32, area.width(), 26), Qt.AlignCenter, self.text())
 
 
 class Window(QWidget):
@@ -5548,10 +6097,11 @@ class Window(QWidget):
         root = QVBoxLayout(self.frame)
         root.setContentsMargins(1, 1, 1, 9)
         root.setSpacing(0)
-        titlebar = QWidget()
+        titlebar = QWidget(objectName='titleBar')
+        titlebar.setAttribute(Qt.WA_StyledBackground)
         titlebar.installEventFilter(self)
         title = QHBoxLayout(titlebar)
-        title.setContentsMargins(14, 4, 9, 3)
+        title.setContentsMargins(18, 7, 11, 6)
         logo = QLabel()
         logo.setPixmap(self.windowIcon().pixmap(17, 17))
         caption = QLabel(self.windowTitle())
@@ -5559,48 +6109,32 @@ class Window(QWidget):
             label.setAttribute(Qt.WA_TransparentForMouseEvents)
             title.addWidget(label)
         title.addStretch()
+        # What belongs to the Central itself stays at hand in every page.
+        self.strip = QWidget()
+        strip = QHBoxLayout(self.strip); strip.setContentsMargins(0, 0, 8, 0); strip.setSpacing(4)
+        title.addWidget(self.strip)
         for kind, name, action in (('minimize', 'Minimizar', self.showMinimized),
                                    ('maximize', 'Maximizar ou restaurar', self.toggle_maximized),
                                    ('close', 'Fechar', self.close)):
             title.addWidget(WindowControl(kind, name, action))
         self.titlebar = titlebar
         root.addWidget(titlebar)
-        toolbar = QFrame(objectName='navigation')
-        navigation = self.navigation_row = QHBoxLayout(toolbar)
-        navigation.setContentsMargins(20, 10, 20, 10)
-        navigation.setSpacing(8)
-        root.addWidget(toolbar)
         self.pages = QStackedWidget()
         root.addWidget(self.pages, 1)
-        self.gear = QPushButton(option_icon('configure'), '', self.frame, objectName='gear')
-        self.gear.setFixedSize(46, 46); self.gear.setIconSize(QSize(24, 24))
-        self.gear.setAccessibleName('Configurações'); self.gear.setToolTip('Configurações da Central')
-        self.gear.clicked.connect(self.settings)
         self.settings_from = 'home'
-        self.pages.currentChanged.connect(self.show_gear)
         self.notice = UpdateNotice(self.frame)
+        self.notice.installEventFilter(self)
         self.version_query = None
         self.version_seen = (None, '')  # Last commit and its version.
         self.relaunch = False
-        self.navigation = {}
-        for title, icon, category in (
-                ('Estação de trabalho', 'go-home', 'home'),
-                ('Aparência', 'preferences-desktop-theme', 'appearance'),
-                ('Programas', 'applications-all', 'apps')):
-            button = self.button(title, icon, lambda checked=False, key=category: self.navigate(key))
-            button.setObjectName('navItem')
-            button.setCheckable(True)
-            button.setAutoExclusive(True)
-            self.navigation[category] = button
-            navigation.addWidget(button)
-        navigation.addStretch()
         self.history_button = self.button('Histórico', 'appointment-soon', self.show_activity)
-        self.history_button.setObjectName('navItem')
         self.history_button.setCheckable(True)
-        self.history_button.setAutoExclusive(True)
-        self.history_button.setAccessibleName('Histórico')
         self.history_button.setToolTip('O que a Central já fez e os logs')
-        navigation.addWidget(self.history_button)
+        self.gear = self.button('Configurações', 'configure', self.settings)
+        self.gear.setToolTip('Temas e opções da Central')
+        for button, name in ((self.history_button, 'Histórico'), (self.gear, 'Configurações')):
+            button.setObjectName('navItem'); button.setIconSize(QSize(18, 18)); button.setAccessibleName(name)
+            strip.addWidget(button)
         self.published = None
         self.update_wanted = self.update_waiting = False
         self.update_button = QPushButton('Procurar atualização', objectName='quiet')
@@ -5608,12 +6142,13 @@ class Window(QWidget):
             'Atualiza só a Central. O sistema e os programas não mudam.' if PORTABLE else
             'Atualiza a Central, os temas e as configurações do Callas OS. O kernel e o driver NVIDIA não mudam.')
         self.update_button.clicked.connect(self.request_update)
-        navigation.addWidget(self.update_button)
+        strip.addWidget(self.update_button)
         # Open or minimized, the button finds a new version by itself.
         self.version_timer = QTimer(self); self.version_timer.setInterval(VERSION_INTERVAL)
         self.version_timer.timeout.connect(self.watch_version); self.version_timer.start()
         self.follow_known_version()
-        self.home_page = QWidget(); self.pages.addWidget(self.home_page)
+        # The first screen and, over it, the area that is open.
+        self.home_page = QStackedWidget(); self.pages.addWidget(self.home_page)
         self.confirm_page = QWidget(); self.pages.addWidget(self.confirm_page)
         self.build_activity()
         confirmation = QVBoxLayout(self.confirm_page)
@@ -5630,100 +6165,98 @@ class Window(QWidget):
         self.confirm_yes.clicked.connect(lambda: self.finish_confirmation(True))
         row.addWidget(self.confirm_cancel); row.addWidget(self.confirm_yes); confirmation.addLayout(row)
         self.pages.setCurrentWidget(self.home_page)
-        self.home_scroll = QScrollArea(objectName='homeScroll')
-        self.home_scroll.setWidgetResizable(True)
-        self.home_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        page_layout = QVBoxLayout(self.home_page)
-        page_layout.setContentsMargins(0, 0, 0, 0)
-        page_layout.addWidget(self.home_scroll)
-        content = QWidget()
-        self.home_scroll.setWidget(content)
-        layout = QVBoxLayout(content)
-        # At the end of the page, the last tools stay clear of the settings button.
-        layout.setContentsMargins(24, 16, 24, 64)
-        layout.setSpacing(12)
-        banner = QFrame(objectName='workstationBanner')
-        header = QHBoxLayout(banner)
-        header.setContentsMargins(18, 14, 18, 14)
-        header.setSpacing(14)
-        emblem = QLabel()
-        logo = QPixmap('/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png')
-        emblem.setPixmap(self.windowIcon().pixmap(48, 48) if logo.isNull()
-                         else logo.scaled(48, 48, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        header.addWidget(emblem)
-        branding = QVBoxLayout()
-        branding.setSpacing(1)
-        self.home_title = QLabel(objectName='title')
-        branding.addWidget(self.home_title)
-        self.home_heading = QLabel(version_label(), objectName='subtitle')
-        self.home_heading.setWordWrap(True)
-        branding.addWidget(self.home_heading)
-        header.addLayout(branding)
-        self.search = CentralSearch(self)
-        header.addSpacing(8)
-        header.addWidget(self.search, 1)
-        header.addStretch()
-        self.facts = QHBoxLayout()
-        self.facts.setSpacing(22)
-        header.addLayout(self.facts)
+        self.pages.currentChanged.connect(lambda _index: self.history_button.setChecked(
+            self.pages.currentWidget() is self.activity_page))
+        self.cover = Cover(opening_look())
+        self.home_page.addWidget(self.cover)
+        self.show_version()
+        self.search = self.cover.search = CentralSearch(self)
+        self.search.setParent(self.cover)
+        self.hardware_panel = self.cover.instruments
+        self.facts = self.cover.facts
         self.fact_widgets = {}
-        self.banner = banner
-        banner.installEventFilter(self)
-        layout.addWidget(banner)
-
-        self.workstation = QWidget()
-        station = QVBoxLayout(self.workstation)
-        station.setContentsMargins(0, 0, 0, 0)
-        station.setSpacing(18)
-        self.hardware_panel = QFrame(objectName='card')
-        readings = QHBoxLayout(self.hardware_panel)
-        readings.setContentsMargins(2, 0, 2, 0)
-        readings.setSpacing(0)
         self.meters = {}
-        for key, title in (('processor', 'Processador'), ('memory', 'Memória'),
-                           ('graphics', 'Placa de vídeo'), ('storage', 'Armazenamento')):
-            if self.meters:
-                line = QFrame(objectName='updateDivider')
-                line.setFixedWidth(1)
-                readings.addWidget(line)
+        for key, title in (('processor', 'Processador'), ('graphics', 'Placa de vídeo'),
+                           ('memory', 'Memória'), ('storage', 'Armazenamento')):
             self.meters[key] = Meter(title)
-            readings.addWidget(self.meters[key], 1)
-        station.addWidget(self.hardware_panel)
-
-        self.tools_panel = QWidget()
-        columns = QHBoxLayout(self.tools_panel)
-        columns.setContentsMargins(0, 0, 0, 0)
-        columns.setSpacing(14)
+            self.cover.readings.addWidget(self.meters[key], 1)
         self.buttons = []
         self.tiles = {}
+        self.areas = {}
         self.tool_groups = self.workstation_tools()
-        for heading, tools in self.tool_groups:
-            column = QVBoxLayout()
-            column.setSpacing(8)
-            column.addWidget(QLabel(heading, objectName='groupTitle'))
-            for title, icon, description, slot in tools:
-                tile = ToolTile(title, icon, description, slot)
-                tile.follow = self.show_activity
-                tile.cancel.clicked.connect(self.cancel_operation)
-                # Pages stay open to use while an operation runs; other operations wait.
-                tile.opens_page = not hasattr(slot, 'action')
-                if not tile.opens_page:
-                    self.tiles[slot.action] = tile
-                column.addWidget(tile)
-                self.buttons.append(tile)
-            column.addStretch()
-            columns.addLayout(column, 1)
-        station.addWidget(self.tools_panel)
-        layout.addWidget(self.workstation)
+        groups = dict(self.tool_groups)
+        games = groups['Jogos e vídeo']
+        for title, description, slot in (
+                ('Atualizar', 'Sistema e programas', None),
+                ('Programas', 'Instalar, abrir e desinstalar', lambda: self.navigate('apps')),
+                ('Aparência', 'Temas, ícones e wallpaper', lambda: self.navigate('appearance')),
+                ('Jogos e vídeo', 'Driver, kernel e jogo que travou' if len(games) > 1 else 'Ícones dos jogos da Steam',
+                 None if len(games) > 1 else games[0][3]),
+                ('Monitores e janelas', 'Tela principal, Hz e encaixe', self.monitors),
+                ('Cuidar do PC', 'Limpeza, discos e diagnóstico', None)):
+            if slot is None:
+                self.areas[title] = self.build_area(title, description, groups[title])
+                slot = lambda title=title: self.open_area(title)
+            self.cover.plates.append(Plate(title, description, len(self.cover.plates) < 3, slot, self.cover))
+        self.setTabOrder(self.search, self.cover.plates[0])
+        for before, after in zip(self.cover.plates, self.cover.plates[1:]): self.setTabOrder(before, after)
         self.prepare_readings()
 
         self.show_category('home')
-
-        layout.addStretch()
-        self.home_scroll.verticalScrollBar().valueChanged.connect(self.search.results.hide)
+        self.cover.setFocus()
 
         self.timer = QTimer(self); self.timer.setInterval(150); self.timer.timeout.connect(self.poll)
         QApplication.instance().installEventFilter(self)
+
+    def build_area(self, title, description, tools):
+        """Page with the tools of one area. It stays built, so the progress of a tool is never lost."""
+        page = AreaPage()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(24, 16, 24, 16); layout.setSpacing(24)
+        page_heading(layout, title, {'Atualizar': 'system-upgrade', 'Jogos e vídeo': 'input-gaming'}.get(title, 'computer'),
+                     description, back=back_button(self.show_cover))
+        grid = QGridLayout(); grid.setSpacing(10)
+        columns = 2 if len(tools) in (2, 4) else 3
+        for column in range(columns): grid.setColumnStretch(column, 1)
+        for index, (name, icon, about, slot) in enumerate(tools):
+            tile = ToolTile(name, icon, about, slot)
+            tile.setFixedHeight(88)
+            tile.setProperty('wing', 'left' if title == 'Atualizar' else 'right')
+            tile.area = title
+            tile.follow = self.show_activity
+            tile.cancel.clicked.connect(self.cancel_operation)
+            # Pages stay open to use while an operation runs; other operations wait.
+            tile.opens_page = not hasattr(slot, 'action')
+            if not tile.opens_page:
+                self.tiles[slot.action] = tile
+            grid.addWidget(tile, index // columns, index % columns)
+            self.buttons.append(tile)
+        # On a large screen the tools stay together, not stretched from side to side.
+        tray = QWidget(); tray.setMaximumWidth(1180); tray.setLayout(grid); grid.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout(); row.addStretch(1); row.addWidget(tray, 1000); row.addStretch(1)
+        layout.addLayout(row)
+        layout.addStretch()
+        self.home_page.addWidget(page)
+        return page
+
+    def show_cover(self):
+        self.home_page.setCurrentWidget(self.cover)
+
+    def open_area(self, title):
+        self.close_activity()
+        if self.page_busy() or self.pending_confirmation: return
+        self.return_home()
+        if self.category != 'home':
+            self.show_category('home')
+            self.remember_tab('home')
+        self.home_page.setCurrentWidget(self.areas[title])
+
+    def show_version(self):
+        name, _, rest = version_label().partition(' · ')
+        distro, _, status = rest.partition(' · ')
+        version = name.removeprefix('Central Callas OS').strip()
+        text = f'Versão {version} no {distro}' if version and distro else distro or version or name
+        self.cover.version.setText(text + (f' · {status}' if status else ''))
 
     def toggle_maximized(self):
         if self.isMaximized():
@@ -5735,10 +6268,10 @@ class Window(QWidget):
         notice = getattr(self, 'notice', None)
         if notice is not None and watched is self.frame and event.type() == QEvent.Resize:
             notice.setGeometry(self.frame.rect())
-        if watched is getattr(self, 'frame', None) and event.type() == QEvent.Resize and hasattr(self, 'gear'):
-            self.show_gear()
-        if watched is getattr(self, 'banner', None) and event.type() == QEvent.Resize:
-            self.fit_facts()
+        if notice is not None and watched is notice and event.type() in (QEvent.Show, QEvent.Hide):
+            # The window can still be moved and closed, but the question is answered first.
+            self.strip.setEnabled(event.type() == QEvent.Hide)
+        if watched is getattr(self, 'frame', None) and event.type() == QEvent.Resize and hasattr(self, 'search'):
             if self.search.results.isVisible():
                 QTimer.singleShot(0, self.search, self.search.place)
         if (event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease)
@@ -5807,50 +6340,52 @@ class Window(QWidget):
         super().mousePressEvent(event)
 
     def workstation_tools(self):
-        """The same screen in every distribution. What only Callas OS has goes in one extra row."""
+        """What each area has inside. What only Callas OS has goes in Jogos e vídeo."""
         def run(action):
             def slot(_checked=False):
                 self.start(action)
             slot.action = action
             return slot
-        kernel = game = driver = ()
+        games = (('Diagnóstico de jogo', 'view-list-details', 'Jogo que travou e ícones da Steam',
+                  lambda _checked=False: self.open_page(GamesPage)),)
         if not PORTABLE:
-            kernel = (('Kernel Linux', 'system-software-update', 'Escolha o kernel e o Secure Boot',
-                       lambda _checked=False: self.kernel()),)
-            game = (('Diagnóstico de jogo', 'view-list-details', 'Jogo que travou e ícones da Steam',
-                     lambda _checked=False: self.open_page(GamesPage)),)
-            driver = (self.graphics_entry(),)
+            games = (self.graphics_entry(),
+                     ('Kernel Linux', 'tools-wizard', 'Escolha o kernel e o Secure Boot',
+                      lambda _checked=False: self.kernel()), *games)
         return (
-            ('Sistema', (
-                ('Atualizar sistema', 'system-upgrade', 'Baixa a versão nova da distribuição', run('sistema')),
+            ('Atualizar', (
+                ('Atualizar sistema', 'system-upgrade', 'O sistema e os programas nativos, juntos', run('sistema')),
+                ('Atualizar programas', 'applications-all', 'Mostra só o que tem versão nova',
+                 lambda _checked=False: self.open_updates()))),
+            ('Jogos e vídeo', games),
+            ('Cuidar do PC', (
                 ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
+                ('Armazenamento', 'drive-harddisk', 'Espaço livre e discos extras',
+                 lambda _checked=False: self.open_page(DisksPage)),
                 ('Diagnóstico', 'view-list-details', 'Kernel, drivers, TPM e Secure Boot', run('report')) if PORTABLE else
                 ('Diagnóstico', 'view-list-details', 'Espaço, backups e reparos',
                  lambda _checked=False: self.maintenance()),
-                *kernel)),
-            ('Aplicativos', (
-                ('Atualizar Flatpaks', 'system-software-update', 'Só os aplicativos Flatpak', run('flatpaks')),
-                ('Desinstalar aplicativos', 'edit-delete', 'Remove e mostra o que sobrou',
-                 lambda _checked=False: self.uninstall_apps()),
                 ('Abrir ao ligar o PC', 'system-reboot', 'Escolha o que inicia sozinho',
                  lambda _checked=False: self.launch_system_settings('kcm_autostart')),
-                *game)),
-            ('Computador', (
-                ('Monitores e janelas', 'video-display', 'Tela principal e encaixe das janelas', lambda _checked=False: self.monitors()),
-                ('Armazenamento', 'drive-harddisk', 'Espaço livre e discos extras',
-                 lambda _checked=False: self.open_page(DisksPage)),
-                ('Configurações do KDE', 'computer', 'Som, rede, tela e atalhos',
-                 lambda _checked=False: self.launch_system_settings()),
-                *driver)))
+                ('Configurações do KDE', 'configure', 'Som, rede, tela e atalhos',
+                 lambda _checked=False: self.launch_system_settings()))))
+
+    def open_updates(self, *, from_area=True):
+        self.native_apps()
+        if isinstance(self.active_page, NativeAppsDialog):
+            self.active_page.show_updates(from_area=from_area)
+            self.remember_tab('apps')
 
     def findings(self):
         """Everything the search knows. Nothing here changes the computer: it only takes the person there."""
-        def tool(title):
+        def tool(area, title, slot):
             def reveal():
-                self.navigate('home')
-                tile = next(tile for tile in self.buttons if tile.text() == title)
-                if tile.opens_page: tile.click()
-                else: self.spotlight(tile, self.home_scroll)
+                if hasattr(slot, 'action'):
+                    self.open_area(area)
+                    self.spotlight(self.tiles[slot.action])
+                else:
+                    if area in self.areas: self.open_area(area)
+                    slot()
             return reveal
 
         def look(widget):
@@ -5883,9 +6418,15 @@ class Window(QWidget):
                 if card is not None: self.spotlight(card, page.scroll)
             return reveal
 
-        found = [Finding(title, f'{heading} · {description}', icon, tool(title), SEARCH_WORDS.get(title, ''))
-                 for heading, tools in self.tool_groups for title, icon, description, _slot in tools]
+        found = [Finding(title, f'{heading} · {description}', icon, tool(heading, title, slot), SEARCH_WORDS.get(title, ''))
+                 for heading, tools in self.tool_groups for title, icon, description, slot in tools]
         found += [
+            Finding('Monitores e janelas', 'Tela principal, Hz e encaixe', 'video-display', self.monitors,
+                    SEARCH_WORDS['Monitores e janelas']),
+            Finding('Desinstalar aplicativos', 'Programas · Remove e mostra o que sobrou', 'edit-delete', self.uninstall_apps,
+                    SEARCH_WORDS['Desinstalar aplicativos']),
+            Finding('Temas da Central', 'Configurações da Central · Asas, Colunas ou Aleatório', 'configure',
+                    setting('look_text'), 'tema asas colunas aleatorio visual tela inicial emblema dragao mudar aparencia da central'),
             Finding('Monitor principal', 'Monitores e janelas', 'video-display', self.monitors, 'tela primaria trocar'),
             Finding('Hz dos monitores', 'Monitores e janelas', 'video-display', self.monitors,
                     'hertz frequencia taxa atualizacao 60 120 144 165 180 240 fps fluidez'),
@@ -5901,7 +6442,7 @@ class Window(QWidget):
                     lambda: self.history_button.click(), 'registros erros atividade'),
             Finding('Atualizar a Central', 'No topo da janela', 'system-software-update',
                     lambda: self.spotlight(self.update_button), 'atualizacao versao nova procurar callas os update'),
-            Finding('Configurações da Central', 'No botão da engrenagem', 'configure', self.settings, 'opcoes ajustes preferencias'),
+            Finding('Configurações da Central', 'No topo da janela', 'configure', self.settings, 'opcoes ajustes preferencias'),
         ]
         found += [Finding(title, 'Configurações da Central', 'configure', setting(name), words) for title, name, words in (
             ('Continuar em segundo plano', 'background', 'bandeja icone relogio fechar minimizar memoria'),
@@ -5953,7 +6494,7 @@ class Window(QWidget):
         if self.pending_confirmation or self.page_busy() or getattr(self.active_page, 'search', None) is not None:
             return False
         if self.pages.currentWidget() is not self.home_page: self.navigate('home')
-        self.home_scroll.verticalScrollBar().setValue(0)
+        self.show_cover()
         self.search.setFocus(); self.search.selectAll()
         if text: self.search.insert(text)
         return True
@@ -5961,6 +6502,9 @@ class Window(QWidget):
     def keyPressEvent(self, event):
         text = event.text()
         if event.matches(QKeySequence.Find) and self.start_search():
+            return
+        if event.key() == Qt.Key_Escape and self.pages.currentWidget() is self.home_page:
+            self.show_cover()
             return
         # Typing in the first tab already searches, as in Programas.
         if (self.pages.currentWidget() is self.home_page and text.strip() and text.isprintable()
@@ -6024,10 +6568,9 @@ class Window(QWidget):
             return
         if name not in self.fact_widgets:
             box = QWidget()
-            box.setAttribute(Qt.WA_TranslucentBackground)
             column = QVBoxLayout(box)
             column.setContentsMargins(0, 0, 0, 0)
-            column.setSpacing(0)
+            column.setSpacing(1)
             column.setAlignment(Qt.AlignVCenter)
             label = QLabel('', objectName='factValue')
             label.setTextFormat(Qt.PlainText)
@@ -6039,16 +6582,7 @@ class Window(QWidget):
         box, label = self.fact_widgets[name]
         label.setText(value)
         box.setToolTip(hint)
-        self.fit_facts()
-
-    def fit_facts(self):
-        """Show as many facts as fit beside the title, without growing the banner."""
-        margins = self.banner.layout().contentsMargins()
-        room = (self.banner.width() - margins.left() - margins.right() - 48 - 5 * 14 - 8 - 240
-                - max(self.home_title.sizeHint().width(), self.home_heading.sizeHint().width()))
-        for box, _label in (self.fact_widgets[name] for name in self.fact_order if name in self.fact_widgets):
-            room -= box.sizeHint().width() + self.facts.spacing()
-            box.setVisible(room >= 0)
+        self.cover.arrange()
 
     def graphics_named(self, listing):
         self.graphics_label = graphics_name(listing, self.graphics_device.name, self.graphics)
@@ -6072,15 +6606,16 @@ class Window(QWidget):
             memory = {name: int(value) for name, value in re.findall(
                 r'^(MemTotal|MemAvailable):\s*(\d+) kB', Path('/proc/meminfo').read_text(), re.MULTILINE)}
             total, used = memory['MemTotal'], memory['MemTotal'] - memory['MemAvailable']
-            self.meters['memory'].show_reading(f'{decimal(used / 1024**2)} GB', f'{100 * used / total:.0f}%',
-                                               f'em uso de {decimal(total / 1024**2)} GB', 100 * used / total)
+            self.meters['memory'].show_reading(f'{100 * used / total:.0f}%',
+                                               f'{decimal(used / 1024**2)} de {decimal(total / 1024**2)} GB',
+                                               'Memória em uso', 100 * used / total)
         except (OSError, KeyError, ValueError, ZeroDivisionError):
             self.meters['memory'].show_reading('Indisponível')
         try:
             disk = shutil.disk_usage(storage_place())
             used = 100 * (disk.total - disk.free) / disk.total
-            self.meters['storage'].show_reading(f'{disk.free // 1024**3} GB', 'livres',
-                                                f'{used:.0f}% usado de {disk.total // 1024**3} GB', used)
+            self.meters['storage'].show_reading(f'{used:.0f}%', f'{disk.free // 1024**3} GB livres',
+                                                f'Usado de {disk.total // 1024**3} GB', used)
         except (OSError, ZeroDivisionError):
             self.meters['storage'].show_reading('Indisponível')
         self.read_graphics()
@@ -6119,19 +6654,14 @@ class Window(QWidget):
 
     def show_category(self, category):
         self.category = category
-        self.navigation[category].setChecked(True)
-        self.home_title.setText({'home': 'Estação de trabalho', 'apps': 'Programas',
-                                 'appearance': 'Aparência'}[category])
-        self.home_heading.setText(version_label())
-        self.workstation.setVisible(category == 'home')
+        self.show_version()
 
     def navigate(self, category, *, from_history=False):
         self.close_activity()
         if self.page_busy() or self.pending_confirmation:
             return False
         if category == 'appearance':
-            if self.open_page(AppearancePage) is not None:
-                self.navigation[category].setChecked(True)
+            self.open_page(AppearancePage)
         elif category == 'apps':
             self.native_apps()
             if not from_history and isinstance(self.active_page, NativeAppsDialog):
@@ -6155,11 +6685,16 @@ class Window(QWidget):
             self.close_activity()
             return True
         page = self.active_page
+        if page is None and not self.pending_confirmation and self.home_page.currentWidget() is not self.cover:
+            self.show_cover()
+            return True
         if page is None or self.pending_confirmation or isinstance(page, AppearancePage):
             return False
         if isinstance(page, NativeAppsDialog):
             if page.stack.currentWidget() is not page.content:
                 page.close_config()
+            elif page.updates_shown():
+                page.leave_updates()
             elif page.filtered():
                 page.reset_view()
             else:
@@ -6237,11 +6772,6 @@ class Window(QWidget):
         if self.pages.currentWidget() is self.activity_page:
             known = isValid(self.activity_back) and self.pages.indexOf(self.activity_back) >= 0
             self.pages.setCurrentWidget(self.activity_back if known else self.home_page)
-        self.mark_tab()
-
-    def mark_tab(self):
-        current = 'appearance' if isinstance(self.active_page, AppearancePage) else self.category
-        self.navigation[current].setChecked(True)
 
     def fill_history(self):
         if self.history_folder is None:
@@ -6267,7 +6797,7 @@ class Window(QWidget):
             self.show_record(self.history_list.currentItem())
         else:
             self.record.stage.setText('Nada por aqui ainda')
-            self.record.status.setText('O que você fizer em Estação de trabalho e em Programas aparece nesta lista.')
+            self.record.status.setText('O que você fizer na Central aparece nesta lista.')
             self.record.details.clear()
             self.record.refresh()
             self.operation_views.setCurrentWidget(self.record)
@@ -6313,13 +6843,13 @@ class Window(QWidget):
         self.fit_navigation()
 
     def fit_navigation(self):
-        """In a small window the tabs keep their names and these two buttons get shorter."""
+        """In a small window these buttons get shorter."""
         wide = self.width() >= 830
-        self.navigation_row.setContentsMargins(*((20, 10, 20, 10) if wide else (11, 10, 11, 10)))
-        self.navigation_row.setSpacing(8 if wide else 3)
+        self.gear.setText('Configurações' if wide else '')
         self.history_button.setText(('Em andamento' if self.process is not None else 'Histórico') if wide else '')
         self.update_button.setText('Atualizar' if not wide else
                                    self.published_label if self.published else 'Procurar atualização')
+        for layout in (self.strip.layout(), self.titlebar.layout()): layout.activate()
 
     def request_update(self):
         """The button at the top: look for a version or, when it already shows one, update."""
@@ -6540,7 +7070,7 @@ class Window(QWidget):
         page.setWindowFlags(Qt.Widget)
         page.setMinimumSize(0, 0)
         page.accepted.connect(lambda: self.return_home(page))
-        if page_type is NativeAppsDialog:
+        if page_type in (NativeAppsDialog, AppearancePage):
             page.rejected.connect(lambda: self.navigate('home'))
         elif page_type is UninstallDialog and self.category == 'apps':
             page.rejected.connect(self.native_apps)
@@ -6556,8 +7086,7 @@ class Window(QWidget):
         if page is not None and page is not self.active_page: return
         page = self.active_page
         self.pages.setCurrentWidget(self.home_page); self.active_page = None
-        self.navigation[self.category].setChecked(True)
-        self.home_heading.setText(version_label())
+        self.show_version()
         self.monitor_dialog = None
         if page is not None and page is not self.programs_page:
             self.pages.removeWidget(page); page.deleteLater()
@@ -6575,15 +7104,6 @@ class Window(QWidget):
         previous, callback = pending; self.pending_confirmation = None
         self.pages.setCurrentWidget(previous)
         if accepted: callback()
-
-    def show_gear(self, *_):
-        """Settings are at hand in the three tabs; the pages opened from them keep their whole space."""
-        page = self.pages.currentWidget()
-        self.gear.setVisible(page is self.home_page or page is not None and page is self.programs_page
-                             or isinstance(page, AppearancePage))
-        # Aparência fills this corner with a panel: there the button sits inside it.
-        inside = 12 if isinstance(page, AppearancePage) else 0
-        self.gear.move(self.frame.width() - 70 - inside, self.frame.height() - 64 - inside * 3 // 2)
 
     def settings(self, *_):
         if self.pages.currentWidget() is self.activity_page:
@@ -6759,6 +7279,7 @@ class Window(QWidget):
         self.fit_navigation()
         tile = self.tiles.get(action)
         if tile is not None:
+            self.home_page.setCurrentWidget(self.areas[tile.area])
             tile.setEnabled(True)
             tile.cancel.setVisible(cancellable)
             self.sync_tile('running', WAITING_TEXT)
@@ -6841,7 +7362,7 @@ class Window(QWidget):
             return
         migration_status = read_json_file(OS_RELEASE, {}).get('status') if self.action == 'callas' else None
         if self.action == 'callas':
-            self.home_heading.setText(version_label())
+            self.show_version()
         if self.action == 'callas' and (code == 2 or (
                 code == 0 and migration_status in ('pending', 'incomplete', 'incompatible-boot'))):
             self.reboot_pending = False

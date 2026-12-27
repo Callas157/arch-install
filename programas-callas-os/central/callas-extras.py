@@ -52,6 +52,7 @@ RISE_RULE = Path('/etc/udev/rules.d/70-callas-risemode.rules')
 RISE_OLD_RULE = Path('/etc/udev/rules.d/99-risemode.rules')
 RISE_SYSTEM_UNIT = Path('/etc/systemd/system/risemode-driver.service')  # from installers up to 3.66
 RISE_CONTAINER = 'risemode-build'
+CLAUDE_LIST = 'https://downloads.claude.ai/claude-desktop/apt/stable/dists/stable'
 VENTOY_RELEASE = 'https://api.github.com/repos/ventoy/Ventoy/releases/latest'
 VENTOY_PAGE = 'https://github.com/ventoy/Ventoy/releases/latest'
 VENTOY_FILES = 'https://github.com/ventoy/Ventoy/releases/download/'
@@ -330,17 +331,22 @@ def epic_version(image):
     return saved.get('version', '') if isinstance(saved, dict) and saved.get('size') == image.stat().st_size else ''
 
 
-def install_epic():
-    current = epic_launcher()
-    target = current[1] if current else HOME / 'AppImages/epic_games_launcher.appimage'
-    print('==> Consultando o site da Epic Games', flush=True)
+def published_epic():
+    """(version, link, size) of the launcher the site offers now."""
     request = urllib.request.Request(EPIC_URL, headers={'User-Agent': 'CallasOS-Central'}, method='HEAD')
     with urllib.request.urlopen(request, timeout=30) as response:
         link, size = response.url, int(response.headers.get('Content-Length') or 0)
     if not re.match(r'https://[a-z0-9.-]+\.epicgames\.com/', link) or not size:
         raise RuntimeError('O site da Epic Games mudou o endereço do download. Nada foi alterado.')
     found = re.search(r'/EGLv2/(\d+(?:\.\d+)+)', link)
-    version = found[1] if found else ''
+    return found[1] if found else '', link, size
+
+
+def install_epic():
+    current = epic_launcher()
+    target = current[1] if current else HOME / 'AppImages/epic_games_launcher.appimage'
+    print('==> Consultando o site da Epic Games', flush=True)
+    version, link, size = published_epic()
     if current and version and epic_version(target) == version:
         print(f'O Epic Games Launcher {version} já é o mais recente.')
         return
@@ -1605,6 +1611,172 @@ def already_current(row, platform):
     return False
 
 
+def update_lines(argv, codes=(0,), **environment):
+    """Lines of a read-only question about new versions; a failure is an answer that did not come."""
+    result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180,
+                            env={**os.environ, 'LC_ALL': 'C.UTF-8', **environment})
+    if result.returncode not in codes:
+        raise RuntimeError(result.stderr.strip() or Path(argv[0]).name + ' falhou.')
+    return result.stdout.splitlines()
+
+
+def flatpak_updates():
+    """(programs with a newer version, number of shared parts), of the system and of this person."""
+    if not shutil.which('flatpak'):
+        return [], 0
+    current = {}
+    for line in update_lines(['flatpak', 'list', '--app', '--columns=application,installation,version']):
+        name, scope, version = (line.split('\t') + ['', ''])[:3]
+        current[name, 'user' if scope == 'user' else 'system'] = version
+    programs, parts = [], 0
+    for scope in ('system', 'user'):
+        command = ['flatpak', 'remote-ls', '--updates', '--' + scope]
+        found = {}
+        for line in update_lines([*command, '--app', '--columns=application,name,version']):
+            name, title, version = (line.split('\t') + ['', ''])[:3]
+            if re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', name) and (name, scope) in current:
+                found[name] = dict(id=name, scope=scope, title=title or name, icon=name,
+                                   version=current[name, scope], new=version)
+        programs += found.values()
+        parts += len(set(update_lines([*command, '--runtime', '--columns=ref'])) - {''})
+    return programs, parts
+
+
+def native_updates(platform):
+    """{package: (installed, new)} and the ones of the AUR, without touching any list of the system."""
+    manager, found, foreign = platform.get('manager'), {}, set()
+    if platform.get('immutable'):
+        return found, foreign  # The image moves as a whole; there is no single package to show.
+    if manager == 'pacman':
+        if not shutil.which('checkupdates'):
+            raise RuntimeError('checkupdates não está instalado.')
+        with tempfile.TemporaryDirectory(prefix='callas-versoes-') as scratch:
+            lines = update_lines(['checkupdates', '--nocolor'], (0, 2), CHECKUPDATES_DB=scratch + '/db')
+        helper = shutil.which('paru') or shutil.which('yay')
+        if helper:
+            extra = update_lines([helper, '-Qua', '--color', 'never'], (0, 1))
+            foreign = {line.split()[0] for line in extra if line.strip()}
+            lines += extra
+        for line in lines:
+            match = re.match(r'(\S+) (\S+) -> (\S+)$', line.strip())
+            if match:
+                found[match[1]] = match[2], match[3]
+    elif manager == 'dnf':
+        for line in update_lines(['dnf', '-q', 'check-update'], (0, 100)):
+            if line.startswith('Obsoleting'):
+                break
+            fields = line.split()
+            if len(fields) == 3 and '.' in fields[0]:
+                found[fields[0].rpartition('.')[0]] = '', fields[1]
+    elif manager == 'apt':
+        for line in update_lines(['apt', 'list', '--upgradable']):
+            match = re.match(r'([^/\s]+)/\S+ (\S+) \S+ \[upgradable from: (\S+)\]', line)
+            if match:
+                found[match[1]] = match[3], match[2]
+    elif manager == 'zypper':
+        for line in update_lines(['zypper', '--non-interactive', '--xmlout', 'list-updates'], (0, 100, 101)):
+            fields = dict(re.findall(r'([\w-]+)="([^"]*)"', line)) if '<update ' in line else {}
+            if fields.get('name') and fields.get('kind', 'package') == 'package':
+                found[fields['name']] = fields.get('edition-old', ''), fields.get('edition', '')
+    return found, foreign
+
+
+def menu_programs(names, manager):
+    """{package: (title, icon)} of the packages that are programs of the menu, not parts of the system."""
+    if not names:
+        return {}
+    entries = []
+    if manager == 'apt':
+        for name in names:
+            for listing in Path('/var/lib/dpkg/info').glob(name + '*.list'):
+                if listing.name.removesuffix('.list').partition(':')[0] == name:
+                    entries += [(name, path) for path in listing.read_text(encoding='utf-8').splitlines()]
+    else:
+        command = (['pacman', '-Ql', '--', *names] if manager == 'pacman' else
+                   ['rpm', '-q', '--qf', '[%{=NAME} %{FILENAMES}\\n]', *names])
+        entries = [line.split(' ', 1) for line in query(command, optional=True).splitlines() if ' ' in line]
+    found = {}
+    for name, path in entries:
+        if name in found or not re.fullmatch(r'/usr/share/applications/[^/]+\.desktop', path):
+            continue
+        try:
+            text = Path(path).read_text(encoding='utf-8').partition('[Desktop Entry]')[2].partition('\n[')[0]
+        except (OSError, UnicodeError):
+            continue
+        values = dict(line.split('=', 1) for line in text.splitlines() if '=' in line and not line.startswith('#'))
+        values = {key.strip(): value.strip() for key, value in values.items()}
+        if values.get('Type') == 'Application' and values.get('NoDisplay', '').casefold() != 'true':
+            found[name] = values.get('Name[pt_BR]') or values.get('Name') or name, values.get('Icon', '')
+    return found
+
+
+def central_updates(platform):
+    """What only the Central installs and has a newer version published."""
+    found, failed = [], []
+    for row in rows(platform):
+        # The others answer nothing about versions, or are renewed when they open.
+        if row['name'] not in ('ventoy', 'perifericos', 'risemode', 'smart-video', 'epic') or not (
+                row['installed'] and row['managed']):
+            continue
+        try:
+            if row['name'] == 'epic':
+                # A launcher that replaced itself has no known version, and takes care of its own updates.
+                current = not row['version'] or published_epic()[0] in ('', row['version'])
+            else:
+                current = already_current(row, platform)
+            if not current:
+                found.append(row['id'])
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError, tarfile.TarError):
+            failed.append(row['title'])
+    folder = DATA / 'callas-claude'
+    if (folder / 'app/claude-desktop').is_file():
+        try:
+            installed = (folder / 'versao').read_text(encoding='utf-8').strip()
+            arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}[os.uname().machine]
+            listing = '\n'.join(update_lines(['curl', '-fsSL', '--proto', '=https', '--max-time', '30', '--max-filesize', '8M',
+                                              f'{CLAUDE_LIST}/main/binary-{arch}/Packages']))
+            versions = [match[1] for block in listing.split('\n\n') if re.search(r'(?m)^Package: claude-desktop$', block)
+                        and (match := re.search(r'(?m)^Version: (\d[\w.+~-]*)$', block))]
+            key = lambda version: [int(part) for part in re.findall(r'\d+', version)]
+            if versions and key(max(versions, key=key)) > key(installed):
+                found.append('claude')
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+            failed.append('Claude Code')
+    return found, failed
+
+
+def available_updates(platform):
+    """What has a newer version, and which sources could not be asked."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(3) as pool:
+        flatpaks, native, central = (pool.submit(flatpak_updates), pool.submit(native_updates, platform),
+                                     pool.submit(central_updates, platform))
+    result = dict(flatpak=[], parts=0, native=[], aur=[], others=0, central=[], failed=[])
+    problems = (OSError, ValueError, RuntimeError, subprocess.SubprocessError)
+    try:
+        result['flatpak'], result['parts'] = flatpaks.result()
+    except problems:
+        result['failed'].append('Flatpak')
+    try:
+        found, foreign = native.result()
+        programs = menu_programs(sorted(found), platform.get('manager'))
+        for name, (title, icon) in programs.items():
+            # Only on Callas OS the update of the system also takes the AUR.
+            result['aur' if name in foreign and not platform.get('native') else 'native'].append(
+                dict(id=name, title=title, icon=icon, version=found[name][0], new=found[name][1]))
+        result['others'] = len(found) - len(programs)
+    except problems:
+        result['failed'].append('sistema')
+    try:
+        result['central'], failed = central.result()
+        result['failed'] += failed
+    except problems:
+        result['failed'].append('itens da Central')
+    for kind in ('flatpak', 'native', 'aur'):
+        result[kind].sort(key=lambda row: row['title'].casefold())
+    return result
+
+
 def update_all(platform):
     failed, actions = [], installers(platform)
     for row in rows(platform):
@@ -2027,6 +2199,8 @@ def main(arguments):
             print(json.dumps(rows(host()), ensure_ascii=False))
         case ['--install', key]:
             install(key, host())
+        case ['--atualizacoes']:
+            print(json.dumps(available_updates(host()), ensure_ascii=False))
         case ['--update-all']:
             update_all(host())
         case ['--remove', key]:

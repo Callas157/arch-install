@@ -58,26 +58,28 @@ class DefaultsGuiTests(unittest.TestCase):
                      version='', installed=True, managed=True, removable=True, desktop='')
         flatpak = dict(ROWS[1], id='flatpak:org.x.Y', name='org.x.Y', source='flatpak')
         dialog = gui.NativeAppsDialog(); dialog.apps = [*map(dict, ROWS), flatpak, extra]; dialog.render_cards()
-        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.No), \
-                patch.object(dialog, 'run_helper') as run:
+        # A native program of Callas OS goes with the system, never alone.
+        self.assertEqual([dialog.updatable(dict(source=source)) for source in ('repo', 'aur', 'flatpak')], [False, False, True])
+        with patch.object(dialog, 'run_helper') as run:
             dialog.update_all(); run.assert_not_called()
+        dialog.updates = dict(flatpak=[dict(id='org.x.Y', scope='system', title='Y')], central=['extra:epic'],
+                              native=[dict(id='haruna', title='Haruna')], others=2)
         calls = []
         def run(arguments, privileged, callback, *, helper=None, stream=False):
             calls.append((arguments, privileged, helper))
             callback(*((1, '', 'Não foram atualizados: Epic') if helper == gui.EXTRAS_HELPER else (0, 'ok', '')))
-        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.Yes), \
+        with patch.object(gui, 'write_log', return_value=True), \
                 patch.object(dialog, 'run_helper', side_effect=run), patch.object(dialog, 'refresh') as refresh:
             dialog.update_all()
-        self.assertEqual(calls, [(['--manual', 'nativos'], True, gui.BACKEND), (['--manual', 'flatpaks'], True, gui.BACKEND),
-                                 (['--update-all'], False, gui.EXTRAS_HELPER)])
+        self.assertEqual(calls, [(['--manual', 'flatpaks'], True, gui.BACKEND),
+                                 (['--install', 'epic'], False, gui.EXTRAS_HELPER)])
         refresh.assert_called_once_with(message='Não foram atualizados: Epic')
         self.assertFalse(dialog.details.isHidden())
         calls.clear()
         with patch.object(gui, 'PORTABLE', True), patch.object(dialog, 'run_helper', side_effect=run), \
-                patch.object(dialog, 'refresh'):
-            dialog.update_all(True)
-        self.assertEqual(calls[0][0][0], '--update')
-        self.assertEqual(calls[0][0][2:], ['native:haruna', 'flatpak:org.x.Y'])
+                patch.object(dialog, 'refresh'), patch.object(gui, 'write_log', return_value=True):
+            dialog.update_all()
+        self.assertEqual(calls[0], (['--flatpak-update'], False, gui.PORTABLE_HELPER))
 
     def test_each_program_is_removed_the_way_it_was_installed(self):
         removal = dict(kind='native', id='haruna', blocked=False, reason='')

@@ -95,6 +95,71 @@ class UpdateAllTests(ExtrasCase):
         self.assertTrue(self.x.already_current(row('smart-video', '2.0'), {}))
 
 
+class AvailableUpdatesTests(ExtrasCase):
+    def answers(self, **outputs):
+        """Each program answers (code, text); one without an answer here is not installed."""
+        def run(command, **_options):
+            code, text = outputs[' '.join(command)] if ' '.join(command) in outputs else outputs[Path(command[0]).name]
+            return Mock(returncode=code, stdout=text, stderr='')
+        for change in (patch.object(self.x.subprocess, 'run', side_effect=run),
+                       patch.object(self.x.shutil, 'which', side_effect=lambda name: '/usr/bin/' + name if any(
+                           key.split()[0] == name for key in outputs) else None)):
+            change.start(); self.addCleanup(change.stop)
+
+    def test_each_package_manager_is_only_asked(self):
+        update = dict(firefox=('146.0-1', '146.0.1-1'))
+        for manager, outputs, expected, foreign in (
+                ('pacman', {'checkupdates': (0, 'firefox 146.0-1 -> 146.0.1-1\nlinux 7.1-1 -> 7.2-1 [ignored]\n'),
+                            'paru': (0, 'spotify 1:1.2-1 -> 1:1.3-1\n')}, dict(update, spotify=('1:1.2-1', '1:1.3-1')), {'spotify'}),
+                ('pacman', {'checkupdates': (2, ''), 'yay': (1, '')}, {}, set()),
+                ('dnf', {'dnf': (100, '\nfirefox.x86_64   146.0.1-1.fc43   updates\nObsoleting Packages\nold.noarch 1 updates\n')},
+                 {'firefox': ('', '146.0.1-1.fc43')}, set()),
+                ('apt', {'apt': (0, 'Listing...\nfirefox/noble-updates,noble-security 146.0.1-1 amd64 [upgradable from: 146.0-1]\n')}, update, set()),
+                ('zypper', {'zypper': (0, '<update kind="package" name="firefox" edition="146.0.1-1" edition-old="146.0-1" arch="x86_64">\n'
+                                          '<update kind="patch" name="outro" edition="1"/>\n')}, update, set())):
+            with self.subTest(manager=manager):
+                self.answers(**outputs)
+                self.assertEqual(self.x.native_updates({'manager': manager}), (expected, foreign))
+        self.answers(checkupdates=(1, ''))
+        with self.assertRaises(RuntimeError): self.x.native_updates(ARCH)
+        self.assertEqual(self.x.native_updates(dict(FEDORA, immutable=True)), ({}, set()))
+
+    def test_flatpaks_of_the_system_and_of_the_person(self):
+        self.answers(**{
+            'flatpak list --app --columns=application,installation,version': (0, 'org.x.Y\tsystem\t1\norg.x.Z\tuser\t\n'),
+            'flatpak remote-ls --updates --system --app --columns=application,name,version': (0, 'org.x.Y\tY\t2\norg.not.Here\tN\t1\n'),
+            'flatpak remote-ls --updates --user --app --columns=application,name,version': (0, 'org.x.Z\tZ\n'),
+            'flatpak remote-ls --updates --system --runtime --columns=ref': (0, 'a/x/1\nb/x/1\n'),
+            'flatpak remote-ls --updates --user --runtime --columns=ref': (0, '')})
+        self.assertEqual(self.x.flatpak_updates(), (
+            [dict(id='org.x.Y', scope='system', title='Y', icon='org.x.Y', version='1', new='2'),
+             dict(id='org.x.Z', scope='user', title='Z', icon='org.x.Z', version='', new='')], 2))
+
+    def test_one_source_that_fails_does_not_hide_the_others(self):
+        def offline(*_): raise RuntimeError('sem rede')
+        self.put('flatpak_updates', offline)
+        self.put('central_updates', lambda platform: (['extra:epic'], ['Ventoy']))
+        self.put('native_updates', lambda platform: ({'firefox': ('1', '2'), 'glibc': ('1', '2'), 'spotify': ('1', '2')}, {'spotify'}))
+        self.put('menu_programs', lambda names, manager: {'firefox': ('Firefox', 'firefox'), 'spotify': ('Spotify', '')})
+        found = self.x.available_updates(ARCH)
+        self.assertEqual(([row['id'] for row in found['native']], [row['id'] for row in found['aur']], found['others']),
+                         (['firefox'], ['spotify'], 1))
+        self.assertEqual((found['central'], found['failed']), (['extra:epic'], ['Flatpak', 'Ventoy']))
+        # On Callas OS the update of the system takes the AUR too.
+        self.assertEqual([row['id'] for row in self.x.available_updates(dict(ARCH, native=True))['native']], ['firefox', 'spotify'])
+
+    def test_items_of_the_central_compare_with_what_is_published(self):
+        def row(name, version): return dict(id='extra:' + name, name=name, title=name, version=version, installed=True, managed=True)
+        folder = self.x.DATA / 'callas-claude'
+        (folder / 'app').mkdir(parents=True); (folder / 'app/claude-desktop').touch(); (folder / 'versao').write_text('1.9.0\n')
+        self.put('rows', lambda platform: [row('epic', '1.0'), row('smart-video', '2.1'), row('discord', '1')])
+        self.put('published_video', lambda: ('2.1', '', '')); self.put('published_epic', lambda: ('1.1', '', 1))
+        self.answers(curl=(0, 'Package: claude-desktop\nVersion: 1.9.0\n\nPackage: claude-desktop\nVersion: 1.10.0\n'))
+        self.assertEqual(self.x.central_updates(ARCH), (['extra:epic', 'claude'], []))
+        (folder / 'versao').write_text('1.10.0\n')
+        self.assertEqual(self.x.central_updates(ARCH), (['extra:epic'], []))
+
+
 class DiscordTests(ExtrasCase):
     def existing(self, folder):
         folder.mkdir(parents=True)

@@ -211,17 +211,19 @@ def restore(user, ids):
 
 def update_one(user, key):
     entry = next((option for entry in defaults() for option in versions(entry) if identity(option) == key), None)
-    if entry is None or entry['source'] == 'plasmoid':
+    kind, _, name = key.partition(':')
+    # A Flatpak is isolated from the system: any installed one can be updated alone, in the catalog or not.
+    alone = entry is None and kind == 'flatpak' and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', name)
+    if not alone and (entry is None or entry['source'] == 'plasmoid'):
         raise ValueError('Aplicativo fora do catálogo de atualizações.')
     apps = apps_module()
-    kind, name = key.split(':', 1)
     installed = apps.inventory()
     if name not in installed[kind]:
         raise ValueError('Instale o aplicativo antes de atualizá-lo.')
     if kind == 'flatpak':
         apps.command(['/usr/bin/flatpak', 'update', '--system', '--noninteractive',
                       '--assumeyes', '--', 'app/' + name])
-        print(f'{entry["title"]}: atualização verificada.', flush=True)
+        print(f'{entry["title"] if entry else name}: atualização verificada.', flush=True)
         return
     candidate = metadata(entry, installed)['available']
     current = installed[kind][name]

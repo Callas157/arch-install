@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.98.0 — 2026-12-27
+
+- **Central de cara nova**: a tela inicial tem o emblema no centro e seis áreas: Atualizar, Programas, Aparência, Jogos e vídeo, Monitores e janelas e Cuidar do PC. As três abas saíram, e cada função fica dentro da área dela.
+- **O PC em uma linha**: kernel, NVIDIA, Plasma, sessão, processador, placa de vídeo, memória e armazenamento ficam embaixo, sem ocupar a tela.
+- **Dois temas para a Central**: em Configurações, no topo, escolha **Asas**, **Colunas** ou **Aleatório**. No Aleatório, o tema troca toda vez que a Central abre, mesmo que ela tenha ficado ao lado do relógio.
+- **Atualizar programas**: no lugar de Atualizar Flatpaks, uma lista só com o que tem versão nova, mesmo que não tenha sido instalado pela Central. Flatpaks atualizam ali, um por um ou todos.
+- **Programas nativos vão com o sistema**: a lista mostra quais têm versão nova, e eles atualizam junto com Atualizar sistema. Atualizar só um deles pode quebrar os outros.
+
 ## 3.97.0 — 2026-12-27
 
 - **O som das notificações toca durante o jogo**: na instalação limpa, o Não perturbe vem desligado. O KDE ligava sozinho quando um jogo abria em tela cheia, e também ao compartilhar ou espelhar a tela, e isso tirava o som.
