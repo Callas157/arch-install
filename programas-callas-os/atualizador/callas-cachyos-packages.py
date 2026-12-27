@@ -282,6 +282,50 @@ def driver_targets(targets):
     return drivers
 
 
+def package_driver(target):
+    """The exact driver version that a CachyOS NVIDIA module package was built for."""
+    versions = set(re.findall(r'(?<!\S)nvidia-utils=([^\s-]+)', output('/usr/bin/pacman', '-Si', '--', target.partition('=')[0])))
+    if len(versions) != 1:
+        raise ValueError('Não consegui identificar o driver exigido por ' + target)
+    return versions.pop().split(':', 1)[-1]
+
+
+def older(targets, installed):
+    return {name for name, (_, version) in targets.items()
+            if name in installed and int(output('/usr/bin/vercmp', version, installed[name])) < 0}
+
+
+def updatable_targets(targets, installed):
+    """Split a profile update into what can change now and the packages that must wait.
+
+    Arch and CachyOS publish a new NVIDIA driver at different times. Each side may only
+    move with a driver that also serves the kernels of the other one.
+    """
+    behind = older(targets, installed)
+    kernels = {name for name in targets if name in {STANDARD_KERNEL, STANDARD_KERNEL + '-headers', EAC_KERNEL}
+               or name in STANDARD_MODULES | EAC_MODULES}
+    drivers = targets.keys() & NVIDIA_DRIVERS.keys()
+    cachyos = not kernels & behind
+    arch = True
+    if drivers:
+        current = installed['nvidia-utils'].split(':', 1)[-1].rsplit('-', 1)[0]
+        try:
+            driver_targets(targets)
+            offered = None if drivers & behind else targets['nvidia-utils'][1].split(':', 1)[-1].rsplit('-', 1)[0]
+        except ValueError:
+            offered = None
+        required = {package_driver(targets[name][0]) for name in kernels & set(KERNEL_MODULES.values())}
+        together = cachyos and offered is not None and required == {offered}
+        arch = together or offered == current
+        cachyos = together or (cachyos and required == {current})
+    waiting = set(behind)
+    if not cachyos:
+        waiting |= kernels
+    if not arch:
+        waiting |= drivers | {'linux', 'linux-headers', 'linux-lts', 'linux-lts-headers'}
+    return {name: target for name, target in targets.items() if name not in waiting}, waiting
+
+
 def guard_hooks(directory, allowed, upgrades=(), removals=()):
     hookdir = directory / 'hooks'
     hookdir.mkdir()

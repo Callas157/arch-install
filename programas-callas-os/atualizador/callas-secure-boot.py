@@ -1115,6 +1115,10 @@ def check_profiles():
             eac_certificate()
             verify_vendor_signature(EAC_SIGNED_LOADER)
             managed_file(image, source=EAC_SIGNED_LOADER)
+        # The entry follows the options of the Arch entry, which an update may change.
+        entry, expected = eac_paths()[1], eac_definition()
+        if entry.is_file() and entry.read_bytes() != expected:
+            managed_file(entry, content=expected)
         validate_eac(running=False, require_trust=False)
 
 

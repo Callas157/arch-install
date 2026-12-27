@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.91.2 — 2026-12-26
+
+- **Atualizar sistema** não para mais quando um driver NVIDIA novo sai antes no Arch ou antes no CachyOS. Os pacotes de kernel e driver que ainda não combinam ficam na versão atual, que continua funcionando, e o resto do sistema é atualizado. Quando os dois lados tiverem a mesma versão, a próxima atualização leva tudo junto.
+- O kernel do Fortnite acompanha as opções de boot da entrada principal. Se uma atualização mudar essas opções, a entrada dele é ajustada em vez de a verificação falhar.
+
 ## 3.91.1 — 2026-12-26
 
 - **Preparar para Fortnite** funciona em computadores com NVIDIA. O pacote `nvidia-open-dkms` não aceita outro driver NVIDIA instalado, e a instalação parava com "unresolvable package conflicts". Agora a Central o troca pelos módulos prontos do Arch e do CachyOS, na mesma versão, para o kernel principal, o LTS e o kernel do Fortnite.

@@ -58,6 +58,41 @@ class CachyosPackagesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'mesma versão'):
             packages.driver_targets(stack)
 
+    def split(self, *, arch='620.85.02', cachyos='620.85.02', eac='7.4-1'):
+        """Names that move and names that wait, with driver 620.85.02 and EAC 7.3 installed."""
+        drivers = ('nvidia-open', 'nvidia-open-lts', 'nvidia-utils', 'lib32-nvidia-utils')
+        offers = dict.fromkeys(drivers, arch + '-1') | {
+            'linux-cachyos-eac': eac, 'linux-cachyos-eac-nvidia-open': eac, 'systemd-boot-cachyos-signed': '264-1'}
+        installed = dict.fromkeys(drivers, '620.85.02-1') | {
+            'linux-cachyos-eac': '7.3-1', 'linux-cachyos-eac-nvidia-open': '7.3-1', 'systemd-boot-cachyos-signed': '263-1'}
+        queries = []
+
+        def output(*args):
+            if args[0].endswith('vercmp'):
+                new, old = ([int(part) for part in version.replace('-', '.').split('.')] for version in args[1:])
+                return str((new > old) - (new < old))
+            queries.append(args[-1])
+            return f'Depends On      : linux-cachyos-eac={eac}  nvidia-utils={cachyos}  libglvnd\n'
+
+        with patch.object(packages, 'output', side_effect=output):
+            targets, waiting = packages.updatable_targets(
+                {name: (f'repo/{name}={version}', version) for name, version in offers.items()}, installed)
+        # Pacman does not find a package queried together with its version.
+        self.assertEqual(queries, ['repo/linux-cachyos-eac-nvidia-open'])
+        self.assertIn('systemd-boot-cachyos-signed', targets)
+        return 'linux-cachyos-eac' in targets, 'nvidia-utils' in targets and 'linux' not in waiting
+
+    def test_update_moves_each_side_only_with_a_driver_that_serves_both(self):
+        self.assertEqual(self.split(), (True, True))
+        self.assertEqual(self.split(arch='621.10', cachyos='621.10'), (True, True))
+        self.assertEqual(self.split(arch='621.10'), (True, False))
+        self.assertEqual(self.split(cachyos='621.10'), (False, True))
+        self.assertEqual(self.split(arch='621.10', cachyos='622.10'), (False, False))
+
+    def test_outdated_mirror_makes_only_its_packages_wait(self):
+        self.assertEqual(self.split(eac='7.2-1'), (False, True))
+        self.assertEqual(self.split(arch='619.10'), (True, False))
+
     def test_only_the_replaced_driver_may_be_removed(self):
         targets = {name: (f'extra/{name}={version}', version) for name, version in {
             'nvidia-open': '620.85.02-8', 'nvidia-open-lts': '1:620.85.02-7', 'nvidia-utils': '620.85.02-1',

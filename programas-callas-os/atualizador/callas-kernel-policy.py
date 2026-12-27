@@ -504,13 +504,14 @@ def update_profiles(arguments, installed, hooks, preserve, env):
         raise RuntimeError('Ative um repositório CachyOS compatível com esta CPU para atualizar o perfil.')
     standard, eac = (name in installed for name in PROFILE_KERNELS)
     profile = 'with-eac' if standard and eac else 'standard' if standard else 'eac'
-    targets = packages.profile_targets(profile, installed, repositories)
-    for name, (_, version) in targets.items():
-        if name in installed and int(packages.output('/usr/bin/vercmp', version, installed[name])) < 0:
-            raise RuntimeError(f'O repositório oferece uma versão anterior de {name}. Confira os espelhos.')
+    targets, waiting = packages.updatable_targets(packages.profile_targets(profile, installed, repositories), installed)
+    if waiting:
+        print('Aguardando versões compatíveis entre o Arch e o CachyOS. Estes pacotes continuam na versão atual, '
+              'que segue funcionando: ' + ', '.join(sorted(waiting)) + '. O restante do sistema será atualizado.',
+              flush=True)
     driver_targets = packages.driver_targets(targets)
     selection = [target for target, _ in targets.values()]
-    pinned = preserve - driver_targets
+    pinned = (preserve | waiting) - driver_targets
     options = ['-Su', *arguments]
     if pinned:
         options.append('--ignore=' + ','.join(sorted(pinned)))
