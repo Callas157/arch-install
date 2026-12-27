@@ -15,22 +15,22 @@ Releia a seção “Regra obrigatória: cada opção respeita seu escopo” em [
 
 ## 2. Identificar a entrega e o seu número
 
-**Regra do usuário, de 2026-12-27:** o número que as pessoas veem muda uma vez por mês, qualquer que seja a mudança. A regra completa está em [AGENTS.md](../AGENTS.md), “Versionamento público do Callas OS”.
+**Regra do usuário, de 2026-12-27:** o número que as pessoas veem muda a cada 50 entregas, qualquer que seja a mudança. A regra completa está em [AGENTS.md](../AGENTS.md), “Versionamento público do Callas OS”.
 
 Uma entrega pode conter vários commits. Verifique primeiro se ela já recebeu um número. Corrigir ou complementar a mesma entrega antes de publicar não cria outro.
 
 | Entrega | VERSION | Na tela |
 | --- | --- | --- |
 | Só documentação ou organização de pastas | Não muda | Não muda |
-| Qualquer outra, no mesmo mês da anterior | `4.0.3 → 4.0.4` | Continua `4.0` |
-| A primeira de um novo mês | `4.0.4 → 4.1.0` | `4.1` |
-| A primeira de um novo mês, depois de `.9` | `4.9.6 → 5.0.0` | `5.0` |
+| Qualquer outra | `4.0.3 → 4.0.4` | Continua `4.0` |
+| A seguinte à de final `.49` | `4.0.49 → 4.1.0` | `4.1` |
+| A seguinte à de final `.9.49` | `4.9.49 → 5.0.0` | `5.0` |
 
 Com a `main` atualizada, execute `python3 programas-callas-os/instrucoes/proxima-versao.py`: ele mostra o título pronto para o CHANGELOG, com o número e a data de Brasília. Ponha o mesmo número em VERSION. Se outra entrega entrar na `main` antes da sua, execute de novo.
 
 Considere o conjunto da entrega, não o número de arquivos, commits ou pacotes. Atualizar pacotes comuns do Arch, kernel ou aplicativos não aumenta a versão do Callas OS. Melhorias exclusivas do cliente Codex opcional, seu pacote e a referência/SHA-256 do download na Central seguem a versão própria do cliente e não incrementam a versão do sistema, conforme a regra específica em AGENTS.md.
 
-Se a versão remota já for `4.0.7`, a próxima entrega do mês será `4.0.8`, mesmo que você lembre de `4.0.2`. Não reduza a versão nem compense entregas anteriores. Uma instrução explícita para manter uma versão é uma exceção apenas para aquela entrega.
+Se a versão remota já for `4.0.7`, a próxima entrega será `4.0.8`, mesmo que você lembre de `4.0.2`. Não reduza a versão nem compense entregas anteriores. Uma instrução explícita para manter uma versão é uma exceção apenas para aquela entrega.
 
 ## 3. Fazer o backup obrigatório antes de alterar o instalador
 

@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.2 — 2026-12-27
+
+- **O número muda a cada 50 atualizações**: a 4.0 reúne 50, a 4.1 mais 50, e assim por diante. Não importa o tipo nem o tamanho de cada uma.
+
 ## 4.0.1 — 2026-12-27
 
 - **Desinstalar aplicativos de cara nova**: agora combina com Programas. Cada aplicativo é um cartão com ícone, versão, situação e origem.
@@ -8,7 +12,7 @@
 
 ## 4.0.0 — 2026-12-27
 
-- **A Central agora é 4.0**: o número deixou de subir a cada ajuste. Ele muda uma vez por mês: 4.0, depois 4.1, 4.2, até 4.9, e então 5.0.
+- **A Central agora é 4.0**: o número deixou de subir a cada ajuste. Depois da 4.0 vem a 4.1, a 4.2, até a 4.9, e então a 5.0.
 - **Só dois números na tela**: vale para o botão do topo, a tela inicial, os avisos e o Histórico.
 - **As novidades continuam chegando na hora**: dentro da mesma versão, o botão mostra Nova atualização.
 - **Histórico mais curto**: o que chegou na mesma versão aparece junto, em um bloco só.

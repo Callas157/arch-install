@@ -134,10 +134,10 @@ Por pedido explícito do usuário em 2026-12-26, Steam, Discord e navegadores **
 
 ## Versionamento público do Callas OS
 
-**Regra do usuário, de 2026-12-27, que substitui a anterior:** o número que aparece para as pessoas anda pelo calendário, uma vez por mês, e não pelo que mudou. Vale para toda entrega: visual, programa, correção, adição ou remoção, na Central ou no Callas OS.
+**Regra do usuário, de 2026-12-27, que substitui a anterior:** o número que aparece para as pessoas anda a cada 50 entregas, e não pelo que mudou. Vale para toda entrega: visual, programa, correção, adição ou remoção, na Central ou no Callas OS.
 
-- **Na tela, dois números:** `4.0`, `4.1` … `4.9`, `5.0`. A primeira entrega de cada mês (horário de Brasília) avança um passo; depois de `.9` vem o próximo número inteiro. Mês sem entrega não gasta número.
-- **Em `atualizador/VERSION`, três números:** `4.0.0`, `4.0.1`, `4.0.2`… O terceiro conta as entregas do mês, sobe um em cada entrega e volta a zero quando o passo muda. A Central compara os três para oferecer a atualização. Ele não aparece no botão, nos avisos, na tela inicial nem nos títulos do Histórico.
+- **Na tela, dois números:** `4.0`, `4.1` … `4.9`, `5.0`. Cada número reúne 50 entregas, e a seguinte avança um passo; depois de `.9` vem o próximo número inteiro.
+- **Em `atualizador/VERSION`, três números:** `4.0.0`, `4.0.1`, `4.0.2`… O terceiro conta as entregas, de 0 a 49: sobe um em cada uma e volta a zero quando o passo muda (`4.0.49 → 4.1.0`). A Central compara os três para oferecer a atualização. Ele não aparece no botão, nos avisos, na tela inicial nem nos títulos do Histórico.
 - **Não escolha o número.** Use o que `python3 programas-callas-os/instrucoes/proxima-versao.py` mostrar, com a `main` atualizada. Um recurso grande não adianta o passo; só um pedido explícito do usuário adianta.
 - Uma entrega pode reunir vários commits e recebe um único número. Prefira juntar o que ficar pronto na mesma tarefa.
 - Mudanças apenas em documentação ou organização de pastas não mudam a versão.
@@ -165,7 +165,7 @@ Não crie instaladores em Documentos, salvo novo pedido explícito do usuário.
 3. Use essa versão como referência, mesmo que outro agente tenha publicado alterações desde sua última participação.
 4. Não use a versão lembrada de uma conversa antiga.
 
-Se a memória indicar `4.0.2`, mas o repositório já estiver em `4.0.7`, a próxima entrega do mês será `4.0.8`. Não volte para `4.0.3` nem tente compensar entregas anteriores.
+Se a memória indicar `4.0.2`, mas o repositório já estiver em `4.0.7`, a próxima entrega será `4.0.8`. Não volte para `4.0.3` nem tente compensar entregas anteriores.
 
 ### Antes de publicar
 
