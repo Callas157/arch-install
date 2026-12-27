@@ -81,6 +81,10 @@ main() {
     if [[ -f $app/callas-lugares.py && -x $app/venv/bin/python ]]; then
         "$app/venv/bin/python" "$app/callas-lugares.py" --remover || printf 'Aviso: os lugares das janelas não foram removidos.\n' >&2
     fi
+    # Os ícones dos jogos ficam; só para de observar os atalhos novos.
+    if [[ -f $app/callas-icones-steam.py ]]; then
+        python3 -I -S "$app/callas-icones-steam.py" --remover || printf 'Aviso: a correção dos ícones da Steam não foi removida.\n' >&2
+    fi
     # Tira o ícone ao lado do relógio e o início junto com o sistema.
     if [[ -f $app/callas-bandeja.py ]]; then
         python3 -I -S "$app/callas-bandeja.py" --remover || printf 'Aviso: o ícone da bandeja não foi removido.\n' >&2

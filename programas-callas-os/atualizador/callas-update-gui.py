@@ -219,6 +219,7 @@ CLAUDE_PACKAGE = Path('/usr/lib/claude-desktop/claude-desktop')
 EXTRAS_HELPER = Path(__file__).resolve().with_name('callas-extras.py')
 WINDOWS_HELPER = Path(__file__).resolve().with_name('callas-lugares.py')
 TRAY_HELPER = Path(__file__).resolve().with_name('callas-bandeja.py')
+GAME_ICONS_HELPER = Path(__file__).resolve().with_name('callas-icones-steam.py')
 
 
 def load_tray():
@@ -6797,6 +6798,10 @@ def main():
         # The Smart Video already installed also receives what the new version changed.
         video = helper_command(EXTRAS_HELPER, '--videos-renovar')
         QTimer.singleShot(5000, window, lambda: QProcess.startDetached(video[0], video[1:]))
+    if GAME_ICONS_HELPER.is_file():
+        # Steam games that came from another disk receive their own icons in the shortcuts.
+        icons = helper_command(GAME_ICONS_HELPER, '--iniciar')
+        QTimer.singleShot(3500, window, lambda: QProcess.startDetached(icons[0], icons[1:]))
     tray = load_tray()
     if tray is not None and tray.background(): start_tray(tray)
     for option, name in WINDOW_OPTIONS.items():

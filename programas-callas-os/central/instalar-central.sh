@@ -79,6 +79,7 @@ programs=(
     central/callas-extras.py
     janelas/callas-lugares.py
     central/callas-bandeja.py
+    central/callas-icones-steam.py
     claude/instalar-claude.sh
 )
 resources=(

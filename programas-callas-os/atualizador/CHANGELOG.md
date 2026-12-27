@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.92.2 — 2026-12-26
+
+- **Ícones dos jogos da Steam**: os atalhos que apareciam com o símbolo da Steam voltam a ter o ícone de cada jogo, na área de trabalho e no menu. A Central corrige sozinha ao abrir. Um ícone que você escolheu não é trocado.
+- **Jogos que vieram de outro HD**: atalhos criados depois também são corrigidos, em alguns segundos. No Callas OS, isso já funciona desde o primeiro login da instalação limpa.
+- A causa mais provável: a Steam só guarda o ícone quando instala o jogo naquele sistema. Com o jogo já pronto em outro HD, o ícone não existe na instalação nova. A Central lê no catálogo da Steam qual é o certo e, se ele não estiver no PC, baixa da própria Steam.
+
 ## 3.92.1 — 2026-12-26
 
 - **Atualizar sistema** não para mais quando um driver NVIDIA novo sai antes no Arch ou antes no CachyOS. Os pacotes de kernel e driver que ainda não combinam ficam na versão atual, que continua funcionando, e o resto do sistema é atualizado. Quando os dois lados tiverem a mesma versão, a próxima atualização leva tudo junto.

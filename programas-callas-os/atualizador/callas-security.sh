@@ -22,7 +22,7 @@ if [[ ${2:-} == --appearance-only ]]; then
   exit 0
 fi
 
-for name in callas-widget.py relogio-moderno.plasmoid relogio-japones.plasmoid callas-extras.py callas-lugares.py callas-bandeja.py smart-video-pt_BR.po callas-perifericos.tar.gz callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh callas-secure-boot.service callas-secure-boot.initcpio; do
+for name in callas-widget.py relogio-moderno.plasmoid relogio-japones.plasmoid callas-extras.py callas-lugares.py callas-bandeja.py callas-icones-steam.py smart-video-pt_BR.po callas-perifericos.tar.gz callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh callas-secure-boot.service callas-secure-boot.initcpio; do
   [[ -f $stage/$name && ! -L $stage/$name && $(stat -c %u "$stage/$name") == 0 ]] || {
     echo "Arquivo verificado ausente/inseguro: $name" >&2; exit 1;
   }
@@ -174,6 +174,18 @@ install -o root -g root -m 0755 "$stage/callas-hd500-reparar.sh" /usr/local/libe
 install -d -m 0755 /etc/xdg/autostart
 install -o root -g root -m 0755 "$stage/callas-steam-libraries.py" /usr/local/libexec/callas-steam-libraries
 install -o root -g root -m 0644 "$stage/callas-steam-libraries.desktop" /etc/xdg/autostart/callas-steam-libraries.desktop
+# Part of the Central: also covers a clean installation where the Central was never opened.
+cat > /etc/xdg/autostart/callas-icones-steam.desktop <<'STEAM_ICONS'
+[Desktop Entry]
+Type=Application
+Name=Ícones dos jogos da Steam no Callas OS
+Exec=/usr/bin/python3 /usr/local/lib/callas-update/callas-icones-steam.py --iniciar
+TryExec=/usr/local/lib/callas-update/callas-icones-steam.py
+OnlyShowIn=KDE;
+NoDisplay=true
+StartupNotify=false
+STEAM_ICONS
+chmod 0644 /etc/xdg/autostart/callas-icones-steam.desktop
 
 cat > /etc/pacman.d/hooks/95-callas-browser-defaults.hook <<'BROWSER_HOOK'
 [Trigger]
