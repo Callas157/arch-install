@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 3.99.0 — 2026-12-27
+
+- **Limpeza e manutenção**: é o novo nome de Cuidar do PC. O que ficava escondido em Diagnóstico subiu para essa página, ao lado de Limpeza segura e Armazenamento.
+- **O resultado aparece ali mesmo**: limpeza, uso do disco, pacotes órfãos e reparos mostram o andamento e o resultado embaixo dos botões. Nada mais abre o Histórico nem uma janela no meio da tela.
+- **Relatórios fáceis de ler**: espaço no disco, cópias de segurança e máquinas virtuais aparecem com nome e tamanho.
+- **Pacotes órfãos com botão**: a lista diz o que é cada pacote. Eles só saem se você clicar em Remover.
+- **Histórico separado por tipo**: escolha Atualizações, Programas, Limpeza, Diagnósticos ou Outros.
+- **Sem atalhos repetidos**: Abrir ao ligar o PC e Configurações do KDE saíram, porque só abriam telas do próprio KDE.
+
 ## 3.98.0 — 2026-12-27
 
 - **Central de cara nova**: a tela inicial tem o emblema no centro e seis áreas: Atualizar, Programas, Aparência, Jogos e vídeo, Monitores e janelas e Cuidar do PC. As três abas saíram, e cada função fica dentro da área dela.

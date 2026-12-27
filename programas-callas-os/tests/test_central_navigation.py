@@ -3,6 +3,8 @@ import gc
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -42,7 +44,7 @@ class NavigationTests(unittest.TestCase):
                     window.resize(*size); APP.processEvents()
                     cover = window.cover
                     self.assertEqual([plate.text() for plate in cover.plates], [
-                        'Atualizar', 'Programas', 'Aparência', 'Jogos e vídeo', 'Monitores e janelas', 'Cuidar do PC'])
+                        'Atualizar', 'Programas', 'Aparência', 'Jogos e vídeo', 'Monitores e janelas', 'Limpeza e manutenção'])
                     places = [cover.title.geometry() if cover.look == 'colunas' else cover.search.geometry(),
                               cover.instruments.geometry(), *(plate.geometry() for plate in cover.plates)]
                     for index, place in enumerate(places):
@@ -101,7 +103,7 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual([tool[0] for heading, tools in groups if heading in window.areas for tool in tools],
                                  [tile.text() for tile in window.buttons])
                 self.assertTrue(all(tool[2] and callable(tool[3]) for _heading, tools in groups for tool in tools))
-                self.assertEqual([len(tools) for _heading, tools in groups], [2, 1, 5] if portable else [2, 3, 5])
+                self.assertEqual([len(tools) for _heading, tools in groups], [2, 1, 3] if portable else [2, 3, 6])
 
     def test_each_plate_opens_its_area_and_back_returns_to_the_first_screen(self):
         for portable in (False, True):
@@ -123,10 +125,10 @@ class NavigationTests(unittest.TestCase):
 
     def test_a_tool_returns_to_its_area_and_escape_or_the_mouse_to_the_first_screen(self):
         window = gui.Window(); window.show()
-        for leave in (lambda: QTest.keyClick(window, gui.Qt.Key_Escape), lambda: QTest.mouseClick(window.areas['Cuidar do PC'], gui.Qt.BackButton)):
-            window.open_area('Cuidar do PC')
-            window.maintenance(); window.active_page.reject()
-            self.assertIs(window.home_page.currentWidget(), window.areas['Cuidar do PC'])
+        for leave in (lambda: QTest.keyClick(window, gui.Qt.Key_Escape), lambda: QTest.mouseClick(window.areas['Limpeza e manutenção'], gui.Qt.BackButton)):
+            window.open_area('Limpeza e manutenção')
+            window.open_page(gui.GamesPage); window.active_page.reject()
+            self.assertIs(window.home_page.currentWidget(), window.areas['Limpeza e manutenção'])
             leave()
             self.assertIs(window.home_page.currentWidget(), window.cover)
 
@@ -186,7 +188,7 @@ class NavigationTests(unittest.TestCase):
         self.assertTrue(page.catalog_panel.isVisible() and window.active_page is page)
 
     def test_every_distribution_shows_the_same_screen(self):
-        """A change of interface has to reach both modes. Only the kernel, the driver and the game report belong to Callas OS."""
+        """A change of interface has to reach both modes. Only the kernel, the driver and the reports and repairs of the system belong to Callas OS."""
         def screen(portable):
             with patch.object(gui, 'PORTABLE', portable), \
                     patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
@@ -196,6 +198,7 @@ class NavigationTests(unittest.TestCase):
                 plates = [(plate.text(), plate.geometry()) for plate in window.cover.plates]
                 groups = {heading: [tool[:2] for tool in tools] for heading, tools in window.workstation_tools()}
                 games = groups.pop('Jogos e vídeo')
+                groups['Limpeza e manutenção'] = groups['Limpeza e manutenção'][:2]
                 look = gui.AppearancePage(window)
                 choices = [box.text() for box in look.findChildren(gui.QCheckBox) if not box.isHidden()]
                 return (window.size(), bar, plates, groups, choices), [tool[0] for tool in games]
@@ -208,9 +211,9 @@ class NavigationTests(unittest.TestCase):
         window = gui.Window()
         for title, action in (('Espaço, backups e VMs', 'report'), ('Pacotes órfãos', 'orphans'),
                               ('Reparar Callas OS', 'callas'), ('Reaplicar modo manual', 'repair')):
-            window.maintenance()
+            window.open_area('Limpeza e manutenção')
             with patch.object(window, 'start') as start:
-                next(t for t in window.active_page.findChildren(gui.ToolTile) if t.text() == title).click()
+                next(t for t in window.areas['Limpeza e manutenção'].findChildren(gui.ToolTile) if t.text() == title).click()
             start.assert_called_once_with(action)
         with patch.object(gui.QTimer, 'singleShot'), patch.object(window, 'start') as start:
             window.open_page(gui.DisksPage)
@@ -269,7 +272,7 @@ class NavigationTests(unittest.TestCase):
             window.poll()
             self.assertEqual((tile.state, tile.message), ('running', 'Limpando o cache de pacotes'))
             tile.click()
-            self.assertIs(window.pages.currentWidget(), window.activity_page)
+            self.assertIs(window.pages.currentWidget(), window.home_page)
             window.navigate('home')
             self.assertIs(window.pages.currentWidget(), window.home_page)
             self.finish(window, 0, 'O que foi limpo:\n• Pacotes\nLimpeza segura concluída. Espaço liberado: cerca de 1,1 GiB.')
@@ -341,6 +344,89 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(window.notice.buttons[0].text(), 'Ver detalhes')
         window.notice.buttons[0].click()
         self.assertIs(window.pages.currentWidget(), window.activity_page)
+
+    def run_tool(self, window, action, script, **options):
+        popen = subprocess.Popen
+        with patch.object(gui, 'action_command', return_value=['/usr/bin/true']), patch.object(gui, 'package_state', return_value={}), \
+                patch.object(gui.subprocess, 'Popen', side_effect=lambda argv, **kw: popen([sys.executable, '-u', '-c', script], **kw)):
+            window.start(action, **options)
+            deadline = time.monotonic() + 8
+            while window.process is not None and time.monotonic() < deadline: APP.processEvents(); time.sleep(.01)
+        self.assertIsNone(window.process)
+
+    def test_maintenance_shows_its_result_in_its_own_page(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(gui, 'logs_folder', return_value=Path(temporary)):
+            window = gui.Window(); window.show(); window.open_area('Limpeza e manutenção')
+            self.assertTrue(window.results.isHidden())
+            report = ('Backups: /x\nCallas OS/a.tar.zst: 100.00 MiB\nCallas OS/b.tar.zst: 50.00 MiB\n'
+                      'Partição do sistema: 100.0 GiB usados; 200.0 GiB livres.\n1.0G\t/var/cache/pacman/pkg\n'
+                      'Inventário de VMs: não apaga\nPasta: /h\n2048.0 MiB usados | associação não confirmada | /h/win.iso\n')
+            self.run_tool(window, 'report', f'print({report!r})')
+            self.assertIs(window.pages.currentWidget(), window.home_page)
+            self.assertIs(window.home_page.currentWidget(), window.areas['Limpeza e manutenção'])
+            self.assertTrue(window.live.isVisible() and window.results.isAncestorOf(window.live))
+            text = window.live.complete_text().split('Texto técnico')[0]
+            for piece in ('Disco do sistema: 107,4 GB usados, 214,7 GB livres', 'Pacotes baixados: 1,1 GB',
+                          'Callas OS: 2 cópias, 157 MB', 'win.iso: 2,1 GB, sem máquina virtual conhecida'):
+                self.assertIn(piece, text)
+            # The same view is lent to the history and comes back.
+            window.show_activity()
+            self.assertTrue(window.live.isVisible() and window.activity_page.isAncestorOf(window.live))
+            window.close_activity()
+            self.assertTrue(window.live.isVisible() and window.results.isAncestorOf(window.live))
+            # The cleaning opens no question over the window.
+            self.run_tool(window, 'clean', "print('O que foi limpo:\\n• Pacotes: 1 GiB\\n\\nLimpeza segura concluída. Espaço liberado: 1 GiB.')")
+            self.assertFalse(window.notice.isVisible())
+            self.assertIn('Espaço liberado: 1 GiB', window.status.text())
+            self.assertEqual(window.live.explained[0]['heading'], 'O que foi limpo')
+            self.run_tool(window, 'clean', "print('No space left'); raise SystemExit(1)")
+            self.assertIs(window.home_page.currentWidget(), window.areas['Limpeza e manutenção'])
+            self.assertIn('Faltou espaço', window.live.complete_text())
+            # What belongs to another area does not appear here.
+            window.action = 'sistema'; window.show_cover(); window.open_area('Limpeza e manutenção')
+            self.assertTrue(window.results.isHidden())
+
+    def test_unused_packages_are_only_removed_when_the_list_is_the_one_seen(self):
+        def script(*names):
+            listed = '\n\n'.join(f'Nome                     : {name}\nDescrição                : Biblioteca {name}' for name in names)
+            return (f"print({'Candidatos a órfãos:' + chr(10) + listed!r}); a = input('Remover somente os pacotes acima? [s/N]: ');"
+                    "print('+ /usr/bin/pacman -R --noconfirm x' if a == 's' else 'Nenhum pacote removido.')")
+        with tempfile.TemporaryDirectory() as temporary, patch.object(gui, 'logs_folder', return_value=Path(temporary)):
+            window = gui.Window(); window.show(); window.open_area('Limpeza e manutenção')
+            self.run_tool(window, 'orphans', script('liba', 'libb'))
+            self.assertIn('Nenhum pacote removido', window.details.toPlainText())
+            self.assertEqual((window.live.choice.isVisible(), window.live.choice.text()), (True, 'Remover estes 2 pacotes'))
+            self.assertIn('liba: Biblioteca liba', window.live.complete_text())
+            with patch.object(window, 'start') as start: window.live.choice.click()
+            start.assert_called_once_with('orphans', remove=('liba', 'libb'))
+            self.run_tool(window, 'orphans', script('liba', 'libc'), remove=('liba', 'libb'))
+            self.assertIn('Nenhum pacote removido', window.details.toPlainText())
+            self.assertIn('A lista mudou', window.status.text())
+            self.run_tool(window, 'orphans', script('liba', 'libc'), remove=('liba', 'libc'))
+            self.assertIn('pacman -R', window.details.toPlainText())
+            self.assertEqual((window.status.text(), window.live.choice.isVisible()), ('2 pacotes removidos.', False))
+
+    def test_history_is_split_by_kind(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            for name, text in (('Manutencao/a.log', 'Inventário de VMs: x\n'),
+                               ('Manutencao/b.log', 'Limpeza segura concluída. Espaço liberado: cerca de 2 MiB. Órfãos, VMs, ISOs ficam.\n'),
+                               ('Manutencao/c.log', 'Nenhum candidato a remoção automática\n'),
+                               ('Aplicativos/d.log', 'Desinstalar: Spotify | flatpak:x\nCódigo: 0\nok\n'),
+                               ('Aplicativos/e.log', 'Atualizar: programas\nCódigo: 0\nok\n'), ('Kernel Linux/f.log', 'x\n')):
+                (folder / name).parent.mkdir(exist_ok=True); (folder / name).write_text(text)
+                os.utime(folder / name, (1000 - ord(name[-5]), 1000 - ord(name[-5])))
+            with patch.object(gui, 'logs_folder', return_value=folder):
+                window = gui.Window(); window.show(); window.show_activity()
+                def titles(): return [window.history_list.item(row).text().split('\n')[0] for row in range(window.history_list.count())]
+                self.assertEqual(len(titles()), 6)
+                for kind, expected in (('Diagnósticos', ['Espaço, backups e VMs']), ('Limpeza', ['Limpeza segura', 'Pacotes órfãos']),
+                                       ('Programas', ['Desinstalar Spotify']), ('Atualizações', ['Atualizar programas']), ('Outros', ['Kernel Linux'])):
+                    window.history_filters[kind].click()
+                    self.assertEqual(titles(), expected)
+                    self.assertEqual([name for name, button in window.history_filters.items() if button.isChecked()], [kind])
+                window.close_activity(); window.show_activity()
+                self.assertEqual(window.history_kind, 'Tudo')
 
     def test_history_reads_new_and_old_logs_without_program_output(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -454,7 +540,7 @@ class NavigationTests(unittest.TestCase):
     def test_submenus_share_one_window_and_back_returns_home(self):
         window = gui.Window(); window.show()
         with patch.object(gui.QDialog, 'exec'), patch.object(gui.QTimer, 'singleShot'), patch.object(gui.MonitorDialog, 'detect'):
-            for open_page in (window.maintenance, window.uninstall_apps, window.monitors):
+            for open_page in (lambda: window.open_page(gui.GamesPage), window.uninstall_apps, window.monitors):
                 open_page(); APP.processEvents()
                 page = window.pages.currentWidget()
                 self.assertIsNot(page, window.home_page)
@@ -669,13 +755,10 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[:2], (['--remove', 'native', 'spotify'], True))
             self.assertEqual(run.call_count, 1)
 
-    def test_maintenance_and_native_update_return_to_main_progress(self):
+    def test_native_update_goes_with_the_system(self):
         window = gui.Window()
         with patch.object(window, 'start') as start:
-            window.maintenance(); window.active_page.choose('report')
-            self.assertIs(window.pages.currentWidget(), window.home_page)
-            start.assert_called_once_with('report')
-            start.reset_mock(); window.native_apps(); page = window.active_page
+            window.native_apps(); page = window.active_page
             page.apps = [dict(id='native:steam', name='steam', title='Steam', icon='', description='', source='native',
                               version='1', installed=True, updatable=False)]
             page.render_cards(); page.update_program(page.apps[0])

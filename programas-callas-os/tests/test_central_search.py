@@ -64,11 +64,12 @@ class SearchTests(unittest.TestCase):
         for portable in (True, False):
             with self.subTest(portable=portable):
                 window = self.window(portable)
-                for text, title in (('diagnostico', 'Diagnóstico'), ('DISCORD', 'Discord'), ('instalar steam', 'Steam'),
+                for text, title in (('diagnostico', 'Diagnóstico' if portable else 'Diagnóstico de jogo'), ('DISCORD', 'Discord'), ('instalar steam', 'Steam'),
                                     ('violet', 'Violet Glass'), ('papel de parede', 'Wallpaper'),
-                                    ('wifi', 'Configurações do KDE'), ('historico', 'Histórico'),
+                                    ('historico', 'Histórico'),
                                     ('como limpar o cache', 'Limpeza segura'), ('armazenameto', 'Armazenamento')):
                     self.assertIn(title, self.ask(window, text)[:1 if text != 'papel de parede' else 2], text)
+                self.assertEqual('Espaço, backups e VMs' in self.ask(window, 'diagnostico'), not portable)
                 self.assertEqual('Reparar Callas OS' in self.ask(window, 'reparar'), not portable)
 
     def test_every_word_has_its_result_and_nothing_found_says_so(self):

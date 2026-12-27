@@ -1477,7 +1477,8 @@ def write_log(text, category='Aplicativos'):
 
 # Name and log folder of what runs in the first tab.
 OPERATIONS = {'sistema': ('Atualizar sistema', 'Sistema'), 'flatpaks': ('Atualizar programas', 'Aplicativos'),
-              'clean': ('Limpeza segura', 'Manutenção'), 'report': ('Diagnóstico', 'Manutenção'),
+              'clean': ('Limpeza segura', 'Manutenção'),
+              'report': ('Diagnóstico' if PORTABLE else 'Espaço, backups e VMs', 'Manutenção'),
               'central': ('Atualizar a Central', 'Central'), 'dolphin-glass': ('Vidro do Dolphin', 'Aplicativos'),
               'codex': ('Codex', 'Aplicativos'), 'callas': ('Atualizar Callas OS', 'Sistema'),
               'orphans': ('Pacotes órfãos', 'Manutenção'), 'games': ('Diagnóstico de jogo', 'Manutenção'),
@@ -3117,31 +3118,6 @@ class KernelDialog(QDialog):
                                        'Aplicar')
 
 
-# What only Callas OS has and is rarely needed, behind the Diagnóstico button.
-MAINTENANCE_ACTIONS = (
-    ('Espaço, backups e VMs', 'folder-open', 'Mostra o que ocupa o disco', 'report'),
-    ('Pacotes órfãos', 'applications-all', 'Mostra o que ficou sem uso', 'orphans'),
-    ('Reparar Callas OS', 'tools-wizard', 'Confere os arquivos e repõe o que faltar', 'callas'),
-    ('Reaplicar modo manual', 'appointment-soon', 'Nada atualiza sozinho', 'repair'),
-)
-
-
-class MaintenanceDialog(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        layout = QVBoxLayout(self); layout.setContentsMargins(24, 18, 24, 20); layout.setSpacing(12)
-        page_heading(layout, 'Diagnóstico', 'view-list-details', 'Consultas e reparos do Callas OS.',
-                     back=back_button(self.reject))
-        grid = QGridLayout(); grid.setSpacing(8); layout.addLayout(grid)
-        for i, (title, icon, description, action) in enumerate(MAINTENANCE_ACTIONS):
-            tile = ToolTile(title, icon, description, lambda checked=False, a=action: self.choose(a))
-            grid.addWidget(tile, i // 2, i % 2)
-        layout.addStretch()
-
-    def choose(self, action):
-        self.accept(); self.controller.start(action)
-
-
 CENTRAL_STYLE = '''
     QWidget { font-size: 14px; }
     QFrame#windowFrame { background: #050506; border: 1px solid #343c44; border-radius: 15px; }
@@ -4625,6 +4601,80 @@ def explain_packages(text):
     return [{'heading': 'O que mudou', 'items': items}] if items else []
 
 
+def maintenance_title(text):
+    """Callas OS keeps the maintenance in one folder, without the name of what was done."""
+    return next((title for mark, title in (
+        ('Limpeza segura concluída', 'Limpeza segura'), ('Inventário de VMs', 'Espaço, backups e VMs'),
+        ('Candidatos a órfãos', 'Pacotes órfãos'), ('Nenhum candidato a remoção', 'Pacotes órfãos')) if mark in text), None)
+
+
+def size_text(mebibytes):
+    megabytes = mebibytes * 1.048576
+    return f'{megabytes / 1000:.1f} GB'.replace('.', ',') if megabytes >= 1000 else f'{megabytes:.0f} MB' if megabytes >= 1 else 'menos de 1 MB'
+
+
+def orphan_packages(text):
+    """[(name, what it is)] of the packages listed as unused."""
+    found = []
+    for block in re.split(r'\n\s*\n', text):
+        name = re.search(r'^(?:Name|Nome)\s*: (\S+)', block, re.MULTILINE)
+        about = re.search(r'^(?:Description|Descrição)\s*: (.+)', block, re.MULTILINE)
+        if name: found.append((name[1], about[1].strip() if about else ''))
+    return found
+
+
+def explain_maintenance(text):
+    """The cleaning and the reports of Callas OS, in simple words."""
+    title = maintenance_title(text)
+    if title == 'Pacotes órfãos':
+        packages = orphan_packages(text)
+        if not packages:
+            return [{'heading': 'Nada sobrando', 'items': [simple_note('', 'Todos os pacotes instalados estão em uso ou são protegidos.')]}]
+        removed = '/usr/bin/pacman -R ' in text
+        return [{'heading': 'O que foi removido' if removed else 'Instalados e sem uso', 'items': [simple_note(*package) for package in packages]}]
+    if title == 'Limpeza segura' and 'O que foi limpo:' not in text:
+        pruned = re.search(r'(\d+) \S+ [^\n(]*\([^\n:]*: ([^)\n]+)\)', text)
+        items = [simple_note('Pacotes antigos baixados', f'{pruned[1]} removidos, {pruned[2].replace(".", ",")}.' if pruned else 'Nenhum para remover.'),
+                 simple_note('Arquivos temporários e cache de kernels', 'Os antigos foram removidos.')]
+        backups = re.search(r'^Backups após rotação: ([\d.]+) MiB', text, re.MULTILINE)
+        if backups: items.append(simple_note('Cópias de segurança', f'As mais novas ficaram: {size_text(float(backups[1]))}.'))
+        return [{'heading': 'O que foi limpo', 'items': items},
+                {'heading': 'O que foi mantido', 'items': [simple_note('', 'Seus arquivos, programas, máquinas virtuais, ISOs e dados do navegador e dos jogos.')]}]
+    if title != 'Espaço, backups e VMs': return []
+    space, copies, machines = [], [], []
+    disk = re.search(r'^Partição do sistema: ([\d.]+) GiB usados; ([\d.]+) GiB livres', text, re.MULTILINE)
+    if disk: space.append(('Disco do sistema', '{} usados, {} livres'.format(*(size_text(float(value) * 1024) for value in disk.groups()))))
+    for number, unit, path in re.findall(r'^([\d.,]+)([KMGT]?)\t(/.+)$', text, re.MULTILINE):
+        name = ('Pacotes baixados' if path.endswith('/pacman/pkg') else 'Registros do sistema' if path.startswith('/var/log') else
+                'Registros da Central' if path.endswith('Callas OS Logs') else path)
+        space.append((name, size_text(float(number.replace(',', '.')) * {'': 1 / 1024**2, 'K': 1 / 1024, 'M': 1, 'G': 1024, 'T': 1024**2}[unit])))
+    for name, size in re.findall(r'^([^/\n:][^\n:]*/[^\n]+): ([\d.]+) MiB$', text, re.MULTILINE):
+        copies.append((name.partition('/')[0], float(size)))
+    groups = {}
+    for name, size in copies: groups.setdefault(name, []).append(size)
+    for size, state, path in re.findall(r'^([\d.]+) MiB usados \| ([^|]+) \| (.+)$', text, re.MULTILINE):
+        machines.append(simple_note(Path(path).name, f'{size_text(float(size))}, ' + (
+            'usado por uma máquina virtual.' if state.startswith('associado') else 'sem máquina virtual conhecida. Confira antes de apagar.')
+            + f' Fica em {Path(path).parent}'))
+    return [{'heading': 'Espaço no disco', 'facts': space, 'items': []},
+            {'heading': 'Cópias de segurança', 'items': [simple_note(name, f'{len(sizes)} ' + ('cópia' if len(sizes) == 1 else 'cópias') + f', {size_text(sum(sizes))}')
+                                                         for name, sizes in groups.items()] or [simple_note('', 'Nenhuma guardada.')]},
+            {'heading': 'Máquinas virtuais e ISOs', 'items': machines or [simple_note('', 'Nenhum arquivo encontrado.')]}]
+
+
+HISTORY_KINDS = ('Tudo', 'Atualizações', 'Programas', 'Limpeza', 'Diagnósticos', 'Outros')
+
+
+def record_kind(title, folder):
+    """In which part of the history an operation goes."""
+    if title.startswith(('Atualizar', 'Reparar Callas OS')): return 'Atualizações'
+    if title in ('Limpeza segura', 'Pacotes órfãos'): return 'Limpeza'
+    if title.startswith(('Diagnóstico', 'Espaço, backups')) or folder == 'Jogos': return 'Diagnósticos'
+    if title.startswith(('Instalar ', 'Desinstalar ')) or folder in ('Aplicativos', 'AUR'): return 'Programas'
+    if folder in ('Callas OS Update', 'Sistema e Pacman', 'Sistema', 'Central'): return 'Atualizações'
+    return 'Outros'
+
+
 def friendly_fact(name, value):
     if name == 'Secure Boot':
         value = 'Ligado' if 'enabled' in value else 'Desligado' if 'disabled' in value else value
@@ -4649,6 +4699,8 @@ def explain(record, folder):
         return summary, [{'heading': 'O que aconteceu', 'items': [simple_note('Você cancelou esta operação', 'O que já tinha terminado foi mantido.')]}]
     if state != 'done':
         return summary, []
+    sections = explain_maintenance(text)
+    if sections: return summary, sections
     update = explain_update(record, folder)
     if update: return update
     if re.match(r'(?:Desinstalar|Instalar) ', record['title']):
@@ -4689,10 +4741,16 @@ def read_record(path):
     if ended:
         state = state or ('done' if ended[-1] == '0' else 'failed')
         kind = re.search(r'^===== Atualização \((\w+),', body, re.MULTILINE)
-        title = title or {'sistema': 'Atualizar sistema', 'flatpaks': 'Atualizar Flatpaks'}.get(kind[1] if kind else '', 'Atualizar programas')
+        title = title or {'sistema': 'Atualizar sistema'}.get(kind[1] if kind else '', 'Atualizar programas')
     elif path.parent.name == 'Callas OS Update':
         title = title or 'Atualizar Callas OS'
         state = state or ('done' if version_after(body) else None)
+    if title is None and path.parent.name == 'Manutencao':
+        title = maintenance_title(body)
+        if 'Manutenção interrompida: ' in body: state = 'failed'
+        elif title: state = 'done'
+        freed = re.search(r'^Limpeza segura concluída\. ([^\n]+?\.) ', body, re.MULTILINE)
+        if freed: summary = freed[1]
     saved = path.stat().st_mtime
     moment = time.localtime(saved)
     return {'title': title or path.parent.name.replace('Manutencao', 'Manutenção'), 'state': state, 'summary': summary, 'text': body.strip(),
@@ -4870,6 +4928,9 @@ class OperationView(QWidget):
         restart.addStretch()
         self.restart_panel.hide()
         layout.addWidget(self.restart_panel)
+        self.choice = QPushButton('', objectName='danger')
+        self.choice.hide()
+        layout.addWidget(self.choice, alignment=Qt.AlignLeft)
         footer = QHBoxLayout()
         self.more_button = QPushButton('Mostrar tudo', objectName='link')
         self.more_button.clicked.connect(lambda: self.show_more(self.more_button.text() == 'Mostrar tudo'))
@@ -5351,7 +5412,8 @@ class ToolTile(QPushButton):
         painter.setFont(title)
         painter.setPen(self.palette().color(QPalette.Active if self.isEnabled() else QPalette.Disabled,
                                             QPalette.ButtonText))
-        painter.drawText(QRect(area.left(), top, area.width(), needed.height()), flags, self.text())
+        name = QFontMetrics(title).elidedText(self.text(), Qt.ElideRight, area.width()) if self.message else self.text()
+        painter.drawText(QRect(area.left(), top, area.width(), needed.height()), flags, name)
         if described:
             painter.setFont(small)
             painter.setPen(QColor(STATE_COLORS.get(self.state) or self.palette().color(QPalette.PlaceholderText)))
@@ -5427,14 +5489,16 @@ SEARCH_WORDS = {
     'Atualizar sistema': 'atualizacao update upgrade distro bazzite fedora arch versao',
     'Limpeza segura': 'limpar cache lixo temporarios memoria espaco',
     'Diagnóstico': 'erro problema relatorio informacoes logs tpm secure boot placa',
+    'Espaço, backups e VMs': 'diagnostico copias maquinas virtuais iso boxes relatorio disco cheio',
+    'Pacotes órfãos': 'diagnostico sobra dependencias limpar remover',
+    'Reparar Callas OS': 'diagnostico conserto erro problema arquivos faltando',
+    'Reaplicar modo manual': 'diagnostico atualizacao automatica desligar',
     'Kernel Linux': 'nucleo cachyos lts zen anticheat eac',
     'Atualizar programas': 'atualizacao aplicativos flatpak flatpaks flathub todos versao nova',
     'Desinstalar aplicativos': 'remover apagar excluir programas',
-    'Abrir ao ligar o PC': 'iniciar inicializacao autostart startup boot automatico',
     'Diagnóstico de jogo': 'jogos travou fechou logs steam proton registros',
     'Monitores e janelas': 'telas monitor display posicao',
     'Armazenamento': 'discos hd ssd nvme montar particao espaco',
-    'Configurações do KDE': 'audio wifi internet bluetooth mouse teclado energia idioma sistema ajustes resolucao',
 }
 
 
@@ -5771,7 +5835,7 @@ AREA_ICONS = {
     'Aparência': '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4 2 2 0 0 1 1-3h3a3 3 0 0 0 3-3 9 9 0 0 0-9-8z"/><path d="M7.500 11h.01M10.500 7.200h.01M15 7.500h.01"/>',
     'Jogos e vídeo': '<path d="M7.500 7h9a5 5 0 0 1 4.900 4.200l.6 3.900a2.600 2.600 0 0 1-4.500 2.100L15.500 15h-7l-2 2.200A2.600 2.600 0 0 1 2 15.100l.6-3.900A5 5 0 0 1 7.500 7z"/><path d="M8.500 9.500v3M7 11h3M15 10h.01M17 12h.01"/>',
     'Monitores e janelas': '<rect x="2.500" y="4" width="19" height="13" rx="2"/><path d="M12 4v13M8.500 20.500h7M12 17v3.500"/>',
-    'Cuidar do PC': '<path d="M12 3l7.500 2.800v5.400c0 4.600-3 8-7.500 9.800-4.500-1.800-7.500-5.200-7.500-9.800V5.800z"/><path d="M8.500 12l2.500 2.500 4.500-5"/>',
+    'Limpeza e manutenção': '<path d="M12 3l7.500 2.800v5.400c0 4.600-3 8-7.500 9.800-4.500-1.800-7.500-5.200-7.500-9.800V5.800z"/><path d="M8.500 12l2.500 2.500 4.500-5"/>',
 }
 
 
@@ -5855,13 +5919,16 @@ class Plate(QPushButton):
         inset = 24 + abs(self.lean)
         x = area.right() - inset - size if self.mirrored else area.left() + inset
         painter.drawPixmap(QRectF(x, area.center().y() - size / 2 + pressed, size, size), self.glyph, QRectF(self.glyph.rect()))
-        room = QRectF(area.left() + abs(self.lean), 0, x - 20 - area.left() - abs(self.lean), 0) if self.mirrored else \
-            QRectF(x + size + 20, 0, area.right() - abs(self.lean) - 10 - x - size - 20, 0)
-        side = (Qt.AlignRight if self.mirrored else Qt.AlignLeft) | Qt.AlignVCenter
         low = self.height() < 62
+        gap = 14 if low else 20
+        room = QRectF(area.left() + abs(self.lean), 0, x - gap - area.left() - abs(self.lean), 0) if self.mirrored else \
+            QRectF(x + size + gap, 0, area.right() - abs(self.lean) - 10 - x - size - gap, 0)
+        side = (Qt.AlignRight if self.mirrored else Qt.AlignLeft) | Qt.AlignVCenter
         for text, pixels, weight, color, top in ((self.text(), 16 if low else 18, QFont.DemiBold, '#f5f8ff', -22 if low else -25),
                                                  (self.description, 12 if low else 13, QFont.Normal, '#a3b4c6', -3 if low else 1)):
             font = QFont(self.font()); font.setPixelSize(pixels); font.setWeight(weight)
+            while pixels > 12 and QFontMetrics(font).horizontalAdvance(text) > room.width():
+                pixels -= 1; font.setPixelSize(pixels)
             painter.setFont(font); painter.setPen(QColor(color))
             painter.drawText(QRectF(room.left(), area.center().y() + top + pressed, room.width(), 25), side,
                              QFontMetrics(font).elidedText(text, Qt.ElideRight, int(room.width())))
@@ -5981,6 +6048,9 @@ class Cover(QWidget):
         if self.backdrop is None or self.backdrop.devicePixelRatio() != self.devicePixelRatioF():
             self.backdrop = self.paint_backdrop()
         QPainter(self).drawPixmap(0, 0, self.backdrop)
+
+
+CARE_AREA = 'Limpeza e manutenção'
 
 
 class AreaPage(QWidget):
@@ -6193,13 +6263,15 @@ class Window(QWidget):
                 ('Jogos e vídeo', 'Driver, kernel e jogo que travou' if len(games) > 1 else 'Ícones dos jogos da Steam',
                  None if len(games) > 1 else games[0][3]),
                 ('Monitores e janelas', 'Tela principal, Hz e encaixe', self.monitors),
-                ('Cuidar do PC', 'Limpeza, discos e diagnóstico', None)):
+                (CARE_AREA, 'Limpeza, discos e diagnóstico' if PORTABLE else 'Limpeza, discos e reparos', None)):
             if slot is None:
                 self.areas[title] = self.build_area(title, description, groups[title])
                 slot = lambda title=title: self.open_area(title)
             self.cover.plates.append(Plate(title, description, len(self.cover.plates) < 3, slot, self.cover))
         self.setTabOrder(self.search, self.cover.plates[0])
         for before, after in zip(self.cover.plates, self.cover.plates[1:]): self.setTabOrder(before, after)
+        self.home_page.currentChanged.connect(self.place_live)
+        self.pages.currentChanged.connect(self.place_live)
         self.prepare_readings()
 
         self.show_category('home')
@@ -6213,7 +6285,7 @@ class Window(QWidget):
         page = AreaPage()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 16, 24, 16); layout.setSpacing(24)
-        page_heading(layout, title, {'Atualizar': 'system-upgrade', 'Jogos e vídeo': 'input-gaming'}.get(title, 'computer'),
+        page_heading(layout, title, {'Atualizar': 'system-upgrade', 'Jogos e vídeo': 'input-gaming', CARE_AREA: 'edit-clear'}.get(title, 'computer'),
                      description, back=back_button(self.show_cover))
         grid = QGridLayout(); grid.setSpacing(10)
         columns = 2 if len(tools) in (2, 4) else 3
@@ -6223,7 +6295,8 @@ class Window(QWidget):
             tile.setFixedHeight(88)
             tile.setProperty('wing', 'left' if title == 'Atualizar' else 'right')
             tile.area = title
-            tile.follow = self.show_activity
+            # Here the progress is right below; in the others, it is in the history.
+            tile.follow = self.show_result if title != CARE_AREA else lambda: None
             tile.cancel.clicked.connect(self.cancel_operation)
             # Pages stay open to use while an operation runs; other operations wait.
             tile.opens_page = not hasattr(slot, 'action')
@@ -6235,9 +6308,42 @@ class Window(QWidget):
         tray = QWidget(); tray.setMaximumWidth(1180); tray.setLayout(grid); grid.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout(); row.addStretch(1); row.addWidget(tray, 1000); row.addStretch(1)
         layout.addLayout(row)
+        if title == CARE_AREA:
+            # What the tools of this area do and find is shown here, without going to the history.
+            self.results = QFrame(objectName='card'); self.results.setMaximumWidth(1180); self.results.hide()
+            inside = QVBoxLayout(self.results); inside.setContentsMargins(0, 0, 0, 0)
+            row = QHBoxLayout(); row.addStretch(1); row.addWidget(self.results, 1000); row.addStretch(1)
+            layout.addLayout(row, 1)
         layout.addStretch()
         self.home_page.addWidget(page)
         return page
+
+    def cared_for(self):
+        """The operation of this moment belongs to the area that shows its own results."""
+        tile = self.tiles.get(self.action)
+        return tile is not None and tile.area == CARE_AREA and not self.from_top
+
+    def place_live(self, *_):
+        """The running operation has one view, which goes to the page that is showing it."""
+        page = self.areas.get(CARE_AREA)
+        if page is None or self.pages.currentWidget() is not self.home_page or self.home_page.currentWidget() is not page:
+            return
+        visible = bool(self.live_title) and self.cared_for()
+        if visible and self.live.parentWidget() is not self.results:
+            self.operation_views.removeWidget(self.live)
+            self.results.layout().addWidget(self.live)
+            self.live.show()
+            if self.live_state != 'running': self.explain_live()
+        self.results.setVisible(visible)
+        # In a low window, the tools give their room to the result.
+        for tile in page.findChildren(ToolTile): tile.setFixedHeight(66 if visible and self.height() < 720 else 88)
+
+    def show_result(self):
+        """Take the person to where this operation tells what happened."""
+        if self.cared_for() and not self.page_busy():
+            self.open_area(CARE_AREA)
+        else:
+            self.show_activity()
 
     def show_cover(self):
         self.home_page.setCurrentWidget(self.cover)
@@ -6358,17 +6464,15 @@ class Window(QWidget):
                 ('Atualizar programas', 'applications-all', 'Mostra só o que tem versão nova',
                  lambda _checked=False: self.open_updates()))),
             ('Jogos e vídeo', games),
-            ('Cuidar do PC', (
+            (CARE_AREA, (
                 ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
                 ('Armazenamento', 'drive-harddisk', 'Espaço livre e discos extras',
                  lambda _checked=False: self.open_page(DisksPage)),
-                ('Diagnóstico', 'view-list-details', 'Kernel, drivers, TPM e Secure Boot', run('report')) if PORTABLE else
-                ('Diagnóstico', 'view-list-details', 'Espaço, backups e reparos',
-                 lambda _checked=False: self.maintenance()),
-                ('Abrir ao ligar o PC', 'system-reboot', 'Escolha o que inicia sozinho',
-                 lambda _checked=False: self.launch_system_settings('kcm_autostart')),
-                ('Configurações do KDE', 'configure', 'Som, rede, tela e atalhos',
-                 lambda _checked=False: self.launch_system_settings()))))
+                *((('Diagnóstico', 'view-list-details', 'Kernel, drivers, TPM e Secure Boot', run('report')),) if PORTABLE else (
+                    ('Espaço, backups e VMs', 'folder-open', 'Mostra o que ocupa o disco', run('report')),
+                    ('Pacotes órfãos', 'applications-all', 'Mostra o que ficou sem uso', run('orphans')),
+                    ('Reparar Callas OS', 'tools-wizard', 'Confere os arquivos e repõe o que faltar', run('callas')),
+                    ('Reaplicar modo manual', 'appointment-soon', 'Nada atualiza sozinho', run('repair')))))))
 
     def open_updates(self, *, from_area=True):
         self.native_apps()
@@ -6452,15 +6556,6 @@ class Window(QWidget):
                 ('Bloquear a tela sozinha', 'bloqueio', 'bloqueio senha inatividade tempo automatico login'),
                 ('Desligar a tela sozinha', 'tela', 'apagar escurecer monitor inatividade energia descanso'),
                 ('Suspender sozinho', 'suspender', 'hibernar hibernacao dormir inatividade energia suspensao'))]
-        if not PORTABLE:
-            def repair(title):
-                def reveal():
-                    self.maintenance()
-                    if isinstance(self.active_page, MaintenanceDialog):
-                        self.spotlight(next(tile for tile in self.active_page.findChildren(ToolTile) if tile.text() == title))
-                return reveal
-            found += [Finding(title, f'Diagnóstico · {description}', icon, repair(title))
-                      for title, icon, description, _action in MAINTENANCE_ACTIONS]
         found += [Finding(theme['name'], 'Aparência · Tema', 'preferences-desktop-theme',
                           look(lambda page, index=index: page.choose_theme(index)), 'cor cores glass vidro visual')
                   for index, theme in enumerate(read_json_file(THEME_CATALOG, []))]
@@ -6731,6 +6826,14 @@ class Window(QWidget):
         folder.setToolTip('Abre os arquivos salvos em Documentos')
         page_heading(layout, 'Histórico', 'appointment-soon', 'O que a Central já fez neste computador',
                      back=back_button(self.close_activity), action=folder)
+        row = QHBoxLayout(); row.setSpacing(6); layout.addLayout(row)
+        self.history_kind, self.history_filters = 'Tudo', {}
+        for kind in HISTORY_KINDS:
+            button = self.history_filters[kind] = QPushButton(kind, objectName='filter')
+            button.setCheckable(True); button.setChecked(kind == 'Tudo')
+            button.clicked.connect(lambda _checked=False, kind=kind: self.filter_history(kind))
+            row.addWidget(button)
+        row.addStretch()
         body = QHBoxLayout()
         body.setSpacing(12)
         layout.addLayout(body, 1)
@@ -6757,6 +6860,9 @@ class Window(QWidget):
         self.live.restart_now.clicked.connect(lambda: self.restart())
         self.live.restart_later.clicked.connect(self.defer_reboot)
         self.live.cancel_button.clicked.connect(self.cancel_operation)
+        self.live.choice.clicked.connect(lambda: self.start('orphans', remove=self.unused))
+        self.unused = self.removing = ()
+        self.from_top = False  # An update started by the button of the window, not by a tool.
 
     def show_activity(self, *_):
         """Open the history; while something runs, it follows that operation."""
@@ -6764,7 +6870,8 @@ class Window(QWidget):
             return
         if self.pages.currentWidget() is not self.activity_page:
             self.activity_back = self.pages.currentWidget()
-        self.fill_history()
+            self.history_kind = 'Tudo'
+        self.filter_history(self.history_kind)
         self.pages.setCurrentWidget(self.activity_page)
         self.history_button.setChecked(True)
 
@@ -6773,16 +6880,23 @@ class Window(QWidget):
             known = isValid(self.activity_back) and self.pages.indexOf(self.activity_back) >= 0
             self.pages.setCurrentWidget(self.activity_back if known else self.home_page)
 
+    def filter_history(self, kind):
+        self.history_kind = kind
+        for name, button in self.history_filters.items(): button.setChecked(name == kind)
+        self.fill_history()
+
     def fill_history(self):
         if self.history_folder is None:
             self.history_folder = logs_folder()
         self.history_list.blockSignals(True)
         self.history_list.clear()
-        if self.live_title:
+        kind = self.history_kind
+        if self.live_title and kind in ('Tudo', record_kind(self.live_title, OPERATIONS.get(self.action, ('', ''))[1])):
             self.add_record(self.live_title, 'Em andamento' if self.live_state == 'running' else 'Agora há pouco',
                             self.live_state, None)
         started, finished = self.live_time
-        for saved, path in saved_records(self.history_folder):
+        for saved, path in saved_records(self.history_folder, 400):
+            if self.history_list.count() >= 40: break
             # The operation of this session is already the first one.
             if self.live_title and started <= saved <= (finished or time.time()) + 2:
                 continue
@@ -6790,15 +6904,16 @@ class Window(QWidget):
                 record = read_record(path)
             except OSError:
                 continue
-            self.add_record(record['title'], record['when'], record['state'], path)
+            if kind in ('Tudo', record_kind(record['title'], path.parent.name)):
+                self.add_record(record['title'], record['when'], record['state'], path)
         self.history_list.blockSignals(False)
         if self.history_list.count():
             self.history_list.setCurrentRow(0)
             self.show_record(self.history_list.currentItem())
         else:
-            self.record.stage.setText('Nada por aqui ainda')
+            self.record.stage.setText('Nada por aqui ainda' if kind == 'Tudo' else f'Nada em {kind}')
             self.record.status.setText('O que você fizer na Central aparece nesta lista.')
-            self.record.details.clear()
+            self.record.details.clear(); self.record.show_complete(False)
             self.record.refresh()
             self.operation_views.setCurrentWidget(self.record)
 
@@ -6814,10 +6929,8 @@ class Window(QWidget):
         path = item.data(Qt.UserRole)
         if not path:
             if self.live_state == 'running': self.live.refresh()
-            else:
-                self.live.explain({'title': self.live_title, 'state': self.live_state, 'summary': self.status.text(),
-                                   'text': self.details.toPlainText().strip(), 'saved': self.live_time[0] or time.time(),
-                                   'previous': self.version_before}, self.history_folder)
+            else: self.explain_live()
+            self.operation_views.addWidget(self.live)
             self.operation_views.setCurrentWidget(self.live)
             return
         try:
@@ -6833,6 +6946,12 @@ class Window(QWidget):
         self.record.explain(record, self.history_folder)
         self.operation_views.setCurrentWidget(self.record)
 
+    def explain_live(self):
+        if self.history_folder is None: self.history_folder = logs_folder()
+        self.live.explain({'title': self.live_title, 'state': self.live_state, 'summary': self.status.text(),
+                           'text': self.details.toPlainText().strip(), 'saved': self.live_time[0] or time.time(),
+                           'previous': self.version_before}, self.history_folder)
+
     def sync_tile(self, state, message, percent=None):
         tile = self.tiles.get(self.action)
         if tile is not None:
@@ -6841,6 +6960,7 @@ class Window(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit_navigation()
+        self.place_live()
 
     def fit_navigation(self):
         """In a small window these buttons get shorter."""
@@ -6872,9 +6992,16 @@ class Window(QWidget):
         else:
             self.finish_confirmation(False)
             self.notice.hide()
-            self.start('callas' if unfinished_update() else 'central')
-            if self.process is not None and self.action in ('central', 'callas'):
-                self.show_activity()
+            self.start_update('callas' if unfinished_update() else 'central')
+
+    def start_update(self, action):
+        """Followed in the history, and the page behind it stays the one the person was in."""
+        place = self.home_page.currentWidget()
+        self.start(action)
+        if self.process is not None and self.action in ('central', 'callas'):
+            self.from_top = True
+            self.home_page.setCurrentWidget(place)
+            self.show_activity()
 
     def stop_waiting(self):
         self.update_waiting = False
@@ -7114,8 +7241,6 @@ class Window(QWidget):
         if self.open_page(SettingsPage) is not None:
             self.settings_from = origin
 
-    def maintenance(self): self.open_page(MaintenanceDialog)
-
     def monitors(self):
         page = self.open_page(MonitorDialog)
         if page is not None: self.monitor_dialog = page
@@ -7208,7 +7333,7 @@ class Window(QWidget):
             return
         self.start('codex')
 
-    def start(self, action, confirmed=False):
+    def start(self, action, confirmed=False, remove=()):
         if self.page_busy() or self.pending_confirmation or self.wait_for_operation(): return
         self.return_home()
         if self.category == 'apps':
@@ -7234,7 +7359,7 @@ class Window(QWidget):
                             if PORTABLE else ('Atualizar sistema', 'Atualizar o sistema e os aplicativos? Esta função inclui kernel, com as proteções existentes do Callas OS.'))
                 if action == 'sistema' else ('Atualizações manuais', 'Desativar os agendamentos de atualização e manter somente os botões manuais da Central?'))
             self.confirm_action(title, text, lambda: self.start(action, True)); return
-        self.action = action
+        self.action, self.from_top = action, False
         try: self.before = package_state()
         except (OSError, subprocess.SubprocessError, RuntimeError): self.before = None
         self.reboot_pending = self.cancelling = self.attention = False; self.restart_panel.hide()
@@ -7242,11 +7367,13 @@ class Window(QWidget):
         self.live_title = OPERATIONS.get(action, ('Kernel e drivers', ''))[0]
         self.live_state, self.live_time = 'running', (time.time(), 0)
         self.version_before = ''.join(re.findall(r'^Central Callas OS (\d+\.\d+\.\d+)', version_label())) if action in ('central', 'callas') else ''
-        self.live.show_complete(False)
+        self.live.show_complete(False); self.live.choice.hide()
+        self.removing, self.unused = remove, ()
         self.details.clear(); self.pending = ''; self.decoder.reset()
-        self.stage.setText('Preparando as entradas assinadas' if action == 'secure-boot-prepare' else
+        self.stage.setText(self.live_title if action in ('clean', 'report', 'orphans', 'repair') else
+                           'Preparando as entradas assinadas' if action == 'secure-boot-prepare' else
                            'Preparando o HD500G' if action == 'hd500' else
-                           'Preparando atualização' if action not in ('report', 'games', 'orphans') else 'Preparando diagnóstico')
+                           'Preparando atualização' if action != 'games' else 'Preparando diagnóstico')
         self.status.setText('Preparando…' if action == 'central' else WAITING_TEXT)
         self.bar.setRange(0, 0)
         self.bar.show()
@@ -7284,8 +7411,9 @@ class Window(QWidget):
             tile.cancel.setVisible(cancellable)
             self.sync_tile('running', WAITING_TEXT)
         self.live.refresh()
-        if tile is None or action in ('report', 'orphans', 'games', 'hd500'):
-            # Reports, questions and what has no button of its own are followed in the history page.
+        self.place_live()
+        if tile is None:
+            # What has no button of its own is followed in the history page.
             self.show_activity()
         if action == 'codex':
             self.stage.setText('Instalando Codex')
@@ -7319,10 +7447,17 @@ class Window(QWidget):
                 elif line.strip(): self.status.setText(line.strip().removeprefix('==> ')[-180:])
             # Prompts often have no terminating newline.
             if self.pending.strip() and not self.cancelling: self.status.setText(self.pending.strip()[-180:])
-            if (self.action not in ('codex', 'hd500') and self.input_row.isHidden()
+            if self.action == 'orphans':
+                if not self.unused and re.search(r'\[s/N\]\s*:?\s*$', self.pending):
+                    # The window never leaves a question waiting: it removes only the same list the person saw.
+                    self.unused = tuple(name for name, _about in orphan_packages(self.details.toPlainText()))
+                    agreed = bool(self.unused) and self.unused == tuple(self.removing)
+                    try: os.write(self.master, b's\n' if agreed else b'n\n')
+                    except OSError: pass
+            elif (self.action not in ('codex', 'hd500') and self.input_row.isHidden()
                     and re.search(r'\[[^][]{1,12}/[^][]{1,12}\]\s*:?\s*$|\([^()]{1,8}/[^()]{1,8}\)\s*:?\s*$|\?\s*$', self.pending)):
                 self.input_row.show()
-                self.show_activity()
+                if self.pages.currentWidget() is not self.activity_page: self.show_result()
                 self.response.setFocus()
             self.live.refresh()
 
@@ -7357,8 +7492,7 @@ class Window(QWidget):
             return
         if self.action == 'central' and code == NEEDS_SYSTEM and not PORTABLE:
             # The same answer goes on to the complete update, the only part that asks for the password.
-            self.start('callas')
-            if self.process is not None: self.show_activity()
+            self.start_update('callas')
             return
         migration_status = read_json_file(OS_RELEASE, {}).get('status') if self.action == 'callas' else None
         if self.action == 'callas':
@@ -7393,10 +7527,21 @@ class Window(QWidget):
             if self.action == 'clean':
                 output = self.details.toPlainText()
                 lines = [line for line in output.splitlines() if line.startswith('Limpeza segura concluída')]
-                text = lines[-1].partition('. ')[2] if lines else ''
+                text = lines[-1].partition('. ')[2].partition(' Órfãos, VMs')[0] if lines else ''
                 self.status.setText(text or 'O cache e as sobras antigas foram removidos.')
-                summary = output[output.rfind('O que foi limpo:'):].partition('\nLimpeza segura')[0] if 'O que foi limpo:' in output else ''
-                self.tell('Limpeza segura concluída', '\n\n'.join(filter(None, (self.status.text(), summary.strip()))))
+            if self.action == 'report':
+                self.status.setText('É só uma consulta. Nada foi alterado.')
+            if self.action == 'repair':
+                self.status.setText('Pronto. O computador só atualiza quando você mandar.')
+            if self.action == 'orphans':
+                removed, count = '/usr/bin/pacman -R ' in self.details.toPlainText(), len(self.unused)
+                self.status.setText('Não há nada para remover.' if not count else
+                                    ('1 pacote removido.' if count == 1 else f'{count} pacotes removidos.') if removed else
+                                    'A lista mudou desde a última consulta. Confira de novo.' if self.removing else
+                                    'Nada foi removido. Alguns ainda podem ser úteis para você.')
+                self.live.choice.setText('Remover este pacote' if count == 1 else f'Remover estes {count} pacotes')
+                self.live.choice.setVisible(bool(count) and not removed)
+            if self.action in ('clean', 'report', 'orphans', 'repair'): self.stage.setText(self.live_title)
             if self.action == 'disks':
                 self.status.setText('Consulte os detalhes para ver os volumes montados e os que precisam de atenção.')
             if self.action.startswith(('nvidia:', 'nvidia-repair:')):
@@ -7473,17 +7618,19 @@ class Window(QWidget):
         short = ('Cancelado. Nada ficou pendente' if self.cancelling else
                  'Reinicie para concluir' if self.reboot_pending else
                  self.status.text().split('. ')[0].rstrip('.') if self.action == 'clean' and code == 0 else
-                 time.strftime('Concluído às %H:%M') if code == 0 else 'Não concluído. Veja o motivo no Histórico')
+                 time.strftime('Concluído às %H:%M') if code == 0 else 'Não concluído. Veja o motivo ' + ('abaixo' if self.cared_for() else 'no Histórico'))
         self.sync_tile(self.live_state, short)
         if self.pages.currentWidget() is self.activity_page:
             self.show_activity()
+        elif self.active_page is None and self.cared_for() and self.home_page.currentWidget() is self.areas[CARE_AREA]:
+            self.place_live(); self.explain_live()
         elif (code and not self.cancelling) or self.reboot_pending or self.attention:
             if self.active_page is None:
-                self.show_activity()
+                self.show_result()
             elif not self.notice.isVisible():
                 # Someone is using another tab: say it without taking the page away.
                 self.show_notice(f'{self.live_title}: {self.stage.text()[:1].lower()}{self.stage.text()[1:]}', self.status.text(),
-                                 (('Ver detalhes', self.show_activity), ('Depois', lambda: None)))
+                                 (('Ver detalhes', self.show_result), ('Depois', lambda: None)))
 
     def defer_reboot(self):
         self.restart_panel.hide()

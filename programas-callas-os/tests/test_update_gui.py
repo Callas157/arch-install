@@ -627,7 +627,7 @@ class UpdaterGuiTests(unittest.TestCase):
                         window.notifier = gui.QSocketNotifier(master, gui.QSocketNotifier.Read, window)
                         window.process = Mock(returncode=code)
                         window.process.poll.return_value = code
-                        window.action = 'callas'
+                        window.action = 'callas'; window.from_top = True
                         with patch.object(gui, 'package_state', return_value={}):
                             window.poll()
                         self.assertIn('pendente', window.stage.text().lower())
