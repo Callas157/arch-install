@@ -110,6 +110,12 @@ def newer_version(published, installed):
     return values[0] > values[1]
 
 
+def version_name(version):
+    """What people read: since 4.0 the third number only counts the deliveries and stays out of the screen."""
+    match = re.fullmatch(r'(\d+\.\d+)\.\d+', version or '', re.ASCII)
+    return match[1] if match and int(version.split('.')[0]) >= 4 else version
+
+
 # On Callas OS the Central belongs to the system. A version that changes only the Central is kept in the
 # person's profile instead, so it needs no administrator; the next complete update takes its place.
 OS_RELEASE = Path('/etc/callas-os/release.json')
@@ -4697,22 +4703,27 @@ def explain_update(record, folder):
     before = version_before(record, folder)
     notes = release_notes()
     if before and version_key(before) < version_key(target):
-        headline = f'A Central foi da versão {before} para a {target}.'
+        headline = (f'A Central foi da versão {version_name(before)} para a {version_name(target)}.'
+                    if version_name(before) != version_name(target) else f'A Central {version_name(target)} foi atualizada.')
         chosen = [item for item in notes if version_key(before) < version_key(item) <= version_key(target)]
     else:
-        headline = (f'A Central já estava na versão {target}. Ela foi instalada de novo, e nada mudou.' if before == target else
-                    f'A Central foi para a versão {target}.')
+        headline = (f'A Central já estava na versão {version_name(target)}. Ela foi instalada de novo, e nada mudou.' if before == target else
+                    f'A Central foi para a versão {version_name(target)}.')
         chosen = [item for item in notes if item == target]
-    sections = []
+    # The deliveries of one version are read together, the newest first.
+    groups = {}
     for version in sorted(chosen, key=version_key, reverse=True):
-        date, changes = notes[version]
+        groups.setdefault(version_name(version), []).append(version)
+    sections = []
+    for name, versions in groups.items():
+        date, changes = notes[versions[0]][0], [note for version in versions for note in notes[version][1]]
         here = [note for note in changes if not (PORTABLE and note['distro_only'])]
         there = [note for note in changes if note not in here]
         # The main changes first; the others appear with Mostrar tudo.
-        main = sorted((note for note in here if note['text']), key=lambda note: not note['title'])[:4 if len(chosen) == 1 else 3]
+        main = sorted((note for note in here if note['text']), key=lambda note: not note['title'])[:4 if len(groups) == 1 else 3]
         for note in changes: note['extra'] = note not in main
-        sections.append({'heading': f'Versão {version}', 'date': date, 'items': here,
-                         'tag': 'Novidades' if version.endswith('.0') else 'Correções',
+        sections.append({'heading': f'Versão {name}', 'date': date, 'items': here,
+                         'tag': 'Novidades' if versions[-1].endswith('.0') else 'Correções' if name == versions[0] else 'Melhorias',
                          'aside': there, 'aside_title': '' if not there else 'Só no sistema Callas OS, sem efeito neste computador' if here else
                          'Esta versão mexeu só no sistema Callas OS.'})
     if not sections:
@@ -6560,7 +6571,9 @@ class Window(QWidget):
     def show_version(self):
         name, _, rest = version_label().partition(' · ')
         distro, _, status = rest.partition(' · ')
-        version = name.removeprefix('Central Callas OS').strip()
+        full = name.removeprefix('Central Callas OS').strip()
+        version = version_name(full)
+        self.cover.version.setToolTip(f'Número completo: {full}' if version != full else '')
         text = f'Versão {version} no {distro}' if version and distro else distro or version or name
         self.cover.version.setText(text + (f' · {status}' if status else ''))
 
@@ -7209,8 +7222,9 @@ class Window(QWidget):
     def show_published(self, published):
         """The button is what tells about a new version; no question covers the window."""
         self.published = published
-        self.published_label = (f'Nova versão {published}' if newer_version(published, installed_version())
-                                else 'Continuar atualização')
+        name = version_name(published)
+        self.published_label = ('Continuar atualização' if not newer_version(published, installed_version()) else
+                                'Nova atualização' if name == version_name(installed_version()) else f'Nova versão {name}')
         self.fit_navigation()
         self.update_button.setObjectName('primary' if published else 'quiet')
         self.update_button.style().unpolish(self.update_button)
@@ -7300,7 +7314,7 @@ class Window(QWidget):
             if code == 0 and self.published:
                 self.show_published(None)
             if self.version_asked and not self.notice.isVisible():
-                self.show_notice(*(('Central atualizada', f'A versão {installed_version()} é a mais nova.') if code == 0 else
+                self.show_notice(*(('Central atualizada', f'A versão {version_name(installed_version())} é a mais nova.') if code == 0 else
                                    ('Não consegui verificar', 'Confira a internet e tente de novo.')),
                                  (('Entendi', lambda: None),))
         ask(PUBLISHED_REFS, 1024 * 1024, found)

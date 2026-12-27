@@ -1,4 +1,5 @@
 """New-version question of the Central, on Callas OS and on other distributions."""
+import datetime
 import importlib.util
 from io import BytesIO
 import json
@@ -60,6 +61,33 @@ class VersionNoticeTests(unittest.TestCase):
         window.show()
         APP.processEvents()
         return window
+
+    def test_people_read_two_numbers_and_every_delivery_is_still_offered(self):
+        for full, name in (('4.0.0', '4.0'), ('4.1.27', '4.1'), ('10.0.3', '10.0'), ('3.100.0', '3.100.0'), (None, None)):
+            self.assertEqual(gui.version_name(full), name)
+        window = gui.Window(); window.resize(1200, 800)
+        for installed, published, text in (('3.100.0', '4.0.0', 'Nova versão 4.0'), ('4.0.0', '4.0.1', 'Nova atualização'),
+                                           ('4.0.9', '4.0.10', 'Nova atualização'), ('4.0.31', '4.1.0', 'Nova versão 4.1'),
+                                           ('4.9.2', '5.0.0', 'Nova versão 5.0')):
+            with self.subTest(published=published), patch.object(gui, 'installed_version', return_value=installed):
+                self.assertTrue(gui.newer_version(published, installed))
+                window.show_published(published)
+                self.assertEqual(window.update_button.text(), text)
+        with patch.object(gui, 'version_label', return_value='Central Callas OS 4.0.3 · Bazzite'):
+            window.show_version()
+        self.assertEqual(window.cover.version.text(), 'Versão 4.0 no Bazzite')
+        self.assertIn('4.0.3', window.cover.version.toolTip())
+
+    def test_the_calendar_moves_the_number_and_the_change_does_not(self):
+        spec = importlib.util.spec_from_file_location('proxima', Path(gui.__file__).resolve().parents[1] / 'instrucoes/proxima-versao.py')
+        rule = importlib.util.module_from_spec(spec); spec.loader.exec_module(rule)
+        day = datetime.date.fromisoformat
+        for current, last, today, expected in (
+                ('4.0.0', '2026-12-27', '2026-12-27', '4.0.1'), ('4.0.41', '2026-12-27', '2026-12-31', '4.0.42'),
+                ('4.0.42', '2026-12-31', '2027-01-01', '4.1.0'), ('4.1.0', '2027-01-01', '2027-04-02', '4.2.0'),
+                ('4.9.5', '2027-09-30', '2027-10-01', '5.0.0'), ('4.1.0', '2027-01-01', '2026-12-31', '4.1.1')):
+            self.assertEqual(rule.next_version(current, day(last), day(today)), expected)
+            self.assertTrue(gui.newer_version(expected, current))
 
     def test_only_a_complete_newer_version_is_offered(self):
         self.assertTrue(gui.newer_version('3.51.0\r\n', '3.50.0'))

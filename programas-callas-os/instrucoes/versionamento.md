@@ -13,22 +13,24 @@ Leia este roteiro no início de cada tarefa e retomada, junto com [AGENTS.md](..
 
 Releia a seção “Regra obrigatória: cada opção respeita seu escopo” em [AGENTS.md](../AGENTS.md). A opção 5 — Callas OS Update atende adição/remoção de aplicativos e configurações do Linux/Callas OS; não altera kernel, headers ou NVIDIA, nem por dependências ou agendamento. Se o aplicativo exigir essa alteração, interrompa a transação em vez de executar atualização geral. A opção 4 e o painel **Kernel Linux** são fluxos manuais distintos. O painel **Driver NVIDIA** permite trocar a versão instalada. O instalador usa Linux e Linux LTS atuais dos repositórios do Arch e NVIDIA Open DKMS atual dos mesmos repositórios quando compatível. Hooks usados pela Central ficam restritos à transação acionada. O Pacman direto mantém sua política normal.
 
-## 2. Identificar a entrega e decidir o incremento
+## 2. Identificar a entrega e o seu número
 
-Uma entrega pode conter vários commits. Verifique primeiro se ela já recebeu um incremento. Corrigir ou complementar a mesma entrega não cria automaticamente outro incremento.
+**Regra do usuário, de 2026-12-27:** o número que as pessoas veem muda uma vez por mês, qualquer que seja a mudança. A regra completa está em [AGENTS.md](../AGENTS.md), “Versionamento público do Callas OS”.
 
-| Maior impacto da entrega | Ação |
-| --- | --- |
-| Apenas documentação ou organização de pastas | Manter a versão |
-| Correção de bug | Aumentar PATCH |
-| Novo recurso compatível com instalações existentes | Aumentar MINOR e zerar PATCH |
-| Mudança incompatível que exige migração especial ou reinstalação | Aumentar MAJOR e zerar MINOR e PATCH |
+Uma entrega pode conter vários commits. Verifique primeiro se ela já recebeu um número. Corrigir ou complementar a mesma entrega antes de publicar não cria outro.
 
-Exemplos: `3.2.2 → 3.2.3` para correção; `3.2.3 → 3.3.0` para recurso compatível; `3.3.0 → 4.0.0` para mudança incompatível.
+| Entrega | VERSION | Na tela |
+| --- | --- | --- |
+| Só documentação ou organização de pastas | Não muda | Não muda |
+| Qualquer outra, no mesmo mês da anterior | `4.0.3 → 4.0.4` | Continua `4.0` |
+| A primeira de um novo mês | `4.0.4 → 4.1.0` | `4.1` |
+| A primeira de um novo mês, depois de `.9` | `4.9.6 → 5.0.0` | `5.0` |
 
-Considere o conjunto da entrega, não o número de arquivos, commits ou pacotes. Atualizar pacotes comuns do Arch, kernel ou aplicativos não aumenta a versão do Callas OS. Melhorias exclusivas do cliente Codex opcional, seu pacote e a referência/SHA-256 do download na Central seguem a versão própria do cliente e não incrementam a versão do sistema, conforme a regra específica em AGENTS.md. Classifique uma alteração do projeto pelo comportamento entregue; não use a troca de um aplicativo como regra automática para todas as entregas futuras.
+Com a `main` atualizada, execute `python3 programas-callas-os/instrucoes/proxima-versao.py`: ele mostra o título pronto para o CHANGELOG, com o número e a data de Brasília. Ponha o mesmo número em VERSION. Se outra entrega entrar na `main` antes da sua, execute de novo.
 
-Se a versão remota já for `3.4.1`, uma nova correção será `3.4.2`, mesmo que você lembre de `3.2.2`. Não reduza a versão nem compense incrementos anteriores. Uma instrução explícita para manter uma versão é uma exceção apenas para aquela entrega.
+Considere o conjunto da entrega, não o número de arquivos, commits ou pacotes. Atualizar pacotes comuns do Arch, kernel ou aplicativos não aumenta a versão do Callas OS. Melhorias exclusivas do cliente Codex opcional, seu pacote e a referência/SHA-256 do download na Central seguem a versão própria do cliente e não incrementam a versão do sistema, conforme a regra específica em AGENTS.md.
+
+Se a versão remota já for `4.0.7`, a próxima entrega do mês será `4.0.8`, mesmo que você lembre de `4.0.2`. Não reduza a versão nem compense entregas anteriores. Uma instrução explícita para manter uma versão é uma exceção apenas para aquela entrega.
 
 ## 3. Fazer o backup obrigatório antes de alterar o instalador
 

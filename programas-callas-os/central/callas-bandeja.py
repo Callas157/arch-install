@@ -166,6 +166,12 @@ def newer(published, current):
     return values[0] > values[1]
 
 
+def public_name(version):
+    """Same rule of version_name() in the window: since 4.0 the third number stays out of the screen."""
+    numbers = version.split('.')
+    return '.'.join(numbers[:2]) if len(numbers) == 3 and numbers[0].isdecimal() and int(numbers[0]) >= 4 else version
+
+
 def claim_notice(version):
     """True for only one of the window and the icon, and only once per version, even after a restart."""
     try:
@@ -456,9 +462,14 @@ class Tray:
         current, unfinished = installed()
         return self.published if self.published and (unfinished or newer(self.published, current)) else ''
 
+    @staticmethod
+    def new_name(version):
+        same = public_name(version) == public_name(installed()[0] or '')
+        return 'Nova atualização' if same else f'Nova versão {public_name(version)}'
+
     def item(self):
         new = self.new_version()
-        text = f'Nova versão {new} disponível' if new else 'Clique para abrir'
+        text = f'{self.new_name(new)} disponível' if new else 'Clique para abrir'
         empty = ('a(iiay)', [])
         return {
             'Category': ('s', 'Hardware'), 'Id': ('s', 'callas-central'), 'Title': ('s', place_name()),
@@ -473,7 +484,8 @@ class Tray:
     def entries(self):
         new = self.new_version()
         return {1: ('Abrir a Central', 'activate'),
-                **({2: (f'Atualizar para a versão {new}', 'update')} if new else {}),
+                **({2: ('Atualizar a Central' if self.new_name(new) == 'Nova atualização' else
+                        f'Atualizar para a versão {public_name(new)}', 'update')} if new else {}),
                 3: ('Configurações', 'settings'), 4: ('', None), 5: ('Sair', 'quit')}
 
     def properties(self, number):
@@ -526,10 +538,12 @@ class Tray:
             self.notify(version)
 
     def notify(self, version):
+        same = self.new_name(version) == 'Nova atualização'
         self.notice_request = self.bus.send(
             1, 'susssasa{sv}i',
-            ('Central Callas OS', 0, 'callas-update', 'Nova versão da Central Callas OS',
-             f'A versão {version} já está disponível.', ['default', 'Abrir a Central', 'update', 'Atualizar'],
+            ('Central Callas OS', 0, 'callas-update',
+             'Nova atualização da Central Callas OS' if same else 'Nova versão da Central Callas OS',
+             'Há novidades para a sua Central.' if same else f'A versão {public_name(version)} já está disponível.', ['default', 'Abrir a Central', 'update', 'Atualizar'],
              {'desktop-entry': ('s', 'io.github.Callas157.AtualizadorDoSistema'), 'urgency': ('y', 1)}, -1),
             path=NOTICES_PATH, interface=NOTICES, member='Notify', destination=NOTICES)
 

@@ -281,6 +281,17 @@ class IconTests(Folder):
             self.until(lambda: len(self.opened()) == opened)
         self.assertIn('--atualizar', self.opened()[0])
 
+    def test_notice_reads_two_numbers_and_the_same_version_is_an_update(self):
+        self.client.ask('RequestName', 'su', (self.tray.NOTICES, 4))
+        self.publish('4.0.0')
+        self.quick_start()
+        self.assertEqual(self.notification()[3:5], ('Nova versão da Central Callas OS', 'A versão 4.0 já está disponível.'))
+        self.assertIn('Atualizar para a versão 4.0', self.labels())
+        (self.app / 'portable.json').write_text('{"version": "4.0.0"}')
+        self.publish('4.0.1')
+        self.assertEqual(self.notification()[3], 'Nova atualização da Central Callas OS')
+        self.assertIn('Atualizar a Central', self.labels())
+
     def test_notice_that_nobody_showed_is_tried_again(self):
         self.tray.claim_notice('3.81.0')
         subprocess.run([*self.tray.command(), '--avisar', '3.81.0'], env=self.environment, check=True, timeout=5)

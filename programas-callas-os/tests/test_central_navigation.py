@@ -545,6 +545,21 @@ class NavigationTests(unittest.TestCase):
                 view.details_button.click()
                 self.assertTrue(view.details.isVisible())
 
+    def test_deliveries_of_one_version_are_read_together(self):
+        note = lambda text: [gui.split_note(f'**{text}**: explicação.')]
+        notes = {'4.1.0': ('02/01/2027', note('D')), '4.0.2': ('28/12/2026', note('C')), '4.0.1': ('27/12/2026', note('B')),
+                 '4.0.0': ('27/12/2026', note('A')), '3.100.0': ('27/12/2026', note('Z'))}
+        def explain(before, after):
+            text = f'Central Callas OS {after} instalada para Bazzite.\n'
+            headline, sections = gui.explain_update({'text': text, 'previous': before, 'saved': 1}, Path('/nonexistent'))
+            return headline, [(s['heading'], s['date'], [item['title'] for item in s['items']]) for s in sections]
+        with patch.object(gui, 'release_notes', return_value=notes):
+            self.assertEqual(explain('3.100.0', '4.0.2'), ('A Central foi da versão 3.100.0 para a 4.0.',
+                             [('Versão 4.0', '28/12/2026', ['C', 'B', 'A'])]))
+            self.assertEqual(explain('4.0.0', '4.0.2'), ('A Central 4.0 foi atualizada.', [('Versão 4.0', '28/12/2026', ['C', 'B'])]))
+            self.assertEqual(explain('4.0.1', '4.1.0'), ('A Central foi da versão 4.0 para a 4.1.',
+                             [('Versão 4.1', '02/01/2027', ['D']), ('Versão 4.0', '28/12/2026', ['C'])]))
+
     def test_every_published_version_has_notes_people_can_read(self):
         notes = gui.release_notes()
         self.assertEqual(max(notes, key=gui.version_key), (UP / 'VERSION').read_text().strip())
