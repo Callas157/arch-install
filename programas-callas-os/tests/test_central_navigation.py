@@ -248,6 +248,45 @@ class NavigationTests(unittest.TestCase):
             window.notice.buttons[1].click()
         opened.assert_called_once_with(gui.NvidiaDialog)
 
+    def test_what_a_theme_needs_is_downloaded_in_the_appearance_page(self):
+        read = {'kvantum': False, 'dolphin_glass': True}
+        def answer(page, command, callback, **_):
+            callback(gui.json.dumps(read) if command[1] == 'status' else '')
+        themes = [{'id': 'black', 'name': 'Black Glass', 'desktop': ''}]
+        original = gui.read_json_file
+        for manager, code, output, restart in (('pacman', 0, 'installing kvantum', False), ('pacman', 1, 'erro: alvo não encontrado', False),
+                                               ('rpm-ostree', 0, gui.RESTART_MARK, True)):
+            read['kvantum'] = False
+            with self.subTest(manager=manager, code=code), patch.object(gui, 'PORTABLE', True), \
+                    patch.object(gui, 'portable_platform', return_value={'name': 'Linux', 'immutable': manager == 'rpm-ostree'}), \
+                    patch.object(gui, 'read_json_file', side_effect=lambda path, default: themes if path == gui.THEME_CATALOG else original(path, default)), \
+                    patch.object(gui.AppearancePage, 'run', answer), patch.object(gui, 'LOCK_WALLPAPER', '', create=True), patch.object(gui, 'package_state', return_value={}), \
+                    patch.object(gui, 'action_command', return_value=[sys.executable]), patch.object(gui, 'write_log', return_value=True), \
+                    patch.object(gui.subprocess, 'Popen', return_value=Mock(poll=Mock(return_value=None))):
+                window = gui.Window(); window.show(); window.navigate('appearance')
+                page = window.active_page; page.dolphin_choice.setChecked(True)
+                page.apply_button.click()
+                self.assertTrue(window.notice.isVisible()); window.finish_confirmation(True)
+                self.assertIs(window.active_page, page)
+                self.assertIs(window.pages.currentWidget(), page)
+                self.assertTrue(page.progress.isVisible() and page.progress.bar.isVisible())
+                self.assertEqual(page.progress.cancel.isVisible(), manager == 'rpm-ostree')
+                self.assertFalse(page.needs_glass())  # Another theme can be applied meanwhile, without downloading again.
+                window.timer.stop(); os.close(window.master); window.notifier.setEnabled(False)
+                read['kvantum'] = code == 0
+                self.finish(window, code, output)
+                self.assertIs(window.pages.currentWidget(), page)
+                self.assertFalse(page.progress.bar.isVisible())
+                self.assertEqual(page.kvantum, code == 0)
+                self.assertEqual(page.progress.restart.isVisible(), restart)
+                if code: self.assertIn('alvo não encontrado', page.progress.status.text())
+                # Left and opened again, it still tells the result until the person closes it.
+                window.navigate('home'); window.navigate('appearance'); page = window.active_page
+                self.assertTrue(page.progress.isVisible())
+                page.progress.dismiss.click()
+                window.navigate('home'); window.navigate('appearance')
+                self.assertFalse(window.active_page.progress.isVisible())
+
     def finish(self, window, code, output=''):
         """End an operation as the timer would, without running anything."""
         master, slave = gui.pty.openpty(); os.close(slave)

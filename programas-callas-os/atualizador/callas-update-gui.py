@@ -1525,6 +1525,7 @@ def write_log(text, category='Aplicativos'):
     return done.returncode == 0
 
 
+GLASS_ACTION = 'dolphin-glass'  # What Aparência downloads for a theme, followed in that page.
 # Name and log folder of what runs in the first tab.
 OPERATIONS = {'sistema': ('Atualizar sistema', 'Sistema'), 'flatpaks': ('Atualizar programas', 'Aplicativos'),
               'clean': ('Limpeza segura', 'Manutenção'),
@@ -4268,6 +4269,42 @@ class ThemeTile(QToolButton):
         painter.drawRoundedRect(area, 10, 10)
 
 
+class AreaProgress(QFrame):
+    """What an area is downloading for itself, told right there. The complete text is in the history."""
+    def __init__(self):
+        super().__init__(objectName='card')
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 10, 12, 12); layout.setSpacing(8)
+        row = QHBoxLayout(); row.setSpacing(8); layout.addLayout(row)
+        words = QVBoxLayout(); words.setSpacing(3); row.addLayout(words, 1)
+        self.stage, self.status = QLabel('', objectName='stage'), QLabel('', objectName='subtitle')
+        for label in (self.stage, self.status):
+            label.setTextFormat(Qt.PlainText); label.setWordWrap(True)
+            words.addWidget(label)
+        self.restart = QPushButton('Reiniciar agora', objectName='primary')
+        self.restart.setToolTip('Salve seus arquivos antes: o computador reinicia na hora.')
+        self.details = QPushButton('Ver detalhes', objectName='link')
+        self.cancel = QPushButton('Cancelar', objectName='link')
+        self.dismiss = QPushButton('Fechar', objectName='link')
+        for button in (self.restart, self.details, self.cancel, self.dismiss):
+            row.addWidget(button, alignment=Qt.AlignVCenter)
+        self.bar = SmoothBar(); self.bar.setRange(0, 0)
+        layout.addWidget(self.bar)
+        self.hide()
+
+    def tell(self, state, stage, status, percent=None, *, cancellable=False, restart=False):
+        running = state == 'running'
+        self.stage.setText(stage); self.status.setText(status)
+        self.bar.setRange(0, 0 if percent is None else 100)
+        if percent is not None: self.bar.setValue(percent)
+        self.bar.setVisible(running)
+        self.cancel.setVisible(running and cancellable)
+        self.dismiss.setVisible(not running)
+        self.details.setVisible(running or state == 'failed')
+        self.restart.setVisible(restart)
+        self.show()
+
+
 class AppearancePage(HelperPage):
     def __init__(self, parent):
         super().__init__('Aparência', parent,
@@ -4275,6 +4312,13 @@ class AppearancePage(HelperPage):
         self.themes = read_json_file(THEME_CATALOG, [])
         self.active_theme = None
         self.wanted_theme, self.first_reading = None, True
+        # What a theme needs is downloaded here, without taking the person to another page.
+        self.progress = AreaProgress()
+        self.progress.details.clicked.connect(lambda: self.controller.show_activity())
+        self.progress.cancel.clicked.connect(lambda: self.controller.cancel_operation())
+        self.progress.restart.clicked.connect(lambda: self.controller.restart())
+        self.progress.dismiss.clicked.connect(self.dismiss_progress)
+        self.content.insertWidget(1, self.progress)
         self.theme_buttons = QButtonGroup(self)
         self.desktop_preview = ThemePreview()
         self.login_preview = ThemePreview(login=True)
@@ -4408,6 +4452,39 @@ class AppearancePage(HelperPage):
                          self.undo_options, self.apply_options]
         QTimer.singleShot(0, self, lambda: self.run([APPEARANCE_HELPER, 'status'], self.loaded))
 
+    def follow_operation(self):
+        """Show the download of this area; opened again, the page still tells what was left to solve."""
+        window = self.controller
+        if not window.told_in_appearance(): return
+        state = window.live_state
+        appeared = self.progress.isHidden()
+        if state == 'running':
+            waiting = not window.details.toPlainText().strip() and not window.cancelling
+            self.progress.tell(state, window.live_title, WAITING_TEXT if waiting else
+                               window.stage.text().replace(' atualizações', ' o Kvantum, que faz o vidro'),
+                               window.bar.value() if window.bar.maximum() else None,
+                               cancellable=can_cancel(window.action) and not window.cancelling)
+        else:
+            self.progress.tell(state, window.stage.text(), window.status.text(), restart=window.reboot_pending)
+        if appeared: self.scroll.verticalScrollBar().setValue(0)
+
+    def dismiss_progress(self):
+        self.controller.appearance_told = True
+        self.progress.hide()
+
+    def operation_finished(self):
+        """The page reads again what is installed, and the theme in use stays the one applied."""
+        self.follow_operation()
+        if self.worker is not None:
+            QTimer.singleShot(200, self, self.operation_finished)
+            return
+        self.run([APPEARANCE_HELPER, 'status'], lambda output: self.load_options(json.loads(output)))
+
+    def needs_glass(self):
+        """The package is still missing and is not already on its way."""
+        window = self.controller
+        return not self.kvantum and not (window.process is not None and window.action == GLASS_ACTION)
+
     def choose_theme(self, index):
         """Show a theme that was searched; applying it is still up to the person."""
         if self.first_reading: self.wanted_theme = index  # The first reading would select the one in use.
@@ -4477,19 +4554,20 @@ class AppearancePage(HelperPage):
                 command.append('--lock')
             command += ['--dolphin', 'on' if glass else 'off']
             if glass and not self.glass:
-                install = not self.kvantum
+                install = self.needs_glass()
                 if self.active_theme not in [theme['id'] for theme in self.themes]:
                     message += ' O vidro no Dolphin aparece quando um tema da Central estiver em uso.'
         if not install:
             self.run(command, lambda _: self.options_changed(message))
             return
+        if self.controller.wait_for_operation(): return
         text = 'O vidro no Dolphin precisa do Kvantum. Aplicar as opções e instalar esse pacote agora?'
         if portable_platform().get('immutable'):
             text += '\n\nNeste sistema, o pacote é acrescentado à imagem e o vidro aparece depois de reiniciar.'
         self.controller.confirm_action(
             'Aplicar as opções?', text,
             lambda: self.run(command, lambda _: self.options_changed(
-                message, lambda: self.controller.start('dolphin-glass'))), 'Aplicar e instalar')
+                message, lambda: self.controller.start(GLASS_ACTION, stay=True))), 'Aplicar e instalar')
 
     def revert_options(self):
         before = self.options_before
@@ -4576,15 +4654,18 @@ class AppearancePage(HelperPage):
                 desktop.append('--lock')
             glass = self.dolphin_choice.isChecked()
             desktop += ['--dolphin', 'on' if glass else 'off']
-            if not glass or self.kvantum:
+            if not glass or not self.needs_glass():
                 self.run(desktop, lambda _: self.reload(theme['name'] + ' aplicado.'))
                 return
+            if self.controller.wait_for_operation(): return
             text = 'O vidro no Dolphin precisa do Kvantum. Aplicar o tema e instalar esse pacote agora?'
             if portable_platform().get('immutable'):
                 text += '\n\nNeste sistema, o pacote é acrescentado à imagem e o vidro aparece depois de reiniciar.'
             self.controller.confirm_action(
                 f"Aplicar {theme['name']}?", text,
-                lambda: self.run(desktop, lambda _: self.controller.start('dolphin-glass')), 'Aplicar e instalar')
+                lambda: self.run(desktop, lambda _: self.reload(
+                    theme['name'] + ' aplicado.', lambda: self.controller.start(GLASS_ACTION, stay=True))),
+                'Aplicar e instalar')
             return
 
         feedback = ('Tema aplicado e wallpaper da área de trabalho atualizado.'
@@ -4607,10 +4688,11 @@ class AppearancePage(HelperPage):
         else:
             apply_both()
 
-    def reload(self, message):
+    def reload(self, message, then=None):
         def refreshed(output):
             self.loaded(output)
             self.feedback.setText(message)
+            if then: then()
         self.run([APPEARANCE_HELPER, 'status'], refreshed)
 
     def restore(self):
@@ -6773,6 +6855,10 @@ class Window(QWidget):
         self.storage_open = True
         self.place_live()
 
+    def told_in_appearance(self):
+        """The download of a theme belongs to Aparência, which shows it until the person closes the result."""
+        return bool(self.live_title) and self.action == GLASS_ACTION and not self.appearance_told
+
     def disks_busy(self):
         return self.disks is not None and self.disks.worker is not None and self.disks.changing
 
@@ -6801,6 +6887,8 @@ class Window(QWidget):
         if self.cared_for() and not self.page_busy():
             self.open_area(CARE_AREA)
             self.storage_open = False; self.place_live()
+        elif self.told_in_appearance() and self.live_state != 'running' and not self.page_busy():
+            self.navigate('appearance')
         else:
             self.show_activity()
 
@@ -7322,6 +7410,7 @@ class Window(QWidget):
         self.live.cancel_button.clicked.connect(self.cancel_operation)
         self.live.choice.clicked.connect(lambda: self.start('orphans', remove=self.unused))
         self.unused = self.removing = ()
+        self.appearance_told = False
         self.from_top = False  # An update started by the button of the window, not by a tool.
 
     def live_kind(self):
@@ -7671,7 +7760,7 @@ class Window(QWidget):
     def wait_for_operation(self):
         """Two installations at once would dispute the same files; say what is running."""
         if self.process is not None:
-            name, end = self.live_title, ' Você também pode cancelar pelo Histórico.' if can_cancel(self.action) else ''
+            name, end = self.live_title, f" Você também pode cancelar {'em Aparência' if self.action == GLASS_ACTION else 'pelo Histórico'}." if can_cancel(self.action) else ''
         elif self.programs_busy():
             name, end = 'O que você iniciou em Programas', ''
         elif self.disks_busy():
@@ -7722,6 +7811,7 @@ class Window(QWidget):
     def build_page(self, page_type):
         page = page_type(self)
         page.controller = self
+        if page_type is AppearancePage: page.follow_operation()
         page.setWindowFlags(Qt.Widget)
         page.setMinimumSize(0, 0)
         page.accepted.connect(lambda: self.return_home(page))
@@ -7888,7 +7978,7 @@ class Window(QWidget):
             title, text = (('Atualizar sistema', 'Executar a atualização pelo gerenciador nativo desta distribuição? Ela pode incluir kernel e drivers; no Bazzite e em sistemas atômicos, a nova imagem será aplicada após reiniciar.')
                             if PORTABLE else ('Atualizar sistema', 'Atualizar o sistema e os aplicativos? Esta função inclui kernel, com as proteções existentes do Callas OS.'))
             self.confirm_action(title, text, lambda: self.start(action, True)); return
-        self.action, self.from_top = action, False
+        self.action, self.from_top, self.appearance_told = action, False, False
         try: self.before = package_state()
         except (OSError, subprocess.SubprocessError, RuntimeError): self.before = None
         self.reboot_pending = self.cancelling = self.attention = False; self.restart_panel.hide()
@@ -7903,6 +7993,7 @@ class Window(QWidget):
         self.stage.setText(self.live_title if action in ('clean', 'report', 'orphans') else
                            'Preparando as entradas assinadas' if action == 'secure-boot-prepare' else
                            'Preparando o HD500G' if action == 'hd500' else
+                           'Preparando o download' if action == GLASS_ACTION else
                            'Preparando atualização' if action != 'games' else 'Preparando diagnóstico')
         self.status.setText('Preparando…' if action == 'central' else WAITING_TEXT)
         self.bar.setRange(0, 0)
@@ -7944,7 +8035,9 @@ class Window(QWidget):
         self.storage_open = False
         if tile is None and self.cared_for(): self.home_page.setCurrentWidget(self.areas[CARE_AREA])
         self.place_live()
-        if tile is None and not self.cared_for():
+        if isinstance(self.active_page, AppearancePage): self.active_page.follow_operation()
+        if tile is None and not self.cared_for() and not (
+                self.told_in_appearance() and isinstance(self.active_page, AppearancePage)):
             # What has no button of its own is followed in the history page.
             self.show_activity()
         if action == 'codex':
@@ -8007,6 +8100,7 @@ class Window(QWidget):
             percent = self.bar.value() if self.bar.maximum() else None
             waiting = not self.details.toPlainText().strip()
             self.sync_tile('running', WAITING_TEXT if waiting and not self.cancelling else self.stage.text(), percent)
+            if isinstance(self.active_page, AppearancePage): self.active_page.follow_operation()
             return
         code = self.process.returncode
         self.read_output()
@@ -8107,7 +8201,11 @@ class Window(QWidget):
                     self.action == 'sistema' or
                     reboot_needed(self.before, after, Path('/run/reboot-required').exists()))
                 self.restart_panel.setVisible(self.reboot_pending)
-                if PORTABLE and self.reboot_pending:
+                if self.action == GLASS_ACTION:
+                    self.stage.setText('Vidro do Dolphin instalado')
+                    self.status.setText('Reinicie o computador para o vidro aparecer.' if self.reboot_pending else
+                                        'Feche e abra o Dolphin para ver.')
+                elif PORTABLE and self.reboot_pending:
                     self.status.setText('Atualização preparada. Reinicie para iniciar pela nova versão do sistema.')
                 elif PORTABLE:
                     self.status.setText('Atualização concluída. O sistema não solicitou reinicialização.')
@@ -8127,6 +8225,11 @@ class Window(QWidget):
         else:
             self.bar.setValue(0); self.stage.setText('A operação não foi concluída')
             self.status.setText(f'Código {code}. Confira os detalhes; a autorização também pode ter sido cancelada.')
+            if self.action == GLASS_ACTION:
+                reason = next((line.strip() for line in reversed(self.details.toPlainText().splitlines()) if line.strip()), '')
+                self.stage.setText('O vidro do Dolphin não foi instalado')
+                self.status.setText('O resto do que você aplicou continua valendo. '
+                                    + (f'Motivo: {reason[-180:]}' if reason else 'A autorização pode ter sido cancelada.'))
             self.attention = True
         self.record_operation(code)
 
@@ -8150,8 +8253,12 @@ class Window(QWidget):
                  self.status.text().split('. ')[0].rstrip('.') if self.action == 'clean' and code == 0 else
                  time.strftime('Concluído às %H:%M') if code == 0 else 'Não concluído. Veja o motivo ' + ('abaixo' if self.cared_for() else 'no Histórico'))
         self.sync_tile(self.live_state, short)
+        appearance = isinstance(self.active_page, AppearancePage) and self.told_in_appearance()
+        if appearance: self.active_page.operation_finished()
         if self.pages.currentWidget() is self.activity_page:
             self.show_activity()
+        elif appearance:
+            pass  # The result is already in the page the person is in.
         elif self.active_page is None and self.cared_for() and self.home_page.currentWidget() is self.areas[CARE_AREA]:
             if code: self.storage_open = False
             self.place_live(); self.explain_live()

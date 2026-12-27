@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.8 — 2026-12-27
+
+- **O tema baixa o que falta ali mesmo**: ao aplicar um tema com vidro no Dolphin, o andamento aparece na própria Aparência. A Central não leva mais você para o Histórico.
+- **O resultado também fica ali**: avisa quando terminou, se precisa reiniciar ou por que não deu certo.
+- **Dá para trocar de tema durante o download**, sem baixar de novo.
+
 ## 4.0.7 — 2026-12-27
 
 - **Histórico no lugar certo**: quando a Central leva você para o Histórico, ele já abre no tipo do que está acontecendo. Atualização abre em Atualizações, programa ou dependência em Programas. Se você abrir com nada em andamento, continua em Tudo.
