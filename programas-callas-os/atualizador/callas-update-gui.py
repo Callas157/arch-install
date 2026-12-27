@@ -6649,7 +6649,7 @@ class Window(QWidget):
         self.version_query = None
         self.version_seen = (None, '')  # Last commit and its version.
         self.relaunch = False
-        self.history_button = self.button('Histórico', 'appointment-soon', self.show_activity)
+        self.history_button = self.button('Histórico', 'appointment-soon', self.open_history)
         self.history_button.setCheckable(True)
         self.history_button.setToolTip('O que a Central já fez e os logs')
         self.gear = self.button('Configurações', 'configure', self.settings)
@@ -7324,13 +7324,20 @@ class Window(QWidget):
         self.unused = self.removing = ()
         self.from_top = False  # An update started by the button of the window, not by a tool.
 
-    def show_activity(self, *_):
-        """Open the history; while something runs, it follows that operation."""
+    def live_kind(self):
+        return record_kind(self.live_title, OPERATIONS.get(self.action, ('', ''))[1])
+
+    def open_history(self, *_):
+        """The person opened it: everything, unless something is running now."""
+        self.show_activity(followed=self.process is not None)
+
+    def show_activity(self, *, followed=True):
+        """Open the history; the Central brings the person to the kind of what it is doing."""
         if self.pending_confirmation:
             return
         if self.pages.currentWidget() is not self.activity_page:
             self.activity_back = self.pages.currentWidget()
-            self.history_kind = 'Tudo'
+            self.history_kind = self.live_kind() if followed and self.live_title else 'Tudo'
         self.filter_history(self.history_kind)
         self.pages.setCurrentWidget(self.activity_page)
         self.history_button.setChecked(True)
@@ -7351,7 +7358,7 @@ class Window(QWidget):
         self.history_list.blockSignals(True)
         self.history_list.clear()
         kind = self.history_kind
-        if self.live_title and kind in ('Tudo', record_kind(self.live_title, OPERATIONS.get(self.action, ('', ''))[1])):
+        if self.live_title and kind in ('Tudo', self.live_kind()):
             self.add_record(self.live_title, 'Em andamento' if self.live_state == 'running' else 'Agora há pouco',
                             self.live_state, None)
         started, finished = self.live_time
@@ -7888,6 +7895,7 @@ class Window(QWidget):
         for tile in self.tiles.values(): tile.set_state(None)
         self.live_title = OPERATIONS.get(action, ('Kernel e drivers', ''))[0]
         self.live_state, self.live_time = 'running', (time.time(), 0)
+        self.history_kind = self.live_kind()  # Started with the history open, the filter goes along.
         self.version_before = ''.join(re.findall(r'^Central Callas OS (\d+\.\d+\.\d+)', version_label())) if action in ('central', 'callas') else ''
         self.live.show_complete(False); self.live.choice.hide()
         self.removing, self.unused = remove, ()

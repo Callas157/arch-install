@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.7 — 2026-12-27
+
+- **Histórico no lugar certo**: quando a Central leva você para o Histórico, ele já abre no tipo do que está acontecendo. Atualização abre em Atualizações, programa ou dependência em Programas. Se você abrir com nada em andamento, continua em Tudo.
+
 ## 4.0.6 — 2026-12-27
 
 - **Ventoy abre no Callas OS**: antes ele pedia a senha e não aparecia nada, porque procurava uma peça antiga que o Plasma 6 não tem. A mesma correção vale no Arch e no CachyOS.

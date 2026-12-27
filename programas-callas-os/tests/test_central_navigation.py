@@ -469,6 +469,26 @@ class NavigationTests(unittest.TestCase):
                 window.close_activity(); window.show_activity()
                 self.assertEqual(window.history_kind, 'Tudo')
 
+    def test_history_opens_in_the_kind_of_what_the_central_is_doing(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(gui, 'logs_folder', return_value=Path(temporary)):
+            window = gui.Window(); window.show()
+            def chosen(): return [name for name, button in window.history_filters.items() if button.isChecked()]
+            for action, kind in (('central', 'Atualizações'), ('codex', 'Programas'), ('dolphin-glass', 'Programas'),
+                                 ('games', 'Diagnósticos'), ('kernel:x', 'Outros')):
+                with self.subTest(action=action), patch.object(window, 'reopen_updated'):
+                    window.close_activity(); seen = []
+                    show = window.show_activity
+                    with patch.object(window, 'show_activity', side_effect=lambda **k: (show(**k), seen.append(chosen()))):
+                        self.run_tool(window, action, "print('ok')")
+                    self.assertEqual(seen[0], [kind])
+                    self.assertEqual(chosen(), [kind])
+                    self.assertTrue(window.live.isVisible())
+            # Started with the history already open in another kind.
+            window.history_filters['Limpeza'].click()
+            self.run_tool(window, 'codex', "print('ok')"); self.assertEqual(chosen(), ['Programas'])
+            # Opened by the person, with nothing running, it shows everything.
+            window.close_activity(); window.history_button.click(); self.assertEqual(chosen(), ['Tudo'])
+
     def test_history_reads_new_and_old_logs_without_program_output(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
