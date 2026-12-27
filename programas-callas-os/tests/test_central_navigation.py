@@ -103,7 +103,7 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual([tool[0] for heading, tools in groups if heading in window.areas for tool in tools],
                                  [tile.text() for tile in window.buttons])
                 self.assertTrue(all(tool[2] and callable(tool[3]) for _heading, tools in groups for tool in tools))
-                self.assertEqual([len(tools) for _heading, tools in groups], [2, 1, 3] if portable else [2, 3, 6])
+                self.assertEqual([len(tools) for _heading, tools in groups], [2, 1, 3] if portable else [2, 3, 5])
 
     def test_each_plate_opens_its_area_and_back_returns_to_the_first_screen(self):
         for portable in (False, True):
@@ -210,7 +210,7 @@ class NavigationTests(unittest.TestCase):
     def test_what_left_the_first_screen_of_callas_os_is_still_reachable(self):
         window = gui.Window()
         for title, action in (('Espaço, backups e VMs', 'report'), ('Pacotes órfãos', 'orphans'),
-                              ('Reparar Callas OS', 'callas'), ('Reaplicar modo manual', 'repair')):
+                              ('Reparar Callas OS', 'callas')):
             window.open_area('Limpeza e manutenção')
             with patch.object(window, 'start') as start:
                 next(t for t in window.areas['Limpeza e manutenção'].findChildren(gui.ToolTile) if t.text() == title).click()
@@ -331,7 +331,7 @@ class NavigationTests(unittest.TestCase):
                                               (False, False, {'flatpaks', 'report'})):
             with patch.object(gui, 'PORTABLE', portable), \
                     patch.object(gui, 'portable_platform', return_value={'immutable': immutable}):
-                actions = ('sistema', 'flatpaks', 'clean', 'report', 'callas', 'kernel:x', 'hd500', 'repair', 'central')
+                actions = ('sistema', 'flatpaks', 'clean', 'report', 'callas', 'kernel:x', 'hd500', 'central')
                 self.assertEqual({action for action in actions if gui.can_cancel(action)}, expected)
 
     def test_failure_in_another_tab_is_told_without_leaving_it(self):
@@ -732,11 +732,11 @@ class NavigationTests(unittest.TestCase):
         window = gui.Window(); window.show(); calls = []
         with patch.object(gui.QMessageBox, 'exec') as modal:
             window.confirm_action('Confirme', 'Instalar?', lambda: calls.append('yes'), 'Instalar')
-            self.assertIs(window.pages.currentWidget(), window.confirm_page)
-            window.confirm_cancel.click(); self.assertEqual(calls, [])
+            self.assertFalse(window.notice.isHidden())
+            window.notice.buttons[-1].click(); self.assertEqual(calls, [])
             self.assertIs(window.pages.currentWidget(), window.home_page)
             window.confirm_action('Confirme', 'Instalar?', lambda: calls.append('yes'), 'Instalar')
-            window.confirm_yes.click(); window.confirm_yes.click()
+            yes = window.notice.buttons[0]; yes.click(); yes.click()
             self.assertEqual(calls, ['yes']); modal.assert_not_called()
 
     def test_busy_subpage_prevents_navigation_and_main_window_closing(self):
@@ -758,10 +758,10 @@ class NavigationTests(unittest.TestCase):
                           source='Nativo / AUR',blocked=False,reason='Aplicativo')]
         page.filter_apps(); page.table.selectRow(0)
         with patch.object(page, 'run_helper') as run:
-            page.uninstall(); self.assertIs(window.pages.currentWidget(), window.confirm_page)
-            window.confirm_cancel.click(); run.assert_not_called()
+            page.uninstall(); self.assertFalse(window.notice.isHidden())
+            window.notice.buttons[-1].click(); run.assert_not_called()
             self.assertIs(window.pages.currentWidget(), page)
-            page.uninstall(); window.confirm_yes.click()
+            page.uninstall(); window.notice.buttons[0].click()
             self.assertEqual(run.call_args.args[:2], (['--remove', 'native', 'spotify'], True))
             self.assertEqual(run.call_count, 1)
 

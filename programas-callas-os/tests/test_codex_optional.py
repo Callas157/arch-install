@@ -67,9 +67,9 @@ class OptionalCodexTests(unittest.TestCase):
         window = gui.Window()
         with patch.object(gui, 'codex_launcher', return_value=Path('/nonexistent/codex')), \
              patch.object(window, 'start') as start:
-            window.codex(); window.confirm_cancel.click()
+            window.codex(); window.notice.buttons[-1].click()
             start.assert_not_called()
-            window.codex(); window.confirm_yes.click()
+            window.codex(); window.notice.buttons[0].click()
             start.assert_called_once_with('codex')
         window.close(); window.deleteLater()
 
@@ -146,7 +146,7 @@ class OptionalCodexTests(unittest.TestCase):
                  patch.object(window, 'start') as start:
                 window.codex()
                 popen.assert_not_called()
-                window.confirm_yes.click()
+                window.notice.buttons[0].click()
                 start.assert_called_once_with('codex')
             # Versão local mais nova não pode sofrer downgrade.
             with patch.object(gui, 'codex_launcher', return_value=launcher), \

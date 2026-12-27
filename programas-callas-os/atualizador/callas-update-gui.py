@@ -628,7 +628,6 @@ def action_command(action):
         return [BACKEND, '--manual', action]
     if action in ('clean', 'report', 'orphans'):
         return ['/usr/local/libexec/callas-maintenance', '--' + action, user]
-    if action == 'repair': return [BACKEND, '--instalar']
     if action == 'games' or action.startswith('games:'):
         # The question is asked by the window: the helper would wait forever for an answer.
         return ['/usr/local/libexec/callas-game-logs', '--collect', user, '--jogo', action.partition(':')[2] or '0']
@@ -1482,7 +1481,7 @@ OPERATIONS = {'sistema': ('Atualizar sistema', 'Sistema'), 'flatpaks': ('Atualiz
               'central': ('Atualizar a Central', 'Central'), 'dolphin-glass': ('Vidro do Dolphin', 'Aplicativos'),
               'codex': ('Codex', 'Aplicativos'), 'callas': ('Atualizar Callas OS', 'Sistema'),
               'orphans': ('Pacotes órfãos', 'Manutenção'), 'games': ('Diagnóstico de jogo', 'Manutenção'),
-              'repair': ('Reaplicar modo manual', 'Manutenção'), 'hd500': ('HD500G', 'Manutenção')}
+              'hd500': ('HD500G', 'Manutenção')}
 
 
 class NativeAppsDialog(QDialog):
@@ -3348,11 +3347,13 @@ class UpdateNotice(QWidget):
         self.buttons = []
         self.title.setText(title)
         self.text.setText(text)
-        self.text.setAlignment(Qt.AlignLeft if '•' in text else Qt.AlignCenter)
+        long = len(text) > 260
+        self.card.setFixedWidth(540 if long else 440)
+        self.text.setAlignment(Qt.AlignLeft if long or '•' in text else Qt.AlignCenter)
         for index, (label, callback) in enumerate(options):
             button = QPushButton(label)
             if index == 0:
-                button.setObjectName('danger' if label == 'Desinstalar' else 'primary')
+                button.setObjectName('danger' if label in ('Desinstalar', 'APAGAR E TESTAR') else 'primary')
             button.clicked.connect(lambda checked=False, answer=callback: self.answer(answer))
             self.row.addWidget(button, 1)
             self.buttons.append(button)
@@ -5498,7 +5499,6 @@ SEARCH_WORDS = {
     'Espaço, backups e VMs': 'diagnostico copias maquinas virtuais iso boxes relatorio disco cheio',
     'Pacotes órfãos': 'diagnostico sobra dependencias limpar remover',
     'Reparar Callas OS': 'diagnostico conserto erro problema arquivos faltando',
-    'Reaplicar modo manual': 'diagnostico atualizacao automatica desligar',
     'Kernel Linux': 'nucleo cachyos lts zen anticheat eac',
     'Atualizar programas': 'atualizacao aplicativos flatpak flatpaks flathub todos versao nova',
     'Desinstalar aplicativos': 'remover apagar excluir programas',
@@ -6225,21 +6225,7 @@ class Window(QWidget):
         self.follow_known_version()
         # The first screen and, over it, the area that is open.
         self.home_page = QStackedWidget(); self.pages.addWidget(self.home_page)
-        self.confirm_page = QWidget(); self.pages.addWidget(self.confirm_page)
         self.build_activity()
-        confirmation = QVBoxLayout(self.confirm_page)
-        confirmation.setContentsMargins(32, 28, 32, 28); confirmation.setSpacing(20)
-        self.confirm_title = QLabel('', objectName='title'); self.confirm_title.setWordWrap(True)
-        self.confirm_text = QLabel(''); self.confirm_text.setTextFormat(Qt.PlainText); self.confirm_text.setWordWrap(True)
-        review = panel_layout(confirmation)
-        review.addWidget(self.confirm_title)
-        review.addWidget(self.confirm_text)
-        confirmation.addStretch()
-        row = QHBoxLayout(); row.addStretch()
-        self.confirm_cancel = QPushButton('Cancelar'); self.confirm_cancel.clicked.connect(lambda: self.finish_confirmation(False))
-        self.confirm_yes = QPushButton('Continuar'); self.confirm_yes.setObjectName('primary')
-        self.confirm_yes.clicked.connect(lambda: self.finish_confirmation(True))
-        row.addWidget(self.confirm_cancel); row.addWidget(self.confirm_yes); confirmation.addLayout(row)
         self.pages.setCurrentWidget(self.home_page)
         self.pages.currentChanged.connect(lambda _index: self.history_button.setChecked(
             self.pages.currentWidget() is self.activity_page))
@@ -6477,8 +6463,7 @@ class Window(QWidget):
                 *((('Diagnóstico', 'view-list-details', 'Kernel, drivers, TPM e Secure Boot', run('report')),) if PORTABLE else (
                     ('Espaço, backups e VMs', 'folder-open', 'Mostra o que ocupa o disco', run('report')),
                     ('Pacotes órfãos', 'applications-all', 'Mostra o que ficou sem uso', run('orphans')),
-                    ('Reparar Callas OS', 'tools-wizard', 'Confere os arquivos e repõe o que faltar', run('callas')),
-                    ('Reaplicar modo manual', 'appointment-soon', 'Nada atualiza sozinho', run('repair')))))))
+                    ('Reparar Callas OS', 'tools-wizard', 'Confere os arquivos e repõe o que faltar', run('callas')))))))
 
     def open_updates(self, *, from_area=True):
         self.native_apps()
@@ -7113,6 +7098,7 @@ class Window(QWidget):
         ask(PUBLISHED_REFS, 1024 * 1024, found)
 
     def show_notice(self, title, text, options):
+        self.pending_confirmation = None  # Another question takes the place of the one that was open.
         self.notice.setGeometry(self.frame.rect())
         self.notice.ask(title, text, options)
         # The window can still be moved, resized and closed.
@@ -7226,16 +7212,16 @@ class Window(QWidget):
 
     def confirm_action(self, title, text, callback, affirmative='Continuar'):
         if self.pending_confirmation or self.page_busy(): return
-        self.confirm_title.setText(title); self.confirm_text.setText(text)
-        self.confirm_yes.setText(affirmative)
-        self.pending_confirmation = (self.pages.currentWidget(), callback)
-        self.pages.setCurrentWidget(self.confirm_page); self.confirm_cancel.setFocus()
+        self.show_notice(title, text, ((affirmative, lambda: self.finish_confirmation(True)),
+                                       ('Cancelar', lambda: self.finish_confirmation(False))))
+        self.pending_confirmation = callback
+        # Enter never starts something this important by itself.
+        self.notice.buttons[-1].setFocus()
 
     def finish_confirmation(self, accepted):
-        pending = self.pending_confirmation
-        if not pending: return
-        previous, callback = pending; self.pending_confirmation = None
-        self.pages.setCurrentWidget(previous)
+        callback, self.pending_confirmation = self.pending_confirmation, None
+        if callback is None: return
+        self.notice.hide()
         if accepted: callback()
 
     def settings(self, *_):
@@ -7360,10 +7346,9 @@ class Window(QWidget):
                 'Feche Steam e Dolphin usando esse HD antes de começar. Deseja realmente apagar e testar o HD500G?',
                 lambda: self.start('hd500', True), 'APAGAR E TESTAR')
             return
-        if not confirmed and action in ('sistema', 'repair'):
-            title, text = ((('Atualizar sistema', 'Executar a atualização pelo gerenciador nativo desta distribuição? Ela pode incluir kernel e drivers; no Bazzite e em sistemas atômicos, a nova imagem será aplicada após reiniciar.')
+        if not confirmed and action == 'sistema':
+            title, text = (('Atualizar sistema', 'Executar a atualização pelo gerenciador nativo desta distribuição? Ela pode incluir kernel e drivers; no Bazzite e em sistemas atômicos, a nova imagem será aplicada após reiniciar.')
                             if PORTABLE else ('Atualizar sistema', 'Atualizar o sistema e os aplicativos? Esta função inclui kernel, com as proteções existentes do Callas OS.'))
-                if action == 'sistema' else ('Atualizações manuais', 'Desativar os agendamentos de atualização e manter somente os botões manuais da Central?'))
             self.confirm_action(title, text, lambda: self.start(action, True)); return
         self.action, self.from_top = action, False
         try: self.before = package_state()
@@ -7376,7 +7361,7 @@ class Window(QWidget):
         self.live.show_complete(False); self.live.choice.hide()
         self.removing, self.unused = remove, ()
         self.details.clear(); self.pending = ''; self.decoder.reset()
-        self.stage.setText(self.live_title if action in ('clean', 'report', 'orphans', 'repair') else
+        self.stage.setText(self.live_title if action in ('clean', 'report', 'orphans') else
                            'Preparando as entradas assinadas' if action == 'secure-boot-prepare' else
                            'Preparando o HD500G' if action == 'hd500' else
                            'Preparando atualização' if action != 'games' else 'Preparando diagnóstico')
@@ -7537,8 +7522,6 @@ class Window(QWidget):
                 self.status.setText(text or 'O cache e as sobras antigas foram removidos.')
             if self.action == 'report':
                 self.status.setText('É só uma consulta. Nada foi alterado.')
-            if self.action == 'repair':
-                self.status.setText('Pronto. O computador só atualiza quando você mandar.')
             if self.action == 'orphans':
                 removed, count = '/usr/bin/pacman -R ' in self.details.toPlainText(), len(self.unused)
                 self.status.setText('Não há nada para remover.' if not count else
@@ -7547,7 +7530,7 @@ class Window(QWidget):
                                     'Nada foi removido. Alguns ainda podem ser úteis para você.')
                 self.live.choice.setText('Remover este pacote' if count == 1 else f'Remover estes {count} pacotes')
                 self.live.choice.setVisible(bool(count) and not removed)
-            if self.action in ('clean', 'report', 'orphans', 'repair'): self.stage.setText(self.live_title)
+            if self.action in ('clean', 'report', 'orphans'): self.stage.setText(self.live_title)
             if self.action == 'disks':
                 self.status.setText('Consulte os detalhes para ver os volumes montados e os que precisam de atenção.')
             if self.action.startswith(('nvidia:', 'nvidia-repair:')):

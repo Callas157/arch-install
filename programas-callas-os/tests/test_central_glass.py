@@ -60,7 +60,7 @@ class CentralGlassTests(unittest.TestCase):
         self.assertFalse(page.wallpapers.isChecked())
         with patch.object(gui, 'GLASS_SDDM', Mock(is_file=Mock(return_value=False))):
             page.apply_button.click()
-            self.assertIs(window.pages.currentWidget(), window.confirm_page)
+            self.assertFalse(window.notice.isHidden())
             window.finish_confirmation(False)
             page.run.assert_not_called()
             page.apply_button.click()

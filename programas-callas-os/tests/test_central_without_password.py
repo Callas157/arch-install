@@ -205,7 +205,7 @@ class RuleTests(unittest.TestCase):
         return module
 
     def test_every_operation_of_the_window_is_free(self):
-        actions = ('nativos', 'sistema', 'flatpaks', 'clean', 'report', 'orphans', 'repair', 'games', 'games:2183900', 'hd500', 'disks', 'callas',
+        actions = ('nativos', 'sistema', 'flatpaks', 'clean', 'report', 'orphans', 'games', 'games:2183900', 'hd500', 'disks', 'callas',
                    'nvidia:595.71.05', 'nvidia-repair:595.71.05-1', 'kernel:7.2.1.arch1-1', 'secure-boot-prepare', 'eac-setup',
                    'boot-profile:arch', 'boot-profile:cachyos-once', 'boot-profile:eac-default', 'cachyos-install:standard',
                    'cachyos-install:with-eac', *('graphics:' + name for name in gui.GRAPHICS_PROFILES))

@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.99.2 — 2026-12-27
+
+- **Reaplicar modo manual saiu**: ele desligava um agendamento antigo que o Callas OS não usa mais. O sistema continua atualizando só quando você manda.
+- **Perguntas em um aviso pequeno**: Atualizar sistema, kernel, driver e outras funções abriam uma página enorme e vazia só para confirmar. Agora a pergunta aparece no meio da janela.
+
 ## 3.99.1 — 2026-12-27
 
 - **Português corrigido**: em Espaço, backups e VMs, as cópias de segurança apareciam como "Seguranca". O Histórico tinha o mesmo erro em Segurança e Firewall e em Instalação.
