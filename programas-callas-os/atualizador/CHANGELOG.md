@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.92.0 — 2026-12-26
+
+- **Janelas livres, como no Windows**: cada janela fica onde você soltar e as outras não se mexem. Para encaixar, leve até a borda, o canto ou a barra de formatos no topo. Tirada do encaixe, ela volta ao tamanho que tinha.
+- **Janelas livres agora é o padrão**: quem usava o encaixe automático passa para ele uma vez. O automático continua em Monitores e janelas, aba Janelas, a um clique.
+- **Dá para desativar tudo**: o botão Desativar deixa as janelas no padrão do KDE, sem barra e sem encaixe da Central. Lembrar onde cada janela ficou é uma opção separada, logo abaixo.
+- **A barra de formatos não pisca mais**: ela sumia e voltava enquanto a janela era arrastada. A causa: ela se escondia cada vez que a prévia de vidro era redesenhada.
+- **Minimizar e maximizar de volta no Claude**: programas que desenham a própria barra de título mostravam só o botão de fechar quando faltava um ajuste no KDE. A Central faz esse ajuste ao abrir; feche e abra o programa para ver.
+
 ## 3.91.1 — 2026-12-26
 
 - **Preparar para Fortnite** funciona em computadores com NVIDIA. O pacote `nvidia-open-dkms` não aceita outro driver NVIDIA instalado, e a instalação parava com "unresolvable package conflicts". Agora a Central o troca pelos módulos prontos do Arch e do CachyOS, na mesma versão, para o kernel principal, o LTS e o kernel do Fortnite.
