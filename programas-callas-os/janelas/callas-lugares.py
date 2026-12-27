@@ -59,7 +59,9 @@ MANAGERS = {
         'link': 'https://github.com/zeroxoneafour/polonium/releases/download/v1.2.2/polonium.kwinscript',
         'sha256': '2609ae7a85d90bd16144dd1fef6dbab44d5f48c25169da264c15809e7763d7f7'}}
 # 'divisions' is from 3.76: it stays empty so that version can still read the file.
-EMPTY = {'schema': 1, 'apps': {}, 'divisions': {}, 'auto': [], 'loose': [], 'remember': True, 'bar': True, 'trade': True}
+EMPTY = {'schema': 1, 'apps': {}, 'divisions': {}, 'auto': [], 'screens': [], 'mode': 'livre', 'loose': [], 'remember': True, 'bar': True, 'trade': True}
+# What the Central does with the windows: free as in Windows, fitted by themselves, or nothing (only KDE).
+MODES = ('livre', 'auto', 'kde')
 SIDES = {'esquerda': [0, 0, .5, 1], 'direita': [.5, 0, .5, 1]}
 SIDES_UP = {'esquerda': [0, 0, 1, .5], 'direita': [0, .5, 1, .5]}  # a screen in portrait
 METADATA = {
@@ -120,7 +122,7 @@ function pointed(area,p){
 ENGINE = r'''(function(){
 const DATA=__DATA__,NOW=__NOW__,TICK=120,SETTLE=50,WAIT=250;
 __FORMATS__
-const AUTO=DATA.auto,LOOSE=DATA.loose,FIXED=DATA.fixed||[],REMEMBER=Boolean(DATA.remember);
+const AUTO=DATA.auto,LOOSE=DATA.loose,FIXED=DATA.fixed||[],REMEMBER=Boolean(DATA.remember),FREE=Boolean(DATA.free);
 __COMMON__
 const records=Object.create(null);
 function fit(rect,area){
@@ -699,6 +701,68 @@ function pulled(t){
         setLook(t.home,list,{box:boxFrom(fit({x:b.x+h.start,y:b.y+v.start,width:b.width-h.start+h.end,height:b.height-v.start+v.end},area),area)});
     }
 }
+// KWin makes the preview again at each call, even for the same place: that flickers.
+let drawn='';
+function preview(rect){
+    const now=rect?[rect.x,rect.y,rect.width,rect.height].join():'';
+    if(now===drawn)return;
+    drawn=now;
+    if(rect)workspace.showOutline(rect.x,rect.y,rect.width,rect.height);else workspace.hideOutline();
+}
+
+// --- Free windows: each one stays where it is left. The edges and the corners are of KDE, the bar is ours ----
+const snapped=Object.create(null);
+function pick(w,p){
+    // The part of a format that is under the mouse.
+    const screen=screenAt(p),chosen=screen&&fits(w,[])?pointed(usable(screen),p):null;
+    return chosen?{screen:screen,rect:piece(FORMATS[chosen.format],chosen.cell,usable(screen))}:null;
+}
+function piece(format,cell,area){
+    const sizes=format.cols||format.form.map(function(){return 1;}),all=sizes.reduce(function(a,b){return a+b;},0),up=area.height>area.width;
+    let c=0,from=0;
+    while(cell>=format.form[c]){cell-=format.form[c];from+=sizes[c]/all;++c;}
+    const long=sizes[c]/all,short=1/format.form[c];
+    return part(area,up?[cell*short,from,short,long]:[from,cell*short,long,short]);
+}
+function snapTo(w,screen,rect){
+    // Halves and quarters are the ones of KDE itself: the neighbour follows the shared edge.
+    const area=usable(screen),id=String(w.internalId),old=snapped[id]||plain(w.frameGeometry);
+    const near2=function(a,b){return Math.abs(a-b)<3;},left=near2(rect.x,area.x),top=near2(rect.y,area.y);
+    const wide=near2(rect.width*2,area.width)?left?'Left':near2(rect.x*2,area.x*2+area.width)?'Right':'-':near2(rect.width,area.width)?'':'-';
+    const tall=near2(rect.height*2,area.height)?top?'Top':'Bottom':near2(rect.height,area.height)?'':'-';
+    const slot=wide==='-'||tall==='-'||!wide&&!tall?null:workspace['slotWindowQuickTile'+tall+wide];
+    if(mode(w))w.setMaximize(false,false);
+    if(w.output!==screen)workspace.sendClientToScreen(w,screen);
+    if(typeof slot==='function'&&!w.tile&&workspace.activeWindow===w)slot.call(workspace);
+    after(200,function(){
+        if(w.deleted||busy(w))return;
+        if(!near(w.frameGeometry,rect)){
+            if(w.tile)w.tile=null;
+            w.frameGeometry=rect;
+        }
+        if(!w.tile)snapped[id]={rect:rect,width:old.width,height:old.height};
+        // One that does not get this small stays inside the screen.
+        after(200,function(){
+            if(w.deleted||busy(w))return;
+            const now=fit(plain(w.frameGeometry),area);
+            if(!near(now,w.frameGeometry))w.frameGeometry=now;
+            if(snapped[id])snapped[id].rect=now;
+            touch(w,true);
+        });
+    });
+}
+function hover(w,p){
+    // Taken out of its part, it has the size that it had before, like the ones of KDE.
+    const id=String(w.internalId),was=snapped[id];
+    if(was&&Math.abs(p.x-grabbed.x)+Math.abs(p.y-grabbed.y)>24){
+        delete snapped[id];
+        const g=w.frameGeometry;
+        if(Math.abs(g.width-was.rect.width)<3&&Math.abs(g.height-was.rect.height)<3)
+            w.frameGeometry={x:g.x,y:g.y,width:was.width,height:was.height};
+    }
+    const to=pick(w,p);
+    preview(to&&to.rect);
+}
 function follow(w){
     const id=String(w.internalId);
     const listen=function(name,work){if(w[name]&&w[name].connect)w[name].connect(work);};
@@ -710,12 +774,13 @@ function follow(w){
         if(kind==='resize')return;
         const p=workspace.cursorPos;at={x:p.x,y:p.y};
         if(!grabbed)grabbed=at;
+        if(FREE){hover(w,at);return;}
         if(!AUTO.length)return;
         const to=(tiles[id]||tileable(w))&&spot(w,at);
-        if(to)workspace.showOutline(to.rect.x,to.rect.y,to.rect.width,to.rect.height);else workspace.hideOutline();
+        preview(to&&to.rect);
     });
     listen('interactiveMoveResizeFinished',function(){
-        if(AUTO.length)workspace.hideOutline();
+        if(AUTO.length||FREE)preview(null);
         const p=at,resized=kind==='resize',t=tiles[id];
         kind='';at=null;
         // KWin first applies what its own screen edges do.
@@ -723,7 +788,8 @@ function follow(w){
             if(w.deleted||busy(w))return;
             // Esc: KWin already put the window back.
             if(!resized&&p&&start&&grabbed&&near(w.frameGeometry,start)&&Math.abs(p.x-grabbed.x)+Math.abs(p.y-grabbed.y)>8){if(t)compose(t.home);return;}
-            if(resized){if(t&&tiles[id]===t){if(!mode(w)&&!w.fullScreen)pulled(t);compose(t.home);}}
+            if(resized){delete snapped[id];if(t&&tiles[id]===t){if(!mode(w)&&!w.fullScreen)pulled(t);compose(t.home);}}
+            else if(p&&FREE){const to=pick(w,p);if(to)snapTo(w,to.screen,to.rect);}
             else if(p)drop(w,p);
             else if(t)compose(t.home);
             const now=tiles[id];
@@ -856,7 +922,7 @@ function watch(w,existing){
     if(AUTO.length&&w.dock){panel(w);return;}
     births[String(w.internalId)]=existing?0:Date.now();
     if(AUTO.length&&!existing)cover(w);
-    if(AUTO.length||REMEMBER)follow(w);
+    if(AUTO.length||REMEMBER||FREE)follow(w);
     const consider=function(){
         const id=String(w.internalId),place=saved(w)||!slot(w).late&&DATA.apps[key(w)];
         if(records[id]||tiles[id]||waiting[id]||!key(w)||!w.normalWindow)return;
@@ -892,7 +958,7 @@ workspace.windowRemoved.connect(function(w){
     delete waiting[id];delete touched[id];delete births[id];
     if(r){r.done=true;r.timer.stop();delete records[id];}
     if(t){leave(t);delete tiles[id];compose(t.home);}
-    delete slots[id];delete behind[id];
+    delete slots[id];delete behind[id];delete snapped[id];
     if(AUTO.length&&w.fullScreen)after(60,composeAll);  // The game ended.
 });
 if(workspace.screensChanged)workspace.screensChanged.connect(function(){
@@ -924,6 +990,16 @@ AUTO.forEach(function(name){
     share(name);compose(name);
     if(chosen!==undefined)touchScreen(name);
 });
+if(FREE)Object.keys(DATA.format||{}).forEach(function(name){
+    // A format chosen in the page of the Central: the windows in front take its parts, and the others stay.
+    const format=FORMATS[DATA.format[name]],screen=screenNamed(name);
+    if(!format||!screen)return;
+    const list=Array.prototype.slice.call(workspace.stackingOrder||all()).reverse().filter(function(w){
+        return fits(w,[])&&!w.minimized&&!w.fullScreen&&w.output&&String(w.output.name)===name&&here(w);}).slice(0,total(format.form));
+    // From left to right as they are now. The last format begins by its large part.
+    list.sort(function(a,b){return a.frameGeometry.x-b.frameGeometry.x||a.frameGeometry.y-b.frameGeometry.y;});
+    list.forEach(function(w,i){if(w.tile)w.tile=null;snapTo(w,screen,piece(format,format.cols?[1,0,2][i]:i,usable(screen)));});
+});
 // What is already open is where the person left it.
 if(REMEMBER)all().forEach(function(w){touch(w);});
 })();
@@ -950,7 +1026,7 @@ function windows(){return all();}
 function offered(w){return Boolean(w)&&!w.fullScreen&&fits(w,DATA.loose);}
 function at(p){
     const screen=screens().find(function(o){const g=o.geometry;return p.x>=g.x&&p.y>=g.y&&p.x<g.x+g.width&&p.y<g.y+g.height;});
-    if(!screen||DATA.auto.indexOf(String(screen.name))<0)return null;
+    if(!screen||!DATA.free&&DATA.auto.indexOf(String(screen.name))<0)return null;
     const area=usable(screen);
     return {bar:bar(area),chosen:pointed(area,p)};
 }
@@ -969,16 +1045,17 @@ Desktop.Window {
     visible: false
     property var origin: null
     property bool broken: false
+    property var dragged: null
     // Without 3D acceleration, as in some virtual machines, an error that nobody handles closes KWin.
     onSceneGraphError: (error, message) => { broken = true; visible = false; console.warn("Formatos:", message) }
 
     // The windows still call these after the bar is turned off: then there is no view.
     function follow(w) {
-        if (!w || !w.interactiveMoveResizeStepped) return
+        // The preview and this bar are windows too, and they come and go during a drag.
+        if (!w || !w.normalWindow || !w.interactiveMoveResizeStepped) return
         w.interactiveMoveResizeStarted.connect(function () { if (view) view.origin = null })
         w.interactiveMoveResizeStepped.connect(function () { if (view) view.step(w) })
         w.interactiveMoveResizeFinished.connect(function () { if (view) { view.visible = false; view.origin = null } })
-        w.closed.connect(function () { if (view) view.visible = false })
     }
 
     function step(w) {
@@ -993,6 +1070,7 @@ Desktop.Window {
         const cells = JSON.stringify(now.bar)
         if (panel.shape !== cells) { panel.shape = cells; panel.bar = now.bar }
         panel.chosen = now.chosen ? now.chosen.format + ':' + now.chosen.cell : ''
+        dragged = w
         view.visible = true
     }
 
@@ -1000,6 +1078,7 @@ Desktop.Window {
     Connections {
         target: Workspace
         function onWindowAdded(w) { view.follow(w) }
+        function onWindowRemoved(w) { if (w === view.dragged) { view.dragged = null; view.visible = false } }
     }
 
     Bar { id: panel; property string shape: ""; anchors.fill: parent }
@@ -1099,9 +1178,11 @@ def load():
     if (not isinstance(data, dict) or data.get('schema') != 1 or not isinstance(data.get('apps'), dict)
             or not all(map(valid_place, data['apps'].values()))
             or not all(isinstance(data.get(name, []), list) and all(isinstance(item, str) for item in data.get(name, []))
-                       for name in ('auto', 'loose')) or any(type(data.get(name, True)) is not bool for name in ('remember', 'bar', 'trade'))):
+                       for name in ('auto', 'screens', 'loose')) or data.get('mode', 'livre') not in MODES or any(type(data.get(name, True)) is not bool for name in ('remember', 'bar', 'trade'))):
         raise RuntimeError(f'O registro de lugares não foi reconhecido: {PLACES}')
-    return {**json.loads(json.dumps(EMPTY)), **data, 'divisions': {}}
+    data = {**json.loads(json.dumps(EMPTY)), 'screens': data.get('auto', []), **data, 'divisions': {}}
+    # Before 3.92 there was no mode. The screens of the automatic fit stay for when it is used again.
+    return data if data['mode'] == 'auto' else {**data, 'auto': []}
 
 
 def left():
@@ -1231,7 +1312,7 @@ def reload_services():
 def bar_files(data):
     """The bar with the formats. It only draws: the script that places the windows reads the same mouse."""
     logic = (BAR_LOGIC.replace('__COMMON__', COMMON).replace('__FORMATS__', FORMATS)
-             .replace('__DATA__', json.dumps({name: data[name] for name in ('auto', 'loose')})))
+             .replace('__DATA__', json.dumps({'auto': data['auto'], 'loose': [] if data['free'] else data['loose'], 'free': data['free']})))
     return {'metadata.json': json.dumps(BAR_METADATA, ensure_ascii=False, indent=1) + '\n', 'contents/ui/main.qml': BAR,
             'contents/ui/Bar.qml': BAR_VIEW, 'contents/ui/formatos.js': logic}
 
@@ -1246,7 +1327,7 @@ def bar_current(data):
 
 def show_bar(data):
     """The formats at the top of the screen, only with the fit of the Central."""
-    if not data['auto'] or not data['bar']:
+    if not (data['auto'] or data['free']) or not data['bar']:
         return hide_bar()
     if not bar_current(data):
         for name, text in bar_files(data).items():
@@ -1283,7 +1364,7 @@ def code_for(data, now=None, format=None):
     return (ENGINE.replace('__COMMON__', COMMON).replace('__FORMATS__', FORMATS).replace('__MEMORY__', json.dumps(MEMORY))
             .replace('__NOW__', json.dumps(slim(now or {})))
             .replace('__DATA__', json.dumps({**{name: slim(data['apps']) if name == 'apps' else data.get(name) for name in (
-                'apps', 'auto', 'loose', 'fixed', 'cols', 'looks', 'remember', 'manager', 'bar', 'trade')},
+                'apps', 'auto', 'loose', 'fixed', 'cols', 'looks', 'remember', 'manager', 'bar', 'trade', 'free')},
                 **({'format': format} if format else {})})))
 
 
@@ -1474,8 +1555,8 @@ def working(data):
     does = {**data, 'apps': apps, 'fixed': [key for key in data['apps'] if fixed(data['apps'][key])],
             'cols': last['cols'], 'looks': last['looks'], 'manager': bool(manager() or plugins() & set(OTHER_TILERS))}
     if not does['manager']:
-        return does
-    return {**does, 'auto': [], 'loose': [], 'apps': {
+        return {**does, 'free': data['mode'] == 'livre'}
+    return {**does, 'free': False, 'auto': [], 'loose': [], 'apps': {
         key: {'output': place['output'], 'zone': [0, 0, 1, 1], 'fill': True} for key, place in apps.items()}}
 
 
@@ -1493,7 +1574,7 @@ def apply(data, now=None, format=None):
                 write(LAST, json.dumps({**last, 'apps': {**last['apps'], **moved}}, ensure_ascii=False, indent=1) + '\n')
                 data['apps'] = {key: place for key, place in data['apps'].items() if fixed(place)}
         does = working(data)
-        active = bool(does['apps'] or does['auto'] or data['remember'])
+        active = bool(does['apps'] or does['auto'] or does['free'] or data['remember'])
         write(PLACES, json.dumps(data, ensure_ascii=False, indent=1) + '\n')
         if active:
             write(PACKAGE / 'metadata.json', json.dumps(METADATA, ensure_ascii=False, indent=1) + '\n')
@@ -1522,7 +1603,7 @@ def state():
     return {**seen, 'windows': sorted(seen['windows'], key=lambda item: item['name'].casefold()),
             'apps': {key: place for key, place in places(data).items() if '#' not in key},
             'fixed': [key for key, place in data['apps'].items() if fixed(place)], 'remember': data['remember'],
-            'auto': data['auto'], 'loose': data['loose'], 'bar': data['bar'], 'trade': data['trade'], 'shapes': SHAPES,
+            'auto': data['auto'], 'screens': data['screens'], 'mode': data['mode'], 'loose': data['loose'], 'bar': data['bar'], 'trade': data['trade'], 'shapes': SHAPES,
             'manager': manager(), 'managers': [
                 {'id': name, 'name': item['name'], 'version': item['version'],
                  'installed': (found := version_of(name)) and found[0], 'removable': bool(found and found[1]),
@@ -1770,15 +1851,32 @@ def set_auto(names):
         set_manager('')
     # A screen that is off now keeps its choice.
     data['auto'] = list(dict.fromkeys([*names, *(name for name in data['auto'] if name not in known)]))
+    data['mode'] = 'auto' if names else 'livre'
+    data['screens'] = data['auto'] if names else data['screens']
     for window in current['windows']:
         if window['output'] in new and window['key'] not in data['loose'] and (
                 not data['remember'] or fixed(data['apps'].get(window['key'], {}))):
             learn(data, window, current['outputs'])
     apply(data)
     if not names:
-        print('Encaixe automático desligado. As janelas ficam onde você deixar.')
+        print('Janelas livres: cada uma fica onde você deixar.')
     else:
         print('Encaixe automático ligado.' if new else 'Encaixe automático atualizado.')
+
+
+def set_mode(name):
+    """Free windows, the automatic fit in the screens where it was, or only what KDE does."""
+    data = load()
+    if name == 'auto':
+        known = [item['name'] for item in state()['outputs']]
+        return set_auto([item for item in data['screens'] if item in known] or known)
+    if name == 'livre':
+        check_tilers()
+    if manager():
+        set_manager('')
+    data['mode'], data['auto'] = name, []
+    apply(data)
+    print('Janelas livres: cada uma fica onde você deixar.' if name == 'livre' else 'Desativado. As janelas seguem o padrão do KDE.')
 
 
 def choose(key, output, kind):
@@ -1838,14 +1936,39 @@ def refresh_preview():
         write(PREVIEW, '')
 
 
+def window_buttons():
+    """Programs that draw their own title bar, such as Claude, ask GNOME which buttons to show, and the answer of a
+    system without GNOME is only the close button. In KDE they show the same ones as the other windows."""
+    if 'KDE' not in os.environ.get('XDG_CURRENT_DESKTOP', '').upper():
+        return
+    schema = ('org.gnome.desktop.wm.preferences', 'button-layout')
+    now = quiet_output('gsettings', 'get', *schema)
+    if now.strip().strip("'") not in ('appmenu:close', ':close', 'close', 'menu:close'):
+        return  # Not installed, or already chosen.
+    decoration = 'org.kde.kdecoration2'
+    chosen = kwinrc()
+    names = {'I': 'minimize', 'A': 'maximize', 'X': 'close'}
+    sides = [','.join(names[key] for key in chosen.get(decoration, option, fallback=default) if key in names)
+             for option, default in (('ButtonsOnLeft', 'MS'), ('ButtonsOnRight', 'HIAX'))]
+    quiet('gsettings', 'set', *schema, ':'.join(sides) if 'close' in ''.join(sides) else ':minimize,maximize,close')
+
+
+def quiet_output(*command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
 def renew():
     """After an update of the Central, the script in the profile follows the new version."""
+    window_buttons()
     refresh_preview()
     data, main = load(), PACKAGE / 'contents/code/main.js'
-    if data['remember'] or (PACKAGE / 'metadata.json').is_file():
+    if data['remember'] or data['mode'] == 'livre' or (PACKAGE / 'metadata.json').is_file():
         scripting('isScriptLoaded', NAME)  # Outside KDE nothing is written.
         if not main.is_file() or main.read_text(encoding='utf-8') != code_for(working(data)) or (
-                working(data)['auto'] and data['bar'] and not bar_current(working(data))):
+                (working(data)['auto'] or working(data)['free']) and data['bar'] and not bar_current(working(data))):
             apply(data)
         elif data['remember']:
             offer_memory(True)
@@ -1854,9 +1977,9 @@ def renew():
 def set_format(output, number):
     """One of the formats, for the windows that are open in a screen now. Without a number, the automatic fit."""
     data, seen = load(), state()
-    if manager() or output not in data['auto']:
-        raise ValueError('Ligue o encaixe da Central nesse monitor primeiro.')
-    if not any(window['output'] == output and window['key'] not in data['loose'] for window in seen['windows']):
+    if manager() or output not in (data['auto'] if data['mode'] == 'auto' else [item['name'] for item in seen['outputs']] if data['mode'] == 'livre' else []):
+        raise ValueError('Use as janelas livres ou o encaixe da Central nesse monitor primeiro.')
+    if not any(window['output'] == output and (data['mode'] == 'livre' or window['key'] not in data['loose']) for window in seen['windows']):
         raise ValueError('Não há janela aberta nesse monitor.')
     if number != 'livre' and number not in map(str, range(len(SHAPES))):
         raise ValueError('Formato inválido.')
@@ -1912,6 +2035,8 @@ def main(arguments):
             save_places(keys, only_new=True)
         case ['--encaixe', *names]:
             set_auto(names)
+        case ['--modo', ('livre' | 'auto' | 'kde') as name]:
+            set_mode(name)
         case ['--usar', name]:
             use_manager(name)
         case ['--atualizar', name]:

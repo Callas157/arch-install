@@ -1,6 +1,6 @@
-"""Opt-in real KWin test: python programas-callas-os/tests/probes/lugares_native.py [--memoria | --formatos].
+"""Opt-in real KWin test: python programas-callas-os/tests/probes/lugares_native.py [--memoria | --formatos | --livre].
 
-With --memoria it checks that each window goes back to where it was left; with --formatos, the shapes given with the mouse.
+With --memoria it checks that each window goes back to where it was left; with --formatos, the shapes given with the mouse; with --livre, free windows.
 
 Runs KWin with two virtual screens on a private D-Bus, with temporary HOME and
 XDG folders. The programs are synthetic Qt windows: "discord" shows a loading
@@ -16,7 +16,7 @@ if os.geteuid() == 0:
 HELPER = Path(__file__).resolve().parents[2] / 'janelas/callas-lugares.py'
 isolated = '--isolated' in sys.argv
 root = Path(os.environ['CALLAS_PROBE'] if isolated else tempfile.mkdtemp(prefix='callas-lugares-'))
-env = dict(os.environ, HOME=str(root), QT_FORCE_STDERR_LOGGING='1', QT_LOGGING_RULES='kwin_scripting.debug=true', KWIN_COMPOSE='Q', LIBGL_ALWAYS_SOFTWARE='1', NO_AT_BRIDGE='1', XDG_SESSION_TYPE='wayland',
+env = dict(os.environ, HOME=str(root), QT_FORCE_STDERR_LOGGING='1', QT_LOGGING_RULES='kwin_scripting.debug=true;js.debug=true', KWIN_COMPOSE='Q', LIBGL_ALWAYS_SOFTWARE='1', NO_AT_BRIDGE='1', XDG_SESSION_TYPE='wayland',
            XDG_CURRENT_DESKTOP='KDE', QT_QPA_PLATFORM='offscreen', CALLAS_PROBE=str(root),
            KWIN_WAYLAND_NO_PERMISSION_CHECKS='1')
 for name in ('runtime_dir', 'config_home', 'data_home', 'cache_home', 'state_home'):
@@ -280,6 +280,51 @@ def shapes_scenario():
     check('a barra foi carregada', 'Component failed to load' not in text and 'qml: ReferenceError' not in text, '')
 
 
+def free_scenario():
+    """Free windows: they stay where they are left, and only go to the parts of KDE or of the bar."""
+    start_kwin(); names = [o['name'] for o in sorted(json.loads(helper('--estado'))['outputs'], key=lambda o: o['rect']['x'])]
+    helper('--encaixe', *names); print(helper('--modo', 'livre'))
+    # What KWin adds and removes during a drag: the bar must come once, and not blink.
+    spy = root / 'spy.js'
+    spy.write_text("workspace.windowAdded.connect(w=>{if(w.layer===9&&!w.normalWindow||String(w.resourceClass)===''&&w.frameGeometry.height===78)print('BARRA',w.frameGeometry.height);});")
+    for method, arguments in (('loadScript', (str(spy), 'spy')), ('start', ())):
+        subprocess.run(['gdbus', 'call', '--session', '-d', 'org.kde.KWin', '-o', '/Scripting', '-m', 'org.kde.kwin.Scripting.' + method, *arguments], env=env, capture_output=True)
+    mouse = Mouse(); launch('claude', 900, 700); time.sleep(3); launch('brave', 900, 700); time.sleep(3)
+    size = lambda name: rects()[name][3:5]
+    where = lambda name: (lambda r: (r[1] % 1920, *r[2:5]))(rects()[name])
+    title = lambda name: (rects()[name][1] + 60, rects()[name][2] + 12)
+    check('abrem do próprio tamanho', size('claude') == size('brave') == (900, 700), rects())
+    side = rects()['claude'][1] // 1920 * 1920; other = rects()['brave']
+    if other[1] // 1920 * 1920 != side: mouse.drag(title('brave'), (side + 700, 300)); other = rects()['brave']
+    mouse.drag(title('claude'), (side + 400, 340)) if where('claude') != where('brave') else mouse.drag(title('brave'), (side + 300, 250))
+    top = 'claude' if where('claude')[0] > 300 else 'brave'; under = {'claude': 'brave', 'brave': 'claude'}[top]
+    before = rects()[under]
+    text = lambda: (root / 'log').read_text(errors='replace').count('BARRA')
+
+    def cell(form, number):
+        columns = [[1, 1], [2], [1, 1, 1], [1, 2], [2, 2], [1, 1, 1]][form]
+        column, row, left = 0, number, 960 - (6 * 108 + 12) / 2 + 12 + form * 108
+        while row >= columns[column]: row -= columns[column]; column += 1
+        return side + left + 96 * (column + .5) / len(columns), 42 + 54 * (row + .5) / columns[column]
+    # The one dragged last is in front.
+    front = max(('claude', 'brave'), key=lambda n: rects()[n][1]); behind = {'claude': 'brave', 'brave': 'claude'}[front]
+    still = rects()[behind]; seen = text()
+    for to, expected in ((cell(5, 1), (480, 0, 960, 1080)), (cell(4, 3), (960, 540, 960, 540)), (cell(1, 0), (0, 0, 1920, 540)),
+                         ((side + 1919 if side else side + 1, 500), None), (cell(3, 0), (0, 0, 960, 1080))):
+        r = rects()[front]; mouse.drag((r[1] + r[3] - 60, r[2] + 12), to)
+        if expected: check(f'barra {expected}', where(front) == expected, where(front))
+        check('a outra não se mexe', rects()[behind] == still, rects())
+    check('a barra apareceu uma vez por arraste', text() - seen <= 5, text() - seen)
+    r = rects()[front]; mouse.drag((r[1] + r[3] - 60, r[2] + 12), (side + 1000, 300))
+    check('fora do formato volta ao tamanho dela', size(front) == (900, 700), where(front))
+    last = rects(); time.sleep(1.5); close_all(); launch(front, 900, 700); time.sleep(4)
+    check('reabre onde ficou', rects()[front] == last[front], (rects(), last))
+    print(helper('--modo', 'kde')); time.sleep(1)
+    check('desativado', 'callas-formatos' not in (root / 'config_home/kwinrc').read_text().replace('callas-formatosEnabled=false', ''), '')
+    text = (root / 'log').read_text(errors='replace')
+    check('a barra foi carregada', 'Component failed to load' not in text and 'TypeError' not in text, '')
+
+
 def places_scenario():
     start_kwin(); helper('--lembrar', 'nao')
     discord = launch('discord', 1074, 1080); time.sleep(4)
@@ -353,7 +398,7 @@ def places_scenario():
 
 
 try:
-    (memory_scenario if '--memoria' in sys.argv else shapes_scenario if '--formatos' in sys.argv else places_scenario)()
+    (memory_scenario if '--memoria' in sys.argv else shapes_scenario if '--formatos' in sys.argv else free_scenario if '--livre' in sys.argv else places_scenario)()
 finally:
     for process in [*clients, kwin]:
         if process and process.poll() is None: process.kill()

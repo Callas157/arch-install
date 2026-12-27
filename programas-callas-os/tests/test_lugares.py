@@ -250,6 +250,40 @@ class ScriptTests(unittest.TestCase):
         self.js("var [b,d]=['brave','discord'].map(n=>{var w=win(n,900,700);w.output=outputs[1];w.g={x:5,y:5,width:900,height:700};open(w);run(30);return w;});")
         self.assertEqual((self.rect('b'), self.rect('d')), ([0, 0, 960, 1080], [960, 0, 960, 1080]))
 
+    def test_free_windows_only_go_where_they_are_left(self):
+        self.start({}, free=True)
+        self.js(self.m.COMMON.replace('function program', 'function program_') + 'var DATA={};' + self.m.FORMATS)
+        self.js("""var [b,d]=['brave','discord'].map((n,i)=>{var w=win(n,900,700);w.output=outputs[1];w.g={x:100+i*300,y:200,width:900,height:700};open(w);run(30);return w;});
+            var calls=0;['TopLeft','Left'].forEach(n=>workspace['slotWindowQuickTile'+n]=function(){++calls;var w=workspace.activeWindow;w.tile={};w.g={x:0,y:0,width:960,height:n==='Left'?1080:540};});""")
+        def drag(name, *points):
+            self.js(f"workspace.activeWindow={name};{name}.move=true;{name}.interactiveMoveResizeStarted.emit();{json.dumps(points)}.forEach(p=>{{workspace.cursorPos={{x:p[0],y:p[1]}};"
+                    f"{name}.g={{x:p[0]-200,y:p[1]-10,width:{name}.g.width,height:{name}.g.height}};{name}.interactiveMoveResizeStepped.emit();}});")
+            seen = self.js('JSON.stringify(outline)').toString()
+            self.js(f"{name}.move=false;{name}.interactiveMoveResizeFinished.emit();run(30);")
+            return seen
+        self.assertEqual(self.rect('b'), [100, 200, 900, 700])
+        self.assertEqual(drag('b', (400, 210), (500, 600)), 'null')  # Over the other window: no preview, no trade.
+        self.assertEqual((self.rect('b'), self.rect('d')), ([300, 590, 900, 700], [400, 200, 900, 700]))
+        self.assertEqual(json.loads(drag('b', (400, 600), self.cell(5, 1))), [480, 0, 960, 1080])
+        self.assertEqual((self.rect('b'), self.rect('d')), ([480, 0, 960, 1080], [400, 200, 900, 700]))
+        drag('b', (700, 10), (900, 400))  # Taken out, it has its size back.
+        self.assertEqual(self.rect('b')[2:], [900, 700])
+        drag('b', (900, 400), self.cell(4, 0))  # A quarter is the one of KDE.
+        self.assertEqual((self.rect('b'), self.js('calls').toInt()), ([0, 0, 960, 540], 1))
+        self.js("close(d);run(30);")
+        self.assertEqual(self.rect('b'), [0, 0, 960, 540])
+
+    def test_a_format_for_free_windows(self):
+        opened = "var [b,d,k]=['brave','discord','kate'].map((n,i)=>{var w=win(n,900,700);w.output=outputs[1];w.g={x:5+i*300,y:5,width:900,height:700};workspace.stackingOrder.push(w);return w;});k.minimized=true;"
+        self.start({}, free=True, format={'HDMI-A-1': 0}, before=opened); self.js('run(60);')
+        self.assertEqual((self.rect('b'), self.rect('d'), self.rect('k')), ([0, 0, 960, 1080], [960, 0, 960, 1080], [605, 5, 900, 700]))
+
+    def test_the_preview_is_not_made_again_for_the_same_place(self):
+        self.pair()
+        self.js("var shows=0,old=workspace.showOutline;workspace.showOutline=function(){++shows;old.apply(null,arguments);};b.move=true;b.interactiveMoveResizeStarted.emit();"
+                "for(var i=0;i<20;i++){workspace.cursorPos={x:1400+i,y:900+i};b.interactiveMoveResizeStepped.emit();}")
+        self.assertEqual(self.js('shows').toInt(), 1)
+
     def test_above_below_and_trade_wherever_the_mouse_is(self):
         above, below = ([960, 0, 960, 540], [960, 540, 960, 540]), ([960, 540, 960, 540], [960, 0, 960, 540])
         for x, y, expected in ((1440, 5, above), (1440, 40, above), (1440, 300, above), (1900, 100, above), (1440, 800, below), (1910, 1075, below),
@@ -488,7 +522,7 @@ class HelperTests(unittest.TestCase):
         self.m = load(folder.name)
         self.scripts, self.commands = [], []
         self.windows = [dict(DISCORD), dict(SPOTIFY)]
-        self.m.EMPTY['remember'] = False
+        self.m.EMPTY['remember'] = False; self.m.EMPTY['mode'] = 'kde'
         for name, value in (('run_script', lambda name, path: self.scripts.append(path.read_text())),
                             ('scripting', lambda method, *args: True),
                             ('reload_services', lambda: self.commands.append(('reload',))),
@@ -603,6 +637,33 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.on, {self.m.NAME, self.m.BAR_NAME})
         self.assertIsNotNone(self.m.version_of('polonium'))
 
+    def test_free_windows_the_fit_and_nothing_of_ours(self):
+        self.on = set()
+        # Who had the fit begins with free windows, and the screens are kept for when it is used again.
+        self.m.EMPTY['mode'] = 'livre'
+        self.m.write(self.m.PLACES, json.dumps({'schema': 1, 'apps': {}, 'auto': ['HDMI-A-1']}))
+        self.m.renew()
+        self.assertIn('"free": true', self.scripts[-1]); self.assertIn('"auto": []', self.scripts[-1])
+        self.assertTrue(self.m.BAR_PACKAGE.exists())
+        count = len(self.scripts); self.m.renew(); self.assertEqual(len(self.scripts), count)
+        self.m.set_mode('auto')
+        self.assertEqual((self.m.load()['mode'], self.m.load()['auto']), ('auto', ['HDMI-A-1']))
+        self.assertIn('"free": false', self.scripts[-1])
+        self.m.set_mode('kde')
+        self.assertFalse(self.m.BAR_PACKAGE.exists())
+        self.assertIn('"free": false', self.scripts[-1]); self.assertIn('"auto": []', self.scripts[-1])
+        with self.assertRaises(ValueError): self.m.set_format('HDMI-A-1', '4')
+        self.m.set_mode('livre'); self.m.set_format('HDMI-A-1', '4')
+        self.assertIn('"format": {"HDMI-A-1": 4}', self.scripts[-1])
+
+    def test_buttons_of_programs_that_draw_their_own_title_bar(self):
+        for desktop, now, sent in (('KDE', "'appmenu:close'", ':minimize,maximize,close'), ('GNOME', "'appmenu:close'", None),
+                                   ('KDE', "'close,minimize:'", None), ('KDE', '', None)):
+            with patch.dict(os.environ, XDG_CURRENT_DESKTOP=desktop), patch.object(self.m, 'quiet_output', return_value=now + '\n'), \
+                    patch.object(self.m, 'quiet') as quiet:
+                self.m.window_buttons()
+                self.assertEqual([call.args[-1] for call in quiet.call_args_list], [sent] if sent else [])
+
     def test_formats_and_options_of_the_page(self):
         self.on = set()
         self.m.set_auto(['HDMI-A-1'])
@@ -671,7 +732,6 @@ class HelperTests(unittest.TestCase):
         last = self.m.left()
         self.assertEqual((last['apps']['central']['output'], last['apps']['central']['name'], last['cols']), ('DP-3', 'Central', {'DP-3': {'2': [.8, 1.2]}}))
         self.assertEqual(set(last['apps']), {'central', 'kate#2'})
-        self.assertTrue(self.m.bar_current(self.m.working(self.m.load())))
         main = (self.m.PACKAGE / 'contents/code/main.js').read_text()
         self.assertIn('"fixed": ["discord"]', main); self.assertIn('[0.8, 1.2]', main)
         self.m.renew(); self.assertEqual(len(self.scripts), count)
@@ -720,11 +780,12 @@ class HelperTests(unittest.TestCase):
 
 
 class PageTests(unittest.TestCase):
-    def page(self, apps=None, auto=(), loose=(), manager='', fixed=(), remember=False, **installed):
+    def page(self, apps=None, auto=(), loose=(), manager='', fixed=(), remember=False, mode='', **installed):
         managers = [dict(id='krohnkite', name='Krohnkite', version='0.9.11.1', installed=installed.get('krohnkite'), removable=True, outdated='krohnkite' in installed),
                     dict(id='polonium', name='Polonium', version='1.2.2', installed=installed.get('polonium'), removable=True, outdated=False)]
         with patch.object(gui.QTimer, 'singleShot'), patch.object(gui, 'monitor_model', return_value=''):
-            page = gui.WindowsPage(); page.state = {'outputs': OUTPUTS, 'windows': [DISCORD, SPOTIFY], 'apps': apps or {}, 'auto': list(auto), 'loose': list(loose), 'fixed': list(fixed), 'remember': remember, 'manager': manager, 'managers': managers}
+            page = gui.WindowsPage(); page.state = {'outputs': OUTPUTS, 'windows': [DISCORD, SPOTIFY], 'apps': apps or {}, 'auto': list(auto), 'loose': list(loose), 'fixed': list(fixed), 'remember': remember, 'manager': manager, 'managers': managers,
+                                                       'mode': mode or ('auto' if auto else 'livre'), 'shapes': load('/x').SHAPES}
             page.show_state()
         self.addCleanup(page.deleteLater)
         return page
@@ -778,26 +839,29 @@ class PageTests(unittest.TestCase):
         half = {'output': 'HDMI-A-1', 'zone': [.5, 0, .5, 1], 'name': 'Discord', 'icon': 'discord'}
         page = self.page(auto=['DP-3'])
         self.assertLessEqual({'Baixar: Krohnkite', 'Baixar: Polonium'}, buttons(page))
-        self.assertNotIn('Usar: Central Callas OS', buttons(page))
+        self.assertNotIn('Usar: Encaixe automático da Central', buttons(page))
+        self.assertLessEqual({'Usar: Janelas livres', 'Usar: Desativado'}, buttons(page))
         with patch.object(page, 'act') as act:
             next(b for b in page.findChildren(gui.QPushButton) if b.accessibleName() == 'Baixar: Polonium').click()
             act.assert_called_once_with('--usar', 'polonium')
         page = self.page({'discord': half}, ['DP-3'], manager='polonium', polonium='1.2.2', krohnkite='0.9.10.0')
-        self.assertEqual({b for b in buttons(page) if b.split(': ')[1] in ('Krohnkite', 'Polonium', 'Central Callas OS')},
-                         {'Usar: Central Callas OS', 'Atualizar: Krohnkite', 'Usar: Krohnkite', 'Desinstalar: Krohnkite',
+        self.assertEqual({b for b in buttons(page) if b.split(': ')[1] in ('Krohnkite', 'Polonium')},
+                         {'Atualizar: Krohnkite', 'Usar: Krohnkite', 'Desinstalar: Krohnkite',
                           'Opções: Polonium', 'Desinstalar: Polonium'})
         self.assertEqual(self.choice(page, 'Discord').currentText(), 'HDMI-A-1')
         self.assertEqual(self.choice(page, 'Discord').count(), 3)
         self.assertEqual([c for c in page.findChildren(gui.QCheckBox) if c.isVisibleTo(page)], [page.memory])
         with patch.object(page, 'act') as act: page.switch.click()
-        act.assert_called_once_with('--encaixe')
+        act.assert_called_once_with('--modo', 'kde')
 
-    def test_one_click_turns_the_fit_on_and_off(self):
-        for auto, sent, text in (((), ('HDMI-A-1', 'DP-3'), 'Ligar'), (('DP-3',), (), 'Desligar')):
-            page = self.page(auto=auto)
+    def test_one_click_turns_everything_off_and_back(self):
+        for mode, sent, text in (('kde', 'livre', 'Ativar'), ('livre', 'kde', 'Desativar'), ('auto', 'kde', 'Desativar')):
+            page = self.page(auto=['DP-3'] if mode == 'auto' else [], mode=mode)
             self.assertEqual(page.switch.text(), text)
             with patch.object(page, 'act') as act: page.switch.click()
-            act.assert_called_once_with('--encaixe', *sent)
+            act.assert_called_once_with('--modo', sent)
+            self.assertEqual(page.shapes_panel.isVisibleTo(page), mode != 'kde')
+            self.assertEqual(len(page.findChildren(gui.FormatButton)), {'kde': 0, 'livre': 12, 'auto': 6}[mode])
         with patch.object(page, 'act') as act: next(c for c in page.findChildren(gui.QCheckBox) if c.text() == 'HDMI-A-1').click()
         act.assert_called_once_with('--encaixe', 'HDMI-A-1', 'DP-3')
 

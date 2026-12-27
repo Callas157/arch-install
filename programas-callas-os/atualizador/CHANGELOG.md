@@ -1,9 +1,17 @@
 # Histórico do Callas OS
 
-## 3.91.2 — 2026-12-26
+## 3.92.1 — 2026-12-26
 
 - **Atualizar sistema** não para mais quando um driver NVIDIA novo sai antes no Arch ou antes no CachyOS. Os pacotes de kernel e driver que ainda não combinam ficam na versão atual, que continua funcionando, e o resto do sistema é atualizado. Quando os dois lados tiverem a mesma versão, a próxima atualização leva tudo junto.
 - O kernel do Fortnite acompanha as opções de boot da entrada principal. Se uma atualização mudar essas opções, a entrada dele é ajustada em vez de a verificação falhar.
+
+## 3.92.0 — 2026-12-26
+
+- **Janelas livres, como no Windows**: cada janela fica onde você soltar e as outras não se mexem. Para encaixar, leve até a borda, o canto ou a barra de formatos no topo. Tirada do encaixe, ela volta ao tamanho que tinha.
+- **Janelas livres agora é o padrão**: quem usava o encaixe automático passa para ele uma vez. O automático continua em Monitores e janelas, aba Janelas, a um clique.
+- **Dá para desativar tudo**: o botão Desativar deixa as janelas no padrão do KDE, sem barra e sem encaixe da Central. Lembrar onde cada janela ficou é uma opção separada, logo abaixo.
+- **A barra de formatos não pisca mais**: ela sumia e voltava enquanto a janela era arrastada. A causa: ela se escondia cada vez que a prévia de vidro era redesenhada.
+- **Minimizar e maximizar de volta no Claude**: programas que desenham a própria barra de título mostravam só o botão de fechar quando faltava um ajuste no KDE. A Central faz esse ajuste ao abrir; feche e abra o programa para ver.
 
 ## 3.91.1 — 2026-12-26
 
