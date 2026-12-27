@@ -671,7 +671,7 @@ def can_cancel(action):
         action in ('sistema', 'dolphin-glass') and bool((portable_platform() or {}).get('immutable')))
 
 
-def option_icon(name):
+def option_icon(name, color='#88caff'):
     if name == 'codex':
         pixmap = QPixmap(); pixmap.loadFromData(CODEX_ICON.encode(), 'SVG')
         return QIcon(pixmap)
@@ -702,7 +702,7 @@ def option_icon(name):
         'go-next': '<path d="M3 12h18m-7-7 7 7-7 7"/>',
     }
     if name not in paths: return QIcon.fromTheme(name)
-    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24"><g fill="none" stroke="#88caff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + paths[name] + '</g></svg>'
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24"><g fill="none" stroke="' + color + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + paths[name] + '</g></svg>'
     pixmap = QPixmap(); pixmap.loadFromData(svg.encode(), 'SVG')
     return QIcon(pixmap)
 
@@ -1564,11 +1564,11 @@ class WrappingHeader(QWidget):
         for before, after in zip(order, order[1:]): self.setTabOrder(before, after)
 
 
-def program_search(text, changed):
+def program_search(text, changed, color='#88caff'):
     """(search, button that erases it) of a page of programs."""
     search = QLineEdit(objectName='programSearch')
     search.setPlaceholderText(text)
-    search.addAction(option_icon('edit-find'), QLineEdit.LeadingPosition)
+    search.addAction(option_icon('edit-find', color), QLineEdit.LeadingPosition)
     search.setMinimumWidth(160); search.setMaximumWidth(420)
     search.textChanged.connect(changed)
     erase = search.addAction(option_icon('window-close'), QLineEdit.TrailingPosition)
@@ -1596,14 +1596,14 @@ def card_columns(width):
     return 1 + (width >= 740) + (width >= 1400) + (width >= 2300)
 
 
-def card_picture(picture):
+def card_picture(picture, side=40):
     icon = QLabel()
-    image = picture.pixmap(40, 40)
-    if 0 < image.deviceIndependentSize().width() < 40:  # Some icons only exist smaller than the space.
+    image = picture.pixmap(side, side)
+    if 0 < image.deviceIndependentSize().width() < side:  # Some icons only exist smaller than the space.
         ratio = image.devicePixelRatio()
-        image = image.scaled(round(40 * ratio), round(40 * ratio), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        image = image.scaled(round(side * ratio), round(side * ratio), Qt.KeepAspectRatio, Qt.SmoothTransformation)
     icon.setPixmap(image)
-    icon.setFixedSize(40, 40); icon.setAlignment(Qt.AlignCenter)
+    icon.setFixedSize(side, side); icon.setAlignment(Qt.AlignCenter)
     return icon
 
 
@@ -2722,8 +2722,36 @@ class RemovablePrograms(QObject):
             process.blockSignals(True); process.kill(); process.waitForFinished(250); process.deleteLater()
 
 
+class RemovalPanel(QFrame):
+    """One stretch of the list, with its own names of columns."""
+    def __init__(self):
+        super().__init__(objectName='removalPanel')
+        self.rows = QVBoxLayout(self); self.rows.setContentsMargins(1, 1, 1, 1); self.rows.setSpacing(0)
+        head = QFrame(objectName='removalHead'); head.setFixedHeight(34)
+        removal_line(head, None, *(QLabel(text, objectName='removalColumn') for text in ('Aplicativo', 'Versão', 'Origem', 'Situação')), None)
+        self.rows.addWidget(head)
+
+
+def removal_line(frame, icon, name, version, origin, situation, button):
+    """The same columns in the names on top and in every program."""
+    line = QHBoxLayout(frame); line.setContentsMargins(14, 0, 14, 0); line.setSpacing(12)
+    for widget, share in ((name, 6), (version, 4), (origin, 5)):
+        widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed); widget.setMinimumWidth(1)
+    def cell(widget, width, side=Qt.AlignLeft):
+        # An empty one takes the same place, or the columns of that line would move.
+        box = QWidget(); box.setFixedWidth(width)
+        inside = QHBoxLayout(box); inside.setContentsMargins(0, 0, 0, 0)
+        if widget is not None: inside.addWidget(widget, 0, side | Qt.AlignVCenter)
+        line.addWidget(box)
+    cell(icon, 32)
+    line.addWidget(name, 6); line.addWidget(version, 4); line.addWidget(origin, 5)
+    cell(situation, 86); cell(button, 122, Qt.AlignRight)
+
+
 class UninstallDialog(QDialog):
     """Keep inventory and package-manager work off the GUI thread."""
+    # The same theme of the other areas in red: here things leave the computer, and it cannot look like Programas.
+    ACCENT, LIGHT = '#ff98a6', ('#d8244a', '#8a3fb0')
     FILTERS = (('all', 'Todos'), ('apps', 'Aplicativos'), ('protected', 'Protegidos'))
     HINTS = {'apps': 'Seus arquivos pessoais são preservados, e nenhum outro programa sai junto.',
              'all': 'Seus arquivos pessoais são preservados. Os protegidos fazem parte do sistema e não podem sair por aqui.',
@@ -2742,15 +2770,18 @@ class UninstallDialog(QDialog):
         self.busy = False
         self.card_widgets = []; self.columns = 0; self.shown = 'apps'
         root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0)
-        page = AreaPage(); root.addWidget(page)
+        page = AreaPage(objectName='removalPage'); root.addWidget(page)
+        page.colors = self.LIGHT
         layout = QVBoxLayout(page); layout.setContentsMargins(24, 14, 24, 14); layout.setSpacing(12)
         self.header = WrappingHeader(); layout.addWidget(self.header)
         self.back = back_button(self.reject)
-        self.heading = QLabel('Desinstalar aplicativos', objectName='title'); self.heading.setContentsMargins(6, 0, 8, 0)
-        self.search, self.erase = program_search('Buscar por nome, pacote ou origem', self.filter_apps)
+        self.emblem = QLabel(objectName='removalEmblem'); self.emblem.setFixedSize(38, 38); self.emblem.setAlignment(Qt.AlignCenter)
+        self.emblem.setPixmap(option_icon('edit-delete', self.ACCENT).pixmap(20, 20))
+        self.heading = QLabel('Desinstalar aplicativos', objectName='title'); self.heading.setContentsMargins(2, 0, 8, 0)
+        self.search, self.erase = program_search('Buscar por nome, pacote ou origem', self.filter_apps, self.ACCENT)
         self.filter_group, self.filters = filter_buttons(self, self.FILTERS, self.shown, self.show_only)
         self.filter_group.hide()
-        self.reload = QPushButton(option_icon('system-software-update'), 'Recarregar lista', objectName='link')
+        self.reload = QPushButton(option_icon('system-software-update', self.ACCENT), 'Recarregar lista', objectName='link')
         self.reload.clicked.connect(self.reload_list)
         self.hint = QLabel(self.HINTS[self.shown], objectName='programText'); self.hint.setWordWrap(True)
         self.hint.setContentsMargins(4, 0, 0, 0)
@@ -2765,9 +2796,10 @@ class UninstallDialog(QDialog):
         self.scroll.viewport().installEventFilter(self)
         self.cards = QWidget()
         column = QVBoxLayout(self.cards); column.setContentsMargins(0, 0, 4, 0)
-        self.grid = QGridLayout(); column.addLayout(self.grid)
+        sides = QHBoxLayout(); sides.setSpacing(16); column.addLayout(sides)
         column.addStretch(1)
-        self.grid.setHorizontalSpacing(14); self.grid.setVerticalSpacing(9)
+        self.panels = [RemovalPanel(), RemovalPanel()]
+        for panel in self.panels: sides.addWidget(panel, 1, Qt.AlignTop)
         self.scroll.setWidget(self.cards); see_through(self.scroll)
         layout.addWidget(self.scroll, 1)
         self.activity = QFrame(objectName='card')
@@ -2795,7 +2827,7 @@ class UninstallDialog(QDialog):
 
     def arrange_header(self):
         tools = [self.search] if self.filter_group.isHidden() else [self.search, self.filter_group]
-        self.header.arrange(self.width() - 48, [self.back, self.heading], tools, [self.reload])
+        self.header.arrange(self.width() - 48, [self.back, self.emblem, self.heading], tools, [self.reload])
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -2803,7 +2835,7 @@ class UninstallDialog(QDialog):
 
     def eventFilter(self, watched, event):
         if watched is self.scroll.viewport() and event.type() == QEvent.Resize:
-            columns = card_columns(event.size().width())
+            columns = 1 + (event.size().width() >= 1300)
             if self.columns != columns:
                 self.columns = columns
                 self.filter_apps()
@@ -2826,38 +2858,27 @@ class UninstallDialog(QDialog):
         self.filter_apps()
         self.scroll.verticalScrollBar().setValue(0)
 
-    def app_card(self, app):
-        """Icon, name, version, origin and situation, with the button of that program beside them."""
-        card = QFrame(self.cards, objectName='programCard')
-        card.setProperty('here', True); card.setProperty('locked', app['blocked'])
-        card.setMinimumWidth(1); card.setFixedHeight(76)
-        card.setToolTip(app['id'] + '\n' + app['reason'])
-        line = QHBoxLayout(card); line.setContentsMargins(14, 0, 12, 0); line.setSpacing(6)
-        line.addWidget(card_picture(application_icon(app))); line.addSpacing(8)
-        names = QVBoxLayout(); names.setSpacing(3)
-        first = QHBoxLayout(); first.setSpacing(8)
-        first.addWidget(NameLabel(app['name'], objectName='programTitle'))
-        first.addWidget(VersionLabel(app.get('version') or '', objectName='programInfo'), 1, Qt.AlignBottom)
-        second = QHBoxLayout(); second.setSpacing(8)
+    def app_row(self, app):
+        """Icon, name, version, origin and situation in columns, with the button of that program at the end."""
+        row = QFrame(self.cards, objectName='removalRow')
+        row.setProperty('locked', app['blocked']); row.setFixedHeight(52)
+        row.setToolTip(app['name'] + '\n' + app['id'] + '\n' + app['reason'])
         situation = QLabel('Protegido' if app['blocked'] else 'Aplicativo', objectName='situation')
         situation.setProperty('locked', app['blocked'])
-        second.addWidget(situation)
-        second.addWidget(ElidedLabel(app['source'].replace(' — ', ' do '), objectName='programText'), 1)
-        names.addStretch(1); names.addLayout(first); names.addLayout(second); names.addStretch(1)
-        line.addLayout(names, 1)
+        button = None
         if not app['blocked']:
-            line.addSpacing(4)
-            card.remove = QPushButton(option_icon('edit-delete'), 'Desinstalar', objectName='uninstall')
-            card.remove.setAccessibleName('Desinstalar ' + app['name'])
-            card.remove.clicked.connect(lambda checked=False, item=app: self.uninstall(item))
-            line.addWidget(card.remove)
-        return card
+            button = row.remove = QPushButton(option_icon('edit-delete', self.ACCENT), 'Desinstalar', objectName='uninstall')
+            button.setAccessibleName('Desinstalar ' + app['name'])
+            button.clicked.connect(lambda checked=False, item=app: self.uninstall(item))
+        removal_line(row, card_picture(application_icon(app), 32), ElidedLabel(app['name'], objectName='programTitle'),
+                     ElidedLabel(app.get('version') or '', objectName='programText'),
+                     ElidedLabel(app['source'].replace(' — ', ' do '), objectName='programText'), situation, button)
+        return row
 
     def render_cards(self):
         position = self.scroll.verticalScrollBar().value()
-        while self.grid.count(): self.grid.takeAt(0)
-        for _, card in self.card_widgets: card.hide(); card.deleteLater()
-        self.card_widgets = [(app, self.app_card(app)) for app in self.apps]
+        for _, row in self.card_widgets: row.hide(); row.deleteLater()
+        self.card_widgets = [(app, self.app_row(app)) for app in self.apps]
         self.filter_apps()
         # The new cards only have their size after the layout runs.
         QTimer.singleShot(0, self.scroll, lambda: self.scroll.verticalScrollBar().setValue(position))
@@ -2865,18 +2886,24 @@ class UninstallDialog(QDialog):
     def filter_apps(self, *_):
         words = plain(self.search.text()).split()
         self.erase.setVisible(bool(self.search.text()))
-        columns = self.columns or 3
-        for column in range(4): self.grid.setColumnStretch(column, int(column < columns))
+        shown = []
         count = dict.fromkeys(self.filters, 0)
         # What can be removed first; the protected ones stay together at the end.
         for app, card in sorted(self.card_widgets, key=lambda item: item[0]['blocked']):
             text = plain(' '.join((app['name'], app['id'], app['source'])))
             groups = ('all', 'protected' if app['blocked'] else 'apps') if all(word in text for word in words) else ()
-            self.grid.removeWidget(card)
-            if self.shown in groups:
-                self.grid.addWidget(card, count[self.shown] // columns, count[self.shown] % columns)
-            card.setVisible(self.shown in groups)
+            for panel in self.panels: panel.rows.removeWidget(card)
+            if self.shown in groups: shown.append(card)
+            else: card.hide()
             for group in groups: count[group] += 1
+        # Read down the first side and then down the second one.
+        half = len(shown) if self.columns < 2 else (len(shown) + 1) // 2
+        for position, card in enumerate(shown):
+            self.panels[position >= half].rows.addWidget(card); card.show()
+        self.panels[0].setVisible(bool(shown))
+        # On a wide window the second side keeps its place, so the columns do not jump while searching.
+        place = self.panels[1].sizePolicy(); place.setRetainSizeWhenHidden(self.columns > 1); self.panels[1].setSizePolicy(place)
+        self.panels[1].setVisible(len(shown) > half)
         for key, label in self.FILTERS:
             self.filters[key].setText(f'{label} {count[key]}' if self.card_widgets else label)
         # Outside Callas OS only what can be removed is listed, so there is nothing to separate.
@@ -3554,12 +3581,17 @@ CENTRAL_STYLE = '''
         background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0c0b14, stop:1 #1d1740); }
     QFrame#programCard[here="true"] { border-color: #1b3040;
         background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0a1016, stop:1 #0b2236); }
-    QFrame#programCard[locked="true"] { border-color: #20272e;
-        background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0b0d0f, stop:1 #11161b); }
-    QLabel#situation { font-size: 12px; font-weight: 600; color: #91e3ff; background: #102a40; border-radius: 7px; padding: 1px 8px; }
+    QFrame#removalPanel { border: 1px solid #38212a; border-radius: 12px; background: rgba(15, 10, 12, 215); }
+    QFrame#removalHead { border: none; border-top-left-radius: 11px; border-top-right-radius: 11px; background: #1d1116; }
+    QLabel#removalColumn { font-size: 13px; color: #c7a9b0; }
+    QFrame#removalRow { border: none; border-top: 1px solid #24171c; background: transparent; }
+    QFrame#removalRow:hover { background: #1a0f13; }
+    QFrame#removalRow[locked="true"] QLabel#programTitle { color: #aeb8c2; }
+    QLabel#removalEmblem { border-radius: 10px; background: #4a1a25; }
+    QLabel#situation { font-size: 12px; font-weight: 600; color: #ffc4cb; background: #3a1a22; border-radius: 7px; padding: 1px 8px; }
     QLabel#situation[locked="true"] { color: #aeb8c2; background: #1c232a; }
-    QPushButton#uninstall { background: #10263a; color: #d2f3ff; border-color: #1e4159; text-align: center; font-weight: 600; }
-    QPushButton#uninstall:hover, QPushButton#uninstall:focus { background: #3a1a25; color: #ffe4e8; border-color: #c06a7c; }
+    QPushButton#uninstall { background: #35141c; color: #ffd5da; border-color: #7a3340; text-align: center; font-weight: 600; padding: 5px 10px; font-size: 13px; }
+    QPushButton#uninstall:hover, QPushButton#uninstall:focus { background: #5a1f2c; color: #fff0f2; border-color: #e0788a; }
     QFrame#programCard[chosen="true"] { border-color: #9c8bff; }
     QFrame#programCard QPushButton { padding: 6px 10px; font-size: 13px; }
     QFrame#programCard QPushButton#install { background: #1f1a40; color: #ddd6ff; border-color: #4b3f94; font-weight: 600; }
@@ -3590,6 +3622,11 @@ CENTRAL_STYLE = '''
     QFrame#filterGroup QPushButton#filter { padding: 6px 12px; }
     QPushButton#filter[kind="available"]:checked { background: #1f1a40; border-color: #6c5cc4; color: #ddd6ff; }
     QPushButton#link { background: transparent; border-color: transparent; color: #c1c9d2; padding: 7px 10px; }
+    QWidget#removalPage QLineEdit#programSearch { border-color: #7a4450; }
+    QWidget#removalPage QLineEdit#programSearch:hover, QWidget#removalPage QLineEdit#programSearch:focus { border-color: #e0788a; }
+    QWidget#removalPage QFrame#filterGroup { background: rgba(16, 10, 12, 200); border-color: #33222a; }
+    QWidget#removalPage QPushButton#filter:hover, QWidget#removalPage QPushButton#filter:focus { border-color: #a34757; }
+    QWidget#removalPage QPushButton#filter:checked { background: #411823; border-color: #a34757; color: #ffe6e9; }
     QPushButton#link:hover, QPushButton#link:focus { border-color: #343c44; color: #f1f6ff; }
     QScrollArea#homeScroll QScrollBar:vertical, QScrollArea#readingArea QScrollBar:vertical, QListWidget#historyList QScrollBar:vertical, QPlainTextEdit#completeText QScrollBar:vertical, QScrollArea#programScroll QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
     QScrollArea#homeScroll QScrollBar::handle:vertical, QScrollArea#readingArea QScrollBar::handle:vertical, QListWidget#historyList QScrollBar::handle:vertical, QPlainTextEdit#completeText QScrollBar::handle:vertical, QScrollArea#programScroll QScrollBar::handle:vertical { background: #2a3540; border-radius: 4px; min-height: 40px; }
@@ -6255,8 +6292,11 @@ def paint_emblem(painter, area, picture):
     painter.drawPixmap(area, small, QRectF(small.rect()))
 
 
-def paint_glow(painter, area, middle, reach, strength=1):
-    for side, name, light in ((-1, '#1487d8', 74), (1, '#6a3fe0', 66)):
+GLOW = '#1487d8', '#6a3fe0'
+
+
+def paint_glow(painter, area, middle, reach, strength=1, colors=GLOW):
+    for side, name, light in ((-1, colors[0], 74), (1, colors[1], 66)):
         glow = QRadialGradient(middle.x() + side * min(190, area.width() * .1), middle.y(), reach)
         color = QColor(name)
         for place, part in ((0, 1), (.35, .5), (.7, .13), (1, 0)):
@@ -6463,9 +6503,11 @@ CARE_AREA = 'Limpeza e manutenção'
 
 class AreaPage(QWidget):
     """What is inside one area, under the same light of the first screen."""
+    colors = GLOW
+
     def paintEvent(self, _event):
         painter = QPainter(self)
-        paint_glow(painter, self.rect(), QPointF(self.width() / 2, 130), max(360, self.width() * .3), .55)
+        paint_glow(painter, self.rect(), QPointF(self.width() / 2, 130), max(360, self.width() * .3), .55, self.colors)
 
 
 class LookChoice(QPushButton):

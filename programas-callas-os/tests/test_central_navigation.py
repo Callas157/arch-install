@@ -872,7 +872,7 @@ class NavigationTests(unittest.TestCase):
                           source='Nativo / AUR',blocked=False,reason='Aplicativo')]
         page.render_cards()
         card = page.card_widgets[0][1]
-        self.assertGreaterEqual(card.findChild(gui.QLabel).pixmap().width(), 28)
+        self.assertGreaterEqual(max(label.pixmap().width() for label in card.findChildren(gui.QLabel)), 28)
         with patch.object(page, 'uninstall') as uninstall:
             card.remove.click()
         self.assertEqual(uninstall.call_args.args[0]['id'], 'spotify')

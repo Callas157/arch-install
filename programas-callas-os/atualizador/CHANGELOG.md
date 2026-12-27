@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.4 — 2026-12-27
+
+- **Desinstalar aplicativos com cara própria**: agora é uma lista em colunas, em vermelho, para não confundir com Programas.
+- **Tudo alinhado**: aplicativo, versão, origem e situação ficam cada um na sua coluna, com Desinstalar no fim da linha.
+
 ## 4.0.3 — 2026-12-27
 
 - **Desinstalar aplicativos abre na hora**: a lista fica guardada e aparece assim que você clica. A Central confere de novo por trás, sem barra de carregamento.

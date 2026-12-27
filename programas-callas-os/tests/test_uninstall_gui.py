@@ -147,6 +147,24 @@ class UninstallGuiTests(unittest.TestCase):
                 again.reload.click(); wait(again)
                 self.assertEqual((len(again.apps), again.status.text().strip()), (1, 'falhou'))
 
+    def test_columns_match_the_names_on_top_and_a_wide_window_uses_both_sides(self):
+        with patch.object(gui.QTimer, 'singleShot'):
+            dialog = gui.UninstallDialog()
+        dialog.apps = [dict(APPS[0], id=str(number), name=f'App {number:02}') for number in range(5)] + APPS[1:]
+        dialog.render_cards(); dialog.show_only('all')
+        side = lambda: [sum(card.parent() is panel for _, card in dialog.card_widgets) for panel in dialog.panels]
+        for width, sides in ((900, [6, 0]), (1800, [3, 3])):
+            dialog.resize(width, 800); dialog.show(); APP.processEvents(); APP.processEvents()
+            self.assertEqual(side(), sides)
+            self.assertEqual(dialog.panels[1].isHidden(), not sides[1])
+            for _, card in dialog.card_widgets:
+                left = lambda frame, count: [label.mapTo(frame, label.rect().topLeft()).x() for label in
+                                             frame.findChildren(gui.QLabel) if not label.pixmap() or label.pixmap().isNull()][:count]
+                head = card.parent().rows.itemAt(0).widget()
+                self.assertEqual(sorted(left(card, 4)), sorted(left(head, 4)))
+        dialog.search.setText('app 03'); APP.processEvents()
+        self.assertEqual((shown(dialog), dialog.panels[1].isHidden()), (['App 03'], True))
+
     def test_damaged_list_is_read_again(self):
         gui.removable_file().parent.mkdir(parents=True, exist_ok=True)
         gui.removable_file().write_text('[{"name": 1}]')
