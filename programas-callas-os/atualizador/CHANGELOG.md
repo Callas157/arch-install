@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.5 — 2026-12-27
+
+- **Atualizou, voltou para onde você estava**: quando a Central reabre depois da atualização, ela volta para a mesma página, como Programas, Aparência ou Configurações.
+- **Programas volta com o mesmo filtro e a mesma busca**, e vale também para atualizar pela bandeja ou pela notificação.
+- **Voltar no Histórico durante a atualização** também leva para essa página.
+
 ## 4.0.4 — 2026-12-27
 
 - **Desinstalar aplicativos com cara própria**: agora é uma lista em colunas, em vermelho, para não confundir com Programas.

@@ -155,7 +155,7 @@ class WindowTests(unittest.TestCase):
         for code, expected in ((gui.NEEDS_SYSTEM, ['central', 'callas']), (1, ['central'])):
             started, start = [], window.start
 
-            def follow(action):
+            def follow(action, **options):
                 started.append(action)
                 if action == 'central':
                     start(action)

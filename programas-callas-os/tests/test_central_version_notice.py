@@ -140,6 +140,74 @@ class VersionNoticeTests(unittest.TestCase):
                 self.assertFalse(window.notice.isVisible())
             window.timer.stop(); window.process = None
 
+    def test_the_central_comes_back_to_the_page_the_person_was_in(self):
+        def programs(**choices):
+            def opened(window):
+                window.navigate('apps')
+                if 'shown' in choices: window.programs_page.show_only(choices['shown'])
+                window.programs_page.search.setText(choices.get('search', ''))
+                if choices.get('updates'): window.programs_page.show_updates(from_area=True)
+            return opened
+
+        def area(title):
+            return lambda window: window.open_area(title)
+
+        def storage(window):
+            window.open_area(gui.CARE_AREA); window.show_storage()
+
+        def settings(window):
+            window.navigate('apps'); window.settings()
+
+        def uninstall(window):
+            window.navigate('apps'); window.uninstall_apps()
+        everywhere = [lambda window: None, area('Atualizar'), area(gui.CARE_AREA), storage, programs(),
+                      programs(shown='installed', search='steam'), programs(updates=True), settings, uninstall,
+                      lambda window: window.navigate('appearance'), lambda window: window.monitors(),
+                      lambda window: window.open_page(type(window).__init__.__globals__['WindowsPage']),
+                      lambda window: window.open_page(type(window).__init__.__globals__['GamesPage'])]
+        for module in (gui, portable_gui):
+            pages = everywhere + ([area('Jogos e vídeo'), lambda window: window.kernel(),
+                                   lambda window: window.open_page(gui.NvidiaDialog)] if module is gui else [])
+            if module is portable_gui: pages = pages[1::3]
+            for index, opened in enumerate(pages):
+                with self.subTest(portable=module.PORTABLE, page=index), \
+                        patch.object(module.QProcess, 'start'), patch.object(module, 'package_state', return_value=None), \
+                        patch.object(module, 'action_command', return_value=[shutil.which('true')]), \
+                        patch.dict(os.environ):
+                    window = self.window(module)
+                    opened(window)
+                    before = window.current_place()
+                    with patch.object(window, 'page_busy', return_value=False), \
+                            patch.object(window, 'programs_busy', return_value=False):
+                        window.start_update('central')
+                        self.assertIs(window.pages.currentWidget(), window.activity_page)
+                        window.process.wait(5)
+                        window.poll()
+                        self.assertTrue(wait_for(lambda: window.relaunch, 2000))
+                    after = self.window(module)
+                    after.return_to(os.environ[module.REOPENED_AT])
+                    self.assertEqual(after.current_place(), before)
+                    self.assertIsNot(after.pages.currentWidget(), after.activity_page)
+
+    def test_settings_of_a_program_open_when_the_list_arrives(self):
+        window = self.window()
+        clock = {'name': 'relogio-japones', 'installed': True}
+        with patch.object(gui.QProcess, 'start'):
+            window.return_to(json.dumps({'page': 'apps', 'shown': 'all', 'config': 'relogio-japones'}))
+            page = window.programs_page
+            with patch.object(page, 'show_config') as show:
+                QTest.qWait(250)
+                show.assert_not_called()
+                page.process, page.apps = None, [clock]
+                self.assertTrue(wait_for(lambda: show.called, 2000))
+            show.assert_called_once_with(clock)
+
+    def test_unknown_page_opens_the_start_screen(self):
+        window = self.window()
+        for text in ('', '{', '[]', '{"page": "PaginaQueSaiu"}', '{"area": "Área que saiu"}'):
+            window.return_to(text)
+            self.assertEqual(window.current_place(), {'area': '', 'storage': False})
+
     def test_update_waits_for_a_page_and_never_runs_beside_an_installation(self):
         window = self.window()
         window.show_published('3.51.0')
@@ -150,7 +218,7 @@ class VersionNoticeTests(unittest.TestCase):
                 start.assert_not_called()
             self.assertTrue(wait_for(lambda: start.called, 2000))
             QTest.qWait(400)
-            start.assert_called_once_with('central')
+            start.assert_called_once_with('central', stay=True)
         with patch.object(window, 'programs_busy', return_value=True):
             window.update_now()
         self.assertIsNone(window.process)
@@ -340,7 +408,7 @@ esac
                     self.assertEqual(window.update_button.text(), text, status)
                 self.assertFalse(window.notice.isVisible())
                 window.update_button.click()
-                window.start.assert_called_once_with('callas')
+                window.start.assert_called_once_with('callas', stay=True)
 
     def test_portable_update_needs_no_password_and_reopens_by_itself(self):
         window = self.window(portable_gui)

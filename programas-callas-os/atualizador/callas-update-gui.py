@@ -176,6 +176,7 @@ PUBLISHED_REFS = 'https://github.com/Callas157/arch-install.git/info/refs?servic
 PUBLISHED_VERSION = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/programas-callas-os/atualizador/VERSION'
 VERSION_INTERVAL = 60 * 1000
 REOPENED_AS = 'CALLAS_CENTRAL_REABERTA'  # How the window was when it reopened after an update.
+REOPENED_AT = 'CALLAS_CENTRAL_PAGINA'  # The page the person was in before that update.
 PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
 # Callas OS never asks: callas-security.sh frees the operations of the Central, and a new one needs its rule there.
 PASSWORD_NOTE = ' A senha de administrador pode ser pedida.' if PORTABLE else ''
@@ -7455,11 +7456,12 @@ class Window(QWidget):
 
     def start_update(self, action):
         """Followed in the history, and the page behind it stays the one the person was in."""
-        place = self.home_page.currentWidget()
-        self.start(action)
+        place, storage = self.home_page.currentWidget(), self.storage_open
+        self.start(action, stay=True)
         if self.process is not None and self.action in ('central', 'callas'):
             self.from_top = True
             self.home_page.setCurrentWidget(place)
+            self.storage_open = storage
             self.show_activity()
 
     def stop_waiting(self):
@@ -7587,9 +7589,65 @@ class Window(QWidget):
     def reopen(self):
         # Someone who minimized it to do something else does not get a window on top.
         os.environ[REOPENED_AS] = 'minimized' if self.isMinimized() else 'maximized' if self.isMaximized() else 'normal'
+        os.environ[REOPENED_AT] = json.dumps(self.current_place())
         self.relaunch = True
         if not self.close():
             self.relaunch = False
+
+    def current_place(self):
+        """Where the person is, or was before the history: enough to come back here in another process."""
+        page = self.active_page
+        if page is None:
+            area = next((title for title, area in self.areas.items() if area is self.home_page.currentWidget()), '')
+            return {'area': area, 'storage': self.storage_open}
+        if page is self.programs_page:
+            config = next((name for name, inner in page.config_pages.items() if inner is page.stack.currentWidget()), '')
+            return {'page': 'apps', 'shown': page.shown, 'search': page.search.text(), 'config': config,
+                    'updates': page.updates_shown(), 'from_area': page.updates_from_area}
+        return {'page': type(page).__name__, 'category': self.category,
+                'origin': self.settings_from if isinstance(page, SettingsPage) else ''}
+
+    def return_to(self, text):
+        """Open the page of current_place(). The new version may not have it: then the start screen stays."""
+        try: place = json.loads(text)
+        except ValueError: return
+        if not isinstance(place, dict): return
+        name = place.get('page')
+        if place.get('category') == 'apps':  # Voltar of this page goes to Programas.
+            self.show_category('apps')
+            self.remember_tab('apps')
+        if name == 'apps':
+            self.navigate('apps')
+            page = self.programs_page
+            if place.get('shown') in page.filters: page.show_only(place['shown'])
+            page.search.setText(str(place.get('search') or ''))
+            if place.get('updates'): page.show_updates(from_area=bool(place.get('from_area')))
+            if place.get('config'): self.return_to_config(place['config'])
+        elif name == AppearancePage.__name__:
+            self.navigate('appearance')
+        elif name == MonitorDialog.__name__:
+            self.monitors()
+        elif name == SettingsPage.__name__:
+            if self.open_page(SettingsPage) is not None and place.get('origin') in ('home', 'apps', 'appearance'):
+                self.settings_from = place['origin']
+        elif name:
+            page_type = next((kind for kind in (WindowsPage, GamesPage, UninstallDialog, KernelDialog, NvidiaDialog,
+                                                AmdDialog, IntelDialog, MesaDialog) if kind.__name__ == name), None)
+            if page_type is None: return
+            self.open_page(page_type)
+        elif place.get('area') in self.areas:
+            self.open_area(place['area'])
+            if place.get('storage') and place['area'] == CARE_AREA: self.show_storage()
+
+    def return_to_config(self, name, attempts=60):
+        """The settings of a program open when the list has arrived, if the person did not go elsewhere."""
+        page = self.programs_page
+        if self.active_page is not page or page.stack.currentWidget() is not page.content or not attempts: return
+        app = next((app for app in page.apps if app['name'] == name), None)
+        if app is None or page.busy or page.process is not None:
+            QTimer.singleShot(200, self, lambda: self.return_to_config(name, attempts - 1))
+        else:
+            page.show_config(app)
 
     def operation_busy(self):
         return self.process is not None or self.page_busy() or self.programs_busy() or self.disks_busy()
@@ -7797,12 +7855,13 @@ class Window(QWidget):
             return
         self.start('codex')
 
-    def start(self, action, confirmed=False, remove=()):
+    def start(self, action, confirmed=False, remove=(), stay=False):
         if self.page_busy() or self.pending_confirmation or self.wait_for_operation(): return
-        self.return_home()
-        if self.category == 'apps':
-            self.show_category('home')
-            self.remember_tab('home')
+        if not stay:
+            self.return_home()
+            if self.category == 'apps':
+                self.show_category('home')
+                self.remember_tab('home')
         command = action_command(action)
         if not Path(command[0]).is_file():
             self.tell('Função indisponível', 'O auxiliar desta função não está instalado: ' + command[0]); return
@@ -8183,6 +8242,11 @@ def main():
             window.showMaximized() if window.isMaximized() else window.showNormal()
         window.raise_(); window.activateWindow()
     server.newConnection.connect(activate)
+    place = os.environ.pop(REOPENED_AT, '')
+    if place:
+        try: window.return_to(place)
+        except Exception as error:  # Coming back to a page never stops the Central from opening.
+            print(f'Não foi possível voltar para a página: {error}', file=sys.stderr)
     {'minimized': window.showMinimized, 'maximized': window.showMaximized}.get(
         os.environ.pop(REOPENED_AS, ''), window.show)()
     QTimer.singleShot(0, window, window.preload_programs)
