@@ -23,9 +23,10 @@ APPS = [dict(kind='flatpak-user', id='app/com.example.App/x86_64/stable', name='
 
 def wait(dialog):
     deadline = time.monotonic() + 5
-    while dialog.process is not None and time.monotonic() < deadline:
+    working = lambda: dialog.process is not None or dialog.removable.reading
+    while working() and time.monotonic() < deadline:
         APP.processEvents(); time.sleep(.01)
-    assert dialog.process is None, 'GUI process did not finish'
+    assert not working(), 'GUI process did not finish'
 
 
 def shown(dialog): return [app['name'] for app, card in dialog.card_widgets if not card.isHidden()]
@@ -38,7 +39,7 @@ class UninstallGuiTests(unittest.TestCase):
     def setUp(self):
         # The options remembered on this computer must not decide the result.
         state = tempfile.TemporaryDirectory(); self.addCleanup(state.cleanup)
-        choices = patch.dict(os.environ, XDG_STATE_HOME=state.name); choices.start(); self.addCleanup(choices.stop)
+        choices = patch.dict(os.environ, XDG_STATE_HOME=state.name, XDG_CACHE_HOME=state.name); choices.start(); self.addCleanup(choices.stop)
 
     def tearDown(self):
         from PySide6.QtCore import QCoreApplication, QEvent
@@ -122,5 +123,45 @@ class UninstallGuiTests(unittest.TestCase):
             self.assertIn('Callas OS Update', dialog.status.text())
             self.assertFalse(dialog.busy)
             dialog.close()
+
+    def test_list_is_kept_and_opens_at_once_while_it_is_read_again(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(gui.QTimer, 'singleShot'):
+            helper = self.fixture(folder)
+            with patch.object(gui, 'UNINSTALL_HELPER', str(helper)), patch.object(gui, 'EXTRAS_HELPER', Path(folder) / 'none'):
+                first = gui.UninstallDialog(); self.assertEqual(shown(first), [])
+                first.refresh(); self.assertIn('Identificando', first.status.text())
+                wait(first); self.assertEqual(first.status.text(), '')
+                # Another opening, even after the Central was closed: nothing to wait for.
+                again = gui.UninstallDialog(); self.assertEqual(shown(again), ['Example'])
+                cards = again.card_widgets
+                again.refresh()
+                self.assertTrue(again.activity.isHidden()); self.assertFalse(again.busy)
+                wait(again); self.assertIs(again.card_widgets, cards)
+                # A change made during a reading is never lost.
+                again.refresh(); (Path(folder) / 'state').write_text(json.dumps(APPS[1:])); again.refresh()
+                wait(again); self.assertEqual(shown(again), [])
+                # A failure keeps the list, and only who asked for it is told.
+                helper.write_text('#!/bin/sh\necho falhou >&2; exit 1\n')
+                again.refresh(); wait(again)
+                self.assertEqual((len(again.apps), again.status.text()), (1, ''))
+                again.reload.click(); wait(again)
+                self.assertEqual((len(again.apps), again.status.text().strip()), (1, 'falhou'))
+
+    def test_damaged_list_is_read_again(self):
+        gui.removable_file().parent.mkdir(parents=True, exist_ok=True)
+        gui.removable_file().write_text('[{"name": 1}]')
+        self.assertIsNone(gui.RemovablePrograms().apps)
+
+    def test_changes_in_programs_refresh_the_kept_list(self):
+        window = gui.Window(); window.preload_programs(); page = window.programs_page
+        page.stop_catalog_query()
+        def query(args, privileged, callback, **kwargs): callback(0, '[]', '')
+        with patch.object(page, 'run_helper', side_effect=query), patch.object(page, 'check_updates'), \
+             patch.object(window.removable, 'refresh') as refresh:
+            window.removable.apps = None; page.refresh(); self.assertEqual(refresh.call_count, 1)
+            window.removable.apps = []; page.refresh(); self.assertEqual(refresh.call_count, 1)
+            page.refresh(message='Steam instalado.'); self.assertEqual(refresh.call_count, 2)
+        window.close()
+
 
 if __name__ == '__main__': unittest.main()

@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.3 — 2026-12-27
+
+- **Desinstalar aplicativos abre na hora**: a lista fica guardada e aparece assim que você clica. A Central confere de novo por trás, sem barra de carregamento.
+- **Instalou ou removeu, a lista acompanha**: o aplicativo desinstalado some na hora.
+
 ## 4.0.2 — 2026-12-27
 
 - **O número muda a cada 50 atualizações**: a 4.0 reúne 50, a 4.1 mais 50, e assim por diante. Não importa o tipo nem o tamanho de cada uma.

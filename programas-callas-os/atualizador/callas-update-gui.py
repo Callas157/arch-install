@@ -151,7 +151,7 @@ if __name__ == '__main__' and __spec__ is None:
                               str(compiled_folder()), *sys.argv[1:]])
 
 from shiboken6 import isValid
-from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QFileSystemWatcher, QProcess, QProcessEnvironment
+from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QFileSystemWatcher, QProcess, QProcessEnvironment
 from PySide6.QtGui import QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QBrush, QImage, QRadialGradient
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
@@ -2540,6 +2540,9 @@ class NativeAppsDialog(QDialog):
                     if search is not None and search.hasFocus() and search.text(): search.search()
                 self.catalog_stale = False
                 self.report(message)
+                # Desinstalar aplicativos opens with its list ready, also after something changed here.
+                removable = getattr(getattr(self, 'controller', None), 'removable', None)
+                if removable is not None and (message or removable.apps is None): removable.refresh()
             except (ValueError, RuntimeError) as exc:
                 self.report(str(exc))
                 self.catalog_stale = True
@@ -2627,6 +2630,98 @@ class NativeAppsDialog(QDialog):
         else: event.accept()
 
 
+def removable_file(): return compiled_folder() / 'removable.json'
+
+
+class RemovablePrograms(QObject):
+    """What can be uninstalled. The last list is kept, so the page opens at once while a new one is read behind it."""
+    changed = Signal()
+    finished = Signal(str)  # The error, or nothing.
+    FIELDS = {'kind', 'id', 'name', 'source', 'blocked', 'reason'}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        apps = read_json_file(removable_file(), None)
+        valid = isinstance(apps, list) and all(isinstance(app, dict) and self.FIELDS <= app.keys() for app in apps)
+        self.apps = apps if valid else None  # None: never read on this computer.
+        self.process = None
+        self.reading = self.again = False
+
+    def refresh(self):
+        # What is being read may be from before the change that asked for this.
+        if self.reading: self.again = True; return
+        self.reading = True
+        self.run_helper(['--list-removable' if PORTABLE else '--list'], False, self.listed)
+
+    def listed(self, code, output, error):
+        if code: self.read(code, output, error, [])
+        else: with_extras(self, lambda extras: self.read(code, output, error, extras))
+
+    def read(self, code, output, error, extras):
+        self.reading = False
+        if self.again:
+            self.again = False; self.refresh(); return
+        try:
+            if code: raise RuntimeError(error or 'Não foi possível consultar os aplicativos.')
+            apps = json.loads(output)
+            if not isinstance(apps, list): raise ValueError('Lista de aplicativos inválida.')
+            apps += [dict(app, kind='extra', id=app['name'], name=app['title'], source=app['origin'], blocked=False,
+                          reason='Remove este item e preserva seus arquivos e configurações pessoais.')
+                     for app in extras if app['removable']]
+            claude = claude_program()
+            if claude['installed'] and claude['managed'] and CLAUDE_SCRIPT.is_file():
+                apps = [app for app in apps if (app['kind'], app['id']) != ('native', claude['name'])]
+                apps.append(dict(claude, kind='claude', name=claude['title'], source='Anthropic', blocked=False,
+                                 reason='Remove o aplicativo. Preserva conversas e configurações.'))
+            self.keep(sorted(apps, key=lambda app: app['name'].casefold()))
+        except (ValueError, RuntimeError) as exc:
+            self.finished.emit(str(exc)); return
+        self.finished.emit('')
+
+    def keep(self, apps):
+        if apps == self.apps: return
+        self.apps = apps
+        path = removable_file()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, delete=False) as out:
+                json.dump(apps, out, ensure_ascii=False)
+            os.replace(out.name, path)
+        except OSError as error:
+            print(f'Não foi possível guardar a lista de aplicativos: {error}', file=sys.stderr)
+        self.changed.emit()
+
+    def forget(self, app):
+        """It was just removed: do not wait for the next reading to take it away."""
+        self.keep([other for other in self.apps or [] if (other['kind'], other['id']) != (app['kind'], app['id'])])
+
+    def run_helper(self, args, privileged, callback, *, helper=None):
+        helper = helper or UNINSTALL_HELPER
+        if not Path(helper).is_file():
+            callback(1, '', 'Atualize a Central pelo Callas OS Update para instalar o auxiliar de desinstalação.'); return
+        process = self.process = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment(); env.remove('CALLAS_KERNEL_UPDATE_CONTEXT')
+        process.setProcessEnvironment(env)
+
+        def finished(code, *_):
+            if self.process is not process: return
+            self.process = None
+            output, error = (bytes(data()).decode('utf-8', 'replace')
+                             for data in (process.readAllStandardOutput, process.readAllStandardError))
+            process.deleteLater()
+            callback(code, output, error)
+        process.finished.connect(finished)
+        process.errorOccurred.connect(lambda value: finished(1) if value == QProcess.FailedToStart else None)
+        command = helper_command(helper, *args)
+        process.start(command[0], command[1:]); process.closeWriteChannel()
+
+    def stop(self):
+        process, self.process = self.process, None
+        self.reading = self.again = False
+        if process is not None:
+            process.blockSignals(True); process.kill(); process.waitForFinished(250); process.deleteLater()
+
+
 class UninstallDialog(QDialog):
     """Keep inventory and package-manager work off the GUI thread."""
     FILTERS = (('all', 'Todos'), ('apps', 'Aplicativos'), ('protected', 'Protegidos'))
@@ -2639,6 +2734,7 @@ class UninstallDialog(QDialog):
         self.setWindowTitle('Desinstalar aplicativos — Central Callas OS')
         self.resize(parent.size() if parent else QSize(900, 770))
         self.setMinimumSize(690, 620)
+        self.removable = getattr(parent, 'removable', None) or RemovablePrograms(self)
         self.apps = []
         self.process = None
         self._output = bytearray()
@@ -2655,7 +2751,7 @@ class UninstallDialog(QDialog):
         self.filter_group, self.filters = filter_buttons(self, self.FILTERS, self.shown, self.show_only)
         self.filter_group.hide()
         self.reload = QPushButton(option_icon('system-software-update'), 'Recarregar lista', objectName='link')
-        self.reload.clicked.connect(self.refresh)
+        self.reload.clicked.connect(self.reload_list)
         self.hint = QLabel(self.HINTS[self.shown], objectName='programText'); self.hint.setWordWrap(True)
         self.hint.setContentsMargins(4, 0, 0, 0)
         layout.addWidget(self.hint)
@@ -2692,7 +2788,9 @@ class UninstallDialog(QDialog):
         activity.addWidget(self.details)
         self.activity.hide()
         layout.addWidget(self.activity)
-        self.arrange_header()
+        self.asked = False
+        self.removable.changed.connect(self.show_apps); self.removable.finished.connect(self.list_read)
+        self.show_apps()
         QTimer.singleShot(0, self.refresh)
 
     def arrange_header(self):
@@ -2828,32 +2926,26 @@ class UninstallDialog(QDialog):
         process.start(argv[0], argv[1:])
         process.closeWriteChannel()
 
-    def refresh(self, *_ , message=''):
-        if self.busy: return
-        self.report((message + '\n' if message else '') + 'Identificando aplicativos instalados…')
-        def loaded(code, output, error):
-            if code: show(code, output, error, [])
-            else: with_extras(self, lambda extras: show(code, output, error, extras))
+    def show_apps(self):
+        self.apps = self.removable.apps or []
+        self.render_cards()
 
-        def show(code, output, error, extras):
-            try:
-                if code: raise RuntimeError(error or 'Não foi possível consultar os aplicativos.')
-                apps = json.loads(output)
-                if not isinstance(apps, list): raise ValueError('Lista de aplicativos inválida.')
-                apps += [dict(app, kind='extra', id=app['name'], name=app['title'], source=app['origin'], blocked=False,
-                              reason='Remove este item e preserva seus arquivos e configurações pessoais.')
-                         for app in extras if app['removable']]
-                claude = claude_program()
-                if claude['installed'] and claude['managed'] and CLAUDE_SCRIPT.is_file():
-                    apps = [app for app in apps if (app['kind'], app['id']) != ('native', claude['name'])]
-                    apps.append(dict(claude, kind='claude', name=claude['title'], source='Anthropic', blocked=False,
-                                     reason='Remove o aplicativo. Preserva conversas e configurações.'))
-                apps.sort(key=lambda app: app['name'].casefold())
-                self.apps = apps; self.render_cards()
-                self.report(message)
-            except (ValueError, RuntimeError) as exc:
-                self.apps = []; self.render_cards(); self.report(str(exc))
-        self.run_helper(['--list-removable' if PORTABLE else '--list'], False, loaded)
+    def refresh(self):
+        """Read again behind the list that is already on the screen. Only the very first reading has to say so."""
+        self.reload.setText('Recarregando…'); self.reload.setEnabled(False)
+        if self.removable.apps is None: self.report('Identificando aplicativos instalados…')
+        self.removable.refresh()
+
+    def reload_list(self):
+        self.asked = True
+        self.refresh()
+
+    def list_read(self, error):
+        self.reload.setText('Recarregar lista'); self.reload.setEnabled(not self.busy)
+        # A list that is already here goes on being useful; the failure matters to who asked for a new one.
+        if error and (self.asked or self.removable.apps is None): self.report(error)
+        elif self.status.text() == 'Identificando aplicativos instalados…': self.report('')
+        self.asked = False
 
     def uninstall(self, app, confirmed=False):
         if self.busy: return
@@ -2890,8 +2982,12 @@ class UninstallDialog(QDialog):
             if getattr(self, 'controller', None):
                 self.controller.refresh_programs()
             if not code:
-                self.refresh(message=app['name'] + (' sai do sistema quando você reiniciar o PC.' if RESTART_MARK in output
-                                                    else ' desinstalado.') + ' Dados pessoais preservados.')
+                later = RESTART_MARK in output
+                if not later: self.removable.forget(app)
+                self.report(app['name'] + (' sai do sistema quando você reiniciar o PC.' if later else ' desinstalado.') +
+                            ' Dados pessoais preservados.')
+                self.details_button.show()
+                self.refresh()
         if app['kind'] == 'claude':
             self.run_helper([str(CLAUDE_SCRIPT), '--remover'], False, removed, helper=shutil.which('bash') or '/bin/bash')
         elif app['kind'] == 'extra':
@@ -6447,6 +6543,7 @@ class Window(QWidget):
         super().__init__()
         self.active_page = None
         self.programs_page = None
+        self.removable = RemovablePrograms(self)
         self.tab_history = ['home']
         self.tab_index = 0
         self.pending_confirmation = None
@@ -7983,6 +8080,7 @@ class Window(QWidget):
                 self.tell('Operação em andamento', 'Aguarde terminar antes de fechar a Central.')
             event.ignore()
         else:
+            self.removable.stop()
             if self.programs_page is not None:
                 self.programs_page.stop_catalog_query()
                 self.programs_page.stop_check()

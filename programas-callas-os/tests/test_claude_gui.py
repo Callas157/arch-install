@@ -127,9 +127,11 @@ class ClaudeGuiTests(unittest.TestCase):
         self.personal()
         dialog = gui.UninstallDialog()
         self.addCleanup(dialog.deleteLater)
-        with patch.object(dialog, 'run_helper') as run:
+        with patch.object(gui, 'removable_file', return_value=Path(self.enterContext(tempfile.TemporaryDirectory())) / 'list.json'), \
+             patch.object(dialog.removable, 'run_helper') as read, patch.object(dialog, 'run_helper') as run:
             dialog.refresh()
-            run.call_args.args[2](0, '[]', '')
+            read.call_args.args[2](0, '[]', '')
+            if read.call_count > 1: read.call_args.args[2](0, '[]', '')  # The optional extras.
             self.assertEqual(dialog.apps[0]['name'], 'Claude Code')
             dialog.uninstall(dialog.apps[0], True)
             self.assertEqual(run.call_args.args[:2], ([str(gui.CLAUDE_SCRIPT), '--remover'], False))
