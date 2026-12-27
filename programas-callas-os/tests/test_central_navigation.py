@@ -106,6 +106,24 @@ class NavigationTests(unittest.TestCase):
                 if button.text() in ('Montar os discos a cada início', 'HD500G: apagar e recriar'): button.click()
         self.assertEqual([call.args for call in start.call_args_list], [('disks', True), ('hd500',)])
 
+    def test_game_page_asks_before_collecting_and_fixes_icons_in_place(self):
+        listed = '[{"id": "2183900", "name": "Space Marine 2"}]'
+        def answer(page, command, callback, **_):
+            callback(listed if command[1] == '--jogos' else 'Portal 2: ícone corrigido.\n')
+        for portable in (False, True):
+            with self.subTest(portable=portable), patch.object(gui, 'PORTABLE', portable), \
+                    patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
+                    patch.object(gui.GamesPage, 'run', answer):
+                window = gui.Window(); window.show()
+                page = window.open_page(gui.GamesPage); APP.processEvents()
+                page.fix.click()
+                self.assertTrue(page.result.isVisible() and page.result.text() == 'Portal 2: ícone corrigido.')
+                self.assertEqual(page.games is None, portable)
+                if not portable:
+                    self.assertEqual(page.games.currentText(), 'Space Marine 2')
+                    with patch.object(window, 'start') as start: page.collect.click()
+                    start.assert_called_once_with('games:2183900')
+
     def test_two_video_cards_share_one_button(self):
         with patch.object(gui, 'graphics_vendors', return_value=('AMD', 'NVIDIA')):
             window = gui.Window(); window.show()

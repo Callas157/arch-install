@@ -142,10 +142,11 @@ class SearchTests(unittest.TestCase):
     def test_programs_that_arrive_later_join_the_open_results(self):
         window = self.window()
         window.programs_page.apps = []
-        self.assertEqual(self.ask(window, 'steam'), [])
+        shown = self.ask(window, 'steam')
+        self.assertNotIn('Steam', shown)
         window.programs_page.apps = [program('steam', 'Steam', 'Jogos', False)]
         window.search.search()
-        self.assertEqual([finding.title for finding in window.search.found], ['Steam'])
+        self.assertEqual([finding.title for finding in window.search.found if finding.title not in shown], ['Steam'])
 
 
 if __name__ == '__main__':

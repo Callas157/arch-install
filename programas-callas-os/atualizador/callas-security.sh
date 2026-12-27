@@ -378,7 +378,7 @@ Cmnd_Alias CALLAS_CENTRAL = \
   /usr/local/libexec/put-update ^(--instalar|--manual (sistema|nativos|flatpaks))$, \
   /usr/local/libexec/callas-release "", \
   /usr/local/libexec/callas-maintenance ^--(clean|report|orphans) [^ ]+$, \
-  /usr/local/libexec/callas-game-logs ^--collect [^ ]+$, \
+  /usr/local/libexec/callas-game-logs ^--collect [^ ]+( --jogo [0-9]{1,20})?$, \
   /usr/local/libexec/callas-hd500-reparar --recriar, \
   /usr/local/libexec/callas-kernel-policy ^--(kernel-select|nvidia-select|nvidia-repair-installed) [^ ]+$, \
   /usr/local/libexec/callas-secure-boot ^(--prepare|--setup-eac|--(boot-profile|install-cachyos) [^ ]+)$, \

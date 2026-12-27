@@ -31,6 +31,29 @@ class GameLogTests(unittest.TestCase):
                 'class':'steam_app_2183900', 'title':'Space Marine 2',
                 'game':{'appid':'2183900','name':'Steam-2183900'}})}
 
+    def test_collection_from_the_central_never_waits_for_an_answer(self):
+        account = types.SimpleNamespace(pw_uid=1000)
+        running = {'730':({'appid':'730', 'name':'Steam-730'}, 77)}
+        for wanted, found, expected in (('730', running, ('Steam-730', 77)), ('440', running, ('Steam-440', 0)),
+                                        ('0', running, ('Steam-730', 77)), ('0', {}, ('Jogo não identificado', 0))):
+            with self.subTest(wanted), patch.object(games.os, 'geteuid', return_value=0), \
+                    patch.object(games.pwd, 'getpwnam', return_value=account), \
+                    patch.object(games, 'running_games', return_value=found), patch.object(games, 'snapshot') as snapshot, \
+                    patch('builtins.input', side_effect=AssertionError('esperou uma resposta')), \
+                    patch.object(sys, 'argv', ['x', '--collect', 'ana', '--jogo', wanted]), patch('builtins.print'):
+                games.main()
+                _account, game, pid, _reason = snapshot.call_args.args
+                self.assertEqual((game['name'], pid), expected)
+        with patch.object(games.os, 'geteuid', return_value=0), patch.object(games.pwd, 'getpwnam', return_value=account), \
+                self.assertRaisesRegex(ValueError, 'AppID'):
+            games.collect_game('ana', '1;reboot')
+
+    def test_name_comes_from_the_manifest_of_steam(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(games.Path, 'home', return_value=Path(home)):
+            folder = Path(home)/'.local/share/Steam/steamapps'; folder.mkdir(parents=True)
+            (folder/'appmanifest_440.acf').write_text('"AppState" { "name" "Team Fortress 2" }')
+            self.assertEqual(games.steam_name('440'), 'Team Fortress 2')
+
     def test_environment_extracts_identity_without_secrets_and_rejects_shell_fragments(self):
         env = games.selected_env(b'SteamAppId=2183900\0TOKEN=secret\0PASSWORD=secret\0HOME=/bad\0')
         self.assertEqual(env, {'SteamAppId':'2183900'})

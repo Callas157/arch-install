@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 3.93.0 — 2026-12-26
+
+- **Ícones dos jogos da Steam, agora com a Steam atual**: os atalhos com o símbolo da Steam voltam a ter o ícone de cada jogo. A correção da 3.92.2 não funcionava na versão nova da Steam.
+- A causa: em novembro a Steam mudou o arquivo onde guarda o ícone de cada jogo, e a Central só sabia ler o antigo. Agora lê os dois.
+- **Botão Corrigir ícones**: fica em Diagnóstico de jogo e diz, jogo por jogo, o que aconteceu. A correção automática continua. Nas outras distribuições, a mesma tela aparece ao pesquisar por ícones.
+- **Diagnóstico de jogo não fica mais rodando sem fim**: ele esperava você dizer qual era o jogo, mas a pergunta não aparecia. Agora você escolhe o jogo em uma lista, com o último jogado já marcado, e o arquivo fica pronto em segundos.
+- O arquivo do diagnóstico também passa a ter o nome do jogo da Steam, e não só o número.
+
 ## 3.92.2 — 2026-12-26
 
 - **Ícones dos jogos da Steam**: os atalhos que apareciam com o símbolo da Steam voltam a ter o ícone de cada jogo, na área de trabalho e no menu. A Central corrige sozinha ao abrir. Um ícone que você escolheu não é trocado.

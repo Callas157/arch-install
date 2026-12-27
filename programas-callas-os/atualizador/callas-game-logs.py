@@ -102,7 +102,7 @@ def steam_name(appid):
         except OSError: pass
     for base in libraries:
         try:
-            with (base/'steamapps'/('appmanifest-'+appid+'.acf')).open() as stream: text = stream.read(128*1024)
+            with (base/'steamapps'/('appmanifest_'+appid+'.acf')).open() as stream: text = stream.read(128*1024)
             found = re.search(r'"name"\s+"([^"]+)"', text)
             if found: return clean(found[1])
         except OSError: pass
@@ -443,18 +443,35 @@ X-KDE-autostart-phase=2
         subprocess.run(['systemctl', 'restart', 'callas-game-events.service'], check=True)
 
 
+def running_games(uid):
+    games = {}
+    for entry in PROC.iterdir():
+        if entry.name.isdigit():
+            game = process_game(int(entry.name), uid)
+            if game: games.setdefault(game.get('appid') or game['name'], (game, int(entry.name)))
+    return games
+
+
+def collect_game(user, appid):
+    """The Central already asked which game; 0 is the one open now or one that is not from Steam."""
+    if os.geteuid() != 0: raise ValueError('Coleta completa requer autorização administrativa')
+    account = pwd.getpwnam(user)
+    if account.pw_uid < 1000: raise ValueError('Use um usuário normal')
+    if not re.fullmatch(r'0|[1-9][0-9]{0,19}', appid): raise ValueError('AppID inválido')
+    print('==> Procurando o jogo aberto…', flush=True)
+    games = running_games(account.pw_uid)
+    if appid == '0': game, pid = next(iter(games.values()), ({'name':'Jogo não identificado', 'appid':''}, 0))
+    else: game, pid = games.get(appid, ({'name':'Steam-'+appid, 'appid':appid}, 0))
+    print('O jogo está aberto.' if pid else 'Nenhum jogo aberto: uso os registros que ficaram.', flush=True)
+    print('==> Lendo os registros dos últimos 10 minutos…', flush=True)
+    snapshot(account, game, pid, 'Coleta manual solicitada pelo usuário')
+
+
 def collect(user):
     if os.geteuid() != 0: raise ValueError('Coleta completa requer autorização administrativa')
     account = pwd.getpwnam(user)
     if account.pw_uid < 1000: raise ValueError('Use um usuário normal')
-    games = {}
-    for entry in PROC.iterdir():
-        if entry.name.isdigit():
-            game = process_game(int(entry.name), account.pw_uid)
-            if game:
-                key = game.get('appid') or game['name']
-                games.setdefault(key, (game, int(entry.name)))
-    choices = list(games.values())
+    choices = list(running_games(account.pw_uid).values())
     for i, (game, pid) in enumerate(choices, 1): print(f"{i}. {game['name']} (PID {pid})")
     print('0. Outro jogo ou jogo já encerrado')
     answer = input('Escolha o jogo [0]: ').strip() or '0'
@@ -474,6 +491,7 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     for name in ('install-system', 'watch-system', 'watch-user', 'receive'): group.add_argument('--'+name, action='store_true')
     group.add_argument('--collect', metavar='USUARIO')
+    parser.add_argument('--jogo', metavar='APPID')
     args = parser.parse_args()
     if args.install_system: install_system()
     elif args.watch_system: watch_system()
@@ -482,6 +500,7 @@ def main():
         raw = sys.stdin.buffer.read(MAX_INPUT+1)
         if len(raw) > MAX_INPUT: raise ValueError('Diagnóstico excedeu o limite')
         receive(json.loads(raw))
+    elif args.jogo is not None: collect_game(args.collect, args.jogo)
     else: collect(args.collect)
 
 if __name__ == '__main__':

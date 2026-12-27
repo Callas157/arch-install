@@ -627,7 +627,9 @@ def action_command(action):
     if action in ('clean', 'report', 'orphans'):
         return ['/usr/local/libexec/callas-maintenance', '--' + action, user]
     if action == 'repair': return [BACKEND, '--instalar']
-    if action == 'games': return ['/usr/local/libexec/callas-game-logs', '--collect', user]
+    if action == 'games' or action.startswith('games:'):
+        # The question is asked by the window: the helper would wait forever for an answer.
+        return ['/usr/local/libexec/callas-game-logs', '--collect', user, '--jogo', action.partition(':')[2] or '0']
     if action == 'hd500': return [HD500_HELPER, '--recriar']
     if action == 'codex': return ['/usr/bin/python3', '-u', str(Path(__file__).resolve()), '--install-codex']
     if action.startswith('nvidia:'):
@@ -5071,7 +5073,7 @@ SEARCH_WORDS = {
     'Atualizar Flatpaks': 'atualizacao programas flathub',
     'Desinstalar aplicativos': 'remover apagar excluir programas',
     'Abrir ao ligar o PC': 'iniciar inicializacao autostart startup boot automatico',
-    'Diagnóstico de jogo': 'jogos travou fechou logs steam proton',
+    'Diagnóstico de jogo': 'jogos travou fechou logs steam proton registros',
     'Monitores e janelas': 'telas monitor display posicao',
     'Armazenamento': 'discos hd ssd nvme montar particao espaco',
     'Configurações do KDE': 'audio wifi internet bluetooth mouse teclado energia idioma sistema ajustes resolucao',
@@ -5220,6 +5222,61 @@ class Switch(QCheckBox):
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor('#031419' if on else '#aeb8c2'))
         painter.drawEllipse(QPointF(track.right() - 12 if on else track.left() + 12, track.center().y()), 8, 8)
+
+
+class GamesPage(HelperPage):
+    """What to do when a game crashes, and the icons of the Steam shortcuts."""
+    def __init__(self, parent=None):
+        super().__init__('Diagnóstico de jogo', parent, icon='input-gaming',
+                         description='Para quando um jogo dá problema.')
+        def section(title, text):
+            card = panel_layout(self.content)
+            card.addWidget(QLabel(title, objectName='programTitle'))
+            hint = QLabel(text, objectName='programText'); hint.setWordWrap(True)
+            card.addWidget(hint)
+            row = QHBoxLayout(); row.setSpacing(10); card.addLayout(row)
+            return card, row
+
+        self.games = self.collect = None
+        if not PORTABLE:
+            _card, row = section('Um jogo travou ou fechou sozinho',
+                                 'Escolha o jogo. A Central junta em um arquivo o que o sistema registrou nos últimos 10 minutos. '
+                                 'Leva poucos segundos e não muda nada no computador.')
+            self.games = QComboBox(); self.games.setFixedWidth(340)
+            self.games.setAccessibleName('Jogo')
+            self.games.addItem('Jogo aberto agora ou de outra loja', '0')
+            self.collect = QPushButton('Juntar registros', objectName='install')
+            self.collect.clicked.connect(self.start_collection)
+            row.addWidget(self.games); row.addWidget(self.collect); row.addStretch()
+        card, row = section('Ícones dos jogos da Steam',
+                            'Atalhos com o símbolo da Steam voltam a ter o ícone de cada jogo, na área de trabalho e no menu. '
+                            'A Central já faz isso sozinha; use o botão se algum continuar errado.')
+        self.fix = QPushButton('Corrigir ícones', objectName='install')
+        self.fix.clicked.connect(self.fix_icons)
+        row.addWidget(self.fix); row.addStretch()
+        self.result = QLabel(objectName='reading'); self.result.setTextFormat(Qt.PlainText)
+        self.result.setWordWrap(True); self.result.hide()
+        card.addWidget(self.result)
+        self.content.addStretch()
+        self.controls = [button for button in (self.collect, self.fix) if button is not None]
+        if self.games is not None: QTimer.singleShot(0, self, self.load_games)
+
+    def load_games(self):
+        def loaded(output):
+            for game in json.loads(output): self.games.addItem(game['name'], game['id'])
+            # The last one played comes first: it is almost always the one with the problem.
+            if self.games.count() > 1: self.games.setCurrentIndex(1)
+        self.run((GAME_ICONS_HELPER, '--jogos'), loaded)
+
+    def start_collection(self):
+        self.controller.start('games:' + self.games.currentData())
+
+    def fix_icons(self):
+        self.result.hide()
+        def done(output):
+            self.result.setText(output.strip()); self.result.show()
+        self.run((GAME_ICONS_HELPER, '--relatorio'), done)
+        if self.worker is not None: self.feedback.setText('Procurando o ícone de cada jogo…')
 
 
 class SettingsPage(HelperPage):
@@ -5581,7 +5638,8 @@ class Window(QWidget):
         if not PORTABLE:
             kernel = (('Kernel Linux', 'system-software-update', 'Escolha o kernel e o Secure Boot',
                        lambda _checked=False: self.kernel()),)
-            game = (('Diagnóstico de jogo', 'view-list-details', 'Junta os registros do último jogo', run('games')),)
+            game = (('Diagnóstico de jogo', 'view-list-details', 'Jogo que travou e ícones da Steam',
+                     lambda _checked=False: self.open_page(GamesPage)),)
             driver = (self.graphics_entry(),)
         return (
             ('Sistema', (
@@ -5650,6 +5708,8 @@ class Window(QWidget):
                     lambda: self.open_page(WindowsPage), 'lugar posicao guardar salvar lembrar memoria reiniciar discord monitor'),
             Finding('Quem organiza as janelas', 'Monitores e janelas · Janelas', 'windows',
                     lambda: self.open_page(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe formatos layout snap empilhar metade dividir barra trocar desativar livre livres windows'),
+            Finding('Ícones dos jogos da Steam', 'Corrige os atalhos na área de trabalho e no menu', 'input-gaming',
+                    lambda: self.open_page(GamesPage), 'icone atalho jogo steam area de trabalho desktop simbolo'),
             Finding('Histórico', 'O que a Central já fez e os logs', 'appointment-soon',
                     lambda: self.history_button.click(), 'registros erros atividade'),
             Finding('Atualizar a Central', 'No topo da janela', 'system-software-update',
@@ -6436,6 +6496,7 @@ class Window(QWidget):
         command = action_command(action)
         if not Path(command[0]).is_file():
             self.tell('Função indisponível', 'O auxiliar desta função não está instalado: ' + command[0]); return
+        if action.startswith('games:'): action = 'games'
         if not confirmed and action == 'hd500':
             self.confirm_action(
                 'HD500G — operação destrutiva',

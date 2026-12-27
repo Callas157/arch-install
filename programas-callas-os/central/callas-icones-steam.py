@@ -6,6 +6,7 @@ that came from another disk or another Linux that never happens, and the shortcu
 with the icon of Steam itself. The identity of the real icon is in Steam's own local catalog.
 """
 import fcntl
+import json
 import mmap
 import os
 from pathlib import Path
@@ -37,6 +38,7 @@ STEAM_FOLDERS = (HOME / '.steam/root', HOME / '.steam/steam', DATA / 'Steam', HO
 SERVERS = ('https://shared.fastly.steamstatic.com/community_assets/images/apps',
            'https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps')
 GAME = re.compile(rb'(?m)^Exec=.*steam://rungameid/([1-9][0-9]{0,9})(?![0-9])')
+NAME = re.compile(rb'(?m)^Name=([^\r\n]*)')
 ICON = re.compile(rb'(?m)^Icon=[^\r\n]*')
 GENERIC = {'', 'steam', 'steam-native', 'steam-runtime', 'steam_tray_mono', 'com.valvesoftware.Steam'}
 SIZES = (16, 22, 24, 32, 48, 64, 128, 256)
@@ -59,8 +61,9 @@ def installed_icon(name):
     return next(ICONS.glob(f'*/apps/{name}.*'), None)
 
 
-def broken_shortcuts():
-    """Yield (path, content, game) of shortcuts without the icon of the game. Icons chosen by the person stay."""
+def game_shortcuts():
+    """Yield (path, content, game, broken) of each shortcut. Icons chosen by the person are not broken."""
+    seen = set()
     for place in dict.fromkeys((desktop_folder(), MENU)):
         try:
             entries = sorted(place.glob('*.desktop'))
@@ -68,10 +71,13 @@ def broken_shortcuts():
             continue
         for path in entries:
             try:
-                if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_ENTRY:
+                path = path.resolve(strict=True)
+                if (path in seen or HOME.resolve() not in path.parents or not path.is_file()
+                        or path.stat().st_size > MAX_ENTRY or not os.access(path, os.W_OK)):
                     continue
+                seen.add(path)
                 content = path.read_bytes()
-            except OSError:
+            except (OSError, RuntimeError):
                 continue
             main = content.split(b'\n[', 1)[0]
             game = GAME.search(main)
@@ -80,9 +86,10 @@ def broken_shortcuts():
             line = ICON.search(main)
             icon = line[0][5:].decode(errors='replace').strip() if line else ''
             name = f'steam_icon_{int(game[1])}'
-            if (icon in GENERIC or icon == name and installed_icon(name) is None
-                    or icon.startswith('/') and not Path(icon).exists()):
-                yield path, content, int(game[1])
+            yield path, content, int(game[1]), (
+                (Path(icon).stem if icon.startswith('/') else icon) in GENERIC
+                or icon == name and installed_icon(name) is None
+                or icon.startswith('/') and not Path(icon).exists())
 
 
 def steam_folders():
@@ -92,7 +99,7 @@ def steam_folders():
             path = path.resolve(strict=True)
         except (OSError, RuntimeError):
             continue
-        if path not in found and (path / 'appcache/appinfo.vdf').is_file():
+        if path not in found and (path / 'appcache').is_dir():
             found.append(path)
     return found
 
@@ -138,9 +145,51 @@ def read_fields(data, start, end, names):
     return root
 
 
-def game_icons(path, games):
-    """Return {game: (client icon, small icon)} from appcache/appinfo.vdf, without the internet."""
+def icon_names(fields):
+    common = fields.get('appinfo', fields).get('common', {})
+    return tuple(value if isinstance(value := common.get(key), str) and re.fullmatch('[0-9a-f]{40}', value) else None
+                 for key in ('clienticon', 'icon'))
+
+
+def shard(game):
+    """Steam spreads the games over 256 files by this number."""
+    value = game
+    for factor in (0x85EBCA6B, 0xC2B2AE35):
+        value ^= value >> (16 if factor == 0x85EBCA6B else 13)
+        value = value * factor & 0xFFFFFFFF
+    return (value ^ value >> 16) & 0xFF
+
+
+def shard_icons(folder, games):
+    """The same answer from appcache/appinfo/appinfo_XX.vdf, which replaced the single file in November 2026."""
     found = {}
+    for number in sorted({shard(game) for game in games}):
+        path = next((path for name in (f'{number:02x}', f'{number:02X}')
+                     if (path := folder / f'appinfo_{name}.vdf').is_file()), None)
+        if path is None:
+            continue
+        data = path.read_bytes()
+        magic, _, _, _, count, index, _, strings = struct.unpack_from('<8I', data)
+        if magic != 0x0756442A:
+            raise ValueError('Formato novo do catálogo da Steam')
+        table = 44 + index
+        start = table + strings
+        names = [name.decode(errors='replace') for name in data[table:start].split(b'\0')]
+        position = 44
+        for _ in range(count):
+            game, offset, size, summary = struct.unpack_from('<4I', data, position)
+            position += 16 + summary
+            if game in games:
+                found[game] = icon_names(read_fields(data, start + offset + 20, start + offset + size, names))
+    return found
+
+
+def game_icons(steam, games):
+    """Return {game: (client icon, small icon)} from Steam's local catalog, without the internet."""
+    path = steam / 'appcache/appinfo.vdf'
+    found = shard_icons(steam / 'appcache/appinfo', games)
+    if found or not path.is_file():
+        return found
     with open(path, 'rb') as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
         magic = struct.unpack_from('<I', data, 0)[0]
         position, end, names = 8, len(data), None
@@ -156,11 +205,7 @@ def game_icons(path, games):
                 break
             position += 8
             if game in games:
-                info = read_fields(data, position + 60, position + size, names)
-                common = info.get('appinfo', info).get('common', {})
-                found[game] = tuple(
-                    value if isinstance(value := common.get(key), str) and re.fullmatch('[0-9a-f]{40}', value) else None
-                    for key in ('clienticon', 'icon'))
+                found[game] = icon_names(read_fields(data, position + 60, position + size, names))
             position += size
     return found
 
@@ -179,7 +224,7 @@ def image(steam, game, digest, suffix):
     for server in SERVERS:
         try:
             request = urllib.request.Request(f'{server}/{game}/{digest}{suffix}', headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(request, timeout=15) as response:
+            with urllib.request.urlopen(request, timeout=8) as response:
                 content = response.read(MAX_IMAGE + 1)
                 if 0 < len(content) <= MAX_IMAGE:
                     return content
@@ -245,38 +290,105 @@ def query(*command):
         return False
 
 
+def small_icon(steam, game):
+    """The small icon of Steam's own list, for when the catalog does not answer."""
+    for path in sorted((steam / 'appcache/librarycache' / str(game)).glob('*.jpg')):
+        if re.fullmatch('[0-9a-f]{40}', path.stem) and path.stat().st_size <= MAX_IMAGE:
+            return path.read_bytes()
+    return None
+
+
+def refresh_plasma():
+    """Plasma remembers which icons do not exist; this makes it look again."""
+    query('gdbus', 'emit', '--session', '--object-path', '/KIconLoader', '--signal', 'org.kde.KIconLoader.iconChanged', '0')
+
+
 def fix():
-    """Return how many shortcuts received the icon of their game."""
-    shortcuts = list(broken_shortcuts())
+    """Return how many shortcuts received the icon of their game, and the games without one."""
+    shortcuts = [entry[:3] for entry in game_shortcuts() if entry[3]]
     if not shortcuts:
-        return 0
+        return 0, set()
     ready = {game for _, _, game in shortcuts if installed_icon(f'steam_icon_{game}')}
     for steam in steam_folders():
         missing = {game for _, _, game in shortcuts} - ready
         if not missing:
             break
         try:
-            icons = game_icons(steam / 'appcache/appinfo.vdf', missing)
+            icons = game_icons(steam, missing)
         except (OSError, ValueError, IndexError, struct.error) as error:
             print(f'Ícones da Steam: {error}', file=sys.stderr)
-            continue
-        for game, (client, small) in icons.items():
-            for digest, suffix in ((client, '.ico'), (small, '.jpg')):
-                content = image(steam, game, digest, suffix) if digest else None
+            icons = {}
+        for game in missing:
+            client, small = icons.get(game, (None, None))
+            for read in (lambda: client and image(steam, game, client, '.ico'), lambda: small and image(steam, game, small, '.jpg'),
+                         lambda: small_icon(steam, game)):
+                content = read()
                 if content and save_icon(content, f'steam_icon_{game}'):
                     ready.add(game)
                     break
     fixed = [entry for entry in shortcuts if entry[2] in ready]
     if fixed:
-        # Plasma remembers which icons do not exist; this makes it look again before the shortcut changes.
-        query('gdbus', 'emit', '--session', '--object-path', '/KIconLoader', '--signal', 'org.kde.KIconLoader.iconChanged', '0')
+        refresh_plasma()  # Before the shortcuts change.
         for path, content, game in fixed:
             set_icon(path, content, f'steam_icon_{game}')
         if any(path.parent == MENU for path, _, _ in fixed):
             query('kbuildsycoca6')
-    for game in sorted({game for _, _, game in shortcuts} - ready):
+    failed = {game for _, _, game in shortcuts} - ready
+    for game in sorted(failed):
         print(f'Ícones da Steam: não encontrei o ícone do jogo {game}.', file=sys.stderr)
-    return len(fixed)
+    return len(fixed), failed
+
+
+def report():
+    """Fix on request and say, game by game, what happened."""
+    before = list(game_shortcuts())
+    if not before:
+        print(f'Não encontrei atalhos de jogos da Steam em {desktop_folder()} nem no menu.')
+        return
+    _, failed = fix()
+    if not any(entry[3] for entry in before):
+        # The files are right: only the screen may be late.
+        refresh_plasma()
+        for path, *_ in before:
+            os.utime(path)
+    lines = {}
+    for _, content, game, broken in before:
+        name = NAME.search(content)
+        name = name[1].decode(errors='replace').strip() if name else f'Jogo {game}'
+        state = ('não encontrei o ícone. Abra a Steam, entre na sua conta e tente de novo.' if game in failed else
+                 'ícone corrigido.' if broken else 'já estava com o ícone próprio.')
+        if broken or (name, game) not in lines:
+            lines[name, game] = state
+    print('\n'.join(f'{name}: {state}' for (name, _), state in sorted(lines.items(), key=lambda item: item[0][0].casefold())))
+
+
+def installed_games():
+    """Steam games on every disk, the last one played first."""
+    folders, games = [], {}
+    for steam in steam_folders():
+        folders.append(steam)
+        try:
+            text = (steam / 'steamapps/libraryfolders.vdf').read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            continue
+        folders += [Path(value.replace('\\\\', '\\')) for value in re.findall(r'"path"\s+"([^"]+)"', text)]
+    for place in dict.fromkeys(folders):
+        try:
+            manifests = sorted((place / 'steamapps').glob('appmanifest_*.acf'))
+        except OSError:
+            continue
+        for path in manifests:
+            try:
+                text = path.read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                continue
+            fields = {key.lower(): value for key, value in re.findall(r'"(appid|name|LastPlayed)"\s+"([^"]*)"', text, re.I)}
+            name, game = fields.get('name', '').strip(), fields.get('appid', '')
+            if (name and re.fullmatch('[1-9][0-9]{0,9}', game)
+                    and not re.match(r'Proton\b|Steam Linux Runtime|Steamworks Common', name)):
+                played = fields.get('lastplayed', '0')
+                games[game] = (-int(played) if played.isdecimal() else 0, name.casefold(), {'id': game, 'name': name})
+    return [entry[2] for entry in sorted(games.values(), key=lambda entry: entry[:2])]
 
 
 def watch():
@@ -317,13 +429,17 @@ def main():
         raise ValueError('Uso interno na sessão do usuário.')
     if sys.argv[1:] == ['--remover']:
         return remove()
-    if sys.argv[1:] not in (['--corrigir'], ['--iniciar']):
-        raise ValueError('Uso: --corrigir, --iniciar ou --remover')
+    if sys.argv[1:] == ['--jogos']:
+        return print(json.dumps(installed_games()))
+    if sys.argv[1:] not in (['--corrigir'], ['--iniciar'], ['--relatorio']):
+        raise ValueError('Uso: --corrigir, --iniciar, --relatorio, --jogos ou --remover')
     with open(RUNTIME / (UNIT + '.lock'), 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if sys.argv[1] == '--iniciar':
             watch()
-        count = fix()
+        if sys.argv[1] == '--relatorio':
+            return report()
+        count, _ = fix()
     if count:
         print(f'{count} atalho(s) de jogos da Steam com o ícone corrigido.')
 
