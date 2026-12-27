@@ -229,6 +229,7 @@ EXTRAS_HELPER = Path(__file__).resolve().with_name('callas-extras.py')
 WINDOWS_HELPER = Path(__file__).resolve().with_name('callas-lugares.py')
 TRAY_HELPER = Path(__file__).resolve().with_name('callas-bandeja.py')
 GAME_ICONS_HELPER = Path(__file__).resolve().with_name('callas-icones-steam.py')
+EPIC_HELPER = Path(__file__).resolve().with_name('callas-epic.py')
 BROWSER_HELPER = Path('/usr/local/libexec/callas-browser')
 
 
@@ -312,6 +313,13 @@ def helper_command(helper, *arguments):
     """Portable helpers need the isolated Python that ships PySide6."""
     command = [str(helper), *map(str, arguments)]
     return [sys.executable, *command] if command[0].endswith('.py') else command
+
+
+def follow_epic():
+    """Epic Games opens with the system and stays beside Steam in the tray while it is installed."""
+    if EPIC_HELPER.is_file():
+        command = helper_command(EPIC_HELPER, '--iniciar')
+        QProcess.startDetached(command[0], command[1:])
 
 
 def with_extras(dialog, callback):
@@ -2510,6 +2518,7 @@ class NativeAppsDialog(QDialog):
         if self.process is not None:
             self.refresh_pending = True
             return
+        if message: follow_epic()  # A program was installed, updated or removed.
         # A result stays readable while the list is read again.
         self.updates_wanted = self.updates_shown()
         self.reload.setText('Procurando…' if self.updates_shown() else 'Recarregando…')
@@ -3011,6 +3020,7 @@ class UninstallDialog(QDialog):
             if getattr(self, 'controller', None):
                 self.controller.refresh_programs()
             if not code:
+                follow_epic()
                 later = RESTART_MARK in output
                 if not later: self.removable.forget(app)
                 self.report(app['name'] + (' sai do sistema quando você reiniciar o PC.' if later else ' desinstalado.') +
@@ -8596,6 +8606,7 @@ def main():
         # Steam games that came from another disk receive their own icons in the shortcuts.
         icons = helper_command(GAME_ICONS_HELPER, '--iniciar')
         QTimer.singleShot(3500, window, lambda: QProcess.startDetached(icons[0], icons[1:]))
+    QTimer.singleShot(3000, window, follow_epic)
     tray = load_tray()
     if tray is not None and tray.background(): start_tray(tray)
     for option, name in WINDOW_OPTIONS.items():

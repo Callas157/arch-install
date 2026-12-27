@@ -81,7 +81,7 @@ class ChoiceTests(Folder):
     def test_messages_survive_the_round_trip(self):
         tray = self.tray
         for kind, value in (('s', 'ação'), ('a{sv}', {'a': ('i', -3), 'b': ('as', ['x', ''])}), ('ai', []), ('o', '/a'),
-                            ('(sa(iiay)ss)', ('', [(1, 2, [3, 4])], 'x', 'y')), ('a(ia{sv})', [(1, {}), (2, {'k': ('b', True)})]),
+                            ('(sa(iiay)ss)', ('', [(1, 2, b'\x03\x04')], 'x', 'y')), ('a(ia{sv})', [(1, {}), (2, {'k': ('b', True)})]),
                             ('v', ('(ia{sv}av)', (1, {'l': ('s', 'x')}, [('u', 7)])))):
             data = bytearray(b'\0')  # An odd start proves the alignment.
             tray.write_value(data, kind, value)

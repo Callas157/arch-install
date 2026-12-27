@@ -87,6 +87,10 @@ main() {
     if [[ -f $app/callas-icones-steam.py ]]; then
         python3 -I -S "$app/callas-icones-steam.py" --remover || printf 'Aviso: a correção dos ícones da Steam não foi removida.\n' >&2
     fi
+    # A Epic Games volta ao lugar e ao início que ela mesma define.
+    if [[ -f $app/callas-epic.py ]]; then
+        python3 -I -S "$app/callas-epic.py" --remover || printf 'Aviso: o ajuste da Epic Games não foi removido.\n' >&2
+    fi
     # Tira o ícone ao lado do relógio e o início junto com o sistema.
     if [[ -f $app/callas-bandeja.py ]]; then
         python3 -I -S "$app/callas-bandeja.py" --remover || printf 'Aviso: o ícone da bandeja não foi removido.\n' >&2

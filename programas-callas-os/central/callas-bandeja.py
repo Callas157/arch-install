@@ -272,6 +272,8 @@ def write_value(out, kind, value):
     elif char == 'v':
         write_value(out, 'g', value[0])
         write_value(out, *value)
+    elif kind == 'ay' and isinstance(value, bytes):  # The drawing of an icon has thousands of them.
+        out += struct.pack('<I', len(value)) + value
     elif char == 'a':
         place = len(out)
         out += bytes(4)
@@ -306,6 +308,8 @@ def read_value(data, place, kind, order):
     if char == 'a':
         size = struct.unpack_from(order + 'I', data, place)[0]
         place += 4
+        if kind == 'ay':
+            return data[place:place + size], place + size
         place += -place % ALIGN[kind[1]]
         end, items = place + size, []
         while place < end:
@@ -416,7 +420,7 @@ class Bus:
             for part in split_signature(message['signature']):
                 value, place = read_value(body, place, part, order)
                 values.append(value)
-            message.update(kind=data[1], flags=data[2], serial=serial, body=values)
+            message.update(kind=data[1], flags=data[2], serial=serial, body=values, raw=body, order=order)
             messages.append(message)
         return messages
 

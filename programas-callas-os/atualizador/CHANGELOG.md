@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.14 — 2026-12-27
+
+- **Epic Games ao lado da Steam**: o ícone perto do relógio agora fica entre a Steam e o Callas Periféricos, em qualquer distro com KDE Plasma. O clique e o menu continuam os da própria Epic.
+- **A Epic inicia junto com o sistema**: ao baixar a Epic pela Central, ela passa a iniciar com o computador, em segundo plano, no ícone ao lado do relógio.
+- **Vale para quem já tem a Epic**: basta atualizar a Central. Se você desligar o início nas Configurações do KDE, ele continua desligado.
+
 ## 4.0.13 — 2026-12-27
 
 - **Dock sempre solta**: ela continua flutuando, com os cantos arredondados, mesmo com um programa maximizado ou encaixado. As janelas maximizadas ficam um pouco mais baixas para dar esse espaço.
