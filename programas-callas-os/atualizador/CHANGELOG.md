@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.6 — 2026-12-27
+
+- **Ventoy abre no Callas OS**: antes ele pedia a senha e não aparecia nada, porque procurava uma peça antiga que o Plasma 6 não tem. A mesma correção vale no Arch e no CachyOS.
+- **Já tem o Ventoy instalado?** No Callas OS, esta atualização conserta sozinha. No Arch e no CachyOS, desinstale e instale de novo pela Central.
+
 ## 4.0.5 — 2026-12-27
 
 - **Atualizou, voltou para onde você estava**: quando a Central reabre depois da atualização, ela volta para a mesma página, como Programas, Aparência ou Configurações.

@@ -391,6 +391,38 @@ class VentoyTests(ExtrasCase):
         self.x.root_ventoy('remover')
         self.assertFalse(self.x.VENTOY.exists())
 
+    def aur_package(self):
+        self.x.write(self.x.VENTOY_AUR / 'tool/x86_64/Ventoy2Disk.gtk3', 'x', 0o755)
+
+    def test_aur_package_opens_the_gtk_window_on_plasma(self):
+        """On Plasma, Ventoy picks its Qt 5 window by itself, and Plasma 6 has no Qt 5: nothing opened."""
+        self.x.root_ventoy('idioma')
+        self.assertFalse(self.x.VENTOY_AUR.exists())
+        self.aur_package()
+        self.x.root_ventoy('idioma')
+        self.assertEqual((self.x.VENTOY_AUR / 'ventoy_gui_type').read_text(), 'gtk3\n')
+        self.assertIn('Português Brasileiro', (self.x.VENTOY_AUR / 'Ventoy2Disk.ini').read_text())
+        (self.x.VENTOY_AUR / 'ventoy_gui_type').write_text('qt5\n')
+        (self.x.VENTOY_AUR / 'Ventoy2Disk.ini').write_text('minha escolha')
+        self.x.prepare_ventoy()
+        self.assertEqual((self.x.VENTOY_AUR / 'ventoy_gui_type').read_text(), 'qt5\n')
+        self.assertEqual((self.x.VENTOY_AUR / 'Ventoy2Disk.ini').read_text(), 'minha escolha')
+
+    def test_install_on_arch_prepares_the_window_and_brings_gtk(self):
+        self.aur_package()
+        self.x.write(self.x.VENTOY_AUR / 'Ventoy2Disk.ini', 'x')  # an install from before the fix
+        commands, packages = [], []
+        self.put('run', lambda command, **_: commands.append(command))
+        self.put('install_package', lambda name, platform: packages.append(name))
+        self.put('dependency_present', lambda key: False)
+        self.x.install_ventoy(dict(ARCH, native=True))
+        self.assertEqual(commands, [['sudo', '-A', '--', '/usr/local/libexec/callas-native', '--install', 'gtk3']])
+        self.assertEqual((packages, self.elevated), (['ventoy-bin'], [('--root-ventoy', 'idioma')]))
+        self.x.prepare_ventoy()
+        self.put('dependency_present', lambda key: True)
+        self.x.install_ventoy(dict(ARCH, native=True))
+        self.assertEqual((len(commands), len(self.elevated)), (1, 1))
+
     def test_arch_uses_the_package_already_chosen(self):
         for current, expected in ((None, 'ventoy-bin'), (('ventoy', '1.1.19'), 'ventoy')):
             with patch.object(self.x, 'ventoy_package', return_value=current), \

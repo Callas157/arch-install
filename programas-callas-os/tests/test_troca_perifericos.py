@@ -153,6 +153,7 @@ class SystemTests(ExtrasCase):
         self.put('has_qt', lambda python: True)
         self.put('query', lambda argv, **options: '')
         self.put('solaar_leaving', lambda: True)
+        self.put('VENTOY_AUR', self.home / 'opt/ventoy')
         self.people = [SimpleNamespace(pw_name=name, pw_uid=uid, pw_dir=str(self.home / name))
                        for name, uid in (('fulano', 1000), ('outra', 1001), ('servico', 1002), ('root', 0))]
         self.x.write(self.home / 'outra/.config' / self.x.PANEL.name, 'x')
@@ -184,6 +185,11 @@ class SystemTests(ExtrasCase):
         self.assertTrue(all(argv[-2:] == ['--callas-os', 'sem-solaar'] for argv in self.calls if argv[0] == 'runuser'))
         self.calls.clear()
         self.x.root_callas_os('fulano')  # repetir não falha
+
+    def test_update_repairs_a_ventoy_that_was_already_installed(self):
+        self.x.write(self.x.VENTOY_AUR / 'tool/x86_64/Ventoy2Disk.gtk3', 'x', 0o755)
+        self.x.root_callas_os('fulano')
+        self.assertEqual((self.x.VENTOY_AUR / 'ventoy_gui_type').read_text(), 'gtk3\n')
 
     def test_failure_of_the_person_keeps_the_system_as_it_was(self):
         self.fails = ('fulano',)

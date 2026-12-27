@@ -1154,8 +1154,10 @@ def install_ventoy(platform):
     ventoy_closed()
     if platform.get('family') == 'arch':
         package = ventoy_package()
+        if platform.get('native') and not dependency_present('gtk3'):
+            run(['sudo', '-A', '--', '/usr/local/libexec/callas-native', '--install', 'gtk3'])
         install_package(package[0] if package else VENTOY_PACKAGES[0], platform)
-        if not (VENTOY_AUR / 'Ventoy2Disk.ini').exists():
+        if not all((VENTOY_AUR / name).exists() for name in ('Ventoy2Disk.ini', 'ventoy_gui_type')):
             root('--root-ventoy', 'idioma')
     else:
         print('==> Consultando a página oficial do Ventoy', flush=True)
@@ -1189,13 +1191,26 @@ def remove_ventoy():
     print('Ventoy removido. Os pendrives já preparados continuam funcionando.')
 
 
+def prepare_ventoy():
+    """Portuguese and the GTK window for the AUR package, keeping what the person already chose.
+
+    On Plasma, Ventoy picks its Qt 5 window by itself. Plasma 6 has no Qt 5, so it asked for the password
+    and closed without opening anything."""
+    if not VENTOY_AUR.is_dir():
+        return
+    settings = VENTOY_AUR / 'Ventoy2Disk.ini'
+    if not settings.exists():
+        write(settings, VENTOY_LANGUAGE)
+    window = VENTOY_AUR / 'ventoy_gui_type'
+    if not window.exists() and any(VENTOY_AUR.glob('tool/*/Ventoy2Disk.gtk3')):
+        write(window, 'gtk3\n')
+
+
 def root_ventoy(action, archive='', digest=''):
     ventoy_closed()
     os.umask(0o022)
     if action == 'idioma':
-        settings = VENTOY_AUR / 'Ventoy2Disk.ini'
-        if VENTOY_AUR.is_dir() and not settings.exists():
-            write(settings, VENTOY_LANGUAGE)
+        prepare_ventoy()
         return
     if action == 'remover':
         shutil.rmtree(VENTOY)
@@ -1462,6 +1477,7 @@ def callas_os_profiles(user):
 def root_callas_os(user):
     if pwd.getpwnam(user).pw_uid == 0:
         raise ValueError('Usuário normal necessário.')
+    prepare_ventoy()  # repairs the one installed before this fix
     if not has_qt(system_python()):
         run(['/usr/local/libexec/callas-native', '--install', 'pyside6', 'qt6-svg'])
     leaving, profiles = solaar_leaving(), list(callas_os_profiles(user))
