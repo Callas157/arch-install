@@ -78,13 +78,13 @@ class VersionNoticeTests(unittest.TestCase):
                 window = gui.Window()
                 self.addCleanup(window.deleteLater)
                 window.show()
-                window.offer_update('3.51.0')
-                self.assertIn('Sua versão: 3.50.0', window.notice.text.text())
+                window.show_published('3.51.0')
+                self.assertEqual(window.update_button.text(), 'Nova versão 3.51.0')
         self.assertEqual(portable_gui.installed_version(), '3.50.0')
 
     def test_question_stays_centred_at_any_window_size(self):
         window = self.window()
-        window.offer_update('3.51.0')
+        window.tell('Central atualizada', 'A versão 3.50.0 é a mais nova. ' * 6)
         for width, height in ((690, 620), (900, 770), (1900, 1000)):
             window.resize(width, height)
             for _ in range(3):
@@ -96,45 +96,67 @@ class VersionNoticeTests(unittest.TestCase):
             self.assertLessEqual(abs(centre.x() - window.frame.width() // 2), 2)
             self.assertLessEqual(abs(centre.y() - window.frame.height() // 2), 2)
 
-    def test_yes_updates_through_the_route_of_each_system(self):
-        for module, action in ((gui, 'central'), (portable_gui, 'central')):
+    def test_click_on_the_new_version_updates_and_opens_the_history(self):
+        for module in (gui, portable_gui):
             window = self.window(module)
-            window.start = Mock()
-            window.offer_update('3.51.0')
-            self.assertEqual([button.text() for button in window.notice.buttons],
-                             ['Sim, atualizar', 'Mais tarde', 'Não'])
-            window.notice.buttons[0].click()
-            window.start.assert_called_once_with(action)
-            self.assertFalse(window.notice.isVisible())
+            window.show_published('3.51.0')
+            with patch.object(module, 'action_command', return_value=[shutil.which('sleep'), '30']) as command, \
+                    patch.object(module, 'package_state', return_value=None):
+                window.update_button.click()
+                self.assertEqual([call.args[0] for call in command.call_args_list], ['central'])
+                self.assertIs(window.pages.currentWidget(), window.activity_page)
+                self.assertFalse(window.notice.isVisible())
+                process = window.process
+                self.addCleanup(process.wait)
+                self.addCleanup(process.kill)
+                # Asked again by the icon beside the clock: follow the one that is running.
+                window.navigate('home')
+                window.update_now()
+                self.assertIs(window.process, process)
+                self.assertIs(window.pages.currentWidget(), window.activity_page)
+                self.assertFalse(window.notice.isVisible())
+            window.timer.stop(); window.process = None
 
-    def test_no_and_escape_only_close_and_later_reminds_in_the_same_session(self):
+    def test_update_waits_for_a_page_and_never_runs_beside_an_installation(self):
         window = self.window()
-        window.start = Mock()
-        with patch.object(gui.QTimer, 'singleShot') as timer:
-            window.offer_update('3.51.0')
-            window.notice.buttons[2].click()
-            window.offer_update('3.51.0')
-            QTest.keyClick(window.notice, Qt.Key_Escape)
-            timer.assert_not_called()
-            window.offer_update('3.51.0')
-            window.notice.buttons[1].click()
-        self.assertEqual(timer.call_args.args[0], 3600 * 1000)
-        self.assertEqual(timer.call_args.args[-1], window.check_version)
-        window.start.assert_not_called()
+        window.show_published('3.51.0')
+        with patch.object(window, 'start') as start:
+            with patch.object(window, 'page_busy', return_value=True):
+                window.update_now(); window.update_now()
+                QTest.qWait(400)
+                start.assert_not_called()
+            self.assertTrue(wait_for(lambda: start.called, 2000))
+            QTest.qWait(400)
+            start.assert_called_once_with('central')
+        with patch.object(window, 'programs_busy', return_value=True):
+            window.update_now()
+        self.assertIsNone(window.process)
+        self.assertEqual(window.notice.title.text(), 'Uma coisa de cada vez')
 
-    def test_question_waits_for_a_running_operation(self):
-        window = self.window()
-        window.process = Mock()
-        with patch.object(gui.QTimer, 'singleShot') as timer:
-            window.offer_update('3.51.0')
-        self.assertFalse(window.notice.isVisible())
-        timer.assert_called_once()
-        window.process = None
+    def test_icon_updates_as_soon_as_the_version_is_known(self):
+        self.assertEqual(gui.WINDOW_OPTIONS['--atualizar'], 'update')
+        with tempfile.TemporaryDirectory() as temporary:
+            fake = Path(temporary) / 'curl'
+            original = gui.QProcess.start
+            for script, started, title in (('echo 3.51.0', 1, None), ('echo 3.50.0', 0, 'Central atualizada'),
+                                           ('exit 6', 0, 'Não consegui verificar')):
+                fake.write_text('#!/bin/sh\n' + script + '\n'); fake.chmod(0o755)
+                window = self.window()
+                window.start = Mock()
+                with patch.object(gui.QProcess, 'start', lambda process, program, arguments: original(
+                        process, str(fake) if program == 'curl' else program, arguments)):
+                    window.check_version()  # The one made when the window opens.
+                    window.update_now()
+                    self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
+                self.assertEqual(window.start.call_count, started)
+                self.assertEqual(window.notice.isVisible(), bool(title))
+                if title: self.assertEqual(window.notice.title.text(), title)
+                self.assertFalse(window.update_wanted)
 
     def test_check_uses_the_published_file_and_offline_stays_silent(self):
         with tempfile.TemporaryDirectory() as temporary:
             published = Path(temporary) / 'VERSION'
-            for text, visible in (('3.51.0\r\n', True), ('3.50.0\r\n', False), (None, False)):
+            for text, found in (('3.51.0\r\n', '3.51.0'), ('3.50.0\r\n', None), (None, None)):
                 published.unlink(missing_ok=True)
                 if text:
                     published.write_bytes(text.encode())
@@ -147,9 +169,10 @@ class VersionNoticeTests(unittest.TestCase):
                         process, str(fake) if program == 'curl' else program, arguments)):
                     window.check_version()
                     self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
-                self.assertEqual(window.notice.isVisible(), visible)
+                self.assertEqual(window.published, found)
+                self.assertFalse(window.notice.isVisible())
 
-    def test_button_keeps_the_new_version_after_no_and_answers_when_asked(self):
+    def test_button_answers_when_asked_and_keeps_the_new_version(self):
         window = self.window(portable_gui)
         self.assertTrue(window.update_button.isVisible())
         self.assertTrue(self.window(gui).update_button.isVisible())
@@ -168,11 +191,12 @@ class VersionNoticeTests(unittest.TestCase):
             window.notice.buttons[0].click()
             self.assertEqual(ask('echo 3.50.0\n'), 'Central atualizada')
             window.notice.buttons[0].click()
-            self.assertEqual(ask('echo 3.51.0\n'), 'Nova versão disponível')
-        window.notice.buttons[2].click()
+            # Looking for a version is not asking to install it.
+            window.start = Mock()
+            ask('echo 3.51.0\n')
+        self.assertFalse(window.notice.isVisible())
+        window.start.assert_not_called()
         self.assertEqual(window.update_button.text(), 'Nova versão 3.51.0')
-        window.update_button.click()
-        self.assertTrue(window.notice.isVisible())
 
     def test_open_or_minimized_central_lights_the_button_without_a_question(self):
         for module in (gui, portable_gui):
@@ -203,13 +227,10 @@ class VersionNoticeTests(unittest.TestCase):
                     self.assertEqual(tick('exit 6\n'), lit)  # A moment without internet forgets nothing.
                     self.assertEqual(tick('echo 3.52.0\n'), ('Nova versão 3.52.0', 'primary'))
                     self.assertFalse(window.notice.isVisibleTo(window))
-                    window.request_update()
-                    self.assertIn('Versão nova: 3.52.0\nSua versão: 3.50.0', window.notice.text.text())
-                    window.notice.buttons[2].click()
                     self.assertEqual(tick('echo 3.50.0\n'), idle)
                     # A click during the quiet check gets its answer.
                     self.assertEqual(tick('sleep 0.2; echo 3.51.0\n', click=True), lit)
-                    self.assertTrue(window.notice.isVisibleTo(window))
+                    self.assertFalse(window.notice.isVisibleTo(window))
                 window.process = Mock()
                 with patch.object(window, 'check_version') as check:
                     window.version_timer.timeout.emit()
@@ -283,12 +304,19 @@ esac
             with patch.object(gui, 'OS_RELEASE', release):
                 window = self.window()
                 window.start = Mock()
-                for status, offered in (('complete', False), ('incompatible-boot', False), ('incomplete', True)):
+                fake = Path(temporary) / 'curl'
+                fake.write_text('#!/bin/sh\necho 3.50.0\n'); fake.chmod(0o755)
+                original = gui.QProcess.start
+                for status, text in (('complete', 'Procurar atualização'), ('incompatible-boot', 'Procurar atualização'),
+                                     ('incomplete', 'Continuar atualização')):
                     release.write_text(json.dumps({'version': '3.50.0', 'status': status}))
-                    window.offer_update('3.50.0')
-                    self.assertEqual(window.notice.isVisible(), offered, status)
-                self.assertEqual(window.notice.title.text(), 'Atualização pendente')
-                window.notice.buttons[0].click()
+                    with patch.object(gui.QProcess, 'start', lambda process, program, arguments: original(
+                            process, str(fake) if program == 'curl' else program, arguments)):
+                        window.check_version()
+                        self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
+                    self.assertEqual(window.update_button.text(), text, status)
+                self.assertFalse(window.notice.isVisible())
+                window.update_button.click()
                 window.start.assert_called_once_with('callas')
 
     def test_portable_update_needs_no_password_and_reopens_by_itself(self):

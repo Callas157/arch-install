@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 3.95.0 — 2026-12-27
+
+- **Clicou, atualizou**: clicar em **Nova versão** no topo da Central já abre o Histórico, baixa a atualização e reabre a Central sozinha. A pergunta no meio da tela, com Sim, Mais tarde e Não, não existe mais.
+- **Também pela bandeja**: Atualizar, no botão direito do ícone ou na notificação, faz o mesmo, com a Central aberta ou fechada. Clicar no resto da notificação só abre a Central.
+- Ao abrir a Central, nenhum aviso cobre mais a tela: quem mostra a versão nova é o botão do topo.
+- No Callas OS, uma atualização que parou no meio aparece no mesmo botão como **Continuar atualização**.
+
 ## 3.94.0 — 2026-12-27
 
 - **Monitores de cara nova**: as telas aparecem desenhadas como estão na sua mesa. Clique em uma e use o botão logo abaixo, Definir como principal. A janela de confirmação saiu; tudo acontece na própria aba, e Voltar como estava desfaz.

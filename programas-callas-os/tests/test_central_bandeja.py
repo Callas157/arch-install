@@ -279,6 +279,7 @@ class IconTests(Folder):
             self.tell(member, signature, values)
             self.assertEqual(process.wait(5), 0)
             self.until(lambda: len(self.opened()) == opened)
+        self.assertIn('--atualizar', self.opened()[0])
 
     def test_notice_that_nobody_showed_is_tried_again(self):
         self.tray.claim_notice('3.81.0')

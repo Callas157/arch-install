@@ -239,7 +239,7 @@ def start_tray(tray):
 
 
 def announce_version(version, show):
-    """Notice of KDE in the corner of the screen, once per version. The question inside the window also counts."""
+    """Notice of KDE in the corner of the screen, once per version. Finding it on opening the window also counts."""
     tray = load_tray()
     if tray is not None and tray.claim_notice(version) and show:
         command = tray.command()
@@ -5506,6 +5506,7 @@ class Window(QWidget):
         self.history_button.setToolTip('O que a Central já fez e os logs')
         navigation.addWidget(self.history_button)
         self.published = None
+        self.update_wanted = self.update_waiting = False
         self.update_button = QPushButton('Procurar atualização', objectName='quiet')
         self.update_button.setToolTip(
             'Atualiza só a Central. O sistema e os programas não mudam.' if PORTABLE else
@@ -6220,17 +6221,42 @@ class Window(QWidget):
         self.navigation_row.setSpacing(8 if wide else 3)
         self.history_button.setText(('Em andamento' if self.process is not None else 'Histórico') if wide else '')
         self.update_button.setText('Atualizar' if not wide else
-                                   f'Nova versão {self.published}' if self.published else 'Procurar atualização')
+                                   self.published_label if self.published else 'Procurar atualização')
 
     def request_update(self):
+        """The button at the top: look for a version or, when it already shows one, update."""
         if self.published:
-            self.offer_update(self.published)
+            self.update_now()
         else:
             self.check_version(asked=True)
 
+    def update_now(self):
+        """The person chose to update, here, in the icon or in the notice: start without asking again."""
+        if self.process is not None and self.action in ('central', 'callas'):
+            self.show_activity()
+        elif not self.published:
+            self.update_wanted = True
+            self.check_version(asked=True)
+        elif self.page_busy():
+            if not self.update_waiting:  # A page still reading something takes only a moment.
+                self.update_waiting = True
+                QTimer.singleShot(300, self, self.stop_waiting)
+        else:
+            self.finish_confirmation(False)
+            self.notice.hide()
+            self.start('callas' if unfinished_update() else 'central')
+            if self.process is not None and self.action in ('central', 'callas'):
+                self.show_activity()
+
+    def stop_waiting(self):
+        self.update_waiting = False
+        self.update_now()
+
     def show_published(self, published):
-        """Keep the new version at hand even after answering Não."""
+        """The button is what tells about a new version; no question covers the window."""
         self.published = published
+        self.published_label = (f'Nova versão {published}' if newer_version(published, installed_version())
+                                else 'Continuar atualização')
         self.fit_navigation()
         self.update_button.setObjectName('primary' if published else 'quiet')
         self.update_button.style().unpolish(self.update_button)
@@ -6268,7 +6294,7 @@ class Window(QWidget):
     def check_version(self, asked=False, quiet=False):
         """Ask GitHub, without blocking the window, whether a newer Central exists.
 
-        A quiet check only changes the button: no question appears over what the person is doing."""
+        A quiet check, made with the window already in use, also shows the notice of KDE."""
         running = self.version_query is not None
         self.version_asked = asked or (running and self.version_asked)
         self.version_quiet = quiet and (not running or self.version_quiet)
@@ -6312,9 +6338,11 @@ class Window(QWidget):
                     self.show_published(published)
                     if newer_version(published, installed_version()):
                         announce_version(published, self.version_quiet)
-                if not self.version_quiet:
-                    self.offer_update(published)
+                if self.update_wanted:
+                    self.update_wanted = False
+                    self.update_now()
                 return
+            self.update_wanted = False
             if code == 0 and self.published:
                 self.show_published(None)
             if self.version_asked and not self.notice.isVisible():
@@ -6328,24 +6356,6 @@ class Window(QWidget):
         self.notice.ask(title, text, options)
         # The window can still be moved, resized and closed.
         self.titlebar.raise_()
-
-    def offer_update(self, published):
-        unfinished = unfinished_update()
-        if self.notice.isVisible() or not (newer_version(published, installed_version()) or unfinished):
-            return
-        if self.operation_busy() or self.pending_confirmation:
-            QTimer.singleShot(3000, self, lambda: self.offer_update(published))
-            return
-        text = f'Versão nova: {published}\nSua versão: {installed_version()}\n\n'
-        text += ('Atualizar agora? Só a Central é atualizada; seu sistema e seus programas não mudam.' if PORTABLE else
-                 'Atualizar agora? O kernel e o driver NVIDIA não mudam.')
-        if unfinished:
-            text = ('A última atualização da Central não terminou. Continuar agora? Ela segue de onde parou, '
-                    'sem trocar o kernel nem o driver NVIDIA.')
-        self.show_notice('Atualização pendente' if unfinished else 'Nova versão disponível', text, (
-            ('Sim, atualizar', lambda: self.start('callas' if unfinished else 'central')),
-            ('Mais tarde', lambda: QTimer.singleShot(3600 * 1000, self, self.check_version)),
-            ('Não', lambda: None)))
 
     def program_changed(self):
         installed = program_stamp()
@@ -6729,6 +6739,7 @@ class Window(QWidget):
         if self.action == 'central' and code == NEEDS_SYSTEM and not PORTABLE:
             # The same answer goes on to the complete update, the only part that asks for the password.
             self.start('callas')
+            if self.process is not None: self.show_activity()
             return
         migration_status = read_json_file(OS_RELEASE, {}).get('status') if self.action == 'callas' else None
         if self.action == 'callas':
@@ -6886,7 +6897,7 @@ class Window(QWidget):
             event.accept()
 
 # Options of the command line and what they ask to a window that is already open.
-WINDOW_OPTIONS = {'--monitors': 'monitors', '--configuracoes': 'settings'}
+WINDOW_OPTIONS = {'--monitors': 'monitors', '--configuracoes': 'settings', '--atualizar': 'update'}
 
 
 def main():
@@ -6925,7 +6936,7 @@ def main():
     QLocalServer.removeServer(name)
     server = QLocalServer(); server.listen(name)
     window = Window()
-    actions = {'monitors': window.monitors, 'settings': window.settings, 'update': window.request_update}
+    actions = {'monitors': window.monitors, 'settings': window.settings, 'update': window.update_now}
     def activate():
         connection = server.nextPendingConnection()
         if connection:

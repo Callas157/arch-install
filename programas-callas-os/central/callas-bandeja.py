@@ -505,7 +505,7 @@ class Tray:
                            if key not in ('XDG_ACTIVATION_TOKEN', 'DESKTOP_STARTUP_ID')}
             if token:
                 environment['XDG_ACTIVATION_TOKEN'] = token
-            option = {'settings': ['--configuracoes']}.get(action, [])
+            option = {'settings': ['--configuracoes'], 'update': ['--atualizar']}.get(action, [])
             self.children.append(subprocess.Popen(
                 [sys.executable, str(GUI), *option], env=environment, start_new_session=True,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -550,7 +550,7 @@ class Tray:
             self.token = body[1]
         elif member == 'ActionInvoked':
             self.notice = None
-            self.act('update')
+            self.act('update' if body[1] == 'update' else 'activate')
             return True
         elif member == 'NotificationClosed' and body[1] != 1:  # 1: it left the screen, but stays in the KDE history.
             self.notice = None
@@ -658,7 +658,7 @@ class Tray:
             # Ignored signals stay ignored through exec, so a second notice cannot end the new process.
             signal.signal(signal.SIGHUP, signal.SIG_IGN)
             os.execv(sys.executable, command())
-        # The window that has just opened asks about the update by itself.
+        # The window that has just opened already shows the new version in its button.
         self.silent_until = time.monotonic() + 15
         self.refresh()
         self.check()
