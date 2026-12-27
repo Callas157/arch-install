@@ -1,4 +1,5 @@
 """Exercise the staged KDE defaults without accessing a live user profile."""
+import configparser
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -54,6 +55,27 @@ class KdeDefaultsTests(unittest.TestCase):
         self.assertEqual(record.read_text(), '[User]\nIcon=/var/lib/AccountsService/icons/fixture\n')
         self.assertEqual(icon.stat().st_mode & 0o777, 0o644)
         self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+
+    def test_clean_install_keeps_popups_below_fullscreen(self):
+        self.provision(initial_user='fixture')
+        path = self.root / 'etc/xdg/kwinrulesrc'  # app id: org.kde.plasmashell
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        config = configparser.ConfigParser()
+        config.read(path)
+        rule = config['callas-notificacoes-atras-do-jogo']
+        self.assertEqual((rule['wmclass'], rule['wmclassmatch'], rule['types'], rule['layer'], rule['layerrule']),
+                         ('plasmashell', '2', str(1 << 17), 'notification', '2'))
+
+    def test_only_clean_install_turns_do_not_disturb_off(self):
+        self.provision()
+        self.assertFalse((self.root / 'etc/xdg/kwinrulesrc').exists())
+        security = (UPDATER / 'callas-security.sh').read_text()
+        glass = security.split('# CALLAS_GLASS_BEGIN', 1)[1]
+        clean, update = glass.split('\n  else\n', 1)
+        self.assertIn('for chave in WhenFullscreen WhenScreenSharing WhenScreensMirrored;', clean)
+        self.assertIn('--file plasmanotifyrc --group DoNotDisturb --key "$chave" --type bool false', clean)
+        self.assertEqual(security.count('plasmanotifyrc'), 1)
+        self.assertNotIn('DoNotDisturb', (UPDATER / 'callas-config-update.sh').read_text())
 
     def test_upgrade_preserves_custom_avatar_and_personal_favorites(self):
         icon = self.accounts / 'icons/fixture'

@@ -552,6 +552,13 @@ SPOTIFY_HOOK
     home_aparencia=$(getent passwd "$usuario" | cut -d: -f6)
     runuser -u "$usuario" -- env -i PATH=/usr/bin:/bin HOME="$home_aparencia" \
       /usr/local/libexec/callas-appearance mark-clean
+    # Plasma liga o Não perturbe sozinho nestes casos e tira o som. Só a instalação limpa muda
+    # o padrão; o pop-up fica atrás do jogo pela regra que callas-kde-defaults.py instala.
+    for chave in WhenFullscreen WhenScreenSharing WhenScreensMirrored; do
+      runuser -u "$usuario" -- env -i PATH=/usr/bin:/bin HOME="$home_aparencia" \
+        kwriteconfig6 --file plasmanotifyrc --group DoNotDisturb --key "$chave" --type bool false ||
+        printf 'Aviso: não consegui desligar o Não perturbe automático (%s).\n' "$chave" >&2
+    done
   else
     python "$stage/callas-kde-defaults.py" "$stage/callas-profile.png"
   fi

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Install Callas OS defaults for Kickoff and the KDE avatar picker."""
+"""Install Callas OS defaults for Kickoff, the KDE avatar picker and notifications."""
 import argparse
 import os
 from pathlib import Path
@@ -23,6 +23,18 @@ FAVORITES = (
 APPLICATION_DIRS = ('usr/local/share/applications', 'usr/share/applications',
                     'var/lib/flatpak/exports/share/applications')
 ACCOUNTS = Path('var/lib/AccountsService')
+# callas-security.sh turns the automatic Do Not Disturb off in clean installs, so sounds keep
+# playing in games. Plasma then marks every popup as critical and KWin draws it over the game.
+# This keeps popups in the ordinary notification layer, below full screen. KWin loads this
+# group next to the rules in the user's own kwinrulesrc.
+NOTIFICATION_RULE = '''[callas-notificacoes-atras-do-jogo]
+Description=Callas OS: notificações atrás do jogo em tela cheia
+wmclass=plasmashell
+wmclassmatch=2
+types=131072
+layer=notification
+layerrule=2
+'''
 
 
 def write_file(path, content, mode=0o644, *, preserve=False):
@@ -97,6 +109,7 @@ def provision(avatar, *, root=Path('/'), initial_user=None):
 
     if initial_user is not None:
         seed_initial_avatar(root, initial_user, image)
+        write_file(root / 'etc/xdg/kwinrulesrc', NOTIFICATION_RULE.encode(), preserve=True)
 
 
 if __name__ == '__main__':

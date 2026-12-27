@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 3.97.0 — 2026-12-27
+
+- **O som das notificações toca durante o jogo**: na instalação limpa, o Não perturbe vem desligado. O KDE ligava sozinho quando um jogo abria em tela cheia, e também ao compartilhar ou espelhar a tela, e isso tirava o som.
+- **Nada aparece por cima do jogo**: com um jogo em tela cheia, a notificação fica atrás dele.
+- Para ligar o Não perturbe, abra Configurações do Sistema, em Notificações.
+- **Sistemas já instalados ficam como estão**: a atualização não muda essa escolha.
+
 ## 3.96.0 — 2026-12-27
 
 - **Escolha os Hz de cada monitor**: em Monitores e janelas, clique nos Hz dentro do quadro da tela. Dá para mudar as duas e aplicar com um clique só. Voltar como estava desfaz.
