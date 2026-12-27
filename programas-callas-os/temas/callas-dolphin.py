@@ -96,6 +96,27 @@ def selection_svg(accent, hover):
     )
 
 
+def titlebar_scheme(scheme, tint, opacity):
+    """The colours of the theme with a translucent titlebar, which only Dolphin asks KWin to use."""
+    folders = [Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share'),
+               *map(Path, (os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share').split(':'))]
+    source = next((path for path in (folder / 'color-schemes' / f'{scheme}.colors' for folder in folders)
+                   if path.is_file()), None)
+    if not source:
+        return None
+    glass = ','.join(map(str, (*bytes.fromhex(tint[1:]), round(float(opacity) * 255))))
+    lines, section = [], ''
+    for line in source.read_text(encoding='utf-8').splitlines():
+        if line.startswith('['):
+            section = line
+        key = line.partition('=')[0]
+        if (section.startswith('[Colors:Header]') and key == 'BackgroundNormal'
+                or section == '[WM]' and key in ('activeBackground', 'inactiveBackground')):
+            line = f'{key}={glass}'
+        lines.append(line)
+    return '\n'.join(lines) + '\n'
+
+
 def configure(kvantum, palette, *, template=TEMPLATE):
     config_path = kvantum / 'kvantum.kvconfig'
     applications = settings(config_path)
@@ -175,11 +196,14 @@ def configure(kvantum, palette, *, template=TEMPLATE):
     svg = '\n'.join((artwork, glass, toolbar_svg, selection, close + tail))
     write(theme / f'{THEME}.kvconfig', kvconfig)
     write(theme / f'{THEME}.svg', svg)
+    titlebar = titlebar_scheme(f"Callas-{palette.get('id')}", tint, opacity)
+    if titlebar:
+        write(theme / 'titulo.colors', titlebar)
     if applications.get('Applications', THEME, fallback='') != 'dolphin':
         subprocess.run(['kwriteconfig6', '--file', str(config_path), '--group', 'Applications',
                         '--key', THEME, 'dolphin'], check=True, timeout=8)
     # Publish only after both files are ready for the running Qt style to read.
-    write(theme / '.palette', sha256((kvconfig + svg).encode()).hexdigest())
+    write(theme / '.palette', sha256((kvconfig + svg + (titlebar or '')).encode()).hexdigest())
     return True
 
 

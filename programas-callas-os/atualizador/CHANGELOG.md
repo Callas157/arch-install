@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.15 — 2026-12-27
+
+- **Dolphin com cantos bem arredondados**: como na prévia, e também com a janela encaixada ou encostada na borda da tela. Maximizada, ela continua ocupando a tela toda.
+- **Barra de título de vidro**: ela tem a mesma transparência e o mesmo desfoque do resto da janela.
+- **Onde vale**: no Callas OS. Nas outras distribuições, o Dolphin continua com os cantos e a barra de título do KDE.
+
 ## 4.0.14 — 2026-12-27
 
 - **Epic Games ao lado da Steam**: o ícone perto do relógio agora fica entre a Steam e o Callas Periféricos, em qualquer distro com KDE Plasma. O clique e o menu continuam os da própria Epic.

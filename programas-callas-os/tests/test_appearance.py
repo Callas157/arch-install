@@ -406,7 +406,7 @@ class AppearanceTests(unittest.TestCase):
             shutil.copyfile(legacy_login, stage / legacy_login.name)
         for name in ('Main.qml', 'metadata.desktop'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas/sddm' / name, stage / name)
-        for name in ('glass-art.py', 'callas-dolphin.py', 'callas-dolphin-style.cpp'):
+        for name in ('glass-art.py', 'callas-dolphin.py', 'callas-dolphin-style.cpp', 'callas-dolphin-corners.cpp'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas' / name, stage / name)
         for name in ('callas-plasma-icon.png', 'callas-kde-menu.png', 'callas-kde-menu-black.png',
                      'bazzite-kde-menu.svg'):
@@ -497,4 +497,8 @@ class AppearanceTests(unittest.TestCase):
         service = (root / 'usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service').read_text()
         self.assertIn('Exec="/usr/local/libexec/callas-dolphin" --daemon', service)
         self.assertNotIn('SystemdService', service)
+        hook = (root / appearance.DOLPHIN_CORNERS_HOOK.relative_to('/')).read_text()
+        self.assertIn('Target = kwin\n', hook)
+        self.assertIn('callas-appearance refresh-dolphin-corners', hook)
+        self.assertTrue((root / appearance.DOLPHIN_CORNERS_SOURCE.relative_to('/')).is_file())
         self.assertEqual((root / 'usr/local/libexec/callas-dolphin').stat().st_mode & 0o777, 0o755)

@@ -53,7 +53,7 @@ SDDM_MAIN_CONFIG = Path('/etc/sddm.conf')
 SDDM_SYSTEM_CONFIG = Path('/usr/lib/sddm/sddm.conf.d')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
 SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
-VISUAL_REVISION = 11
+VISUAL_REVISION = 12
 MENU_ICON = Path('/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png')
 # The first one is the default. The Central offers them all, with the names in MENU_ICONS there.
 MENU_ICON_FILES = {'callas': 'callas-kde-menu.png', 'graphite': 'callas-kde-menu-black.png',
@@ -214,6 +214,10 @@ GLASS_LOCK_STYLE = """        // Callas Glass: decoration only; the native MainB
 ICON_NOTICE_DELAY = .3
 DOLPHIN_LAUNCHER = Path('/usr/local/libexec/callas-dolphin')
 DOLPHIN_STYLE = Path('/usr/local/lib/callas-os/qt6/plugins/styles/libcallas-dolphin-style.so')
+# KWin only loads an effect built for its exact version, so each KWin update builds it again.
+DOLPHIN_CORNERS = Path('/usr/lib/qt6/plugins/kwin/effects/plugins/callas-cantos.so')
+DOLPHIN_CORNERS_SOURCE = Path('/usr/local/lib/callas-os/callas-dolphin-corners.cpp')
+DOLPHIN_CORNERS_HOOK = Path('/etc/pacman.d/hooks/95-callas-dolphin-corners.hook')
 CHANGE_ICONS = '/usr/lib/plasma-changeicons'
 DOLPHIN_CLASS = r'(?i)^(?:org[.]kde[.])?dolphin(?: +(?:org[.]kde[.])?dolphin)?$'
 LAYOUT_SCRIPT = """
@@ -612,6 +616,37 @@ def build_dolphin_style(source, target):
         print(f'Dolphin: não foi possível instalar o estilo Glass ({detail.strip()}).', flush=True)
 
 
+def build_dolphin_corners(source, target):
+    """The KWin effect that rounds Dolphin. Without it, Dolphin keeps the corners of Breeze."""
+    moc, compiler, pkg_config = '/usr/lib/qt6/moc', '/usr/bin/g++', '/usr/bin/pkg-config'
+    headers = Path('/usr/include/kwin/effect/effecthandler.h')
+    if not all(Path(needed).is_file() for needed in (moc, compiler, pkg_config, headers, source)):
+        print('Dolphin: cantos arredondados indisponíveis sem as ferramentas de compilação do KWin.', flush=True)
+        return
+    modules = ('Qt6Widgets', 'Qt6DBus', 'Qt6Quick', 'epoxy', 'xcb', 'libdrm', 'wayland-server')
+    try:
+        with tempfile.TemporaryDirectory(prefix='callas-dolphin-') as scratch:
+            build = Path(scratch)
+            cpp = build / 'callas-dolphin-corners.cpp'
+            cpp.write_bytes(source.read_bytes())
+            cpp.with_suffix('.json').write_text(json.dumps({'KPlugin': {
+                'Name': 'Cantos do Dolphin (Central Callas OS)', 'Category': 'Appearance',
+                'License': 'GPL-2.0-or-later', 'EnabledByDefault': True}}), encoding='utf-8')
+            cflags = ['-I/usr/include/kwin', '-I/usr/include/KDecoration3',
+                      *(f'-I{folder}' for folder in sorted(Path('/usr/include/KF6').iterdir()) if folder.is_dir()),
+                      *shlex.split(subprocess.check_output([pkg_config, '--cflags', *modules], text=True, timeout=8))]
+            libraries = shlex.split(subprocess.check_output([pkg_config, '--libs', 'Qt6Widgets'], text=True, timeout=8))
+            command([moc, *cflags, str(cpp), '-o', str(cpp.with_suffix('.moc'))])
+            output = build / target.name
+            command([compiler, '-std=c++23', '-shared', '-fPIC', '-O2', *cflags, str(cpp), '-o', str(output),
+                     '-lkwin', '-lkdecorations3', '-lKF6CoreAddons', '-lKF6ConfigCore', *libraries])
+            # A new file, never the one that KWin may have open.
+            atomic(target, output.read_bytes(), 0o755)
+    except (OSError, subprocess.SubprocessError) as error:
+        detail = getattr(error, 'stderr', None) or str(error)
+        print(f'Dolphin: não foi possível instalar os cantos arredondados ({detail.strip()[-400:]}).', flush=True)
+
+
 def dolphin_service(path, *, glass=True):
     """Folders opened by other programs get the same glass."""
     if path.is_symlink() or (path.is_file() and not path.read_text(encoding='utf-8').startswith(DOLPHIN_MARKER)):
@@ -639,6 +674,22 @@ def provision_dolphin(stage, root):
     if changed:
         text = re.sub(r'(?mi)^DBusActivatable=true$', 'DBusActivatable=false', text)
         build_dolphin_style(stage / 'callas-dolphin-style.cpp', root / DOLPHIN_STYLE.relative_to('/'))
+        corners = root / DOLPHIN_CORNERS_SOURCE.relative_to('/')
+        # A Central older than this file does not bring it.
+        if (stage / 'callas-dolphin-corners.cpp').is_file():
+            atomic(corners, (stage / 'callas-dolphin-corners.cpp').read_bytes())
+        build_dolphin_corners(corners, root / DOLPHIN_CORNERS.relative_to('/'))
+        atomic(root / DOLPHIN_CORNERS_HOOK.relative_to('/'), b'''[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = kwin
+
+[Action]
+Description = Refazendo os cantos arredondados do Dolphin...
+When = PostTransaction
+Exec = /usr/local/libexec/callas-appearance refresh-dolphin-corners
+''')
         atomic(entry, (marker + text).encode())
         dolphin_service(root / f'usr/local/share/dbus-1/services/{DOLPHIN_SERVICE}.service')
 
@@ -1297,6 +1348,10 @@ class Session:
                 time.sleep(1)
             finally:
                 self.run(['plasma-apply-desktoptheme', current])
+            if not PORTABLE and DOLPHIN_CORNERS.is_file():
+                # KWin loads it by itself from the next login on.
+                self.run(['gdbus', 'call', '--session', '--dest', 'org.kde.KWin', '--object-path', '/Effects',
+                          '--method', 'org.kde.kwin.Effects.loadEffect', DOLPHIN_CORNERS.stem])
             # In another distribution, only the dock that the Central has already changed.
             if (not PORTABLE or state.get('original')) and dock_spacer_ready():
                 self.run(plasma(DOCK_SPACER_SCRIPT))
@@ -1475,7 +1530,7 @@ def main():
     activation.add_argument('--deactivate', action='store_true')
     commands.add_parser('lock-monitor', help='Tela que pede a senha no bloqueio.').add_argument('output')
     for option in ('startup', 'status', 'mark-clean', 'migrate-menu-icon', 'migrate-lock-wallpaper', 'refresh-lock-style',
-                   'refresh', 'restore', 'restore-options'):
+                   'refresh-dolphin-corners', 'refresh', 'restore', 'restore-options'):
         commands.add_parser(option)
     args = parser.parse_args()
     try:
@@ -1503,6 +1558,11 @@ def main():
             refresh_lock_monitor()
             if not refresh_lock_style():
                 print('Layout do bloqueio do Plasma não reconhecido. Foi mantido o visual original.', flush=True)
+            return
+        if args.command == 'refresh-dolphin-corners':
+            if os.geteuid() != 0:
+                raise ValueError('Os cantos do Dolphin são do sistema e requerem acesso administrativo.')
+            build_dolphin_corners(DOLPHIN_CORNERS_SOURCE, DOLPHIN_CORNERS)
             return
         if os.geteuid() == 0:
             raise ValueError('Use a conta da sessão gráfica para alterar a aparência.')

@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QEvent>
 #include <QFile>
 #include <QFileSystemWatcher>
 #include <QPointer>
@@ -6,6 +7,7 @@
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStylePlugin>
+#include <QTimer>
 
 class CallasGlassStyle final : public QStylePlugin
 {
@@ -26,9 +28,21 @@ public:
         const QString directory = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
             + QStringLiteral("/Kvantum/CallasOSGlassDolphin");
         const QString marker = directory + QStringLiteral("/.palette");
+        // Only the titlebar follows these colours: KWin is told which scheme to draw it with.
+        const auto titlebar = [application, directory] {
+            const QString scheme = directory + QStringLiteral("/titulo.colors");
+            if (!QFile::exists(scheme))
+                return;
+            application->setProperty("KDE_COLOR_SCHEME_PATH", scheme);
+            // A window that is already open only asks for its scheme again after this event.
+            QEvent changed(QEvent::ApplicationPaletteChange);
+            QCoreApplication::sendEvent(application, &changed);
+        };
+        // Dolphin starts by clearing the property.
+        QTimer::singleShot(0, application, titlebar);
         auto *watcher = new QFileSystemWatcher({directory}, application);
         connect(watcher, &QFileSystemWatcher::directoryChanged, application,
-                [marker, active = QPointer<QStyle>(style), revision = paletteRevision(marker)]() mutable {
+                [marker, titlebar, active = QPointer<QStyle>(style), revision = paletteRevision(marker)]() mutable {
             // Keep a style the user selected while Dolphin is open.
             if (QApplication::style() != active.data())
                 return;
@@ -39,6 +53,7 @@ public:
                 active = updated;
                 revision = next;
                 QApplication::setStyle(updated);
+                titlebar();
             }
         });
         return style;

@@ -52,6 +52,14 @@ class DolphinGlassTests(unittest.TestCase):
             tinted = {item.get('id'): item for item in ElementTree.parse(
                 root / 'tinted/CallasOSGlassDolphin/CallasOSGlassDolphin.svg').iter()}
             self.assertEqual(tinted['callas-window-normal'].get('fill'), '#493128')
+            schemes = root / 'data/color-schemes'
+            schemes.mkdir(parents=True)
+            (schemes / 'Callas-sunset.colors').write_text('[Colors:Window]\nBackgroundNormal=1,1,1\n[Colors:Header]\n'
+                                                          'BackgroundNormal=6,6,6\n[WM]\nactiveBackground=6,6,6\n')
+            with patch.dict('os.environ', {'XDG_DATA_HOME': str(root / 'data')}):
+                self.assertEqual(DOLPHIN['titlebar_scheme']('Callas-sunset', '#493128', '.52'),
+                                 '[Colors:Window]\nBackgroundNormal=1,1,1\n[Colors:Header]\n'
+                                 'BackgroundNormal=73,49,40,133\n[WM]\nactiveBackground=73,49,40,133\n')
             self.assertEqual(elements['dock-normal'].get('style'), 'fill:#252329')
             toolbar = config.get('Toolbar', 'interior.element')
             self.assertEqual(elements[f'{toolbar}-normal'].get('fill-opacity'), '0')
