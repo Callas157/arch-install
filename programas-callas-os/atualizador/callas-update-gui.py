@@ -1481,7 +1481,7 @@ OPERATIONS = {'sistema': ('Atualizar sistema', 'Sistema'), 'flatpaks': ('Atualiz
               'central': ('Atualizar a Central', 'Central'), 'dolphin-glass': ('Vidro do Dolphin', 'Aplicativos'),
               'codex': ('Codex', 'Aplicativos'), 'callas': ('Atualizar Callas OS', 'Sistema'),
               'orphans': ('Pacotes órfãos', 'Manutenção'), 'games': ('Diagnóstico de jogo', 'Manutenção'),
-              'hd500': ('HD500G', 'Manutenção')}
+              'hd500': ('HD500G', 'Manutenção'), 'disks': ('Discos a cada início', 'Manutenção')}
 
 
 class NativeAppsDialog(QDialog):
@@ -3467,7 +3467,7 @@ class Feedback(QLabel):
 
 class HelperPage(QDialog):
     def __init__(self, title, parent, *, show_back=True, icon='preferences-desktop-theme',
-                 description='Prévia e configuração dos temas Glass.'):
+                 description='Prévia e configuração dos temas Glass.', inside=False):
         super().__init__(parent)
         self.worker = None
         outer = QVBoxLayout(self)
@@ -3481,8 +3481,16 @@ class HelperPage(QDialog):
         self.content = QVBoxLayout(surface)
         self.content.setContentsMargins(26, 16, 26, 16)
         self.content.setSpacing(12)
-        page_heading(self.content, title, icon, description,
-                     back=back_button(self.reject) if show_back else None)
+        if inside:
+            # Part of a page that already has its heading.
+            self.content.setContentsMargins(20, 16, 20, 14); self.content.setSpacing(10)
+            surface.setObjectName('noteSheet'); scroll.setObjectName('readingArea')
+            scroll.viewport().setAutoFillBackground(False); surface.setAutoFillBackground(False)
+            self.content.addWidget(QLabel(title, objectName='panelTitle'))
+            self.content.addWidget(QLabel(description, objectName='subtitle'))
+        else:
+            page_heading(self.content, title, icon, description,
+                         back=back_button(self.reject) if show_back else None)
         self.feedback = Feedback()
         self.feedback.setTextFormat(Qt.PlainText)
         self.feedback.setWordWrap(True)
@@ -3532,21 +3540,24 @@ class HelperPage(QDialog):
 
 
 
-class DisksPage(HelperPage):
-    """Mount a second disk at every boot, for games and files."""
+class DisksPanel(HelperPage):
+    """Free space and the disks that open with the computer, inside Limpeza e manutenção."""
     def __init__(self, parent=None):
-        super().__init__('Armazenamento', parent, icon='drive-harddisk',
+        super().__init__('Armazenamento', parent, inside=True,
                          description='Quanto espaço resta e quais discos abrem junto com o computador.')
+        self.changing = False
         place = storage_place()
-        card = QFrame(objectName='card'); box = QVBoxLayout(card)
+        card = QFrame(objectName='noteCard'); box = QVBoxLayout(card)
         box.setContentsMargins(16, 14, 16, 14)
         box.addWidget(QLabel('Disco do sistema', objectName='stage'))
         self.add_usage(box, place)
         info = QLabel('Sistema, aplicativos e a sua pasta pessoal.' if shutil.disk_usage(place).total == shutil.disk_usage(Path.home()).total
                       else 'Sistema e aplicativos.', objectName='subtitle')
         box.addWidget(info)
-        self.content.addWidget(card)
-        self.list = QVBoxLayout(); self.content.addLayout(self.list)
+        box.addStretch()
+        self.cards, self.columns = [card], 0
+        self.grid = QGridLayout(); self.grid.setSpacing(10); self.content.addLayout(self.grid)
+        self.arrange()
         note = QLabel('Um disco montado a cada início fica sempre no mesmo lugar, pronto para as bibliotecas da Steam, da Epic '
                       'e de outros jogos. Montar não formata nem apaga nada.', objectName='subtitle')
         note.setWordWrap(True); self.content.addWidget(note)
@@ -3554,13 +3565,15 @@ class DisksPage(HelperPage):
         if not PORTABLE:
             # Callas OS mounts every data disk at once, through its own helper.
             mount = QPushButton('Montar os discos a cada início', objectName='install')
+            mount.setStyleSheet('padding: 10px 13px;')
             mount.clicked.connect(lambda: self.controller.start('disks', True))
             actions.addWidget(mount)
-        tools = QPushButton('Formatar ou particionar no programa de discos')
+        tools = QPushButton('Programa de discos')
+        tools.setToolTip('Para formatar ou particionar')
         tools.clicked.connect(lambda: self.controller.launch_command(('gnome-disks', 'partitionmanager')))
         actions.addWidget(tools)
         if not PORTABLE:
-            repair = QPushButton('HD500G: apagar e recriar')
+            repair = QPushButton('Recriar HD500G')
             repair.setToolTip('Verifica e recria o disco de 500 GB. Apaga tudo o que há nele.')
             repair.clicked.connect(lambda: self.controller.start('hd500'))
             actions.addWidget(repair)
@@ -3569,12 +3582,26 @@ class DisksPage(HelperPage):
         self.content.addStretch()
         QTimer.singleShot(0, self.refresh)
 
+    def arrange(self):
+        """Two disks side by side when there is room."""
+        self.columns = 2 if self.width() >= 860 else 1
+        for card in self.cards: self.grid.removeWidget(card)
+        for index, card in enumerate(self.cards): self.grid.addWidget(card, index // self.columns, index % self.columns)
+        for column in range(2): self.grid.setColumnStretch(column, int(column < self.columns))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.columns != (2 if self.width() >= 860 else 1): self.arrange()
+
     def refresh(self, message=''):
         def loaded(output):
-            while self.list.count(): self.list.takeAt(0).widget().deleteLater()
+            self.changing = False
+            for card in self.cards[1:]: self.grid.removeWidget(card); card.hide(); card.deleteLater()
+            del self.cards[1:]
             self.controls = []
             disks = json.loads(output)
             for disk in disks: self.add_disk(disk)
+            self.arrange()
             self.feedback.setText(message or ('' if disks else
                 'Nenhum outro disco interno com formato do Linux (ext4, Btrfs ou XFS).' if not PORTABLE else
                 'Nenhum outro disco interno com formato do Linux (ext4, Btrfs ou XFS). '
@@ -3603,7 +3630,7 @@ class DisksPage(HelperPage):
         box.addWidget(bar)
 
     def add_disk(self, disk):
-        card = QFrame(objectName='card'); box = QVBoxLayout(card)
+        card = QFrame(objectName='noteCard'); box = QVBoxLayout(card)
         box.setContentsMargins(16, 14, 16, 14)
         title = QLabel(disk['label'] or disk['model'], objectName='stage')
         title.setTextFormat(Qt.PlainText); box.addWidget(title)
@@ -3629,8 +3656,8 @@ class DisksPage(HelperPage):
             folder.clicked.connect(lambda: subprocess.Popen(['/usr/bin/xdg-open', disk['mounted']],
                                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             self.controls.append(folder); row.addWidget(folder)
-        row.addStretch(); box.addLayout(row)
-        self.list.addWidget(card)
+        row.addStretch(); box.addStretch(); box.addLayout(row)
+        self.cards.append(card)
 
     def change(self, action, disk, *name, confirmed=False):
         if self.worker is not None: return
@@ -3642,6 +3669,8 @@ class DisksPage(HelperPage):
             self.controller.confirm_action('Armazenamento', text,
                                            lambda: self.change(action, disk, *name, confirmed=True), 'Continuar')
             return
+        if self.controller.wait_for_operation(): return
+        self.changing = True
         self.run((EXTRAS_HELPER, action, disk['uuid'], *name),
                  lambda output: self.refresh(output.strip().splitlines()[-1] if output.strip() else 'Concluído.'))
 
@@ -6245,6 +6274,7 @@ class Window(QWidget):
         self.buttons = []
         self.tiles = {}
         self.areas = {}
+        self.disks, self.storage_open = None, False
         self.tool_groups = self.workstation_tools()
         groups = dict(self.tool_groups)
         games = groups['Jogos e vídeo']
@@ -6288,7 +6318,7 @@ class Window(QWidget):
             tile.setProperty('wing', 'left' if title == 'Atualizar' else 'right')
             tile.area = title
             # Here the progress is right below; in the others, it is in the history.
-            tile.follow = self.show_result if title != CARE_AREA else lambda: None
+            tile.follow = self.show_result
             tile.cancel.clicked.connect(self.cancel_operation)
             # Pages stay open to use while an operation runs; other operations wait.
             tile.opens_page = not hasattr(slot, 'action')
@@ -6313,19 +6343,38 @@ class Window(QWidget):
     def cared_for(self):
         """The operation of this moment belongs to the area that shows its own results."""
         tile = self.tiles.get(self.action)
-        return tile is not None and tile.area == CARE_AREA and not self.from_top
+        return (self.action in ('disks', 'hd500') or tile is not None and tile.area == CARE_AREA) and not self.from_top
+
+    def show_storage(self):
+        """The disks, in the same place where the other tools of the area show what they found."""
+        if self.disks is None or self.disks.worker is None:
+            old, self.disks = self.disks, DisksPanel(self)
+            if old is not None: old.hide(); old.deleteLater()
+            self.disks.controller = self
+            self.disks.setWindowFlags(Qt.Widget); self.disks.setMinimumSize(0, 0)
+            self.results.layout().addWidget(self.disks)
+        self.storage_open = True
+        self.place_live()
+
+    def disks_busy(self):
+        return self.disks is not None and self.disks.worker is not None and self.disks.changing
 
     def place_live(self, *_):
         """The running operation has one view, which goes to the page that is showing it."""
         page = self.areas.get(CARE_AREA)
-        if page is None or self.pages.currentWidget() is not self.home_page or self.home_page.currentWidget() is not page:
+        if page is None or self.pages.currentWidget() is not self.home_page:
             return
-        visible = bool(self.live_title) and self.cared_for()
+        if self.home_page.currentWidget() is not page:
+            self.storage_open = False  # Opened again, it reads the disks again.
+            return
+        visible = bool(self.live_title) and self.cared_for() and not self.storage_open
         if visible and self.live.parentWidget() is not self.results:
             self.operation_views.removeWidget(self.live)
             self.results.layout().addWidget(self.live)
-            self.live.show()
             if self.live_state != 'running': self.explain_live()
+        if self.live.parentWidget() is self.results: self.live.setVisible(visible)
+        if self.disks is not None: self.disks.setVisible(self.storage_open)
+        visible = visible or self.storage_open
         self.results.setVisible(visible)
         # In a low window, the tools give their room to the result.
         for tile in page.findChildren(ToolTile): tile.setFixedHeight(66 if visible and self.height() < 720 else 88)
@@ -6334,6 +6383,7 @@ class Window(QWidget):
         """Take the person to where this operation tells what happened."""
         if self.cared_for() and not self.page_busy():
             self.open_area(CARE_AREA)
+            self.storage_open = False; self.place_live()
         else:
             self.show_activity()
 
@@ -6459,7 +6509,7 @@ class Window(QWidget):
             (CARE_AREA, (
                 ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
                 ('Armazenamento', 'drive-harddisk', 'Espaço livre e discos extras',
-                 lambda _checked=False: self.open_page(DisksPage)),
+                 lambda _checked=False: self.show_storage()),
                 *((('Diagnóstico', 'view-list-details', 'Kernel, drivers, TPM e Secure Boot', run('report')),) if PORTABLE else (
                     ('Espaço, backups e VMs', 'folder-open', 'Mostra o que ocupa o disco', run('report')),
                     ('Pacotes órfãos', 'applications-all', 'Mostra o que ficou sem uso', run('orphans')),
@@ -7123,7 +7173,7 @@ class Window(QWidget):
             self.relaunch = False
 
     def operation_busy(self):
-        return self.process is not None or self.page_busy() or self.programs_busy()
+        return self.process is not None or self.page_busy() or self.programs_busy() or self.disks_busy()
 
     def programs_busy(self):
         return bool(self.programs_page is not None and self.programs_page.busy)
@@ -7140,6 +7190,8 @@ class Window(QWidget):
             name, end = self.live_title, ' Você também pode cancelar pelo Histórico.' if can_cancel(self.action) else ''
         elif self.programs_busy():
             name, end = 'O que você iniciou em Programas', ''
+        elif self.disks_busy():
+            name, end = 'A mudança no disco', ''
         else:
             return False
         self.tell('Uma coisa de cada vez', f'{name} ainda não terminou. Espere terminar para começar outra.{end}')
@@ -7402,8 +7454,10 @@ class Window(QWidget):
             tile.cancel.setVisible(cancellable)
             self.sync_tile('running', WAITING_TEXT)
         self.live.refresh()
+        self.storage_open = False
+        if tile is None and self.cared_for(): self.home_page.setCurrentWidget(self.areas[CARE_AREA])
         self.place_live()
-        if tile is None:
+        if tile is None and not self.cared_for():
             # What has no button of its own is followed in the history page.
             self.show_activity()
         if action == 'codex':
@@ -7612,6 +7666,7 @@ class Window(QWidget):
         if self.pages.currentWidget() is self.activity_page:
             self.show_activity()
         elif self.active_page is None and self.cared_for() and self.home_page.currentWidget() is self.areas[CARE_AREA]:
+            if code: self.storage_open = False
             self.place_live(); self.explain_live()
         elif (code and not self.cancelling) or self.reboot_pending or self.attention:
             if self.active_page is None:

@@ -216,9 +216,9 @@ class NavigationTests(unittest.TestCase):
                 next(t for t in window.areas['Limpeza e manutenção'].findChildren(gui.ToolTile) if t.text() == title).click()
             start.assert_called_once_with(action)
         with patch.object(gui.QTimer, 'singleShot'), patch.object(window, 'start') as start:
-            window.open_page(gui.DisksPage)
-            for button in window.active_page.findChildren(gui.QPushButton):
-                if button.text() in ('Montar os discos a cada início', 'HD500G: apagar e recriar'): button.click()
+            window.open_area('Limpeza e manutenção'); window.show_storage()
+            for button in window.disks.findChildren(gui.QPushButton):
+                if button.text() in ('Montar os discos a cada início', 'Recriar HD500G'): button.click()
         self.assertEqual([call.args for call in start.call_args_list], [('disks', True), ('hd500',)])
 
     def test_game_page_asks_before_collecting_and_fixes_icons_in_place(self):
@@ -385,6 +385,37 @@ class NavigationTests(unittest.TestCase):
             # What belongs to another area does not appear here.
             window.action = 'sistema'; window.show_cover(); window.open_area('Limpeza e manutenção')
             self.assertTrue(window.results.isHidden())
+
+    def test_storage_opens_in_the_panel_of_the_area(self):
+        listed = ('[{"label": "Jogos", "model": "SSD", "mounted": "/", "automatic": "/mnt/Jogos", "managed": true, "size": 1e12,'
+                  ' "fstype": "ext4", "uuid": "x"}]')
+        with tempfile.TemporaryDirectory() as temporary, patch.object(gui, 'logs_folder', return_value=Path(temporary)), \
+                patch.object(gui, 'PORTABLE', True), patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
+                patch.object(gui.HelperPage, 'run', autospec=True, side_effect=lambda page, command, callback, **_: callback(listed)) as run:
+            window = gui.Window(); window.show(); window.open_area('Limpeza e manutenção')
+            tile = next(t for t in window.buttons if t.text() == 'Armazenamento')
+            tile.click(); APP.processEvents()
+            self.assertIs(window.home_page.currentWidget(), window.areas['Limpeza e manutenção'])
+            self.assertIsNone(window.active_page)
+            self.assertTrue(window.disks.isVisible() and window.results.isAncestorOf(window.disks))
+            self.assertIn('Jogos', [label.text() for label in window.disks.findChildren(gui.QLabel)])
+            next(b for b in window.disks.findChildren(gui.QPushButton) if b.text() == 'Parar de montar sozinho').click()
+            self.assertTrue(window.notice.isVisible())
+            window.notice.buttons[0].click()
+            self.assertEqual([call.args[1][1:] for call in run.call_args_list[-2:]], [('--unmount', 'x'), ('--disks',)])
+            # Another tool takes the same place, and the disks come back with a click.
+            self.run_tool(window, 'clean', "print('Limpeza segura concluída. Pronto.')")
+            self.assertTrue(window.live.isVisible() and not window.disks.isVisible())
+            tile.click(); APP.processEvents()
+            self.assertTrue(window.disks.isVisible() and not window.live.isVisible())
+            window.show_activity(); self.assertTrue(window.live.isVisible()); window.close_activity()
+            self.assertTrue(window.disks.isVisible() and not window.live.isVisible())
+            window.show_cover(); window.open_area('Limpeza e manutenção')
+            self.assertFalse(window.disks.isVisible())
+            # While a disk changes, nothing else starts and the window stays.
+            window.disks.worker, window.disks.changing = Mock(), True
+            with patch.object(gui.subprocess, 'Popen') as popen: window.start('clean'); popen.assert_not_called()
+            self.assertFalse(window.close()); window.disks.worker = None
 
     def test_unused_packages_are_only_removed_when_the_list_is_the_one_seen(self):
         def script(*names):

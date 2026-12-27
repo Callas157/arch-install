@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 3.99.3 — 2026-12-27
+
+- **Armazenamento sem sair da página**: em Limpeza e manutenção, os discos aparecem embaixo dos botões, com a barra de espaço de cada um. Em janela grande, ficam lado a lado.
+- Montar os discos e recriar o HD500G também mostram o andamento ali mesmo.
+
 ## 3.99.2 — 2026-12-27
 
 - **Reaplicar modo manual saiu**: ele desligava um agendamento antigo que o Callas OS não usa mais. O sistema continua atualizando só quando você manda.
