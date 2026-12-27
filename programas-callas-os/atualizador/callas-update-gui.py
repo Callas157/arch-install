@@ -734,6 +734,11 @@ def page_heading(layout, title, icon, description='', *, back=None, action=None)
     return heading
 
 
+def see_through(scroll):
+    """The light of the page goes on behind the list."""
+    scroll.viewport().setAutoFillBackground(False); scroll.widget().setAutoFillBackground(False)
+
+
 def clear_layout(layout):
     while layout.count():
         item = layout.takeAt(0)
@@ -1459,6 +1464,44 @@ class ElidedLabel(QLabel):
             self.setToolTip(self.full if shown != self.full else '')
 
 
+class NameLabel(ElidedLabel):
+    """Takes only the width of its text, and shortens when there is less than that."""
+    def __init__(self, text, **options):
+        super().__init__(text, **options)
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        self.setMinimumWidth(24)
+
+    def sizeHint(self):
+        self.ensurePolished()
+        return QSize(self.fontMetrics().horizontalAdvance(self.full) + 2, super().sizeHint().height())
+
+
+class VersionLabel(ElidedLabel):
+    """The whole version or nothing: a piece of a number says nothing."""
+    def shorten(self):
+        fits = self.fontMetrics().horizontalAdvance(self.full) <= self.width()
+        if self.text() != (self.full if fits else ''): self.setText(self.full if fits else '')
+
+
+class ProgramCheck(QCheckBox):
+    """The mark of a program to install, in the same purple of what is not installed."""
+    def __init__(self):
+        super().__init__(objectName='programCheck')
+        self.setFixedSize(28, 28)
+
+    def hitButton(self, position): return self.rect().contains(position)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
+        strong = self.isChecked() or self.underMouse() or self.hasFocus()
+        painter.setPen(QPen(QColor('#9c8bff' if strong and self.isEnabled() else '#5b5291'), 1.5))
+        painter.setBrush(QColor('#9c8bff') if self.isChecked() else Qt.NoBrush)
+        painter.drawRoundedRect(QRectF(5, 5, 18, 18), 5, 5)
+        if self.isChecked():
+            painter.setPen(QPen(QColor('#0d0724'), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPolyline([QPointF(10, 14.5), QPointF(13, 17.5), QPointF(18.5, 11)])
+
+
 def plain(text):
     """Text for searching: 'relogio' finds 'Relógio'."""
     return ''.join(char for char in unicodedata.normalize('NFKD', text.casefold()) if not unicodedata.combining(char))
@@ -1486,7 +1529,8 @@ OPERATIONS = {'sistema': ('Atualizar sistema', 'Sistema'), 'flatpaks': ('Atualiz
 
 
 class NativeAppsDialog(QDialog):
-    FILTERS = (('all', 'Todos'), ('installed', 'Instalados'), ('available', 'Disponíveis'))
+    FILTERS = (('all', 'Todos'), ('installed', 'Instalados'), ('available', 'Não instalados'))
+    UPDATES_INTERVAL = 30 * 60  # Seconds until opening the page asks again what has a newer version.
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1497,34 +1541,53 @@ class NativeAppsDialog(QDialog):
         self.refresh_pending = False
         self.catalog_stale = True
         self.updates = None; self.updates_wanted = self.updates_from_area = False
+        self.checking = None; self.checked_at = None
         root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0)
         self.stack = QStackedWidget(); root.addWidget(self.stack)
-        self.content = QWidget(); self.stack.addWidget(self.content); self.config_pages = {}
-        layout = QVBoxLayout(self.content); layout.setContentsMargins(24, 16, 24, 12); layout.setSpacing(12)
+        self.content = AreaPage(); self.stack.addWidget(self.content); self.config_pages = {}
+        layout = QVBoxLayout(self.content); layout.setContentsMargins(24, 14, 24, 14); layout.setSpacing(12)
         self.update_button = QPushButton(option_icon('system-software-update'), 'Atualizar programas')
         self.update_button.setToolTip('Mostra só o que tem versão nova')
         self.update_button.clicked.connect(lambda: self.update_all() if self.updates_shown() else self.show_updates())
-        self.heading = page_heading(layout, 'Programas', 'applications-all', back=back_button(self.go_back),
-                                    action=self.update_button)
-        self.catalog_panel = QWidget(); panel = QVBoxLayout(self.catalog_panel)
-        panel.setContentsMargins(0, 0, 0, 0); panel.setSpacing(12)
-        toolbar = QHBoxLayout(); toolbar.setSpacing(6)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText('Buscar programas…')
+        # One line on a large window; the same pieces go to two or three lines when they do not fit.
+        self.header = QWidget(); layout.addWidget(self.header)
+        self.header_rows = QVBoxLayout(self.header)
+        self.header_rows.setContentsMargins(0, 0, 0, 0); self.header_rows.setSpacing(10)
+        self.header_lines = []
+        for _ in range(3):
+            line = QHBoxLayout(); line.setSpacing(8); self.header_rows.addLayout(line); self.header_lines.append(line)
+        self.header_shape = None
+        self.back = back_button(self.go_back)
+        self.heading = QLabel('Programas', objectName='title'); self.heading.setContentsMargins(6, 0, 8, 0)
+        self.search = QLineEdit(objectName='programSearch')
+        self.search.setPlaceholderText('Buscar programas')
+        self.search.addAction(option_icon('edit-find'), QLineEdit.LeadingPosition)
+        self.search.setMinimumWidth(160); self.search.setMaximumWidth(420)
         self.search.textChanged.connect(self.filter_cards)
         self.erase = self.search.addAction(option_icon('window-close'), QLineEdit.TrailingPosition)
         self.erase.setToolTip('Limpar busca'); self.erase.setVisible(False)
         self.erase.triggered.connect(self.search.clear)
-        toolbar.addWidget(self.search, 1)
-        toolbar.addSpacing(6)
+        self.filter_group = QFrame(objectName='filterGroup')
+        choices = QHBoxLayout(self.filter_group); choices.setContentsMargins(3, 3, 3, 3); choices.setSpacing(2)
         self.filters = {}
         group = QButtonGroup(self)
         for key, label in self.FILTERS:
             button = QPushButton(label, objectName='filter')
+            button.setProperty('kind', key)  # Blue and purple, the same colors of the programs below.
             button.setCheckable(True); button.setChecked(key == 'all')
             button.clicked.connect(lambda checked=False, value=key: self.show_only(value))
-            group.addButton(button); toolbar.addWidget(button); self.filters[key] = button
-        panel.addLayout(toolbar)
+            group.addButton(button); choices.addWidget(button); self.filters[key] = button
+        self.uninstall_button = QPushButton(option_icon('edit-delete'), 'Desinstalar aplicativos', objectName='link')
+        self.uninstall_button.setToolTip('Lista completa do sistema, com os programas que a Central não instalou')
+        self.uninstall_button.clicked.connect(self.open_uninstall)
+        self.discover = None
+        if PORTABLE:
+            self.discover = QPushButton(option_icon('applications-all'), 'Mais programas no Discover', objectName='link')
+            self.discover.clicked.connect(lambda: self.controller.launch_discover())
+        self.reload = QPushButton(option_icon('system-software-update'), 'Recarregar lista', objectName='link')
+        self.reload.clicked.connect(self.reload_all)
+        self.catalog_panel = QWidget(); panel = QVBoxLayout(self.catalog_panel)
+        panel.setContentsMargins(0, 0, 0, 0); panel.setSpacing(12)
         self.empty = QLabel('', objectName='subtitle')
         self.empty.setTextFormat(Qt.PlainText); self.empty.setAlignment(Qt.AlignCenter); self.empty.setWordWrap(True)
         self.empty.setContentsMargins(0, 28, 0, 0)
@@ -1538,19 +1601,21 @@ class NativeAppsDialog(QDialog):
         column = QVBoxLayout(self.cards); column.setContentsMargins(0, 0, 4, 0)
         self.grid = QGridLayout(); column.addLayout(self.grid)
         column.addStretch(1)  # Few results keep their height instead of filling the page.
-        self.grid.setSpacing(10)
+        self.grid.setHorizontalSpacing(14); self.grid.setVerticalSpacing(9)
         self.scroll.setWidget(self.cards)
+        see_through(self.scroll)
         panel.addWidget(self.scroll, 1)
         # Only on screen while there is something to select.
-        self.selection = QFrame(objectName='card')
-        selection = QHBoxLayout(self.selection); selection.setContentsMargins(14, 8, 8, 8)
+        self.selection = QWidget()
+        selection = QHBoxLayout(self.selection); selection.setContentsMargins(0, 0, 4, 0); selection.setSpacing(8)
+        selection.addStretch(1)
         self.selected_text = QLabel('')
-        selection.addWidget(self.selected_text, 1)
-        self.select_all = QPushButton('Selecionar todos', objectName='quiet')
+        selection.addWidget(self.selected_text)
+        self.select_all = QPushButton('Selecionar todos', objectName='link')
         self.select_all.clicked.connect(lambda: self.select_available(True))
-        self.clear = QPushButton('Limpar seleção', objectName='quiet')
+        self.clear = QPushButton('Limpar seleção', objectName='link')
         self.clear.clicked.connect(lambda: self.select_available(False))
-        self.install_selected = QPushButton('Instalar', objectName='install'); self.install_selected.setMinimumWidth(110)
+        self.install_selected = QPushButton('Instalar marcados', objectName='installMarked')
         self.install_selected.clicked.connect(self.install_checked)
         for button in (self.select_all, self.clear, self.install_selected):
             selection.addWidget(button)
@@ -1561,6 +1626,7 @@ class NativeAppsDialog(QDialog):
         self.updates_panel.setWidgetResizable(True)
         self.updates_panel.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.updates_list = QWidget(); self.updates_panel.setWidget(self.updates_list)
+        see_through(self.updates_panel)
         self.updates_layout = QVBoxLayout(self.updates_list)
         self.updates_layout.setContentsMargins(0, 0, 4, 0); self.updates_layout.setSpacing(8)
         self.updates_panel.hide()
@@ -1586,26 +1652,41 @@ class NativeAppsDialog(QDialog):
         self.details.setFixedHeight(125); self.details.hide(); activity.addWidget(self.details)
         self.activity.hide()
         layout.addWidget(self.activity)
-        footer = QHBoxLayout(); footer.setSpacing(4)
-        self.uninstall_button = QPushButton(option_icon('edit-delete'), 'Desinstalar aplicativos', objectName='link')
-        self.uninstall_button.setToolTip('Lista completa do sistema, com os programas que a Central não instalou')
-        self.uninstall_button.clicked.connect(self.open_uninstall)
-        footer.addWidget(self.uninstall_button)
-        if PORTABLE:
-            discover = QPushButton(option_icon('applications-all'), 'Mais programas no Discover', objectName='link')
-            discover.clicked.connect(lambda: self.controller.launch_discover())
-            footer.addWidget(discover)
-        footer.addStretch()
-        self.reload = QPushButton('Recarregar lista', objectName='link')
-        self.reload.clicked.connect(self.refresh)
-        footer.addWidget(self.reload)
-        layout.addLayout(footer)
+        self.arrange_header()
+
+    def arrange_header(self):
+        """Everything in one line where it fits; the search and then the other actions go down as the window shrinks."""
+        updates = self.updates_shown()
+        tools = [] if updates else [self.search, self.filter_group]
+        actions = [self.reload] if updates else [self.reload, *([self.discover] if self.discover else []), self.uninstall_button]
+        for widget in (self.search, self.filter_group, self.uninstall_button, self.discover):
+            if widget is not None: widget.setVisible(widget in (*tools, *actions))
+        start, end = [self.back, self.heading], [self.update_button]
+
+        def width(widgets):
+            return sum(max(widget.sizeHint().width(), 280 if widget is self.search else 0) + 8 for widget in widgets)
+        room = self.width() - 48
+        if updates or width([*start, *tools, *actions, *end]) <= room:
+            shape = ([*start, *tools, None, *actions, *end], [], [])
+        elif width([*start, *actions[1:], *end]) <= room and width([*tools, self.reload]) <= room:
+            shape = ([*start, None, *actions[1:], *end], [*tools, None, self.reload], [])
+        else:
+            shape = ([*start, None, *end], [*tools, None], [*actions, None])
+        if shape == self.header_shape: return
+        self.header_shape = shape
+        order = []
+        for line, widgets in zip(self.header_lines, shape):
+            while line.count(): line.takeAt(0)
+            for widget in widgets:
+                if widget is None: line.addStretch(1)
+                else: line.addWidget(widget, 2 if widget is self.search else 0); order.append(widget)
+        for before, after in zip(order, order[1:]): self.setTabOrder(before, after)
 
     def eventFilter(self, watched, event):
         if watched is self.scroll.viewport() and event.type() == QEvent.Resize:
-            width = event.size().width() + 6
-            # Four across from the initial window size on; more only where each one stays wide.
-            columns = max(1, min(4, width // 205), min(6, width // 310))
+            width = event.size().width()
+            # Three across on a full screen, where the whole list fits without scrolling.
+            columns = 1 + (width >= 740) + (width >= 1400) + (width >= 2300)
             if self.columns != columns:
                 self.columns = columns
                 self.filter_cards()
@@ -1738,11 +1819,12 @@ class NativeAppsDialog(QDialog):
     def filter_cards(self, *_):
         words = plain(self.search.text()).split()
         self.erase.setVisible(bool(self.search.text()))
-        columns = self.columns or 4
-        for column in range(6):
+        columns = self.columns or 3
+        for column in range(4):
             self.grid.setColumnStretch(column, int(column < columns))
         count = dict.fromkeys(self.filters, 0)
-        for app, card in self.card_widgets:
+        # What is already in the computer first, so blue and purple never mix.
+        for app, card in sorted(self.card_widgets, key=lambda item: not item[0]['installed']):
             text = plain(' '.join((app['title'], app['name'], app['description'])))
             groups = ('all', 'installed' if app['installed'] else 'available') if all(word in text for word in words) else ()
             self.grid.removeWidget(card)
@@ -1752,6 +1834,7 @@ class NativeAppsDialog(QDialog):
             for group in groups: count[group] += 1
         for key, label in self.FILTERS:
             self.filters[key].setText(f'{label} {count[key]}' if self.card_widgets else label)
+        self.arrange_header()  # The numbers change the width of the filters.
         self.empty.setText(f'Nenhum programa encontrado para “{self.search.text().strip()}”.' if words else
                            'Todos os programas da lista já estão instalados.' if self.shown == 'available' else
                            'Nenhum programa da lista está instalado.')
@@ -1765,6 +1848,15 @@ class NativeAppsDialog(QDialog):
         if app['source'] in ('claude', 'extra'): return app['managed']
         # On Callas OS a native program never moves without the rest of the system.
         return app.get('updatable', app['source'] in ('flatpak', 'codex'))
+
+    def newer(self, app):
+        """Whether the last search found a newer version of this program."""
+        found = self.updates or {}
+        if not app['installed']: return False
+        if app['id'] in found.get('central', ()): return True
+        names = {app['name'], (app.get('removal') or {}).get('id')}
+        kinds = ('flatpak',) if app['source'] == 'flatpak' else ('native', 'aur') if app['source'] in ('native', 'repo', 'aur') else ()
+        return any(row['id'] in names for kind in kinds for row in found.get(kind, ()))
 
     @staticmethod
     def uninstaller(app):
@@ -1787,20 +1879,22 @@ class NativeAppsDialog(QDialog):
         return None
 
     def program_card(self, app, selected):
-        card = QFrame(self.cards, objectName='card')
+        card = QFrame(self.cards, objectName='programCard')
+        card.setProperty('here', app['installed'])
         card.setMinimumWidth(1)  # Every column keeps the same width, whatever the text.
-        box = QVBoxLayout(card)
-        box.setContentsMargins(12, 12, 12, 12); box.setSpacing(8)
-        header = QHBoxLayout(); header.setSpacing(10)
+        card.setFixedHeight(76)
+        line = QHBoxLayout(card)
+        line.setContentsMargins(14, 0, 10, 0); line.setSpacing(6)
         icon = QLabel()
         picture = option_icon('codex') if app['source'] == 'codex' else default_app_icon(app['icon'])
-        icon.setPixmap(picture.pixmap(36, 36))
-        icon.setFixedSize(36, 36); icon.setAlignment(Qt.AlignCenter)
-        header.addWidget(icon, alignment=Qt.AlignTop)
+        image = picture.pixmap(40, 40)
+        if image.deviceIndependentSize().width() < 40:  # Some icons only exist smaller than the space.
+            ratio = image.devicePixelRatio()
+            image = image.scaled(round(40 * ratio), round(40 * ratio), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        icon.setPixmap(image)
+        icon.setFixedSize(40, 40); icon.setAlignment(Qt.AlignCenter)
+        line.addWidget(icon); line.addSpacing(8)
         names = QVBoxLayout(); names.setSpacing(1)
-        title = QLabel(app['title'], objectName='programTitle')
-        title.setTextFormat(Qt.PlainText); title.setWordWrap(True)
-        names.addWidget(title)
         source = {'repo': 'Arch', 'aur': 'AUR', 'flatpak': 'Flatpak',
                   'native': 'Nativo', 'local': 'Instalado por você',
                   'plasmoid': 'Widget do Plasma', 'codex': 'Perfil do usuário',
@@ -1811,10 +1905,16 @@ class NativeAppsDialog(QDialog):
         version = app['version'] if app['installed'] and app['version'] != 'Não informada' else ''
         pending = app.get('pending')
         if pending: version = 'sai ao reiniciar' if pending == 'remove' else 'falta reiniciar'
-        names.addWidget(ElidedLabel(f'{source} · {version}' if version else source, objectName='programInfo'))
-        header.addLayout(names, 1)
+        # The origin and the whole description stay one hover away.
+        card.setToolTip('\n'.join(filter(None, (app['description'], f'{source} · {version}' if version else source))))
+        first = QHBoxLayout(); first.setSpacing(8)
+        first.addWidget(NameLabel(app['title'], objectName='programTitle'))
+        first.addWidget(VersionLabel(version, objectName='programInfo'), 1, Qt.AlignBottom)
+        names.addStretch(1); names.addLayout(first)
+        names.addWidget(ElidedLabel(app['description'], objectName='programText')); names.addStretch(1)
+        line.addLayout(names, 1); line.addSpacing(4)
         if not app['installed'] and not pending and app['source'] not in ('codex', 'claude', 'extra'):
-            check = QCheckBox(objectName='programCheck')
+            check = ProgramCheck()
             check.setAccessibleName('Selecionar ' + app['title'])
             check.setToolTip('Selecionar para instalar vários de uma vez')
             def mark(checked, frame=card):
@@ -1824,16 +1924,9 @@ class NativeAppsDialog(QDialog):
             check.setChecked(app['id'] in selected)
             self.checks[app['id']] = check
             check.toggled.connect(self.selection_changed)
-            header.addWidget(check, alignment=Qt.AlignTop)
-        box.addLayout(header)
-        description = QLabel(app['description'], objectName='programText')
-        description.setTextFormat(Qt.PlainText)
-        description.setWordWrap(True)
-        box.addWidget(description)
-        box.addStretch(1)
+            line.addWidget(check)
         configure = app['source'] == 'plasmoid' or app.get('configure', False)
         background = app['source'] == 'extra' and not configure and not app['desktop']
-        # The filled button stands only for something new to install.
         primary = QPushButton(('Configurar' if configure else 'Em uso' if background else 'Abrir')
                               if app['installed'] else 'Instalar', objectName='open' if app['installed'] else 'install')
         if pending: primary.setText('Reiniciar')
@@ -1844,24 +1937,69 @@ class NativeAppsDialog(QDialog):
         elif system:
             primary.setToolTip(f'Vem com o sistema: é atualizado em Atualizar e não pode ser removido.')
         primary.clicked.connect(lambda checked=False, item=app: self.launch_or_install(item))
-        actions = QHBoxLayout(); actions.setSpacing(6)
-        actions.addWidget(primary, 1)
-        extra = []
-        if app['installed'] and not system:
-            if self.updatable(app) or app['source'] in ('native', 'repo', 'aur'):
-                extra.append(('Atualizar', 'system-software-update', 'cardAction', self.update_program))
-            if self.uninstaller(app) or app['source'] in ('repo', 'aur', 'flatpak') and not app.get('removal'):
-                extra.append(('Desinstalar', 'edit-delete', 'cardRemove', self.uninstall_program))
-        if pending:
-            extra = [('Desinstalar', 'edit-delete', 'cardRemove', self.uninstall_program)] if pending == 'install' else []
-        for text, glyph, style, slot in extra:
-            button = QPushButton(option_icon(glyph), '', objectName=style)
-            button.setIconSize(QSize(18, 18)); button.setFixedWidth(34)
-            button.setToolTip(text); button.setAccessibleName(f'{text} {app["title"]}')
-            button.clicked.connect(lambda checked=False, item=app, run=slot: run(item))
-            actions.addWidget(button)
-        box.addLayout(actions)
+        primary.setMinimumWidth(82)
+        updates = app['installed'] and not system and (self.updatable(app) or app['source'] in ('native', 'repo', 'aur'))
+        removes = app['installed'] and not system and (
+            self.uninstaller(app) or app['source'] in ('repo', 'aur', 'flatpak') and not app.get('removal'))
+        if pending: updates, removes = False, pending == 'install'
+        if updates:
+            # Only on screen when there is a newer version; the list of them is in Atualizar programas.
+            update = card.update_action = QPushButton('Atualizar', objectName='cardUpdate')
+            update.setAccessibleName('Atualizar ' + app['title'])
+            update.clicked.connect(lambda checked=False, item=app: self.update_program(item))
+            update.setVisible(self.newer(app))
+            line.addWidget(update)
+        line.addWidget(primary)
+        if removes:
+            remove = QPushButton(option_icon('edit-delete'), '', objectName='cardRemove')
+            remove.setIconSize(QSize(18, 18)); remove.setFixedSize(34, 34)
+            remove.setToolTip('Desinstalar'); remove.setAccessibleName('Desinstalar ' + app['title'])
+            remove.clicked.connect(lambda checked=False, item=app: self.uninstall_program(item))
+            line.addWidget(remove)
+        elif app['installed']:
+            line.addSpacing(40)  # The buttons of a column stay aligned.
         return card
+
+    def mark_newer(self):
+        for app, card in self.card_widgets:
+            button = getattr(card, 'update_action', None)
+            if button is not None: button.setVisible(self.newer(app))
+
+    def check_updates(self, force=False):
+        """Ask in the background what has a newer version. The list stays free to use, and a failure changes nothing."""
+        if self.checking is not None or self.busy or not EXTRAS_HELPER.is_file(): return
+        if not force and self.checked_at is not None and time.monotonic() - self.checked_at < self.UPDATES_INTERVAL: return
+        process = self.checking = QProcess(self)
+
+        def finished(code, *_):
+            if self.checking is not process: return
+            self.checking = None
+            output = bytes(process.readAllStandardOutput())
+            process.deleteLater()
+            try:
+                found = json.loads(output) if code == 0 else None
+                if not isinstance(found, dict): return
+            except ValueError: return
+            self.found_updates(found)
+        process.finished.connect(finished)
+        process.errorOccurred.connect(lambda value: finished(1) if value == QProcess.FailedToStart else None)
+        command = helper_command(EXTRAS_HELPER, '--atualizacoes')
+        process.start(command[0], command[1:]); process.closeWriteChannel()
+
+    def stop_check(self):
+        process, self.checking = self.checking, None
+        if process is not None:
+            process.blockSignals(True); process.kill(); process.waitForFinished(250); process.deleteLater()
+
+    def found_updates(self, found):
+        version = codex_installed_version()
+        if version and version < tuple(map(int, CODEX_TARGET_VERSION.split('.'))): found['central'].append('codex')
+        self.updates = found; self.checked_at = time.monotonic()
+        self.mark_newer()
+
+    def reload_all(self):
+        self.refresh()
+        if not self.updates_shown(): self.check_updates(force=True)
 
     def render_cards(self):
         selected = set(self.selected_ids())
@@ -1950,6 +2088,7 @@ class NativeAppsDialog(QDialog):
             self.read_updates()
         else:
             self.updates_wanted = False
+        self.arrange_header()
         self.set_catalog_controls()
 
     def leave_updates(self):
@@ -1968,9 +2107,7 @@ class NativeAppsDialog(QDialog):
             try:
                 found = json.loads(output) if code == 0 else None
                 if not isinstance(found, dict): raise ValueError('Resposta inválida')
-                version = codex_installed_version()
-                if version and version < tuple(map(int, CODEX_TARGET_VERSION.split('.'))): found['central'].append('codex')
-                self.updates = found
+                self.found_updates(found)
             except (ValueError, KeyError):
                 self.updates = {'failed': ['as versões novas']}
             self.reload.setText('Procurar de novo' if self.updates_shown() else 'Recarregar lista')
@@ -2068,6 +2205,7 @@ class NativeAppsDialog(QDialog):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.arrange_header()
         if self.updates_shown() and (event.oldSize().width() >= 1100) != (event.size().width() >= 1100):
             QTimer.singleShot(0, self, self.render_updates)
 
@@ -2385,6 +2523,8 @@ class NativeAppsDialog(QDialog):
                 self.refresh(message=message)
             elif self.updates_wanted:
                 self.read_updates()
+            elif message:
+                self.check_updates(force=True)  # Something was just installed, updated or removed.
 
         def local_loaded(code, output, error):
             if code and 'Use --list ou --restore' in error:
@@ -3206,22 +3346,39 @@ CENTRAL_STYLE = '''
     QPushButton#danger:hover { background: #743649; }
     QPushButton#primary:disabled, QPushButton#install:disabled, QPushButton#danger:disabled {
         background: #202830; color: #aab5c2; border-color: #38434d; }
-    QFrame#card[chosen="true"] { border-color: #57cff4; }
-    QCheckBox#programCheck::indicator:checked { background: #57cff4; border: 1px solid #57cff4; border-radius: 2px; }
+    QFrame#programCard { border: 1px solid #352d69; border-radius: 11px;
+        background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0c0b14, stop:1 #1d1740); }
+    QFrame#programCard[here="true"] { border-color: #1b3040;
+        background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0a1016, stop:1 #0b2236); }
+    QFrame#programCard[chosen="true"] { border-color: #9c8bff; }
+    QFrame#programCard QPushButton { padding: 6px 10px; font-size: 13px; }
+    QFrame#programCard QPushButton#install { background: #1f1a40; color: #ddd6ff; border-color: #4b3f94; font-weight: 600; }
+    QFrame#programCard QPushButton#install:hover, QFrame#programCard QPushButton#install:focus { background: #2c2459; border-color: #9c8bff; }
+    QPushButton#cardUpdate { background: #57cff4; color: #031419; border-color: #57cff4; font-weight: 650; text-align: center; }
+    QPushButton#cardUpdate:hover { background: #91e3ff; }
+    QFrame#programCard QPushButton#cardRemove { padding: 0px; border-color: transparent; }
+    QPushButton#installMarked { background: #9c8bff; color: #0d0724; border-color: #9c8bff; font-weight: 650; text-align: center; }
+    QPushButton#installMarked:hover { background: #b5a8ff; }
+    QPushButton#installMarked:disabled { background: #202830; color: #aab5c2; border-color: #38434d; }
+    QLineEdit#programSearch { background: rgba(5, 8, 14, 190); border: 1px solid #2f5f80; border-radius: 19px; padding: 8px 10px; color: #f1f6ff; }
+    QLineEdit#programSearch:hover { border-color: #3289ab; }
+    QLineEdit#programSearch:focus { border-color: #57cff4; }
+    QFrame#filterGroup { background: rgba(9, 14, 20, 200); border: 1px solid #1d2c39; border-radius: 11px; }
     QLabel#programTitle { font-size: 15px; font-weight: 600; }
     QLabel#programInfo { font-size: 12px; color: palette(placeholder-text); }
-    QLabel#programText { font-size: 13px; color: #c1c9d2; }
+    QLabel#programText { font-size: 13px; color: #a3b4c6; }
     QFrame#card QPushButton#open, QFrame#card QPushButton#install { padding: 7px 4px; }
     QPushButton#open { background: #10263a; color: #d2f3ff; border-color: #1e4159; text-align: center; font-weight: 600; }
     QPushButton#open:hover { background: #173a56; border-color: #57cff4; }
     QPushButton#open:disabled { background: transparent; color: #89949f; border-color: #2a3035; }
-    QPushButton#cardAction, QPushButton#cardRemove { background: transparent; border-color: #2a3035;
+    QPushButton#cardRemove { background: transparent; border-color: #2a3035;
         padding: 7px 0px; text-align: center; }
-    QPushButton#cardAction:hover { background: #102a40; border-color: #57cff4; }
     QPushButton#cardRemove:hover, QPushButton#cardRemove:focus { background: #3a1a25; border-color: #c06a7c; }
     QPushButton#filter { background: transparent; border-color: transparent; color: #aeb8c2; padding: 8px 12px; }
     QPushButton#filter:hover, QPushButton#filter:focus { border-color: #287b9e; }
     QPushButton#filter:checked { background: #102a40; border-color: #287b9e; color: #d2f3ff; }
+    QFrame#filterGroup QPushButton#filter { padding: 6px 12px; }
+    QPushButton#filter[kind="available"]:checked { background: #1f1a40; border-color: #6c5cc4; color: #ddd6ff; }
     QPushButton#link { background: transparent; border-color: transparent; color: #c1c9d2; padding: 7px 10px; }
     QPushButton#link:hover, QPushButton#link:focus { border-color: #343c44; color: #f1f6ff; }
     QScrollArea#homeScroll QScrollBar:vertical, QScrollArea#readingArea QScrollBar:vertical, QListWidget#historyList QScrollBar:vertical, QPlainTextEdit#completeText QScrollBar:vertical, QScrollArea#programScroll QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
@@ -7306,6 +7463,7 @@ class Window(QWidget):
             self.show_category('apps')
             # Typing right after opening the tab already searches.
             page.search.setFocus()
+            page.check_updates()
 
     def launch_desktop_action(self, action):
         if action == 'uninstall':
@@ -7705,6 +7863,7 @@ class Window(QWidget):
         else:
             if self.programs_page is not None:
                 self.programs_page.stop_catalog_query()
+                self.programs_page.stop_check()
             event.accept()
 
 # Options of the command line and what they ask to a window that is already open.

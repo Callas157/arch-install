@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 3.100.0 — 2026-12-27
+
+- **Programas de cara nova**: cada programa virou um cartão baixo, com o que ele faz, a versão e os botões ao lado. Em tela cheia, a lista inteira cabe sem rolar.
+- **Todos, Instalados e Não instalados**: Disponíveis mudou de nome, porque não dava para saber o que era. Os três ficam juntos, ao lado da busca.
+- **Azul você já tem, roxo falta instalar**: os instalados aparecem primeiro e os outros ficam no fim da lista.
+- **Atualizar só em quem tem versão nova**: a Central procura sozinha quando você abre Programas. Nada é baixado sem você clicar.
+- **Desinstalar aplicativos e Recarregar lista** subiram para o topo, junto dos outros botões.
+- Ícones de Steam, Spotify, Haruna, Gwenview, Okular e qBittorrent mais nítidos.
+
 ## 3.99.5 — 2026-12-27
 
 - **Brave e Brave Origin já vêm com os três botões**: minimizar, maximizar e fechar do próprio navegador aparecem desde a primeira vez que ele abre, na instalação limpa e ao baixar pela Central. Antes, em um sistema novo, podia aparecer só o de fechar até a Central ser aberta.

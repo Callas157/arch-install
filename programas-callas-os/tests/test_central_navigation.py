@@ -601,21 +601,57 @@ class NavigationTests(unittest.TestCase):
                           version='1', size='1 MiB', download='1 MiB') for i in range(4)]
         page.render_cards()
         window.setMinimumSize(1, 1)
-        for width, column in ((900, 2), (690, 2), (480, 0)):
+        for width, index, position in ((1914, 2, (0, 2)), (900, 2, (1, 0)), (690, 2, (2, 0)), (480, 2, (2, 0))):
             window.resize(width, 770)
             APP.processEvents()
-            self.assertEqual(page.grid.getItemPosition(page.grid.indexOf(page.card_widgets[2][1]))[1],
-                             column)
+            self.assertEqual(page.grid.getItemPosition(page.grid.indexOf(page.card_widgets[index][1]))[:2], position)
             self.assertLessEqual(max(card.geometry().right() for _, card in page.card_widgets),
                                  page.scroll.viewport().width())
         buttons = [button.text() or button.toolTip() for button in page.card_widgets[0][1].findChildren(gui.QPushButton)]
-        self.assertEqual(buttons, ['Abrir', 'Atualizar', 'Desinstalar'])
+        self.assertEqual(buttons, ['Atualizar', 'Abrir', 'Desinstalar'])
+        # Atualizar is only on screen for what has a newer version.
+        update = page.card_widgets[0][1].update_action
+        self.assertTrue(update.isHidden())
+        page.found_updates(dict(flatpak=[], parts=0, native=[dict(id=page.apps[0]['name'])], aur=[], others=0, central=[], failed=[]))
+        self.assertFalse(update.isHidden())
+        page.found_updates(dict(flatpak=[], parts=0, native=[], aur=[], others=0, central=[], failed=[]))
+        self.assertTrue(update.isHidden())
         with patch.object(gui.QTimer, 'singleShot'):
             page.uninstall_button.click()
             self.assertIsInstance(window.active_page, gui.UninstallDialog)
             window.active_page.back.click()
         self.assertIsInstance(window.active_page, gui.NativeAppsDialog)
         self.assertEqual(window.category, 'apps')
+
+    def test_installed_programs_come_first_and_newer_versions_are_asked_in_the_background(self):
+        window = gui.Window(); window.show()
+        window.navigate('apps')
+        page = window.active_page
+        row = dict(icon='', description='', version='1')
+        page.apps = [dict(row, id='repo:a', name='a', title='A', source='repo', installed=False),
+                     dict(row, id='flatpak:org.b', name='org.b', title='B', source='flatpak', installed=True),
+                     dict(row, id='extra:c', name='c', title='C', source='extra', installed=True, managed=True, removable=True, desktop='x')]
+        page.catalog_stale = False; page.render_cards(); page.set_catalog_controls()
+        place = lambda index: page.grid.indexOf(page.card_widgets[index][1])
+        self.assertLess(max(place(1), place(2)), place(0))
+        with tempfile.TemporaryDirectory() as folder:
+            helper = Path(folder) / 'extras.py'
+            helper.write_text('import json, sys\nassert sys.argv[1:] == ["--atualizacoes"]\nprint(json.dumps(dict('
+                              'flatpak=[dict(id="org.b", title="B", scope="user")], parts=0, native=[], aur=[], others=0, central=["extra:c"], failed=[])))')
+            with patch.object(gui, 'EXTRAS_HELPER', helper), \
+                    patch.object(gui, 'helper_command', side_effect=lambda path, *args: [sys.executable, str(path), *args]) as command:
+                page.check_updates()
+                self.assertTrue(page.cards.isEnabled())  # The list is not blocked by the question.
+                for _ in range(200):
+                    if page.checking is None: break
+                    QTest.qWait(25)
+                self.assertEqual([page.newer(app) for app in page.apps], [False, True, True])
+                page.check_updates()
+                command.assert_called_once()  # Opening the page again soon does not ask twice.
+        page.show_updates()
+        self.assertTrue(page.search.isHidden() and page.uninstall_button.isHidden())
+        page.show_updates(False)
+        self.assertFalse(page.search.isHidden() or page.uninstall_button.isHidden())
 
     def test_catalog_survives_leaving_and_reentering_programs(self):
         window = gui.Window()
@@ -644,7 +680,7 @@ class NavigationTests(unittest.TestCase):
         def visible(): return [app['id'] for app, card in page.card_widgets if not card.isHidden()]
         QTest.keyClicks(page.search, 'relogio')
         self.assertEqual(visible(), ['1', '2'])
-        self.assertEqual([button.text() for button in page.filters.values()], ['Todos 2', 'Instalados 1', 'Disponíveis 1'])
+        self.assertEqual([button.text() for button in page.filters.values()], ['Todos 2', 'Instalados 1', 'Não instalados 1'])
         page.filters['available'].click()
         self.assertEqual(visible(), ['2'])
         window.navigate('apps')
