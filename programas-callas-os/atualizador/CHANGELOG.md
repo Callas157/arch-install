@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.10 — 2026-12-27
+
+- **Ícone do menu troca no clique**: em Aparência, clique em Callas, Callas grafite ou Bazzite e o menu da dock já muda. Não precisa clicar em Aplicar, e o tema continua o mesmo.
+- **O tema Black traz o próprio ícone**: ao aplicar, o menu passa para o Callas grafite. Os outros temas não mexem no ícone.
+- **O marcado é o que está em uso**: ao abrir a página, a Central mostra qual dos três está no menu.
+
 ## 4.0.9 — 2026-12-27
 
 - **Aparência de cara nova**: cada tema virou uma coluna inclinada, no estilo da tela inicial. Clique em uma e ela abre com a prévia da área de trabalho.

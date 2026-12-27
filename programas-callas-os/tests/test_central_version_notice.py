@@ -440,7 +440,7 @@ esac
                 self.assertFalse(window.notice.isVisibleTo(window))
 
     def test_choices_survive_closing_and_reopening_the_central(self):
-        names = ('wallpapers', 'layout_choice', 'icon_choice', 'lock_choice', 'dolphin_choice')
+        names = ('wallpapers', 'layout_choice', 'lock_choice', 'dolphin_choice')
 
         def reopened():
             window = self.window(portable_gui)
@@ -457,46 +457,88 @@ esac
         self.assertFalse(saved.exists())
         for name in ('layout_choice', 'dolphin_choice'):
             getattr(page, name).click()
-        page.icon_choice.buttons['callas'].click()
         page = reopened()
         page.loaded('{"kvantum": true, "dolphin_glass": false}')
-        self.assertEqual([getattr(page, name).isChecked() for name in names], [False, True, True, False, True])
+        self.assertEqual([getattr(page, name).isChecked() for name in names], [False, True, False, True])
         page.dolphin_choice.click()
-        page.icon_choice.buttons['callas'].click()
         page = reopened()
         page.loaded('{"kvantum": true, "dolphin_glass": true}')
-        self.assertEqual([getattr(page, name).isChecked() for name in names], [False, True, False, False, False])
+        self.assertEqual([getattr(page, name).isChecked() for name in names], [False, True, False, False])
 
-    def test_menu_icon_list_marks_remembers_and_applies_the_choice(self):
+    def test_a_click_on_a_menu_icon_changes_it_right_away(self):
+        appearance = runpy.run_path(str(ROOT / 'atualizador/callas-appearance.py'))
+        for module in (gui, portable_gui):
+            saved = module.choices_file()
+            saved.unlink(missing_ok=True)
+            self.addCleanup(saved.unlink, missing_ok=True)
+            self.assertEqual({name: file for name, (_, file) in module.MENU_ICONS.items()}, appearance['MENU_ICON_FILES'])
+            page = self.appearance_page(module, 'black', 'blue')
+            page.loaded('{"kvantum": true}')
+            page.mark_active('blue')
+            self.assertEqual([button.toolTip() for button in page.icon_choice.buttons.values()],
+                             ['Callas', 'Callas grafite', 'Bazzite'])
+            self.assertEqual(page.icon_choice.name, '')
+            page.theme_buttons.button(1).setChecked(True)
+            page.layout_choice.click()
+            page.icon_choice.buttons['bazzite'].click()
+            self.assertEqual(page.run.call_args.args[0][1:], ['options', 'blue', '--menu-icon', 'bazzite'])
+            self.assertNotIn('menu_icon_in_use', module.saved_choices())
+            # Without the change, the mark goes back.
+            page.run.call_args.kwargs['failed']()
+            self.assertEqual(page.icon_choice.name, '')
+            self.assertFalse(page.icon_choice.buttons['bazzite'].isChecked())
+            page.icon_choice.buttons['bazzite'].click()
+            page.run.call_args.args[1]('')
+            page.run.call_args.args[1]('{"kvantum": true}')
+            self.assertEqual(page.icon_cell.about.text(), 'Bazzite')
+            self.assertIn('trocado para Bazzite', page.feedback.text())
+            # The option touched before is still waiting for its button.
+            self.assertEqual(page.apply_button.text(), 'Aplicar opções')
+            # Clicking the one in use puts it again instead of clearing the mark.
+            page.icon_choice.buttons['bazzite'].click()
+            self.assertTrue(page.icon_choice.buttons['bazzite'].isChecked())
+            self.assertEqual(self.appearance_page(module, 'black').icon_choice.name, 'bazzite')
+
+    def test_only_the_black_theme_brings_its_menu_icon(self):
+        for module in (gui, portable_gui):
+            saved = module.choices_file()
+            saved.unlink(missing_ok=True)
+            self.addCleanup(saved.unlink, missing_ok=True)
+            page = self.appearance_page(module, 'black', 'blue')
+            page.loaded('{"kvantum": true}')
+            page.controller.confirm_action = lambda title, text, accept, label: accept()
+            page.theme_buttons.button(1).setChecked(True)
+            page.apply()
+            self.assertNotIn('--menu-icon', page.run.call_args.args[0])
+            page.theme_buttons.button(0).setChecked(True)
+            page.apply()
+            command = page.run.call_args.args[0]
+            self.assertEqual(command[1:3], ['apply', 'black'])
+            self.assertEqual(command[command.index('--menu-icon') + 1], 'graphite')
+            page.run.call_args.args[1]('')
+            self.assertEqual(page.icon_choice.name, 'graphite')
+            self.assertEqual(module.saved_choices()['menu_icon_in_use'], 'graphite')
+
+    def test_the_menu_icon_in_use_is_read_from_plasma(self):
         saved = portable_gui.choices_file()
         saved.unlink(missing_ok=True)
-        self.addCleanup(saved.unlink, missing_ok=True)
-        appearance = runpy.run_path(str(ROOT / 'atualizador/callas-appearance.py'))
-        self.assertEqual({name: file for name, (_, file) in portable_gui.MENU_ICONS.items()},
-                         appearance['MENU_ICON_FILES'])
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, XDG_CONFIG_HOME=folder):
+            self.assertEqual(portable_gui.menu_icon_in_use(), '')
+            layout = Path(folder) / 'plasma-org.kde.plasma.desktop-appletsrc'
+            layout.write_text('[Containments][2][Applets][3][Configuration][General]\nicon=/icons/callas-kde-menu-black.png\n')
+            self.assertEqual(portable_gui.menu_icon_in_use(), 'graphite')
+            layout.write_text('[General]\nicon=distributor-logo\n')
+            self.assertEqual(portable_gui.menu_icon_in_use(), '')
 
-        def opened():
-            window = self.window(portable_gui)
+    def appearance_page(self, module, *themes):
+        catalog = [{'id': name, 'name': 'Callas ' + name.title(), 'desktop': ''} for name in themes]
+        real = module.read_json_file
+        with patch.object(module, 'read_json_file', lambda path, default: catalog
+                          if path == module.THEME_CATALOG else real(path, default)):
+            window = self.window(module)
             window.navigate('appearance')
-            page = window.active_page
-            page.run = Mock()
-            return page
-        page = opened()
-        self.assertEqual([button.toolTip() for button in page.icon_choice.buttons.values()],
-                         ['Callas', 'Callas grafite', 'Bazzite'])
-        self.assertEqual(page.icon_choice.name, 'callas')
-        self.assertFalse(page.icon_choice.isChecked())
-        page.icon_choice.buttons['bazzite'].click()
-        self.assertTrue(page.icon_choice.isChecked())
-        self.assertEqual(page.icon_cell.about.text(), 'Bazzite')
-        page = opened()
-        self.assertTrue(page.icon_choice.isChecked())
-        self.assertEqual(page.icon_choice.name, 'bazzite')
-        page.themes = [{'id': 'blue', 'name': 'Callas Blue', 'desktop': ''}]
-        page.theme_buttons.checkedId = lambda: 0
-        page.apply()
-        command = page.run.call_args.args[0]
-        self.assertEqual(command[command.index('--menu-icon') + 1], 'bazzite')
+        window.active_page.run = Mock()
+        return window.active_page
 
     def test_options_are_applied_and_undone_without_the_theme(self):
         catalog = [{'id': 'blue', 'name': 'Callas Blue', 'desktop': ''}]
@@ -515,11 +557,11 @@ esac
             page.mark_active('blue')
             self.assertEqual(page.apply_button.text(), 'Aplicar Callas Blue')
             self.assertTrue(page.undo_options.isHidden() and page.apply_options.isHidden())
-            page.icon_choice.buttons['bazzite'].click()
+            page.layout_choice.click()
             self.assertEqual(page.apply_button.text(), 'Aplicar opções')
             page.apply_button.click()
             glass = ['--dolphin', 'off'] if module.PORTABLE else []
-            self.assertEqual(page.run.call_args.args[0][1:], ['options', 'blue', '--menu-icon', 'bazzite', *glass])
+            self.assertEqual(page.run.call_args.args[0][1:], ['options', 'blue', '--layout', *glass])
             page.run.call_args.args[1]('')
             self.assertEqual(page.run.call_args.args[0][1:], ['status'])
             page.run.call_args.args[1](json.dumps({'kvantum': True, 'options_before': {'menu_icon': [
@@ -530,15 +572,14 @@ esac
             page.run.call_args.args[1]('')
             page.run.call_args.args[1]('{"kvantum": true}')
             self.assertEqual(page.icon_choice.name, 'graphite')
-            self.assertEqual(module.saved_choices()['menu_icon_name'], 'graphite')
+            self.assertEqual(module.saved_choices()['menu_icon_in_use'], 'graphite')
             self.assertTrue(page.undo_options.isHidden())
             self.assertEqual(page.apply_button.text(), 'Aplicar Callas Blue')
             # Without a Callas theme in use, the options still go without changing the theme.
             page.mark_active('')
             self.assertFalse(page.apply_options.isHidden())
-            page.icon_choice.buttons['callas'].click()
             page.apply_options.click()
-            self.assertEqual(page.run.call_args.args[0][1:], ['options', 'blue', '--menu-icon', 'callas', *glass])
+            self.assertEqual(page.run.call_args.args[0][1:], ['options', 'blue', '--layout', *glass])
 
     def test_options_offer_kvantum_and_can_turn_the_glass_off(self):
         saved = portable_gui.choices_file()

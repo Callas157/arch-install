@@ -3676,6 +3676,21 @@ MENU_ICONS = {
     'graphite': ('Callas grafite', 'callas-kde-menu-black.png'),
     'bazzite': ('Bazzite', 'bazzite-kde-menu.svg'),
 }
+# Themes with a menu icon of their own; the others leave the menu as it is.
+THEME_MENU_ICONS = {'black': 'graphite'}
+
+
+def menu_icon_in_use():
+    """The icon the Central last put in the menu, or the one Plasma has recorded; '' for any other."""
+    name = saved_choices().get('menu_icon_in_use')
+    if isinstance(name, str): return name if name in MENU_ICONS else ''
+    try:
+        text = kde_config().with_name('plasma-org.kde.plasma.desktop-appletsrc').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return ''
+    used = {Path(value.strip()).name for value in re.findall(r'^icon=(.*)$', text, re.MULTILINE)}
+    found = [name for name, (_, file) in MENU_ICONS.items() if file in used]
+    return found[0] if len(found) == 1 else ''
 
 
 def choices_file():
@@ -3909,11 +3924,12 @@ class HelperPage(QDialog):
         self.content.addWidget(self.feedback)
         self.controls = []
 
-    def run(self, command, callback, *, root=False, failure_prefix=''):
+    def run(self, command, callback, *, root=False, failure_prefix='', failed=None):
         if self.worker is not None:
             return
         if not command[0].is_file():
             self.feedback.setText(failure_prefix + 'O componente necessário ainda não está instalado.')
+            if failed: failed()
             return
         argv = helper_command(*command)
         if root:
@@ -3938,6 +3954,7 @@ class HelperPage(QDialog):
                 control.setEnabled(was_enabled)
             if code:
                 self.feedback.setText(failure_prefix + (error or 'Não foi possível executar a operação.'))
+                if failed: failed()
             else:
                 self.feedback.clear()
                 callback(output)
@@ -4408,12 +4425,12 @@ class OptionCell(QWidget):
 
 
 class IconPicker(QWidget):
-    """The icons of the KDE menu. Clicking the marked one again leaves the menu as it is."""
-    picked = Signal()
+    """The icons of the KDE menu. The marked one is in use, and clicking another puts it there right away."""
+    picked = Signal(str)
 
     def __init__(self):
         super().__init__()
-        self.name, self.marked = next(iter(MENU_ICONS)), False
+        self.name = ''
         self.buttons = {}
         row = QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
         for name, (label, _) in MENU_ICONS.items():
@@ -4421,20 +4438,12 @@ class IconPicker(QWidget):
             button.setIcon(menu_icon(name)); button.setIconSize(QSize(22, 22)); button.setFixedSize(36, 36)
             button.setCheckable(True); button.setToolTip(label); button.setAccessibleName(f'Ícone do menu: {label}')
             button.setCursor(Qt.PointingHandCursor)
-            button.clicked.connect(lambda checked, name=name: self.choose(name, checked))
+            button.clicked.connect(lambda _checked, name=name: self.picked.emit(name))
             row.addWidget(button)
 
-    def show_choice(self, name, marked):
-        if name in MENU_ICONS: self.name = name
-        self.marked = marked
-        for key, button in self.buttons.items(): button.setChecked(marked and key == self.name)
-
-    def choose(self, name, marked=True):
-        self.show_choice(name, marked)
-        self.picked.emit()
-
-    def isChecked(self):
-        return self.marked
+    def show_choice(self, name):
+        self.name = name if name in MENU_ICONS else ''
+        for key, button in self.buttons.items(): button.setChecked(key == self.name)
 
 
 class AreaProgress(QFrame):
@@ -4522,14 +4531,13 @@ class AppearancePage(HelperPage):
         self.wallpapers, self.layout_choice, self.dolphin_choice, self.lock_choice, self.rotate = (
             Switch(name) for name in ('Wallpaper', 'Dock flutuante', 'Vidro no Dolphin', 'Tela de bloqueio', 'Trocar ao ligar'))
         self.icon_choice = IconPicker()
-        saved = saved_choices()
-        self.icon_choice.show_choice(saved.get('menu_icon_name'), saved.get('menu_icon') is True)
+        self.icon_choice.show_choice(menu_icon_in_use())
         self.icon_choice.picked.connect(self.choose_icon)
         self.rotate_wallpaper = QCheckBox('Com o wallpaper', objectName='programCheck')
         self.rotate_wallpaper.setAccessibleName('Trocar também o wallpaper')
         self.rotate_wallpaper.setStyleSheet('font-size: 12px;')
         stays = 'Fica como está'
-        self.icon_cell = OptionCell('Ícone do menu', self.icon_choice, stays)
+        self.icon_cell = OptionCell('Ícone do menu', self.icon_choice, 'Clique para trocar')
         turning = OptionCell('Trocar ao ligar', self.rotate)
         turning.setToolTip('Um tema novo cada vez que o PC liga.')
         turning.words.addWidget(self.rotate_wallpaper)
@@ -4634,29 +4642,55 @@ class AppearancePage(HelperPage):
         self.changed = True
         self.show_choices()
 
-    def choose_icon(self):
-        save_choice('menu_icon_name', self.icon_choice.name)
-        save_choice('menu_icon', self.icon_choice.marked)
-        self.touch()
+    def choose_icon(self, name):
+        """The menu changes at the click; the theme and the options still to be applied stay as they are."""
+        before = self.icon_choice.name
+        if self.worker is not None or not self.themes:
+            self.icon_choice.show_choice(before)
+            return
+        self.icon_choice.show_choice(name)
+        self.show_choices()
+
+        def changed(_):
+            self.icon_applied(name)
+            self.run([APPEARANCE_HELPER, 'status'], told)
+
+        def told(output):
+            self.load_options(json.loads(output))
+            self.feedback.setText(f'Ícone do menu trocado para {MENU_ICONS[name][0]}.')
+
+        def failed():
+            self.icon_choice.show_choice(before)
+            self.show_choices()
+        theme = self.themes[max(0, self.theme_buttons.checkedId())]['id']
+        self.run([APPEARANCE_HELPER, 'options', theme, '--menu-icon', name], changed, failed=failed)
+
+    def icon_applied(self, name):
+        save_choice('menu_icon_in_use', name)
+        self.icon_choice.show_choice(name)
+        self.show_choices()
 
     def in_collection(self):
         return self.active_theme in [theme['id'] for theme in self.themes]
 
     def show_choices(self, *_):
         """The preview, the words and the button follow what is chosen."""
-        marked = self.icon_choice.marked
-        self.desktop_preview.set_options(floating=self.layout_choice.isChecked(),
-                                         menu_icon=menu_icon(self.icon_choice.name) if marked else None,
-                                         glass=self.dolphin_choice.isChecked())
-        self.icon_cell.about.setText(MENU_ICONS[self.icon_choice.name][0] if marked else 'Fica como está')
         index = self.theme_buttons.checkedId()
-        if index >= 0:
-            theme = self.themes[index]
+        theme = self.themes[index] if index >= 0 else {}
+        icon = self.icon_choice.name
+        # The preview of a theme with its own icon shows what applying it will bring.
+        shown = icon if not theme or theme['id'] == self.active_theme else THEME_MENU_ICONS.get(theme['id'], icon)
+        self.desktop_preview.set_options(floating=self.layout_choice.isChecked(),
+                                         menu_icon=menu_icon(shown) if shown else None,
+                                         glass=self.dolphin_choice.isChecked())
+        self.icon_cell.about.setText(MENU_ICONS[icon][0] if icon else 'Clique para trocar')
+        if theme:
             only = theme['id'] == self.active_theme and self.changed
             self.apply_button.setText('Aplicar opções' if only else 'Aplicar ' + theme['name'].removesuffix(' Glass'))
             self.apply_button.setToolTip('Muda só as opções. O tema continua o mesmo.' if only else
-                                         'Muda as cores, os ícones e o que estiver ligado embaixo.')
-        chosen = [self.wallpapers, self.layout_choice, self.icon_choice, *([self.lock_choice] if PORTABLE else [])]
+                                         'Muda as cores, os ícones e o que estiver ligado embaixo.' + (
+                                             ' O menu recebe o ícone deste tema.' if theme['id'] in THEME_MENU_ICONS else ''))
+        chosen = [self.wallpapers, self.layout_choice, *([self.lock_choice] if PORTABLE else [])]
         # With a Callas theme in use, the main button already knows when only the options changed.
         self.apply_options.setVisible(bool(self.themes) and not self.first_reading and not self.in_collection() and (
             any(choice.isChecked() for choice in chosen)
@@ -4696,8 +4730,6 @@ class AppearancePage(HelperPage):
             command.append('--layout')
         if self.wallpapers.isChecked():
             command.append('--desktop')
-        if self.icon_choice.isChecked():
-            command += ['--menu-icon', self.icon_choice.name]
         message = 'Alterações aplicadas. O tema continua o mesmo.'
         install = False
         if PORTABLE:
@@ -4726,11 +4758,9 @@ class AppearancePage(HelperPage):
 
         def reverted(_):
             # The marks follow what came back, or the next Aplicar would redo the change.
-            icons = {Path(menu['icon']).name for panel in before.get('menu_icon', []) for menu in panel['menus']}
-            for name, (_, file) in MENU_ICONS.items():
-                if icons == {file}:
-                    self.icon_choice.show_choice(name, self.icon_choice.marked)
-                    save_choice('menu_icon_name', name)
+            if 'menu_icon' in before:
+                icons = {Path(menu['icon']).name for panel in before['menu_icon'] for menu in panel['menus']}
+                self.icon_applied(next((name for name, (_, file) in MENU_ICONS.items() if icons == {file}), ''))
             if 'dolphin' in before:
                 self.dolphin_choice.setChecked(before['dolphin'])
                 save_choice('dolphin', before['dolphin'])
@@ -4802,13 +4832,20 @@ class AppearancePage(HelperPage):
         theme = self.themes[index]
         desktop = [APPEARANCE_HELPER, 'apply', theme['id'], '--colors']
         login = [APPEARANCE_HELPER, 'sddm', theme['id']]
+
+        def apply_desktop(then):
+            def applied(_):
+                if icon: self.icon_applied(icon)
+                then()
+            self.run(desktop, applied)
         activate = not (GLASS_SDDM.is_file() or GLASS_SDDM_AFTER_LEGACY.is_file())
         if activate:
             login.append('--activate')
         if self.layout_choice.isChecked():
             desktop.append('--layout')
-        if self.icon_choice.isChecked():
-            desktop += ['--menu-icon', self.icon_choice.name]
+        icon = THEME_MENU_ICONS.get(theme['id'])
+        if icon:
+            desktop += ['--menu-icon', icon]
         if self.wallpapers.isChecked():
             desktop.append('--desktop')
         if PORTABLE:
@@ -4818,7 +4855,7 @@ class AppearancePage(HelperPage):
             glass = self.dolphin_choice.isChecked()
             desktop += ['--dolphin', 'on' if glass else 'off']
             if not glass or not self.needs_glass():
-                self.run(desktop, lambda _: self.reload(theme['name'] + ' aplicado.'))
+                apply_desktop(lambda: self.reload(theme['name'] + ' aplicado.'))
                 return
             if self.controller.wait_for_operation(): return
             text = 'O vidro no Dolphin precisa do Kvantum. Aplicar o tema e instalar esse pacote agora?'
@@ -4826,7 +4863,7 @@ class AppearancePage(HelperPage):
                 text += '\n\nNeste sistema, o pacote é acrescentado à imagem e o vidro aparece depois de reiniciar.'
             self.controller.confirm_action(
                 f"Aplicar {theme['name']}?", text,
-                lambda: self.run(desktop, lambda _: self.reload(
+                lambda: apply_desktop(lambda: self.reload(
                     theme['name'] + ' aplicado.', lambda: self.controller.start(GLASS_ACTION, stay=True))),
                 'Aplicar e instalar')
             return
@@ -4835,13 +4872,13 @@ class AppearancePage(HelperPage):
                     if self.wallpapers.isChecked()
                     else 'Aparência aplicada.')
 
-        def sync_login(_):
+        def sync_login():
             self.mark_active(theme['id'])
             self.run(login, lambda _: self.reload(feedback),
                      root=True, failure_prefix='Área de trabalho atualizada. Tela de login: ')
 
         def apply_both():
-            self.run(desktop, sync_login)
+            apply_desktop(sync_login)
 
         if activate:
             self.controller.confirm_action(
@@ -4860,10 +4897,13 @@ class AppearancePage(HelperPage):
         self.run([APPEARANCE_HELPER, 'status'], refreshed)
 
     def restore(self):
+        def restored(_):
+            self.icon_applied('')
+            self.reload('Aparência anterior restaurada.')
         self.controller.confirm_action(
             'Voltar à aparência anterior',
             'Restaurar as cores, os ícones, o painel e os wallpapers que você usava antes do primeiro tema do Callas?',
-            lambda: self.run([APPEARANCE_HELPER, 'restore'], lambda _: self.reload('Aparência anterior restaurada.')),
+            lambda: self.run([APPEARANCE_HELPER, 'restore'], restored),
             'Restaurar')
 
     def save_rotation(self):

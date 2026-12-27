@@ -67,7 +67,7 @@ class CentralGlassTests(unittest.TestCase):
             page.apply_button.click()
             window.finish_confirmation(True)
         args, finished = page.run.call_args.args
-        self.assertEqual(args, [gui.APPEARANCE_HELPER, 'apply', 'black', '--colors'])
+        self.assertEqual(args, [gui.APPEARANCE_HELPER, 'apply', 'black', '--colors', '--menu-icon', 'graphite'])
         finished('')
         self.assertEqual(page.run.call_args.args[0],
                          [gui.APPEARANCE_HELPER, 'sddm', 'black', '--activate'])
@@ -162,7 +162,7 @@ class CentralGlassTests(unittest.TestCase):
         window.resize(900, 770)
         window.show()
         APP.processEvents()
-        self.assertFalse(page.icon_choice.isChecked())
+        self.assertEqual(page.icon_choice.name, '')
         choices = (page.wallpapers, page.layout_choice, page.icon_choice, page.rotate, page.rotate_wallpaper)
         for choice in choices:
             self.assertTrue(choice.isVisible())
