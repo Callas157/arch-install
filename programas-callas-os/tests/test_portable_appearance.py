@@ -182,9 +182,21 @@ class PortableAppearanceTests(unittest.TestCase):
                 red, green, blue = map(int, line.partition('=')[2].split(','))
                 self.assertTrue(red == green == blue <= 26, line)
         panel = (self.data / 'plasma/desktoptheme/Callas-black/widgets/panel-background.svg').read_text()
-        self.assertIn('fill="#0a0a0a" fill-opacity="0.92"', panel)
+        self.assertIn('fill="#0a0a0a" fill-opacity="0.60"', panel)
         panel = (self.data / 'plasma/desktoptheme/Callas-violet/widgets/panel-background.svg').read_text()
-        self.assertIn('fill-opacity="0.76"', panel)
+        self.assertIn('fill-opacity="0.60"', panel)
+
+    def test_a_new_version_redraws_the_theme_in_use_only_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / 'config'
+            config.mkdir()
+            (config / 'plasmarc').write_text('[Theme]\nname=Callas-black\n')
+            session = self.module.Session(config, Path(folder) / 'state')
+            with patch.object(session, 'run') as run, patch.object(self.module.time, 'sleep'):
+                session.refresh()
+                session.refresh()
+            themes = [call.args[0][1] for call in run.call_args_list if call.args[0][0] == 'plasma-apply-desktoptheme']
+            self.assertEqual(themes, ['breeze-dark', 'Callas-black'])
 
     def test_black_folders_are_graphite_and_every_theme_covers_dolphin_titlebar(self):
         self.provision()

@@ -35,11 +35,10 @@ PLASMA_SURFACES = {
     'crimson': ('#47272f', '#342128'),
     'black': ('#0a0a0a', '#050505'),
 }
-# Panel, popup and Dolphin opacity. Black needs more, or a bright wallpaper turns it grey.
-GLASS_OPACITY = {'black': ('0.92', '0.95', '.90')}
+# Panel, popup and Dolphin opacity. The preview in the Central draws with these same values.
+GLASS_OPACITY = ('0.60', '0.80', '.52')
 # Folder base, front and edge colours; the other themes use their accent.
 FOLDER_COLORS = {'black': ('#262626', '#525252', '#9e9e9e')}
-DEFAULT_OPACITY = ('0.76', '0.88', '.66')
 BLUE_DESKTOP = 'wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg'
 BLUE_GREETER = 'login/background.png'
 DARK_GREETER = 'wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png'
@@ -52,7 +51,7 @@ SDDM_MAIN_CONFIG = Path('/etc/sddm.conf')
 SDDM_SYSTEM_CONFIG = Path('/usr/lib/sddm/sddm.conf.d')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
 SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
-VISUAL_REVISION = 8
+VISUAL_REVISION = 9
 MENU_ICON = Path('/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png')
 # The first one is the default. The Central offers them all, with the names in MENU_ICONS there.
 MENU_ICON_FILES = {'callas': 'callas-kde-menu.png', 'graphite': 'callas-kde-menu-black.png',
@@ -464,7 +463,7 @@ def provision_themes(stage, share, art, search):
         atomic(style / 'colors', scheme(theme).encode())
         panel, menu = PLASMA_SURFACES[theme]
         art['install'](stage, share, theme, THEMES[theme], panel=panel, menu=menu, write=atomic, search=search,
-                       opacity=GLASS_OPACITY.get(theme, DEFAULT_OPACITY)[:2], folders=FOLDER_COLORS.get(theme))
+                       opacity=GLASS_OPACITY[:2], folders=FOLDER_COLORS.get(theme))
         package_id = f'org.callasos.glass.{theme}'
         package = share / 'plasma/look-and-feel' / package_id
         metadata['KPackageStructure'] = 'Plasma/LookAndFeel'
@@ -485,7 +484,7 @@ def write_catalog(resources):
          'login': str(wallpaper(ASSETS, theme, 'login')),
          'accent': accent, 'background': background, 'highlight': highlight,
          'surface': mix(background, accent, .04),
-         'opacity': GLASS_OPACITY.get(theme, DEFAULT_OPACITY)[2],
+         'opacity': GLASS_OPACITY[2], 'panel_opacity': GLASS_OPACITY[0],
          'panel': PLASMA_SURFACES[theme][0], 'menu': PLASMA_SURFACES[theme][1]}
         for theme, (name, accent, background, highlight) in THEMES.items()
     ]
@@ -1187,6 +1186,28 @@ class Session:
                 detail = getattr(error, 'stderr', None) or str(error)
                 print(detail.strip(), flush=True)
 
+    def refresh(self):
+        """Show the drawings of a new version without waiting for the next login."""
+        with self.lock():
+            state = self.read()
+            config = ConfigParser(interpolation=None, strict=False)
+            try:
+                config.read(self.config / 'plasmarc', encoding='utf-8')
+                current = config.get('Theme', 'name', fallback='')
+            except (OSError, ConfigError, UnicodeError):
+                current = ''
+            if state.get('glass_revision', 0) >= VISUAL_REVISION or current.removeprefix('Callas-') not in THEMES:
+                return
+            # Plasma only reads the drawings again when the theme changes.
+            self.run(['plasma-apply-desktoptheme', 'breeze-dark'])
+            try:
+                time.sleep(1)
+            finally:
+                self.run(['plasma-apply-desktoptheme', current])
+            if DOLPHIN_LAUNCHER.is_file():
+                self.run([str(DOLPHIN_LAUNCHER), '--refresh-glass'])
+            self.write({**state, 'glass_revision': VISUAL_REVISION})
+
     def rotate(self, boot_id):
         with self.lock():
             state = self.read()
@@ -1312,6 +1333,8 @@ def portable_main(args):
         session.autostart(args.enabled == 'on')
     elif args.command == 'startup':
         session.startup_when_ready(boot_id)
+    elif args.command == 'refresh':
+        session.refresh()
     elif args.command == 'restore':
         session.restore_portable()
     elif args.command == 'status':
@@ -1354,7 +1377,7 @@ def main():
     activation.add_argument('--deactivate', action='store_true')
     commands.add_parser('lock-monitor', help='Tela que pede a senha no bloqueio.').add_argument('output')
     for option in ('startup', 'status', 'mark-clean', 'migrate-menu-icon', 'migrate-lock-wallpaper', 'refresh-lock-style',
-                   'restore', 'restore-options'):
+                   'refresh', 'restore', 'restore-options'):
         commands.add_parser(option)
     args = parser.parse_args()
     try:
@@ -1402,6 +1425,8 @@ def main():
             session.set_rotation(args.enabled == 'on', args.wallpaper == 'on', boot_id=boot_id)
         elif args.command == 'startup':
             session.startup_when_ready(boot_id)
+        elif args.command == 'refresh':
+            session.refresh()
         elif args.command == 'migrate-lock-wallpaper':
             session.migrate_lock_wallpaper()
         elif args.command == 'migrate-menu-icon':

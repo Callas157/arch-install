@@ -49,8 +49,7 @@ class DolphinGlassTests(unittest.TestCase):
             self.assertLess(float(glass.get('fill-opacity')), .72)
             self.assertEqual(elements['dock-normal'].get('style'), 'fill:#252329')
             toolbar = config.get('Toolbar', 'interior.element')
-            self.assertEqual(elements[f'{toolbar}-normal'].get('fill'), '#3a2f26')
-            self.assertIsNone(elements[f'{toolbar}-normal'].get('fill-opacity'))
+            self.assertEqual(elements[f'{toolbar}-normal'].get('fill-opacity'), '0')
 
             selection = config.get('ItemView', 'interior.element')
             self.assertEqual(config.get('ItemView', 'frame.element'), selection)

@@ -4133,12 +4133,14 @@ class ThemePreview(QWidget):
         self.accent = QColor('#67c7ff')
         self.surface = QColor('#10192d')
         self.floating = self.glass = False
+        self.window_opacity, self.panel_opacity = .52, .6
         self.menu_icon = None
         self.lean = 0  # The slope of the column that shows it.
         self.in_use = False
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
 
-    def set_theme(self, filename, accent, surface):
+    def set_theme(self, filename, accent, surface, *, window=.52, panel=.6):
+        self.window_opacity, self.panel_opacity = float(window), float(panel)
         self.image = picture(filename)
         # Reduced and stretched again, the picture becomes what is seen through the glass.
         self.blurred = QPixmap() if self.image.isNull() else self.image.scaled(
@@ -4218,7 +4220,7 @@ class ThemePreview(QWidget):
         window = QRectF(room.center().x() - wide / 2, room.top() + max(42, room.height() * .1), wide, 0)
         window.setBottom(room.top() + min(room.height() * .73, room.height() - 66))
         shape = QPainterPath(); shape.addRoundedRect(window, 11, 11)
-        self.paint_glass(painter, shape, area, .52 if self.glass else .97)
+        self.paint_glass(painter, shape, area, self.window_opacity if self.glass else .97)
         small, tight = window.width() < 430, window.width() < 280
         size = 10 if small else 12
         bar = 24 if small else 30
@@ -4259,7 +4261,7 @@ class ThemePreview(QWidget):
         panel = (QRectF(room.center().x() - wide / 2, area.bottom() - height - 14, wide, height) if self.floating
                  else QRectF(area.left() - 4, area.bottom() - height, area.width() + 8, height + 4))
         shape = QPainterPath(); shape.addRoundedRect(panel, 13 if self.floating else 0, 13 if self.floating else 0)
-        self.paint_glass(painter, shape, area, .6)
+        self.paint_glass(painter, shape, area, self.panel_opacity)
         painter.setPen(Qt.NoPen)
         middle = panel.top() + height / 2
         left = panel.left() + 13 if self.floating else area.left() + 22
@@ -4785,7 +4787,8 @@ class AppearancePage(HelperPage):
         desktop = theme['desktop']
         accent = theme.get('accent', '#67c7ff')
         background = theme.get('background', '#10192d')
-        self.desktop_preview.set_theme(desktop, accent, theme.get('panel', background))
+        self.desktop_preview.set_theme(desktop, accent, theme.get('panel', background),
+                                       window=theme.get('opacity', .52), panel=theme.get('panel_opacity', .6))
         self.login_preview.set_theme(str(LOCK_WALLPAPER if PORTABLE else LOGIN_WALLPAPER), accent, background)
         self.fan.open(index)
         self.show_in_use()
@@ -8578,6 +8581,10 @@ def main():
         # The Smart Video already installed also receives what the new version changed.
         video = helper_command(EXTRAS_HELPER, '--videos-renovar')
         QTimer.singleShot(5000, window, lambda: QProcess.startDetached(video[0], video[1:]))
+    if APPEARANCE_HELPER.is_file():
+        # The drawings of a new version show up without waiting for the next login.
+        glass = helper_command(APPEARANCE_HELPER, 'refresh')
+        QTimer.singleShot(7000, window, lambda: QProcess.startDetached(glass[0], glass[1:]))
     if not PORTABLE and Path(MONITORS_HELPER).is_file():
         # Overlays, login and lock screens follow the main screen without waiting for the next login.
         screens = helper_command(MONITORS_HELPER, '--session')

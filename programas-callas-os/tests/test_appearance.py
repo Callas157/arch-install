@@ -454,7 +454,7 @@ class AppearanceTests(unittest.TestCase):
         style = root / 'usr/local/share/plasma/desktoptheme/Callas-sunset'
         dialog = (style / 'translucent/dialogs/background.svg').read_text()
         self.assertIn('id="mask-topleft"', dialog)
-        self.assertIn('fill-opacity="0.88"', dialog)
+        self.assertIn('fill-opacity="0.80"', dialog)
         panel = (style / 'translucent/widgets/panel-background.svg').read_text()
         self.assertIn('id="hint-top-margin" width="12" height="6"', panel)
         themes = json.loads((catalog / 'catalog.json').read_text())

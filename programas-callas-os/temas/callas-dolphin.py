@@ -113,7 +113,6 @@ def configure(kvantum, palette, *, template=TEMPLATE):
     hover = blend(background, '#ffffff', .11)
     border = blend(background, '#ffffff', .15)
     shadow = blend(background, '#000000', .20)
-    toolbar = blend(background, accent, .10)
 
     # Derive locally from the flat Arc Dark theme installed by Arch's Kvantum package.
     config = settings(template / f'{TEMPLATE_NAME}.kvconfig')
@@ -162,7 +161,8 @@ def configure(kvantum, palette, *, template=TEMPLATE):
                      lambda match: colors.get(match[0].lower(), match[0]), artwork)
     # Keep only this SVG surface translucent, leaving Qt's window opacity at 100%.
     glass = f'<rect id="callas-window-normal" width="32" height="32" fill="{background}" fill-opacity="{opacity}"/>'
-    toolbar_svg = f'<rect id="callas-toolbar-normal" width="32" height="32" fill="{toolbar}"/>'
+    # The toolbar shows the same glass as the rest of the window.
+    toolbar_svg = f'<rect id="callas-toolbar-normal" width="32" height="32" fill="{background}" fill-opacity="0"/>'
     selection = selection_svg(accent, blend(background, accent, .20))
     output = StringIO()
     config.write(output, space_around_delimiters=False)
@@ -183,7 +183,7 @@ def blur_available():
     result = subprocess.run([
         'gdbus', 'call', '--session', '--dest', 'org.kde.KWin', '--object-path', '/Effects',
         '--method', 'org.kde.kwin.Effects.isEffectLoaded', 'blur',
-    ], text=True, capture_output=True, timeout=3)
+    ], text=True, capture_output=True, timeout=10)
     return result.returncode == 0 and 'true' in result.stdout
 
 

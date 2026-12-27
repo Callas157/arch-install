@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.11 — 2026-12-27
+
+- **Vidro de verdade no Dolphin e na dock**: os seis temas ficaram bem mais transparentes, o Black também. A barra de ferramentas do Dolphin mostra o mesmo vidro do resto da janela.
+- **A prévia usa os valores do sistema**: a transparência da Aparência agora é a mesma aplicada no Dolphin e na dock.
+- **Aparece sem sair da conta**: ao atualizar, a dock muda sozinha. Se o Dolphin estiver aberto, feche e abra de novo.
+
 ## 4.0.10 — 2026-12-27
 
 - **Ícone do menu troca no clique**: em Aparência, clique em Callas, Callas grafite ou Bazzite e o menu da dock já muda. Não precisa clicar em Aplicar, e o tema continua o mesmo.
