@@ -455,13 +455,14 @@ esac
         page.loaded('{"kvantum": true}')
         self.assertFalse(any(getattr(page, name).isChecked() for name in names))
         self.assertFalse(saved.exists())
-        for name in ('layout_choice', 'dolphin_choice', 'icon_choice'):
+        for name in ('layout_choice', 'dolphin_choice'):
             getattr(page, name).click()
+        page.icon_choice.buttons['callas'].click()
         page = reopened()
         page.loaded('{"kvantum": true, "dolphin_glass": false}')
         self.assertEqual([getattr(page, name).isChecked() for name in names], [False, True, True, False, True])
         page.dolphin_choice.click()
-        page.icon_choice.click()
+        page.icon_choice.buttons['callas'].click()
         page = reopened()
         page.loaded('{"kvantum": true, "dolphin_glass": true}')
         self.assertEqual([getattr(page, name).isChecked() for name in names], [False, True, False, False, False])
@@ -481,17 +482,16 @@ esac
             page.run = Mock()
             return page
         page = opened()
-        self.assertEqual([page.icon_list.itemText(index) for index in range(page.icon_list.count())],
+        self.assertEqual([button.toolTip() for button in page.icon_choice.buttons.values()],
                          ['Callas', 'Callas grafite', 'Bazzite'])
-        self.assertEqual(page.icon_list.currentData(), 'callas')
+        self.assertEqual(page.icon_choice.name, 'callas')
         self.assertFalse(page.icon_choice.isChecked())
-        page.icon_list.setCurrentIndex(2)
-        page.icon_list.activated.emit(2)
+        page.icon_choice.buttons['bazzite'].click()
         self.assertTrue(page.icon_choice.isChecked())
-        self.assertIn('ícone do menu', page.summary.text())
+        self.assertEqual(page.icon_cell.about.text(), 'Bazzite')
         page = opened()
         self.assertTrue(page.icon_choice.isChecked())
-        self.assertEqual(page.icon_list.currentData(), 'bazzite')
+        self.assertEqual(page.icon_choice.name, 'bazzite')
         page.themes = [{'id': 'blue', 'name': 'Callas Blue', 'desktop': ''}]
         page.theme_buttons.checkedId = lambda: 0
         page.apply()
@@ -512,11 +512,12 @@ esac
             page = window.active_page
             page.run = Mock()
             page.loaded('{"kvantum": true}')
-            self.assertFalse(page.apply_options.isEnabled())
-            self.assertFalse(page.undo_options.isEnabled())
-            page.icon_list.setCurrentIndex(2)
-            page.icon_list.activated.emit(2)
-            page.apply_options.click()
+            page.mark_active('blue')
+            self.assertEqual(page.apply_button.text(), 'Aplicar Callas Blue')
+            self.assertTrue(page.undo_options.isHidden() and page.apply_options.isHidden())
+            page.icon_choice.buttons['bazzite'].click()
+            self.assertEqual(page.apply_button.text(), 'Aplicar opções')
+            page.apply_button.click()
             glass = ['--dolphin', 'off'] if module.PORTABLE else []
             self.assertEqual(page.run.call_args.args[0][1:], ['options', 'blue', '--menu-icon', 'bazzite', *glass])
             page.run.call_args.args[1]('')
@@ -528,9 +529,16 @@ esac
             self.assertEqual(page.run.call_args.args[0][1:], ['restore-options'])
             page.run.call_args.args[1]('')
             page.run.call_args.args[1]('{"kvantum": true}')
-            self.assertEqual(page.icon_list.currentData(), 'graphite')
+            self.assertEqual(page.icon_choice.name, 'graphite')
             self.assertEqual(module.saved_choices()['menu_icon_name'], 'graphite')
-            self.assertFalse(page.undo_options.isEnabled())
+            self.assertTrue(page.undo_options.isHidden())
+            self.assertEqual(page.apply_button.text(), 'Aplicar Callas Blue')
+            # Without a Callas theme in use, the options still go without changing the theme.
+            page.mark_active('')
+            self.assertFalse(page.apply_options.isHidden())
+            page.icon_choice.buttons['callas'].click()
+            page.apply_options.click()
+            self.assertEqual(page.run.call_args.args[0][1:], ['options', 'blue', '--menu-icon', 'callas', *glass])
 
     def test_options_offer_kvantum_and_can_turn_the_glass_off(self):
         saved = portable_gui.choices_file()
@@ -554,9 +562,9 @@ esac
         page.run.call_args.args[1]('')
         page.run.call_args.args[1]('{"kvantum": false, "dolphin_glass": true}')
         window.start.assert_called_once_with('dolphin-glass', stay=True)
-        self.assertFalse(page.apply_options.isEnabled())
+        self.assertTrue(page.apply_options.isHidden())
         page.dolphin_choice.click()
-        self.assertTrue(page.apply_options.isEnabled())
+        self.assertFalse(page.apply_options.isHidden())
         page.apply_options.click()
         self.assertEqual(page.run.call_args.args[0][-2:], ['--dolphin', 'off'])
 

@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 4.0.9 — 2026-12-27
+
+- **Aparência de cara nova**: cada tema virou uma coluna inclinada, no estilo da tela inicial. Clique em uma e ela abre com a prévia da área de trabalho.
+- **Um botão só para aplicar**: ele diz o que vai fazer, como Aplicar Sunset. Se você mexeu só nas opções do tema em uso, ele vira Aplicar opções e não troca o tema.
+- **Opções em uma linha**: wallpaper, dock, vidro, ícone do menu, tela de bloqueio e troca ao ligar. Embaixo de cada uma está escrito o que vai acontecer.
+- **Ícone do menu à vista**: os três aparecem lado a lado. Clique de novo no marcado para deixar o menu como está.
+- **Tela de bloqueio em tamanho grande**: troque a prévia no topo da página. No Callas OS, é a tela de login.
+
 ## 4.0.8 — 2026-12-27
 
 - **O tema baixa o que falta ali mesmo**: ao aplicar um tema com vidro no Dolphin, o andamento aparece na própria Aparência. A Central não leva mais você para o Histórico.

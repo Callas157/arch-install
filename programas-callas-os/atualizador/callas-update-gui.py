@@ -151,8 +151,8 @@ if __name__ == '__main__' and __spec__ is None:
                               str(compiled_folder()), *sys.argv[1:]])
 
 from shiboken6 import isValid
-from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QFileSystemWatcher, QProcess, QProcessEnvironment
-from PySide6.QtGui import QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QBrush, QImage, QRadialGradient
+from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QFileSystemWatcher, QProcess, QProcessEnvironment, QVariantAnimation, QEasingCurve
+from PySide6.QtGui import QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QBrush, QImage, QRadialGradient, QRegion
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
     QGridLayout, QPushButton, QComboBox, QLabel, QProgressBar, QPlainTextEdit, QFrame,
@@ -1551,8 +1551,8 @@ class WrappingHeader(QWidget):
             return sum(max(widget.sizeHint().width(), 280 if isinstance(widget, QLineEdit) else 0) + 8 for widget in widgets)
         if not tools or width([*start, *tools, *actions, *end]) <= room:
             shape = ([*start, *tools, None, *actions, *end], [], [])
-        elif width([*start, *actions[1:], *end]) <= room and width([*tools, actions[0]]) <= room:
-            shape = ([*start, None, *actions[1:], *end], [*tools, None, actions[0]], [])
+        elif width([*start, *actions[1:], *end]) <= room and width([*tools, *actions[:1]]) <= room:
+            shape = ([*start, None, *actions[1:], *end], [*tools, None, *actions[:1]], [])
         else:
             shape = ([*start, None, *end], [*tools, None], [*actions, None])
         if shape == self.shape: return
@@ -3622,6 +3622,10 @@ CENTRAL_STYLE = '''
     QPushButton#filter:hover, QPushButton#filter:focus { border-color: #287b9e; }
     QPushButton#filter:checked { background: #102a40; border-color: #287b9e; color: #d2f3ff; }
     QFrame#filterGroup QPushButton#filter { padding: 6px 12px; }
+    QLabel#optionTitle { font-size: 14px; font-weight: 600; }
+    QToolButton#menuIcon { background: #0b1118; border: 1px solid #263542; border-radius: 9px; }
+    QToolButton#menuIcon:hover, QToolButton#menuIcon:focus { border-color: #287b9e; }
+    QToolButton#menuIcon:checked { border: 2px solid #57cff4; background: #102a40; }
     QPushButton#filter[kind="available"]:checked { background: #1f1a40; border-color: #6c5cc4; color: #ddd6ff; }
     QPushButton#link { background: transparent; border-color: transparent; color: #c1c9d2; padding: 7px 10px; }
     QWidget#removalPage QLineEdit#programSearch { border-color: #7a4450; }
@@ -3874,7 +3878,7 @@ class Feedback(QLabel):
 
 class HelperPage(QDialog):
     def __init__(self, title, parent, *, show_back=True, icon='preferences-desktop-theme',
-                 description='Prévia e configuração dos temas Glass.', inside=False):
+                 description='Prévia e configuração dos temas Glass.', inside=False, banner=True):
         super().__init__(parent)
         self.worker = None
         outer = QVBoxLayout(self)
@@ -3895,7 +3899,7 @@ class HelperPage(QDialog):
             scroll.viewport().setAutoFillBackground(False); surface.setAutoFillBackground(False)
             self.content.addWidget(QLabel(title, objectName='panelTitle'))
             self.content.addWidget(QLabel(description, objectName='subtitle'))
-        else:
+        elif banner:
             page_heading(self.content, title, icon, description,
                          back=back_button(self.reject) if show_back else None)
         self.feedback = Feedback()
@@ -4108,16 +4112,21 @@ class ThemePreview(QWidget):
     def __init__(self, *, login=False):
         super().__init__()
         self.login = login
-        self.image = QPixmap()
+        self.image, self.blurred = QPixmap(), QPixmap()
         self.accent = QColor('#67c7ff')
         self.surface = QColor('#10192d')
         self.floating = self.glass = False
         self.menu_icon = None
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setMinimumHeight(88 if login else 210)
+        self.lean = 0  # The slope of the column that shows it.
+        self.in_use = False
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
 
     def set_theme(self, filename, accent, surface):
         self.image = picture(filename)
+        # Reduced and stretched again, the picture becomes what is seen through the glass.
+        self.blurred = QPixmap() if self.image.isNull() else self.image.scaled(
+            44, 44, Qt.KeepAspectRatio, Qt.SmoothTransformation).scaled(
+            self.image.size() / 4, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
         self.accent = QColor(accent)
         self.surface = QColor(surface)
         self.update()
@@ -4134,17 +4143,34 @@ class ThemePreview(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        area = QRectF(self.rect())
-        shape = QPainterPath()
-        shape.addRoundedRect(area, 11, 11)
+        area = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        shape = plate_shape(area, self.lean, 14)
         painter.setClipPath(shape)
         painter.fillRect(area, self.palette().color(QPalette.Base))
         cover(painter, area, self.image)
-        if self.login:
-            self.paint_lock(painter, area)
-        else:
-            self.paint_window(painter, area)
-            self.paint_panel(painter, area)
+        # The desktop stays between the two slanted sides.
+        room = area.adjusted(self.lean, 0, -self.lean, 0)
+        if room.width() > 150:
+            if self.login:
+                self.paint_lock(painter, area)
+            else:
+                self.paint_window(painter, room, area)
+                self.paint_panel(painter, room, area)
+            if self.in_use: paint_badge(painter, QPointF(area.left() + self.lean + 14, area.top() + 12), self.font())
+        painter.setClipping(False)
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(QColor(self.accent).lighter(118), 2.4))
+        painter.drawPath(shape)
+
+    def paint_glass(self, painter, shape, area, opacity):
+        """A surface of the desktop, with the wallpaper blurred behind it."""
+        painter.save()
+        painter.setClipPath(shape, Qt.IntersectClip)
+        cover(painter, area, self.blurred)
+        painter.fillPath(shape, self.tinted(opacity))
+        painter.restore()
+        painter.setPen(QPen(QColor(255, 255, 255, 42), 1)); painter.setBrush(Qt.NoBrush)
+        painter.drawPath(shape)
 
     def paint_lock(self, painter, area):
         font = QFont(self.font())
@@ -4163,73 +4189,95 @@ class ThemePreview(QWidget):
         for dot in range(6):
             painter.drawEllipse(QPointF(middle.x() - 25 + dot * 10, field.center().y()), 2, 2)
 
-    def paint_window(self, painter, area):
-        """A folder window in the colours of the theme."""
-        window = QRectF(area.width() * .16, area.height() * .13, area.width() * .56, area.height() * .56)
-        painter.setPen(QPen(QColor(255, 255, 255, 38), 1))
-        painter.setBrush(self.tinted(.58 if self.glass else .97))
-        painter.drawRoundedRect(window, 9, 9)
+    def write(self, painter, area, text, pixels, align=Qt.AlignCenter):
+        font = QFont(self.font()); font.setPixelSize(pixels); painter.setFont(font)
+        painter.setPen(QColor('#e6edf5'))
+        painter.drawText(area, align | Qt.AlignVCenter, QFontMetrics(font).elidedText(text, Qt.ElideRight, int(area.width())))
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(255, 255, 255, 90))
-        for index in range(3):
-            painter.drawEllipse(QPointF(window.right() - 12 - index * 12, window.top() + 11), 2.5, 2.5)
-        side = QRectF(window.left() + 9, window.top() + 24, window.width() * .22, window.height() - 34)
-        for index in range(4):
-            line = QRectF(side.left(), side.top() + index * 17, side.width() * (1 if index == 0 else .8), 11)
-            painter.setBrush(self.accent if index == 0 else QColor(255, 255, 255, 40))
-            painter.drawRoundedRect(line, 4, 4)
-        left = side.right() + 16
-        width = (window.right() - left - 12) / 4
-        folder = min(width - 10, 34)
-        for index in range(8):
-            x, y = left + index % 4 * width, window.top() + 26 + index // 4 * (folder + 18)
-            if y + folder > window.bottom() - 6:
-                break
-            painter.setBrush(self.accent)
-            painter.drawRoundedRect(QRectF(x, y, folder * .5, folder * .4), 3, 3)
-            painter.drawRoundedRect(QRectF(x, y + folder * .14, folder, folder * .66), 3, 3)
-            painter.setBrush(QColor(255, 255, 255, 50))
-            painter.drawRoundedRect(QRectF(x + 2, y + folder * .9, folder - 4, 3), 1.5, 1.5)
 
-    def paint_panel(self, painter, area):
-        height = 32
-        panel = (QRectF(area.width() * .1, area.height() - height - 9, area.width() * .8, height) if self.floating
-                 else QRectF(-2, area.height() - height, area.width() + 4, height + 2))
-        painter.setPen(QPen(QColor(255, 255, 255, 38), 1))
-        painter.setBrush(self.tinted(.76))
-        painter.drawRoundedRect(panel, 14 if self.floating else 0, 14 if self.floating else 0)
-        middle = panel.top() + height / 2
-        left = max(panel.left(), 0) + 12
-        if self.menu_icon:
-            self.menu_icon.paint(painter, QRect(int(left), int(middle - 9), 18, 18))
+    def paint_window(self, painter, room, area):
+        """A folder window in the colours of the theme."""
+        wide = min(room.width() * .84, 720)
+        window = QRectF(room.center().x() - wide / 2, room.top() + max(42, room.height() * .1), wide, 0)
+        window.setBottom(room.top() + min(room.height() * .73, room.height() - 66))
+        shape = QPainterPath(); shape.addRoundedRect(window, 11, 11)
+        self.paint_glass(painter, shape, area, .52 if self.glass else .97)
+        small, tight = window.width() < 430, window.width() < 280
+        size = 10 if small else 12
+        bar = 24 if small else 30
+        self.write(painter, QRectF(window.left(), window.top(), window.width() - (52 if tight else 0), bar), 'Pasta pessoal', size)
+        painter.setBrush(QColor(255, 255, 255, 120))
+        for index in range(3):
+            painter.drawEllipse(QPointF(window.right() - 14 - index * 13, window.top() + bar / 2), 2.6, 2.6)
+        line = QColor(255, 255, 255, 24)
+        painter.fillRect(QRectF(window.left(), window.top() + bar, window.width(), 1), line)
+        side = QRectF(window.left(), window.top() + bar + 1, 0 if tight else max(88, window.width() * .23), window.height() - bar - 1)
+        if not tight: painter.fillRect(QRectF(side.right(), side.top(), 1, side.height()), line)
+        step = size * 2.1
+        for index, name in enumerate(('Pasta pessoal', 'Documentos', 'Downloads', 'Imagens', 'Vídeos', 'Jogos')):
+            row = QRectF(side.left() + 7, side.top() + 8 + index * step, side.width() - 14, step - 2)
+            if tight or row.bottom() > side.bottom() - 4: break
+            if not index:
+                chosen = QColor(self.accent); chosen.setAlpha(110)
+                painter.setBrush(chosen); painter.drawRoundedRect(row, 5, 5)
+            self.write(painter, row.adjusted(8, 0, -4, 0), name, size, Qt.AlignLeft)
+        columns = 2 if tight else 3 if small else 4
+        width = (window.right() - side.right() - 16) / columns
+        folder = min(width * .5, 46)
+        for index, name in enumerate(('Documentos', 'Downloads', 'Imagens', 'Jogos', 'Músicas', 'Projetos', 'Vídeos', 'Público')):
+            x = side.right() + 8 + index % columns * width + (width - folder) / 2
+            y = side.top() + 12 + index // columns * (folder * .86 + size + 18)
+            if y + folder * .86 + size + 8 > window.bottom(): break
+            back = QColor(self.accent); back.setAlpha(170)
+            painter.setBrush(back)
+            painter.drawRoundedRect(QRectF(x, y, folder * .48, folder * .4), 4, 4)
+            painter.drawRoundedRect(QRectF(x, y + folder * .1, folder, folder * .5), 4, 4)
+            painter.setBrush(self.accent)
+            painter.drawRoundedRect(QRectF(x, y + folder * .24, folder, folder * .56), 4, 4)
+            self.write(painter, QRectF(x + folder / 2 - width / 2 + 2, y + folder * .86, width - 4, size + 6), name, size)
+
+    def paint_panel(self, painter, room, area):
+        height = 34 if room.width() < 460 else 42
+        wide = min(room.width() * .86, 740)
+        panel = (QRectF(room.center().x() - wide / 2, area.bottom() - height - 14, wide, height) if self.floating
+                 else QRectF(area.left() - 4, area.bottom() - height, area.width() + 8, height + 4))
+        shape = QPainterPath(); shape.addRoundedRect(panel, 13 if self.floating else 0, 13 if self.floating else 0)
+        self.paint_glass(painter, shape, area, .6)
         painter.setPen(Qt.NoPen)
-        if not self.menu_icon:
+        middle = panel.top() + height / 2
+        left = panel.left() + 13 if self.floating else area.left() + 22
+        icon = height * .58
+        if self.menu_icon:
+            self.menu_icon.paint(painter, QRect(int(left), int(middle - icon / 2), int(icon), int(icon)))
+        else:
             painter.setBrush(QColor('#dbe4ee'))
             for index in range(4):
-                painter.drawRoundedRect(QRectF(left + 2 + index % 2 * 8, middle - 7 + index // 2 * 8, 6, 6), 1.5, 1.5)
-        for index in range(4):
-            painter.setBrush(self.accent if index == 0 else QColor(255, 255, 255, 70))
-            painter.drawRoundedRect(QRectF(left + 32 + index * 25, middle - 8, 16, 16), 5, 5)
-        painter.setPen(QColor('#f1f6ff'))
-        font = QFont(self.font())
-        font.setPixelSize(12)
-        painter.setFont(font)
-        painter.drawText(QRectF(0, panel.top(), min(panel.right(), area.width()) - 13, height),
-                         Qt.AlignRight | Qt.AlignVCenter, '14:27')
+                painter.drawRoundedRect(QRectF(left + 3 + index % 2 * 9, middle - 8 + index // 2 * 9, 7, 7), 2, 2)
+        end = panel.right() - 15 if self.floating else area.right() - self.lean - 15
+        for index in range(max(1, min(5, int((end - 60 - left - icon - 12) / (icon + 9))))):
+            painter.setBrush(self.accent if index == 0 else QColor(255, 255, 255, 58))
+            painter.drawRoundedRect(QRectF(left + icon + 12 + index * (icon + 9), middle - icon / 2, icon, icon), 7, 7)
+        self.write(painter, QRectF(end - 60, panel.top(), 60, height), '14:27', 13, Qt.AlignRight)
 
 
-class ThemeTile(QToolButton):
-    """The wallpaper is the button; the theme in use says so."""
-    def __init__(self, theme):
-        super().__init__(objectName='themeTile')
-        self.image = picture(theme['desktop'], 340)
-        self.accent = QColor(theme.get('accent', '#57cff4'))
-        self.in_use = False
+def paint_badge(painter, place, font):
+    font = QFont(font); font.setPixelSize(12); font.setWeight(QFont.DemiBold)
+    badge = QRectF(place.x(), place.y(), 62, 22)
+    painter.setPen(Qt.NoPen); painter.setBrush(QColor(4, 18, 13, 215))
+    painter.drawRoundedRect(badge, 11, 11)
+    painter.setFont(font); painter.setPen(QColor('#7fe0b5'))
+    painter.drawText(badge, Qt.AlignCenter, 'Em uso')
+
+
+class ThemeColumn(QToolButton):
+    """One theme as a slanted column with its wallpaper; the chosen one opens and shows the desktop."""
+    def __init__(self, theme, parent):
+        super().__init__(parent)
+        self.image = picture(theme['desktop'])
+        self.in_use, self.lean = False, 0
         self.setText(theme['name'])
+        self.setToolTip(theme['name'])
         self.setCheckable(True)
-        self.setFixedHeight(80)
-        self.setMinimumWidth(90)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
 
     def set_in_use(self, in_use):
@@ -4237,36 +4285,156 @@ class ThemeTile(QToolButton):
         self.setAccessibleDescription('Em uso' if in_use else '')
         self.update()
 
+    def settle(self, area, lean):
+        self.lean = lean
+        self.setGeometry(area)
+        # The neighbours overlap at the slanted sides: each one answers only inside its own shape.
+        self.setMask(QRegion(plate_shape(QRectF(self.rect()).adjusted(-3, 0, 3, 0), lean, 1).toFillPolygon().toPolygon()))
+
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        area = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
-        shape = QPainterPath()
-        shape.addRoundedRect(area, 10, 10)
+        area = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        shape = plate_shape(area, self.lean, 14)
         painter.setClipPath(shape)
         painter.fillRect(area, QColor('#111a29'))
         cover(painter, area, self.image)
-        painter.fillRect(QRectF(area.left(), area.bottom() - 28, area.width(), 28), QColor(5, 5, 6, 190))
-        font = QFont(self.font())
-        font.setPixelSize(12)
-        font.setWeight(QFont.DemiBold)
-        painter.setFont(font)
-        painter.setPen(QColor('#f1f6ff'))
-        painter.drawText(QRectF(area.left(), area.bottom() - 28, area.width(), 27), Qt.AlignCenter, self.text())
+        lit = self.underMouse() or self.hasFocus()
+        if not lit: painter.fillRect(area, QColor(3, 6, 10, 56))
+        shade = QLinearGradient(0, area.bottom() - 110, 0, area.bottom())
+        shade.setColorAt(0, QColor(0, 0, 0, 0)); shade.setColorAt(1, QColor(0, 0, 0, 225))
+        painter.fillRect(QRectF(area.left(), area.bottom() - 110, area.width(), 110), shade)
+        # At this height the column is a little to the right of its foot.
+        foot = QRectF(area.left() + self.lean * .1, area.bottom() - 42, area.width() - self.lean, 28)
+        font = QFont(self.font()); font.setWeight(QFont.DemiBold)
+        text, pixels = self.text().removesuffix(' Glass'), 15
+        font.setPixelSize(pixels)
+        while pixels > 11 and QFontMetrics(font).horizontalAdvance(text) > foot.width() - 12:
+            pixels -= 1; font.setPixelSize(pixels)
+        painter.setFont(font); painter.setPen(QColor('#f5f8ff'))
+        painter.drawText(foot, Qt.AlignCenter, text)
         if self.in_use:
-            badge = QRectF(area.left() + 7, area.top() + 7, 54, 19)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(5, 5, 6, 205))
-            painter.drawRoundedRect(badge, 9.5, 9.5)
-            painter.setPen(QColor('#7fe0b5'))
-            font.setPixelSize(11)
-            painter.setFont(font)
-            painter.drawText(badge, Qt.AlignCenter, 'Em uso')
+            paint_badge(painter, QPointF(area.left() + self.lean * .95 + (area.width() - self.lean - 62) / 2, area.top() + 14), self.font())
         painter.setClipping(False)
         painter.setBrush(Qt.NoBrush)
-        active = self.isChecked() or self.underMouse() or self.hasFocus()
-        painter.setPen(QPen(QColor('#57cff4' if active else '#2a3035'), 2.4 if self.isChecked() else 1))
-        painter.drawRoundedRect(area, 10, 10)
+        painter.setPen(QPen(QColor('#57cff4' if lit else '#33424f'), 2 if self.hasFocus() else 1.2))
+        painter.drawPath(shape)
+
+
+class ThemeFan(QWidget):
+    """The themes side by side, like the feathers of the first screen. Choosing one opens its column."""
+    GAP = 9
+
+    def __init__(self, themes):
+        super().__init__()
+        self.columns = [ThemeColumn(theme, self) for theme in themes]
+        self.desktop, self.lock = ThemePreview(), ThemePreview(login=True)
+        for preview in (self.desktop, self.lock): preview.setParent(self)
+        self.lock.hide()
+        self.chosen, self.widths = 0, []
+        self.motion = QVariantAnimation(self)
+        self.motion.setDuration(240); self.motion.setEasingCurve(QEasingCurve.OutCubic)
+        self.motion.setStartValue(0.0); self.motion.setEndValue(1.0)
+        self.motion.valueChanged.connect(self.move_columns)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setMinimumHeight(230)
+
+    def show_lock(self, visible):
+        self.lock.setVisible(visible); self.desktop.setVisible(not visible)
+
+    def wanted(self):
+        count = len(self.columns)
+        if not count: return []
+        room = self.width() - self.slope() - self.GAP * (count - 1)
+        narrow = max(66, min(168, room * .092))
+        return [room - narrow * (count - 1) if index == self.chosen else narrow for index in range(count)]
+
+    def slope(self):
+        return self.height() * .12
+
+    def open(self, index):
+        self.chosen = index
+        self.before = self.widths
+        self.motion.stop()
+        if self.isVisible() and self.before: self.motion.start()
+        else: self.arrange(self.wanted())
+
+    def move_columns(self, part):
+        self.arrange([old + (new - old) * part for old, new in zip(self.before, self.wanted())])
+
+    def arrange(self, widths):
+        self.widths = widths
+        lean, left = self.slope(), 0
+        for index, (column, width) in enumerate(zip(self.columns, widths)):
+            right = left + width + lean
+            area = QRect(round(left), 0, round(right) - round(left), self.height())
+            column.settle(area, lean)
+            if index == self.chosen:
+                for preview in (self.desktop, self.lock):
+                    preview.lean = lean; preview.setGeometry(area); preview.raise_(); preview.update()
+            left += width + self.GAP
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.motion.stop()
+        self.arrange(self.wanted())
+
+
+class OptionCell(QWidget):
+    """An option with what happens to it now; the words also turn it on and off."""
+    def __init__(self, title, control, on='', off=''):
+        super().__init__()
+        self.control, self.told = control, (off, on)
+        row = QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(12)
+        row.addWidget(control, alignment=Qt.AlignVCenter)
+        self.words = QVBoxLayout(); self.words.setSpacing(1); row.addLayout(self.words, 1)
+        self.title, self.about = QLabel(title, objectName='optionTitle'), QLabel('', objectName='programInfo')
+        for label in (self.title, self.about):
+            label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            self.words.addWidget(label)
+        self.about.setVisible(bool(on))
+        if isinstance(control, QCheckBox):
+            control.toggled.connect(self.tell); self.tell(control.isChecked())
+
+    def tell(self, on):
+        self.about.setText(self.told[bool(on)])
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and isinstance(self.control, QCheckBox) and self.control.isEnabled() \
+                and self.rect().contains(event.position().toPoint()):
+            self.control.click()
+        else:
+            super().mouseReleaseEvent(event)
+
+
+class IconPicker(QWidget):
+    """The icons of the KDE menu. Clicking the marked one again leaves the menu as it is."""
+    picked = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.name, self.marked = next(iter(MENU_ICONS)), False
+        self.buttons = {}
+        row = QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
+        for name, (label, _) in MENU_ICONS.items():
+            button = self.buttons[name] = QToolButton(objectName='menuIcon')
+            button.setIcon(menu_icon(name)); button.setIconSize(QSize(22, 22)); button.setFixedSize(36, 36)
+            button.setCheckable(True); button.setToolTip(label); button.setAccessibleName(f'Ícone do menu: {label}')
+            button.setCursor(Qt.PointingHandCursor)
+            button.clicked.connect(lambda checked, name=name: self.choose(name, checked))
+            row.addWidget(button)
+
+    def show_choice(self, name, marked):
+        if name in MENU_ICONS: self.name = name
+        self.marked = marked
+        for key, button in self.buttons.items(): button.setChecked(marked and key == self.name)
+
+    def choose(self, name, marked=True):
+        self.show_choice(name, marked)
+        self.picked.emit()
+
+    def isChecked(self):
+        return self.marked
 
 
 class AreaProgress(QFrame):
@@ -4307,136 +4475,86 @@ class AreaProgress(QFrame):
 
 class AppearancePage(HelperPage):
     def __init__(self, parent):
-        super().__init__('Aparência', parent,
-                         description='Escolha um tema e veja como fica antes de aplicar.')
+        super().__init__('Aparência', parent, banner=False)
         self.themes = read_json_file(THEME_CATALOG, [])
         self.active_theme = None
         self.wanted_theme, self.first_reading = None, True
+        self.changed = False  # An option was touched and is still to be applied.
+        self.options_before = {}
+        self.glass = self.kvantum = False
+        see_through(self.scroll)
+        self.content.setContentsMargins(24, 14, 24, 14)
+
+        self.header = WrappingHeader()
+        self.back = back_button(self.reject)
+        self.heading = QLabel('Aparência', objectName='title'); self.heading.setContentsMargins(6, 0, 8, 0)
+        self.view_group, self.views = filter_buttons(self, (
+            ('desktop', 'Área de trabalho'), ('lock', 'Tela de bloqueio' if PORTABLE else 'Tela de login')), 'desktop', self.show_view)
+        self.undo_options = QPushButton('Desfazer', objectName='link')
+        self.undo_options.setToolTip('Desfaz a última mudança feita só nas opções.')
+        self.undo_options.clicked.connect(self.revert_options)
+        self.apply_options = QPushButton('Só as opções', objectName='link')
+        self.apply_options.setToolTip('Aplica o que está ligado embaixo e mantém o tema que você usa.')
+        self.apply_options.clicked.connect(self.change_options)
+        self.restore_button = QPushButton('Voltar à aparência anterior', objectName='link')
+        self.restore_button.clicked.connect(self.restore)
+        self.apply_button = QPushButton('Aplicar', objectName='primary')
+        self.apply_button.setEnabled(bool(self.themes))
+        self.apply_button.clicked.connect(self.apply_choice)
+        for button in (self.undo_options, self.apply_options, self.restore_button):
+            button.setParent(self.header)  # Entering the header later would hide it for a moment.
+            button.hide()
+        self.content.insertWidget(0, self.header)
+
+        self.fan = ThemeFan(self.themes)
+        self.desktop_preview, self.login_preview = self.fan.desktop, self.fan.lock
+        self.theme_buttons = QButtonGroup(self)
+        for index, column in enumerate(self.fan.columns): self.theme_buttons.addButton(column, index)
+        self.content.insertWidget(1, self.fan, 1)
         # What a theme needs is downloaded here, without taking the person to another page.
         self.progress = AreaProgress()
         self.progress.details.clicked.connect(lambda: self.controller.show_activity())
         self.progress.cancel.clicked.connect(lambda: self.controller.cancel_operation())
         self.progress.restart.clicked.connect(lambda: self.controller.restart())
         self.progress.dismiss.clicked.connect(self.dismiss_progress)
-        self.content.insertWidget(1, self.progress)
-        self.theme_buttons = QButtonGroup(self)
-        self.desktop_preview = ThemePreview()
-        self.login_preview = ThemePreview(login=True)
-        stage = QHBoxLayout()
-        stage.setSpacing(12)
-        stage.addWidget(self.desktop_preview, 5)
-        side = QFrame(objectName='card')
-        beside = QVBoxLayout(side)
-        beside.setContentsMargins(12, 12, 12, 12)
-        beside.setSpacing(5)
-        beside.addWidget(self.login_preview, 1)
-        beside.addWidget(QLabel('Tela de bloqueio' if PORTABLE else 'Tela de login', objectName='meterTitle'),
-                         alignment=Qt.AlignHCenter)
-        self.theme_name = QLabel('', objectName='panelTitle')
-        beside.addWidget(self.theme_name)
-        self.summary = QLabel('', objectName='programText')
-        self.summary.setWordWrap(True)
-        # Room for two lines, so the page does not move when an option is marked.
-        self.summary.setMinimumHeight(38)
-        self.summary.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        beside.addWidget(self.summary)
-        self.apply_button = QPushButton('Aplicar tema', objectName='primary')
-        self.apply_button.setEnabled(bool(self.themes))
-        self.apply_button.clicked.connect(self.apply)
-        beside.addWidget(self.apply_button)
-        self.restore_button = QPushButton('Voltar à aparência anterior', objectName='link')
-        self.restore_button.clicked.connect(self.restore)
-        self.restore_button.hide()
-        beside.addWidget(self.restore_button, alignment=Qt.AlignHCenter)
-        stage.addWidget(side, 3)
-        self.content.addLayout(stage, 1)
+        self.content.insertWidget(2, self.progress)
 
-        tiles = QHBoxLayout()
-        tiles.setSpacing(8)
-        for index, theme in enumerate(self.themes):
-            tile = ThemeTile(theme)
-            tiles.addWidget(tile, 1)
-            self.theme_buttons.addButton(tile, index)
-        self.content.addLayout(tiles)
-
-        choices = QHBoxLayout()
-        choices.setSpacing(12)
-        self.content.addLayout(choices)
-
-        def group(title, hint, stretch, *buttons):
-            card = QFrame(objectName='card')
-            layout = QVBoxLayout(card)
-            layout.setContentsMargins(16, 10, 16, 10)
-            layout.setSpacing(6)
-            heading = QHBoxLayout()
-            heading.setSpacing(8)
-            words = QVBoxLayout()
-            words.setSpacing(6)
-            words.addWidget(QLabel(title, objectName='stage'))
-            text = QLabel(hint, objectName='programInfo')
-            text.setWordWrap(True)
-            words.addWidget(text)
-            heading.addLayout(words, 1)
-            for button in buttons:
-                heading.addWidget(button, alignment=Qt.AlignTop)
-            layout.addLayout(heading)
-            grid = QGridLayout()
-            grid.setSpacing(7)
-            layout.addLayout(grid)
-            layout.addStretch()
-            choices.addWidget(card, stretch)
-            return grid
-        self.undo_options = QPushButton('Reverter', objectName='open')
-        self.undo_options.setToolTip('Desfaz a última alteração feita neste quadro.')
-        self.undo_options.clicked.connect(self.revert_options)
-        self.apply_options = QPushButton('Aplicar', objectName='install')
-        self.apply_options.setToolTip('Muda só o que está neste quadro, sem trocar o tema.')
-        self.apply_options.clicked.connect(self.change_options)
-        for button in (self.undo_options, self.apply_options):
-            button.setFixedWidth(88)
-        self.options_before = {}
-        self.glass = False
-        together = group('Personalizar', 'Muda só o marcado, sem trocar o tema.', 3,
-                         self.undo_options, self.apply_options)
-        self.wallpapers = QCheckBox('Wallpaper')
-        self.layout_choice = QCheckBox('Dock flutuante')
-        self.icon_choice = QCheckBox('Ícone do menu')
-        self.icon_list = QComboBox()
-        self.icon_list.setAccessibleName('Ícone do menu')
-        self.icon_list.setIconSize(QSize(20, 20))
-        for name, (label, _) in MENU_ICONS.items():
-            self.icon_list.addItem(menu_icon(name), label, name)
-        self.icon_list.setCurrentIndex(max(0, self.icon_list.findData(saved_choices().get('menu_icon_name'))))
-        self.lock_choice = QCheckBox('Tela de bloqueio')
-        self.dolphin_choice = QCheckBox('Vidro no Dolphin')
-        automatic = group('Troca automática', 'Um tema novo cada vez que o PC liga.', 2)
-        self.rotate = QCheckBox('Alternar o tema ao ligar')
-        self.rotate_wallpaper = QCheckBox('Trocar também o wallpaper')
-        for index, choice in enumerate((self.wallpapers, self.layout_choice, self.icon_choice, self.lock_choice,
-                                        self.dolphin_choice)):
-            together.addWidget(choice, index // 2, index % 2)
-        together.addWidget(self.icon_list, 2, 1)
-        for index, choice in enumerate((self.rotate, self.rotate_wallpaper)):
-            automatic.addWidget(choice, index, 0)
+        self.wallpapers, self.layout_choice, self.dolphin_choice, self.lock_choice, self.rotate = (
+            Switch(name) for name in ('Wallpaper', 'Dock flutuante', 'Vidro no Dolphin', 'Tela de bloqueio', 'Trocar ao ligar'))
+        self.icon_choice = IconPicker()
+        saved = saved_choices()
+        self.icon_choice.show_choice(saved.get('menu_icon_name'), saved.get('menu_icon') is True)
+        self.icon_choice.picked.connect(self.choose_icon)
+        self.rotate_wallpaper = QCheckBox('Com o wallpaper', objectName='programCheck')
+        self.rotate_wallpaper.setAccessibleName('Trocar também o wallpaper')
+        self.rotate_wallpaper.setStyleSheet('font-size: 12px;')
+        stays = 'Fica como está'
+        self.icon_cell = OptionCell('Ícone do menu', self.icon_choice, stays)
+        turning = OptionCell('Trocar ao ligar', self.rotate)
+        turning.setToolTip('Um tema novo cada vez que o PC liga.')
+        turning.words.addWidget(self.rotate_wallpaper)
+        self.cells = [OptionCell('Wallpaper', self.wallpapers, 'A imagem do tema', stays),
+                      OptionCell('Dock flutuante', self.layout_choice, 'Barra solta da borda', stays),
+                      OptionCell('Vidro no Dolphin', self.dolphin_choice, 'Pastas transparentes', 'Sem vidro'),
+                      self.icon_cell,
+                      OptionCell('Tela de bloqueio', self.lock_choice, 'A imagem do Callas OS', stays),
+                      turning]
+        panel = QFrame(objectName='card')
+        self.options_grid = QGridLayout(panel)
+        self.options_grid.setContentsMargins(18, 11, 18, 11); self.options_grid.setHorizontalSpacing(20); self.options_grid.setVerticalSpacing(11)
+        self.content.addWidget(panel)
         # Rotation is stored by the appearance helper, which also runs at login.
         for choice, name in ((self.wallpapers, 'wallpaper'), (self.layout_choice, 'layout'),
-                             (self.icon_choice, 'menu_icon'), (self.lock_choice, 'lock'),
-                             (self.dolphin_choice, 'dolphin')):
-            choice.setObjectName('programCheck')
+                             (self.lock_choice, 'lock'), (self.dolphin_choice, 'dolphin')):
             remember(choice, name)
+            choice.clicked.connect(self.touch)
             choice.toggled.connect(self.show_choices)
-        self.icon_list.activated.connect(self.choose_icon)
-        for choice in (self.rotate, self.rotate_wallpaper):
-            choice.setObjectName('programCheck')
         if not PORTABLE:
             # The installed Callas OS always themes these two by itself.
             for choice in (self.lock_choice, self.dolphin_choice):
                 choice.setChecked(True)
                 choice.setEnabled(False)
                 choice.setToolTip('Já faz parte do Callas OS.')
-        else:
-            self.dolphin_choice.setToolTip('Desmarque e aplique para tirar o vidro.')
-        self.kvantum = False
         self.theme_buttons.idToggled.connect(lambda index, checked: self.show_preview(index) if checked else None)
         if self.themes:
             self.theme_buttons.button(0).setChecked(True)
@@ -4446,7 +4564,7 @@ class AppearancePage(HelperPage):
         self.rotate.toggled.connect(self.save_rotation)
         self.rotate_wallpaper.toggled.connect(self.save_rotation)
         self.rotate_wallpaper.setEnabled(False)
-        self.controls = [*self.theme_buttons.buttons(), self.layout_choice, self.icon_choice, self.icon_list, self.wallpapers,
+        self.controls = [*self.theme_buttons.buttons(), self.layout_choice, self.icon_choice, self.wallpapers,
                          self.apply_button, self.rotate, self.rotate_wallpaper,
                          self.lock_choice, self.restore_button, self.dolphin_choice,
                          self.undo_options, self.apply_options]
@@ -4491,33 +4609,66 @@ class AppearancePage(HelperPage):
         self.theme_buttons.button(index).setChecked(True)
         self.controller.spotlight(self.theme_buttons.button(index), self.scroll)
 
-    def choose_icon(self, _):
-        """Picking an icon is also asking to change it."""
-        save_choice('menu_icon_name', self.icon_list.currentData())
-        save_choice('menu_icon', True)
-        self.icon_choice.setChecked(True)
+    def paintEvent(self, _event):
+        paint_glow(QPainter(self), self.rect(), QPointF(self.width() / 2, 60), max(360, self.width() * .3), .55)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.arrange_page()
+
+    def arrange_page(self):
+        """The header and the options in one line on a large screen, and in more lines when they do not fit."""
+        extra = [button for button in (self.undo_options, self.apply_options, self.restore_button) if not button.isHidden()]
+        self.header.arrange(self.width() - 48, [self.back, self.heading], [self.view_group], extra, [self.apply_button])
+        columns = 6 if self.width() >= 1420 else 3 if self.width() >= 800 else 2
+        if self.options_grid.property('columns') != columns:
+            self.options_grid.setProperty('columns', columns)
+            for index, cell in enumerate(self.cells): self.options_grid.addWidget(cell, index // columns, index % columns)
+            for index in range(6): self.options_grid.setColumnStretch(index, int(index < columns))
+
+    def show_view(self, name):
+        self.views[name].setChecked(True)
+        self.fan.show_lock(name == 'lock')
+
+    def touch(self, *_):
+        self.changed = True
         self.show_choices()
 
+    def choose_icon(self):
+        save_choice('menu_icon_name', self.icon_choice.name)
+        save_choice('menu_icon', self.icon_choice.marked)
+        self.touch()
+
+    def in_collection(self):
+        return self.active_theme in [theme['id'] for theme in self.themes]
+
     def show_choices(self, *_):
-        """The preview and the text follow what is marked."""
+        """The preview, the words and the button follow what is chosen."""
+        marked = self.icon_choice.marked
         self.desktop_preview.set_options(floating=self.layout_choice.isChecked(),
-                                         menu_icon=(menu_icon(self.icon_list.currentData())
-                                                    if self.icon_choice.isChecked() else None),
+                                         menu_icon=menu_icon(self.icon_choice.name) if marked else None,
                                          glass=self.dolphin_choice.isChecked())
-        parts = ['cores', 'ícones']
-        for choice, name in ((self.wallpapers, 'wallpaper'), (self.layout_choice, 'dock'),
-                             (self.icon_choice, 'ícone do menu'), (self.lock_choice, 'tela de bloqueio'),
-                             (self.dolphin_choice, 'vidro no Dolphin')):
-            if choice.isChecked() and (PORTABLE or choice not in (self.lock_choice, self.dolphin_choice)):
-                parts.append(name)
-        if not PORTABLE:
-            parts.append('tela de login')
-        self.summary.setText('Vai mudar: ' + ', '.join(parts[:-1]) + ' e ' + parts[-1] + '.')
-        marked = [self.wallpapers, self.layout_choice, self.icon_choice, *([self.lock_choice] if PORTABLE else [])]
-        self.apply_options.setEnabled(bool(self.themes) and (
-            any(choice.isChecked() for choice in marked)
+        self.icon_cell.about.setText(MENU_ICONS[self.icon_choice.name][0] if marked else 'Fica como está')
+        index = self.theme_buttons.checkedId()
+        if index >= 0:
+            theme = self.themes[index]
+            only = theme['id'] == self.active_theme and self.changed
+            self.apply_button.setText('Aplicar opções' if only else 'Aplicar ' + theme['name'].removesuffix(' Glass'))
+            self.apply_button.setToolTip('Muda só as opções. O tema continua o mesmo.' if only else
+                                         'Muda as cores, os ícones e o que estiver ligado embaixo.')
+        chosen = [self.wallpapers, self.layout_choice, self.icon_choice, *([self.lock_choice] if PORTABLE else [])]
+        # With a Callas theme in use, the main button already knows when only the options changed.
+        self.apply_options.setVisible(bool(self.themes) and not self.first_reading and not self.in_collection() and (
+            any(choice.isChecked() for choice in chosen)
             or PORTABLE and self.dolphin_choice.isChecked() != self.glass))
-        self.undo_options.setEnabled(bool(self.options_before))
+        self.undo_options.setVisible(bool(self.options_before))
+        self.arrange_page()
+
+    def apply_choice(self):
+        """One button: only the options when the theme shown is the one in use and just they were touched."""
+        index = self.theme_buttons.checkedId()
+        if index >= 0 and self.changed and self.themes[index]['id'] == self.active_theme: self.change_options()
+        else: self.apply()
 
     def load_options(self, settings):
         self.options_before = settings.get('options_before') or {}
@@ -4529,6 +4680,7 @@ class AppearancePage(HelperPage):
     def options_changed(self, message, then=None):
         """Read the result without touching the theme chosen in the preview."""
         def refreshed(output):
+            self.changed = False
             self.load_options(json.loads(output))
             self.feedback.setText(message)
             if then:
@@ -4545,7 +4697,7 @@ class AppearancePage(HelperPage):
         if self.wallpapers.isChecked():
             command.append('--desktop')
         if self.icon_choice.isChecked():
-            command += ['--menu-icon', self.icon_list.currentData()]
+            command += ['--menu-icon', self.icon_choice.name]
         message = 'Alterações aplicadas. O tema continua o mesmo.'
         install = False
         if PORTABLE:
@@ -4555,7 +4707,7 @@ class AppearancePage(HelperPage):
             command += ['--dolphin', 'on' if glass else 'off']
             if glass and not self.glass:
                 install = self.needs_glass()
-                if self.active_theme not in [theme['id'] for theme in self.themes]:
+                if not self.in_collection():
                     message += ' O vidro no Dolphin aparece quando um tema da Central estiver em uso.'
         if not install:
             self.run(command, lambda _: self.options_changed(message))
@@ -4577,7 +4729,7 @@ class AppearancePage(HelperPage):
             icons = {Path(menu['icon']).name for panel in before.get('menu_icon', []) for menu in panel['menus']}
             for name, (_, file) in MENU_ICONS.items():
                 if icons == {file}:
-                    self.icon_list.setCurrentIndex(self.icon_list.findData(name))
+                    self.icon_choice.show_choice(name, self.icon_choice.marked)
                     save_choice('menu_icon_name', name)
             if 'dolphin' in before:
                 self.dolphin_choice.setChecked(before['dolphin'])
@@ -4589,6 +4741,14 @@ class AppearancePage(HelperPage):
         self.active_theme = name
         for index, theme in enumerate(self.themes):
             self.theme_buttons.button(index).set_in_use(theme['id'] == name)
+        self.show_choices()
+        self.show_in_use()
+
+    def show_in_use(self):
+        index = self.theme_buttons.checkedId()
+        for preview in (self.desktop_preview, self.login_preview):
+            preview.in_use = index >= 0 and self.themes[index]['id'] == self.active_theme
+            preview.update()
 
     def show_preview(self, index):
         theme = self.themes[index]
@@ -4597,7 +4757,9 @@ class AppearancePage(HelperPage):
         background = theme.get('background', '#10192d')
         self.desktop_preview.set_theme(desktop, accent, theme.get('panel', background))
         self.login_preview.set_theme(str(LOCK_WALLPAPER if PORTABLE else LOGIN_WALLPAPER), accent, background)
-        self.theme_name.setText(theme['name'])
+        self.fan.open(index)
+        self.show_in_use()
+        self.show_choices()
 
     def loaded(self, output):
         settings = json.loads(output)
@@ -4625,6 +4787,7 @@ class AppearancePage(HelperPage):
         if self.wanted_theme is not None:
             self.theme_buttons.button(self.wanted_theme).setChecked(True)
         self.wanted_theme, self.first_reading = None, False
+        self.show_choices()
         if settings.get('error'):
             self.feedback.setText('A última rotação falhou: ' + settings['error'])
         elif self.rotate.isChecked():
@@ -4645,7 +4808,7 @@ class AppearancePage(HelperPage):
         if self.layout_choice.isChecked():
             desktop.append('--layout')
         if self.icon_choice.isChecked():
-            desktop += ['--menu-icon', self.icon_list.currentData()]
+            desktop += ['--menu-icon', self.icon_choice.name]
         if self.wallpapers.isChecked():
             desktop.append('--desktop')
         if PORTABLE:
@@ -4690,6 +4853,7 @@ class AppearancePage(HelperPage):
 
     def reload(self, message, then=None):
         def refreshed(output):
+            self.changed = False
             self.loaded(output)
             self.feedback.setText(message)
             if then: then()
@@ -7109,12 +7273,12 @@ class Window(QWidget):
                   for index, theme in enumerate(read_json_file(THEME_CATALOG, []))]
         found += [Finding(title, f'Aparência · {group}', 'preferences-desktop-theme', option(name), words)
                   for title, group, name, words in (
-                      ('Wallpaper', 'Personalizar', 'wallpapers', 'papel de parede fundo imagem'),
-                      ('Dock flutuante', 'Personalizar', 'layout_choice', 'barra tarefas painel'),
-                      ('Ícone do menu', 'Personalizar', 'icon_choice', 'iniciar logo'),
-                      ('Tela de bloqueio', 'Personalizar', 'lock_choice', 'login senha'),
-                      ('Vidro no Dolphin', 'Personalizar', 'dolphin_choice', 'transparencia arquivos pastas'),
-                      ('Alternar o tema ao ligar', 'Troca automática', 'rotate', 'rotacao automatico'),
+                      ('Wallpaper', 'Opções', 'wallpapers', 'papel de parede fundo imagem'),
+                      ('Dock flutuante', 'Opções', 'layout_choice', 'barra tarefas painel'),
+                      ('Ícone do menu', 'Opções', 'icon_choice', 'iniciar logo'),
+                      ('Tela de bloqueio', 'Opções', 'lock_choice', 'login senha'),
+                      ('Vidro no Dolphin', 'Opções', 'dolphin_choice', 'transparencia arquivos pastas'),
+                      ('Trocar ao ligar', 'Troca automática', 'rotate', 'rotacao automatico alternar tema'),
                       ('Trocar também o wallpaper', 'Troca automática', 'rotate_wallpaper', 'rotacao papel de parede'))]
         for app in self.programs_page.apps if self.programs_page is not None else ():
             found.append(Finding(app['title'], 'Programas · ' + ('Instalado' if app['installed'] else 'Disponível para instalar'),

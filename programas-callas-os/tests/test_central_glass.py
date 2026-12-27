@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QPalette
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 ROOT = Path(__file__).resolve().parents[1] / 'atualizador'
@@ -71,15 +72,32 @@ class CentralGlassTests(unittest.TestCase):
         self.assertEqual(page.run.call_args.args[0],
                          [gui.APPEARANCE_HELPER, 'sddm', 'black', '--activate'])
 
-    def test_previews_are_side_by_side_and_frame_is_rounded(self):
+    def test_themes_are_slanted_columns_and_the_chosen_one_opens(self):
         window = gui.Window()
         self.addCleanup(window.deleteLater)
         window.show()
-        window.navigate('appearance')
-        APP.processEvents()
+        themes = [{'id': name, 'name': name.title() + ' Glass', 'desktop': ''} for name in ('blue', 'black', 'sunset', 'violet')]
+        with patch.object(gui, 'read_json_file', return_value=themes):
+            window.navigate('appearance')
         page = window.active_page
-        self.assertLess(page.desktop_preview.mapTo(page, QPoint()).x(),
-                        page.login_preview.mapTo(page, QPoint()).x())
+        page.run = Mock()
+        APP.processEvents()
+        columns = page.fan.columns
+        for index in (2, 0, 3):
+            # Near the slanted side two columns overlap, and each one answers only inside its own shape.
+            place = columns[index].geometry()
+            foot = QPoint(place.left() + 8, place.bottom() - 6)
+            self.assertIs(page.fan.childAt(foot), columns[index])
+            QTest.mouseClick(columns[index], Qt.LeftButton, pos=columns[index].mapFrom(page.fan, foot))
+            QTest.qWait(320)
+            self.assertEqual(page.theme_buttons.checkedId(), index)
+            self.assertEqual(max(columns, key=lambda column: column.width()), columns[index])
+            self.assertEqual(page.desktop_preview.geometry(), columns[index].geometry())
+            self.assertEqual(page.apply_button.text(), 'Aplicar ' + themes[index]['id'].title())
+        page.views['lock'].click()
+        self.assertTrue(page.login_preview.isVisible() and not page.desktop_preview.isVisible())
+        QTest.mouseClick(page.cells[1].title, Qt.LeftButton)  # The words of an option also turn it on.
+        self.assertTrue(page.layout_choice.isChecked())
         self.assertTrue(window.testAttribute(Qt.WA_TranslucentBackground))
         self.assertEqual(window.grab().toImage().pixelColor(5, 5).alpha(), 0)
 
