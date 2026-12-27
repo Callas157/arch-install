@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.16 — 2026-12-27
+
+- **Cantos do Dolphin ligam na hora**: na atualização anterior eles foram instalados, mas só apareciam depois de sair da conta. Agora a Central liga assim que a atualização termina, e confere de novo sempre que abre.
+
 ## 4.0.15 — 2026-12-27
 
 - **Dolphin com cantos bem arredondados**: como na prévia, e também com a janela encaixada ou encostada na borda da tela. Maximizada, ela continua ocupando a tela toda.

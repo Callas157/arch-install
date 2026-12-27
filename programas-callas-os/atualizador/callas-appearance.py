@@ -53,7 +53,7 @@ SDDM_MAIN_CONFIG = Path('/etc/sddm.conf')
 SDDM_SYSTEM_CONFIG = Path('/usr/lib/sddm/sddm.conf.d')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
 SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
-VISUAL_REVISION = 12
+VISUAL_REVISION = 13
 MENU_ICON = Path('/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png')
 # The first one is the default. The Central offers them all, with the names in MENU_ICONS there.
 MENU_ICON_FILES = {'callas': 'callas-kde-menu.png', 'graphite': 'callas-kde-menu-black.png',
@@ -464,8 +464,21 @@ Exec = /usr/local/libexec/callas-appearance refresh-lock-style
                 atomic(selection, SDDM_MANAGED)
         else:
             retire_legacy_desktop_overrides(root)
+        finish_revision(root / ASSETS.relative_to('/'))
     finally:
         os.umask(mask)
+
+
+def finish_revision(resources):
+    """The last step: a Central that opens in the middle of an update still sees the old number and waits."""
+    atomic(resources / 'revision', str(VISUAL_REVISION).encode())
+
+
+def revision_ready():
+    try:
+        return (ASSETS / 'revision').read_text(encoding='utf-8').strip() == str(VISUAL_REVISION)
+    except (OSError, UnicodeError):
+        return False
 
 
 def provision_resources(stage, root):
@@ -575,6 +588,7 @@ def provision_portable(stage):
         atomic(ASSETS / name, (stage / Path(name).name).read_bytes())
     provision_themes(stage, USER_DATA, art, art['stock_search_field'](Path('/')))
     write_catalog(ASSETS)
+    finish_revision(ASSETS)
 
 
 def migrate_greeter_wallpaper(path, key, legacy_paths, replacement):
@@ -1330,6 +1344,24 @@ class Session:
                 detail = getattr(error, 'stderr', None) or str(error)
                 print(detail.strip(), flush=True)
 
+    def load_corners(self):
+        """KWin only looks for new effects at login, so the Central loads this one in the session that is open."""
+        if PORTABLE or not DOLPHIN_CORNERS.is_file():
+            return
+        settings = ConfigParser(interpolation=None, strict=False)
+        try:
+            settings.read(self.config / 'kwinrc', encoding='utf-8')
+        except (OSError, ConfigError, UnicodeError):
+            return
+        if settings.get('Plugins', f'{DOLPHIN_CORNERS.stem}Enabled', fallback='true').lower() == 'false':
+            return  # Turned off by hand in KDE.
+
+        def effects(method):
+            return self.run(['gdbus', 'call', '--session', '--dest', 'org.kde.KWin', '--object-path', '/Effects',
+                             '--method', f'org.kde.kwin.Effects.{method}', DOLPHIN_CORNERS.stem])
+        if 'true' not in effects('isEffectLoaded') and 'true' not in effects('loadEffect'):
+            print('Dolphin: o KWin não carregou os cantos arredondados.', flush=True)
+
     def refresh(self):
         """Show the drawings of a new version without waiting for the next login."""
         with self.lock():
@@ -1340,7 +1372,10 @@ class Session:
                 current = config.get('Theme', 'name', fallback='')
             except (OSError, ConfigError, UnicodeError):
                 current = ''
-            if state.get('glass_revision', 0) >= VISUAL_REVISION or current.removeprefix('Callas-') not in THEMES:
+            if current.removeprefix('Callas-') not in THEMES or not revision_ready():
+                return
+            self.load_corners()
+            if state.get('glass_revision', 0) >= VISUAL_REVISION:
                 return
             # Plasma only reads the drawings again when the theme changes.
             self.run(['plasma-apply-desktoptheme', 'breeze-dark'])
@@ -1348,10 +1383,6 @@ class Session:
                 time.sleep(1)
             finally:
                 self.run(['plasma-apply-desktoptheme', current])
-            if not PORTABLE and DOLPHIN_CORNERS.is_file():
-                # KWin loads it by itself from the next login on.
-                self.run(['gdbus', 'call', '--session', '--dest', 'org.kde.KWin', '--object-path', '/Effects',
-                          '--method', 'org.kde.kwin.Effects.loadEffect', DOLPHIN_CORNERS.stem])
             # In another distribution, only the dock that the Central has already changed.
             if (not PORTABLE or state.get('original')) and dock_spacer_ready():
                 self.run(plasma(DOCK_SPACER_SCRIPT))

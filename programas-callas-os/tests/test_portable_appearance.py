@@ -194,6 +194,9 @@ class PortableAppearanceTests(unittest.TestCase):
             session = self.module.Session(config, Path(folder) / 'state')
             with patch.object(session, 'run') as run, patch.object(self.module.time, 'sleep'):
                 session.refresh()
+                self.assertFalse(run.called, 'an update that has not finished must wait')
+                self.provision()
+                session.refresh()
                 session.refresh()
             themes = [call.args[0][1] for call in run.call_args_list if call.args[0][0] == 'plasma-apply-desktoptheme']
             self.assertEqual(themes, ['breeze-dark', 'Callas-black'])
@@ -236,6 +239,23 @@ class PortableAppearanceTests(unittest.TestCase):
         self.session.portable_dolphin(glass=True)
         self.session.portable_dolphin(glass=False)
         self.assertIn('--personal', entry.read_text())
+
+    def test_corners_are_loaded_whenever_kwin_does_not_have_them(self):
+        effect = self.data / 'callas-cantos.so'
+        effect.parent.mkdir(parents=True, exist_ok=True)
+        effect.write_bytes(b'')
+        config = self.session.config
+        config.mkdir(parents=True, exist_ok=True)
+        for loaded, setting, expected in (('false', '', ['isEffectLoaded', 'loadEffect']),
+                                          ('true', '', ['isEffectLoaded']),
+                                          ('false', '[Plugins]\ncallas-cantosEnabled=false\n', [])):
+            (config / 'kwinrc').write_text(setting)
+            with self.subTest(loaded=loaded, setting=setting), patch.object(self.module, 'PORTABLE', False), \
+                    patch.object(self.module, 'DOLPHIN_CORNERS', effect), \
+                    patch.object(self.session, 'run', side_effect=lambda argv: f'({loaded},)' if 'isEffect' in argv[-2]
+                                 else '(true,)') as run:
+                self.session.load_corners()
+                self.assertEqual([call.args[0][-2].rpartition('.')[2] for call in run.call_args_list], expected)
 
     def test_floating_dock_gets_its_room_once(self):
         shaped = {'id': 2, 'location': 'bottom', 'height': 60, 'opacity': 'translucent', 'floating': True,
