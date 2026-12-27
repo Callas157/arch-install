@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 3.99.1 — 2026-12-27
+
+- **Português corrigido**: em Espaço, backups e VMs, as cópias de segurança apareciam como "Seguranca". O Histórico tinha o mesmo erro em Segurança e Firewall e em Instalação.
+
 ## 3.99.0 — 2026-12-27
 
 - **Limpeza e manutenção**: é o novo nome de Cuidar do PC. O que ficava escondido em Diagnóstico subiu para essa página, ao lado de Limpeza segura e Armazenamento.

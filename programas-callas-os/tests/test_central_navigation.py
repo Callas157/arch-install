@@ -358,7 +358,7 @@ class NavigationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, patch.object(gui, 'logs_folder', return_value=Path(temporary)):
             window = gui.Window(); window.show(); window.open_area('Limpeza e manutenção')
             self.assertTrue(window.results.isHidden())
-            report = ('Backups: /x\nCallas OS/a.tar.zst: 100.00 MiB\nCallas OS/b.tar.zst: 50.00 MiB\n'
+            report = ('Backups: /x\nCallas OS/a.tar.zst: 100.00 MiB\nCallas OS/b.tar.zst: 50.00 MiB\nSeguranca/c.tar.zst: 0.10 MiB\n'
                       'Partição do sistema: 100.0 GiB usados; 200.0 GiB livres.\n1.0G\t/var/cache/pacman/pkg\n'
                       'Inventário de VMs: não apaga\nPasta: /h\n2048.0 MiB usados | associação não confirmada | /h/win.iso\n')
             self.run_tool(window, 'report', f'print({report!r})')
@@ -367,7 +367,7 @@ class NavigationTests(unittest.TestCase):
             self.assertTrue(window.live.isVisible() and window.results.isAncestorOf(window.live))
             text = window.live.complete_text().split('Texto técnico')[0]
             for piece in ('Disco do sistema: 107,4 GB usados, 214,7 GB livres', 'Pacotes baixados: 1,1 GB',
-                          'Callas OS: 2 cópias, 157 MB', 'win.iso: 2,1 GB, sem máquina virtual conhecida'):
+                          'Callas OS: 2 cópias, 157 MB', 'Segurança do sistema: 1 cópia, menos de 1 MB', 'win.iso: 2,1 GB, sem máquina virtual conhecida'):
                 self.assertIn(piece, text)
             # The same view is lent to the history and comes back.
             window.show_activity()
@@ -405,6 +405,16 @@ class NavigationTests(unittest.TestCase):
             self.run_tool(window, 'orphans', script('liba', 'libc'), remove=('liba', 'libc'))
             self.assertIn('pacman -R', window.details.toPlainText())
             self.assertEqual((window.status.text(), window.live.choice.isVisible()), ('2 pacotes removidos.', False))
+
+    def test_folders_without_accents_are_never_shown_that_way(self):
+        spec = importlib.util.spec_from_file_location('logs_names', UP / 'callas-logs.py')
+        logs = importlib.util.module_from_spec(spec); spec.loader.exec_module(logs)
+        spec = importlib.util.spec_from_file_location('storage_names', UP / 'callas-storage.py')
+        storage = importlib.util.module_from_spec(spec); spec.loader.exec_module(storage)
+        with tempfile.TemporaryDirectory() as temporary:
+            for name in (*logs.CATEGORIES, *storage.CATEGORIES):
+                path = Path(temporary) / name / 'x.log'; path.parent.mkdir(exist_ok=True); path.write_text('x')
+                self.assertNotRegex(gui.read_record(path)['title'], 'cao|ranca')
 
     def test_history_is_split_by_kind(self):
         with tempfile.TemporaryDirectory() as temporary:

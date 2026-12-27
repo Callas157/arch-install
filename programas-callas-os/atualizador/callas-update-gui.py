@@ -4601,6 +4601,11 @@ def explain_packages(text):
     return [{'heading': 'O que mudou', 'items': items}] if items else []
 
 
+# Folders created without accents, which stay as they are on the disk.
+FOLDER_NAMES = {'Seguranca': 'Segurança do sistema', 'Seguranca e Firewall': 'Segurança e Firewall',
+                'Instalacao': 'Instalação', 'Manutencao': 'Manutenção'}
+
+
 def maintenance_title(text):
     """Callas OS keeps the maintenance in one folder, without the name of what was done."""
     return next((title for mark, title in (
@@ -4649,7 +4654,8 @@ def explain_maintenance(text):
                 'Registros da Central' if path.endswith('Callas OS Logs') else path)
         space.append((name, size_text(float(number.replace(',', '.')) * {'': 1 / 1024**2, 'K': 1 / 1024, 'M': 1, 'G': 1024, 'T': 1024**2}[unit])))
     for name, size in re.findall(r'^([^/\n:][^\n:]*/[^\n]+): ([\d.]+) MiB$', text, re.MULTILINE):
-        copies.append((name.partition('/')[0], float(size)))
+        folder = name.partition('/')[0]
+        copies.append((FOLDER_NAMES.get(folder, folder), float(size)))
     groups = {}
     for name, size in copies: groups.setdefault(name, []).append(size)
     for size, state, path in re.findall(r'^([\d.]+) MiB usados \| ([^|]+) \| (.+)$', text, re.MULTILINE):
@@ -4753,7 +4759,7 @@ def read_record(path):
         if freed: summary = freed[1]
     saved = path.stat().st_mtime
     moment = time.localtime(saved)
-    return {'title': title or path.parent.name.replace('Manutencao', 'Manutenção'), 'state': state, 'summary': summary, 'text': body.strip(),
+    return {'title': title or FOLDER_NAMES.get(path.parent.name, path.parent.name), 'state': state, 'summary': summary, 'text': body.strip(),
             'saved': saved, 'previous': fields.get('Versão anterior', ''),
             'when': ('Hoje' if moment[:3] == time.localtime()[:3] else time.strftime('%d/%m' if moment[0] == time.localtime()[0] else '%d/%m/%Y', moment))
             + time.strftime(' às %H:%M', moment)}
