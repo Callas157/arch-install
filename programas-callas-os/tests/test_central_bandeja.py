@@ -366,6 +366,17 @@ class SettingsPageTests(Folder):
         self.assertFalse(page.background.isChecked() or page.startup.isChecked() or self.tray.AUTOSTART.exists())
         self.tray.stop.assert_called_once()
 
+    def test_idle_choices_show_and_change_the_computer(self):
+        window = self.window()
+        with patch.object(gui, 'EXTRAS_HELPER', ROOT / 'central/callas-extras.py'), patch.object(gui.HelperPage, 'run') as run:
+            window.settings(); APP.processEvents()
+            page = window.active_page
+            self.assertEqual(run.call_args.args[0][1:], ('--descanso',))
+            run.call_args.args[1]('{"bloqueio": false, "tela": false, "suspender": true}')
+            self.assertEqual([switch.isChecked() for switch in page.idle.values()], [False, False, True])
+            QTest.mouseClick(page.idle['bloqueio'], Qt.LeftButton)
+            self.assertEqual(run.call_args.args[0][1:], ('--descanso', 'bloqueio', 'sim'))
+
     def test_window_announces_only_what_it_did_not_ask_inside(self):
         with patch.object(gui, 'load_tray', return_value=self.tray), patch.object(gui.QProcess, 'startDetached') as start:
             gui.announce_version('3.81.0', False)

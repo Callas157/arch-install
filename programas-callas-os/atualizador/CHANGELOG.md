@@ -1,5 +1,15 @@
 # Histórico do Callas OS
 
+## 3.94.0 — 2026-12-27
+
+- **Monitores de cara nova**: as telas aparecem desenhadas como estão na sua mesa. Clique em uma e use o botão logo abaixo, Definir como principal. A janela de confirmação saiu; tudo acontece na própria aba, e Voltar como estava desfaz.
+- **O monitor principal vale na primeira vez**: não é mais preciso passar para a outra tela e voltar. Se algo ficou no lugar errado, Aplicar de novo resolve sem trocar nada.
+- **Tela de bloqueio no monitor principal**: no Callas OS, a senha aparece sempre na tela principal, mesmo com o mouse na outra. Se essa tela for desconectada, a senha aparece na que sobrar.
+- **Login e overlays acompanham o principal**: a tela de login, o overlay da Steam e o do GPU Screen Recorder. Você escolhe o que vai junto na aba Monitores.
+- **O computador não bloqueia nem dorme sozinho**: no Callas OS, bloquear, apagar a tela e suspender por falta de uso vêm desligados. Para ligar, abra a engrenagem, em Quando você não está usando. O que você já tinha escolhido no KDE continua igual.
+- **Outras distros**: as mesmas opções estão na engrenagem, sem mudar o que já estava no seu sistema.
+- A causa: o monitor que já era o principal ficava travado no botão, então o login e os overlays nunca eram ajustados nele. A tela de bloqueio do KDE pede a senha na tela em que o mouse está, e o KDE bloqueia sozinho depois de 5 minutos quando ninguém diz o contrário.
+
 ## 3.93.0 — 2026-12-26
 
 - **Ícones dos jogos da Steam, agora com a Steam atual**: os atalhos com o símbolo da Steam voltam a ter o ícone de cada jogo. A correção da 3.92.2 não funcionava na versão nova da Steam.

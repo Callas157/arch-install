@@ -223,6 +223,17 @@ class SourceTests(unittest.TestCase):
                 apps.set_primary('HDMI-A-1', ['DP-1'])
         query.assert_not_called()
 
+    def test_primary_monitor_waits_for_kde_to_finish(self):
+        screens = [{'name': 'DP-1', 'id': 1, 'priority': 1}, {'name': 'HDMI-A-1', 'id': 2, 'priority': 2}]
+        done = [dict(screens[0], priority=2), dict(screens[1], priority=1)]
+        with patch.object(apps, 'monitors', side_effect=[screens, screens, screens, done]), \
+                patch.object(apps, 'query'), patch.object(apps.time, 'sleep') as sleep:
+            apps.set_primary('HDMI-A-1', ['DP-1', 'HDMI-A-1'])
+        self.assertEqual(sleep.call_count, 2)
+        with patch.object(apps, 'monitors', return_value=screens), patch.object(apps, 'query'), \
+                patch.object(apps.time, 'sleep'), self.assertRaises(RuntimeError):
+            apps.set_primary('HDMI-A-1', ['DP-1', 'HDMI-A-1'])
+
 
 if __name__ == '__main__':
     unittest.main()

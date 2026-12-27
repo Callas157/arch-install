@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -219,26 +220,37 @@ class UpdaterGuiTests(unittest.TestCase):
         dialog.render_catalog({**state, 'cachyos_default': True}, False)
         self.assertFalse(dialog.arch_default.isHidden())
 
-    def test_monitor_list_stays_between_texts_and_secondary_actions_stay_at_bottom(self):
-        with patch.object(gui.MonitorDialog, 'detect'):
+    def monitors(self, text, portable=False):
+        with patch.object(gui.MonitorDialog, 'detect'), patch.object(gui, 'PORTABLE', portable), \
+                patch.object(gui, 'EXTRAS_HELPER', ROOT / 'central/callas-extras.py'), patch.object(gui, 'remember', lambda choice, _key, default=False: choice.setChecked(default)):
             dialog = gui.MonitorDialog()
-        dialog.detected(0, '[{"name":"DP-1","priority":1},{"name":"HDMI-1","priority":2}]', '')
+        self.addCleanup(dialog.deleteLater)
+        dialog.detected(0, text, '')
+        return dialog
+
+    def test_monitors_are_drawn_as_on_the_desk_and_confirmed_below(self):
+        dialog = self.monitors(json.dumps([
+            {'name': 'DP-1', 'priority': 1, 'pos': {'x': 1920, 'y': 0}, 'size': {'width': 1920, 'height': 1080}},
+            {'name': 'HDMI-1', 'priority': 2, 'pos': {'x': 0, 'y': 0}, 'size': {'width': 1920, 'height': 1080}},
+            {'name': 'DP-2', 'priority': 3, 'pos': {'x': 3840, 'y': 0}, 'size': {'width': 1920, 'height': 1080}, 'rotation': 2}]))
+        for size in ((680, 520), (894, 786), (1890, 1000)):
+            dialog.resize(*size); dialog.show(); APP.processEvents()
+            left, main, tall = dialog.map.tiles
+            self.assertEqual([left.name, main.name, tall.name], ['HDMI-1', 'DP-1', 'DP-2'])
+            self.assertLess(left.geometry().right(), main.x()); self.assertLess(main.geometry().right(), tall.x())
+            self.assertGreater(tall.height(), tall.width())
+            for tile in dialog.map.tiles: self.assertTrue(dialog.map.rect().contains(tile.geometry()))
+            self.assertLess(dialog.map.mapTo(dialog, dialog.map.rect().bottomLeft()).y(),
+                            dialog.accept_button.mapTo(dialog, dialog.accept_button.rect().topLeft()).y())
+            # Normal size, never a wide bar.
+            self.assertLess(dialog.accept_button.width(), 260)
+        dialog.close()
+
+    def test_mirrored_monitors_do_not_cover_each_other(self):
+        dialog = self.monitors('[{"name":"DP-1","priority":1},{"name":"HDMI-1","priority":2}]')
         dialog.resize(894, 786); dialog.show(); APP.processEvents()
-        title = dialog.findChild(gui.QLabel, 'title')
-        first = dialog.choices.itemAt(0).widget()
-        last = dialog.choices.itemAt(1).widget()
-
-        def top(widget):
-            return widget.mapTo(dialog, widget.rect().topLeft()).y()
-
-        self.assertLess(top(title) + title.height(), top(first))
-        self.assertLess(top(last) + last.height(), top(dialog.message))
-        self.assertLess(top(first), 160)
-        self.assertLess(top(dialog.message) - top(last) - last.height(), 30)
-        self.assertGreater(top(dialog.refresh), dialog.height() - 90)
-        self.assertLess(top(dialog.back) + dialog.back.height(), top(first))
-        self.assertLess(dialog.back.mapTo(dialog, dialog.back.rect().topLeft()).x(), dialog.width() // 4)
-        dialog.close(); dialog.deleteLater()
+        self.assertFalse(dialog.map.tiles[0].geometry().intersects(dialog.map.tiles[1].geometry()))
+        dialog.close()
 
     def test_real_progress_and_unknown_totals(self):
         self.assertEqual(gui.progress_state('downloading package 45%'), ('Baixando atualizações', 45))
@@ -290,47 +302,58 @@ class UpdaterGuiTests(unittest.TestCase):
             installer.configure_user(home, changed, target)
             self.assertEqual(shortcut.read_bytes(), changed.replace(b'Icon=callas-update', tinted))
 
-    def test_monitor_choices_show_all_outputs_and_current_primary(self):
-        with patch.object(gui.MonitorDialog, 'detect'):
-            dialog = gui.MonitorDialog()
-        dialog.detected(0, '[{"name":"DP-1","priority":1,"size":{"width":1920,"height":1080}},'
-                           '{"name":"HDMI-A-1","priority":2},{"name":"DP-3","priority":3}]', '')
-        self.assertEqual(dialog.choices.count(), 3)
-        self.assertIn('Principal atual', dialog.choices.itemAt(0).widget().text())
-        self.assertFalse(dialog.choices.itemAt(0).widget().isEnabled())
-        self.assertTrue(dialog.choices.itemAt(2).widget().isEnabled())
-        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.No), patch.object(dialog, 'execute') as execute:
-            dialog.select('DP-3')
+    def test_monitor_click_only_selects_and_the_page_confirms(self):
+        dialog = self.monitors('[{"name":"DP-1","priority":1,"size":{"width":1920,"height":1080}},'
+                               '{"name":"HDMI-A-1","priority":2},{"name":"DP-3","priority":3}]')
+        self.assertEqual(len(dialog.map.tiles), 3)
+        self.assertIn('Principal', dialog.map.tiles[0].text())
+        # The main one can be applied again: it no longer needs a trip to the other screen.
+        self.assertEqual((dialog.accept_button.text(), dialog.accept_button.isHidden()), ('Aplicar de novo', False))
+        with patch.object(gui.QMessageBox, 'exec', side_effect=AssertionError('no second window')), \
+                patch.object(gui.QMessageBox, 'question', side_effect=AssertionError('no second window')), \
+                patch.object(dialog, 'execute') as execute:
+            dialog.accept_button.click()
+            self.assertEqual(execute.call_args.args[0][:2], ['--set-primary', 'DP-1'])
+            execute.reset_mock()
+            dialog.map.tiles[2].click()
             execute.assert_not_called()
-        with patch.object(gui.QMessageBox, 'question', return_value=gui.QMessageBox.Yes), patch.object(dialog, 'execute') as execute:
-            dialog.choices.itemAt(2).widget().click()
+            self.assertEqual(dialog.accept_button.text(), 'Definir como principal')
+            dialog.accept_button.click()
             args = execute.call_args.args[0]
-            self.assertEqual(args[:2], ['--set-primary', 'DP-3'])
-            self.assertIn('--gui-auth', args)
-            self.assertIn('HDMI-A-1', args[3])
+        self.assertEqual(args[:2], ['--set-primary', 'DP-3'])
+        self.assertIn('--gui-auth', args); self.assertIn('HDMI-A-1', args[3])
+        self.assertEqual(args[5:], ['--com-painel', '--com-overlays', '--com-login'])
         dialog.close()
 
+    def test_monitor_parts_can_be_left_out(self):
+        two = '[{"name":"DP-1","priority":1},{"name":"DP-3","priority":2}]'
+        for portable, rest in ((False, ['--so-principal']), (True, [])):
+            dialog = self.monitors(two, portable)
+            self.assertEqual('janelas' in dialog.options, portable)
+            for choice in dialog.options.values(): choice.setChecked(False)
+            with patch.object(dialog, 'execute') as execute, patch.object(gui, 'PORTABLE', portable):
+                dialog.apply('DP-3')
+            self.assertEqual(execute.call_args.args[0][5:], rest)
+        only = self.monitors('[{"name":"DP-1","priority":1}]')
+        self.assertTrue(only.accept_button.isHidden())
+
     def test_monitor_result_stays_visible_and_can_be_undone(self):
-        with patch.object(gui.MonitorDialog, 'detect'):
-            dialog = gui.MonitorDialog()
         first = '[{"name":"DP-1","priority":1,"pos":{"x":1920}},{"name":"HDMI-1","priority":2,"pos":{"x":0}}]'
-        dialog.detected(0, first, '')
-        # Same order as on the desk.
-        self.assertEqual([dialog.choices.itemAt(i).widget().name for i in range(2)], ['HDMI-1', 'DP-1'])
-        dialog.controller = Mock()
+        dialog = self.monitors(first)
         after = first.replace('"priority":1', '"priority":3').replace('"priority":2', '"priority":1')
         answers = {'--set-primary': (0, '', ''), '--list-json': (0, after, '')}
         with patch.object(dialog, 'execute', side_effect=lambda args, callback: callback(*answers[args[0]])) as execute:
-            dialog.select('HDMI-1', True)
-            self.assertIn('Pronto: HDMI-1', dialog.message.text())
+            dialog.map.tiles[0].click(); dialog.accept_button.click()
+            self.assertIn('Pronto', dialog.message.text())
+            self.assertIn('HDMI-1', dialog.chosen_title.text())
             self.assertFalse(dialog.undo.isHidden())
-            dialog.resize(890, 660); dialog.show(); APP.processEvents()
-            tile = dialog.choices.itemAt(0).widget()
-            self.assertLessEqual(tile.mapTo(dialog, tile.rect().bottomLeft()).y(),
-                                 dialog.message.mapTo(dialog, dialog.message.rect().topLeft()).y())
+            answers['--list-json'] = 0, first, ''
             dialog.undo.click()
             self.assertEqual([call.args[0][1] for call in execute.call_args_list if call.args[0][0] == '--set-primary'],
                              ['HDMI-1', 'DP-1'])
+            answers['--set-primary'] = 1, '', 'Erro: faltou o login'
+            dialog.map.tiles[0].click(); dialog.accept_button.click()
+            self.assertEqual(dialog.message.text(), 'faltou o login')
         dialog.close()
 
     def test_monitor_name_comes_from_the_screen(self):

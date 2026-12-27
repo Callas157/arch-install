@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 APP = Path(__file__).resolve().parent
@@ -509,7 +510,11 @@ def set_primary(name, expected):
     others = sorted((item for item in current if item is not chosen), key=lambda item: item.get('priority', 100))
     query(['kscreen-doctor', *(f"output.{item['id']}.priority.{index}"
                                for index, item in enumerate([chosen, *others], 1))])
-    if next(item for item in monitors() if item['name'] == name).get('priority') != 1:
+    for _ in range(8):  # KDE answers before the new order is ready.
+        if next((item for item in monitors() if item['name'] == name), {}).get('priority') == 1:
+            break
+        time.sleep(.25)
+    else:
         raise RuntimeError('O KDE não confirmou o monitor principal.')
     print('Principal: ' + name)
 

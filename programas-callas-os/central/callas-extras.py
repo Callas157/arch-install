@@ -1739,6 +1739,55 @@ def apply_monitor(monitor, options):
         root('--root-login', str(CONFIG / 'kwinoutputconfig.json'))
 
 
+# --- sem uso ----------------------------------------------------------------
+
+POWER_PROFILES = ('AC', 'Battery', 'LowBattery')
+# Choice → (file, groups, key, on, off). The first key tells how the computer is now; without it, KDE does it.
+IDLE = {
+    'bloqueio': [('kscreenlockerrc', ('Daemon',), key, 'true', 'false') for key in ('Autolock', 'LockOnResume')],
+    'tela': [('powerdevilrc', (profile, 'Display'), key, 'true', 'false')
+             for profile in POWER_PROFILES for key in ('TurnOffDisplayWhenIdle', 'DimDisplayWhenIdle')],
+    'suspender': [('powerdevilrc', (profile, 'SuspendAndShutdown'), 'AutoSuspendAction', '1', '0') for profile in POWER_PROFILES],
+}
+
+
+def idle_key(file, groups, key):
+    return ['--file', file, *(word for group in groups for word in ('--group', group)), '--key', key]
+
+
+def idle_value(file, groups, key):
+    return query(['kreadconfig6', *idle_key(file, groups, key)]).strip()
+
+
+def idle_state():
+    return {name: idle_value(*keys[0][:3]) != keys[0][4] for name, keys in IDLE.items()}
+
+
+def set_idle(name, on, *, missing=False):
+    """KDE rereads the files at once. With missing, what the person already wrote stays."""
+    for file, groups, key, yes, no in IDLE[name]:
+        if not missing or not idle_value(file, groups, key):
+            query(['kwriteconfig6', *idle_key(file, groups, key), yes if on else no])
+
+
+def reload_idle():
+    for service, path, method in (('org.kde.screensaver', '/ScreenSaver', 'org.kde.screensaver.configure'),
+                                  ('org.kde.Solid.PowerManagement', '/org/kde/Solid/PowerManagement',
+                                   'org.kde.Solid.PowerManagement.refreshStatus')):
+        query(['gdbus', 'call', '--session', '--dest', service, '--object-path', path, '--method', method], optional=True)
+
+
+def idle_default():
+    """Callas OS stays awake and unlocked until the person asks otherwise. Only once, and only there."""
+    mark = STATE / 'descanso-padrao'
+    if (HERE / 'portable.json').is_file() or mark.is_file():
+        return
+    for name in IDLE:
+        set_idle(name, False, missing=True)
+    reload_idle()
+    write(mark, '1\n')
+
+
 # --- discos ----------------------------------------------------------------
 
 def fstab_entries(text):
@@ -1963,6 +2012,14 @@ def main(arguments):
             sync_videos()
         case ['--videos-auto', ('on' | 'off') as state]:
             sync_automatic(state == 'on')
+        case ['--descanso']:
+            print(json.dumps(idle_state()))
+        case ['--descanso', name, ('sim' | 'nao') as state] if name in IDLE:
+            set_idle(name, state == 'sim')
+            reload_idle()
+            print(json.dumps(idle_state()))
+        case ['--descanso-padrao']:
+            idle_default()
         case ['--disks']:
             print(json.dumps(disks(), ensure_ascii=False))
         case ['--mount', uuid, name]:

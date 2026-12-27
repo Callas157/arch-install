@@ -357,6 +357,12 @@ modo_sistema() (
     cat > "$novo"
     remover_xsetup
 
+    # A senha do bloqueio aparece na mesma tela, mesmo se o login não puder ser ajustado.
+    if (( somente_monitor )) && [[ -x /usr/local/libexec/callas-appearance ]]; then
+        /usr/local/libexec/callas-appearance lock-monitor "$principal" ||
+            printf 'A tela de bloqueio ficou como estava.\n' >&2
+    fi
+
     if (( ! somente_monitor )); then
     ajustar_contagem aplicar || resultado=1
     install -d -m 0755 /usr/local/lib/callas-kde /etc/pacman.d/hooks

@@ -59,6 +59,30 @@ class AppearanceTests(unittest.TestCase):
         self.assertFalse(appearance.refresh_lock_style(root))
         self.assertEqual(qml.read_text(), 'Plasma layout changed\n')
 
+    def test_locker_asks_for_the_password_on_the_main_screen_and_survives_upgrades(self):
+        root = self.state / 'system'
+        qml, library = (root / path.relative_to('/') for path in (appearance.LOCKER_UI, appearance.LOCKER_MONITOR))
+        self.assertFalse(appearance.refresh_lock_monitor('DP-3', root))
+        qml.parent.mkdir(parents=True)
+        native = ''.join(old for old, _ in appearance.LOCK_MONITOR_EDITS)
+        qml.write_text(native)
+        self.assertTrue(appearance.refresh_lock_monitor('DP-3', root))
+        patched = qml.read_text()
+        self.assertTrue(all(patched.count(new) == 1 for _, new in appearance.LOCK_MONITOR_EDITS))
+        self.assertIn('var output = "DP-3"', library.read_text())
+        # A Plasma update brings the file back; the package hook keeps the choice.
+        qml.write_text(native)
+        self.assertTrue(appearance.refresh_lock_monitor(root=root))
+        self.assertEqual(qml.read_text(), patched)
+        self.assertIn('var output = "DP-3"', library.read_text())
+        self.assertTrue(appearance.refresh_lock_monitor('HDMI-A-1', root))
+        self.assertEqual(qml.read_text(), patched)
+        self.assertIn('var output = "HDMI-A-1"', library.read_text())
+        with self.assertRaises(ValueError): appearance.refresh_lock_monitor('DP-3"; x', root)
+        qml.write_text('Plasma layout changed\n')
+        self.assertFalse(appearance.refresh_lock_monitor('DP-3', root))
+        self.assertEqual(qml.read_text(), 'Plasma layout changed\n')
+
     def test_rotation_retries_a_failed_boot_and_never_repeats_after_success(self):
         self.backend.set_rotation(True, False)
         def unavailable(_):

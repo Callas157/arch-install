@@ -144,7 +144,7 @@ if __name__ == '__main__' and __spec__ is None:
 
 from shiboken6 import isValid
 from PySide6.QtCore import Qt, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QFileSystemWatcher, QProcess, QProcessEnvironment
-from PySide6.QtGui import QIcon, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
     QGridLayout, QPushButton, QComboBox, QLabel, QProgressBar, QPlainTextEdit, QFrame,
@@ -784,59 +784,99 @@ def desk_tabs(page, current):
 
 
 class MonitorTile(QPushButton):
-    """One screen drawn in the place it has on the desk."""
+    """One screen, drawn with the shape it has on the desk."""
     def __init__(self, monitor, model):
         self.primary = monitor.get('priority') == 1
         self.name = monitor['name']
-        size = monitor.get('size', {})
+        size = monitor.get('size') or {}
+        self.pixels = size.get('width') or 1920, size.get('height') or 1080
+        if monitor.get('rotation') in (2, 8) and self.pixels[0] > self.pixels[1]:
+            self.pixels = self.pixels[::-1]
+        scale = monitor.get('scale') or 1
+        place = monitor.get('pos') or {}
+        self.desk = QRectF(place.get('x', 0), place.get('y', 0), self.pixels[0] / scale, self.pixels[1] / scale)
         rate = next((mode.get('refreshRate') for mode in monitor.get('modes', ())
                      if mode.get('id') == monitor.get('currentModeId')), None)
         self.title = model or self.name
         self.info = f"{size.get('width', '?')} × {size.get('height', '?')}" + (f' · {rate:.0f} Hz' if rate else '')
         if model:
             self.info += f' · {self.name}'
-        self.action = 'Principal atual' if self.primary else 'Tornar principal'
-        super().__init__(f'{self.title} — {self.info} — {self.action}', objectName='monitorTile')
-        self.setMinimumWidth(150)
-        self.setMaximumWidth(360)
-        self.setFixedHeight(164)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        super().__init__(f"{self.title} — {self.info}{' — Principal' if self.primary else ''}", objectName='monitorTile')
+        self.setToolTip(self.info)
+        self.setCheckable(True)
+        self.setAutoExclusive(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setProperty('primary', self.primary)
 
     def paintEvent(self, _event):
-        painter = QStylePainter(self)
-        option = QStyleOptionButton()
-        self.initStyleOption(option)
-        option.text = ''
-        painter.drawControl(QStyle.CE_PushButton, option)
+        painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        color = QColor('#57cff4' if self.primary else '#667482')
-        screen = QRectF(self.width() / 2 - 45, 14, 90, 50)
-        painter.setPen(QPen(color, 2))
-        painter.setBrush(QColor('#102d41' if self.primary else '#0a0b0c'))
-        painter.drawRoundedRect(screen, 6, 6)
-        painter.drawLine(QPointF(screen.center().x(), screen.bottom()), QPointF(screen.center().x(), screen.bottom() + 9))
-        painter.drawLine(QPointF(screen.center().x() - 15, screen.bottom() + 9), QPointF(screen.center().x() + 15, screen.bottom() + 9))
-        if self.primary:
-            # The panel lives in the main screen.
-            painter.drawLine(QPointF(screen.left() + 12, screen.bottom() - 8), QPointF(screen.right() - 12, screen.bottom() - 8))
+        lit = self.underMouse() or self.hasFocus()
+        area = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        glass = QLinearGradient(area.topLeft(), area.bottomRight())
+        glass.setColorAt(0, QColor('#143a55' if self.isChecked() else '#10212f' if lit else '#0e161d'))
+        glass.setColorAt(1, QColor('#0a1824' if self.isChecked() else '#0a0b0c'))
+        painter.setBrush(glass)
+        painter.setPen(QPen(QColor('#57cff4' if self.isChecked() else '#287b9e' if lit else '#3b4650'), 2.4 if self.isChecked() else 1.4))
+        painter.drawRoundedRect(area, 10, 10)
         font = QFont(self.font())
-        for top, pixels, weight, text, shade in ((82, 15, QFont.DemiBold, self.title, '#f1f6ff'),
-                                                 (104, 12, QFont.Normal, self.info, '#aeb8c2'),
-                                                 (131, 13, QFont.DemiBold, self.action, '#91e3ff' if self.primary else '#d2f3ff')):
-            font.setPixelSize(pixels)
-            font.setWeight(weight)
-            painter.setFont(font)
-            painter.setPen(QColor(shade))
-            line = QRect(10, top, self.width() - 20, 22)
-            painter.drawText(line, Qt.AlignCenter, QFontMetrics(font).elidedText(text, Qt.ElideRight, line.width()))
+
+        def line(top, pixels, weight, text, color):
+            font.setPixelSize(pixels); font.setWeight(weight); painter.setFont(font); painter.setPen(QColor(color))
+            place = QRectF(area.x() + 10, top, area.width() - 20, pixels + 8)
+            painter.drawText(place, Qt.AlignCenter, QFontMetrics(font).elidedText(text, Qt.ElideRight, int(place.width())))
+        middle = area.center().y()
+        line(middle - 27, 17, QFont.DemiBold, self.title, '#f1f6ff')
+        line(middle + 1, 12, QFont.Normal, self.info, '#aeb8c2')
+        if self.primary:
+            font.setPixelSize(12); font.setWeight(QFont.DemiBold); painter.setFont(font)
+            badge = QRectF(area.x() + 10, area.y() + 10, QFontMetrics(font).horizontalAdvance('Principal') + 18, 22)
+            painter.setPen(Qt.NoPen); painter.setBrush(QColor('#57cff4')); painter.drawRoundedRect(badge, 11, 11)
+            painter.setPen(QColor('#031419')); painter.drawText(badge, Qt.AlignCenter, 'Principal')
+            # The panel lives in the main screen.
+            painter.setPen(Qt.NoPen); painter.setBrush(QColor(87, 207, 244, 150))
+            painter.drawRoundedRect(QRectF(area.center().x() - area.width() * .2, area.bottom() - 13, area.width() * .4, 5), 2.5, 2.5)
+
+
+class MonitorMap(QWidget):
+    """The screens in the places they have on the desk."""
+    def __init__(self):
+        super().__init__()
+        self.tiles = []
+        self.setFixedHeight(182)
+
+    def show_tiles(self, tiles):
+        for tile in self.tiles:
+            tile.hide(); tile.deleteLater()
+        self.tiles = tiles
+        for tile in tiles:
+            tile.setParent(self); tile.show()
+        self.arrange()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.arrange()
+
+    def arrange(self):
+        if not self.tiles: return
+        places = [QRectF(tile.desk) for tile in self.tiles]
+        if any(one.intersects(other) for i, one in enumerate(places) for other in places[:i]):
+            left = 0  # Mirrored, or without a position: side by side.
+            for place in places:
+                place.moveTo(left, 0); left += place.width()
+        whole = places[0]
+        for place in places[1:]: whole = whole.united(place)
+        scale = min(self.width() / whole.width(), self.height() / whole.height(), 340 / max(place.width() for place in places))
+        across = (self.width() - whole.width() * scale) / 2
+        down = (self.height() - whole.height() * scale) / 2
+        for tile, place in zip(self.tiles, places):
+            tile.setGeometry(QRectF(across + (place.x() - whole.x()) * scale + 3, down + (place.y() - whole.y()) * scale + 3,
+                                    place.width() * scale - 6, place.height() * scale - 6).toRect())
 
 
 class MonitorDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('Monitores — definir monitor principal')
+        self.setWindowTitle('Monitores')
         self.setMinimumWidth(520)
         self.worker = None
         self.snapshot = []
@@ -849,58 +889,70 @@ class MonitorDialog(QDialog):
         scroll.setWidget(surface)
         outer.addWidget(scroll)
         layout = QVBoxLayout(surface)
-        layout.setContentsMargins(24, 18, 24, 20)
+        layout.setContentsMargins(26, 16, 26, 16)
         layout.setSpacing(12)
         self.back = back_button(self.reject)
-        page_heading(layout, 'Monitores', 'video-display', 'Clique na tela que deve ser a principal. Nada muda antes de você confirmar.', back=self.back)
+        page_heading(layout, 'Monitores', 'video-display', 'Escolha a tela principal e o que vai junto com ela.', back=self.back)
         layout.addLayout(desk_tabs(self, 'Monitores'))
-        controls = panel_layout(layout)
-        self.message = QLabel('Detectando monitores…')
+        panel = panel_layout(layout)
+        head = QHBoxLayout()
+        head.addWidget(QLabel('Tela principal', objectName='stage'), 1)
+        self.refresh = QPushButton('Procurar monitores', objectName='link')
+        self.refresh.setToolTip('Ler de novo os monitores ligados')
+        self.refresh.clicked.connect(lambda: self.detect())
+        head.addWidget(self.refresh)
+        settings = QPushButton('Telas no KDE', objectName='link')
+        settings.setToolTip('Resolução, frequência e posição nas Configurações do KDE')
+        settings.clicked.connect(lambda: subprocess.Popen(['systemsettings', 'kcm_kscreen']))
+        head.addWidget(settings)
+        panel.addLayout(head)
+        self.map = MonitorMap()
+        panel.addWidget(self.map)
+        # The choice is confirmed here, below the screens.
+        confirm = QHBoxLayout(); confirm.setSpacing(10)
+        words = QVBoxLayout(); words.setSpacing(2)
+        self.chosen_title = QLabel(objectName='programTitle')
+        words.addWidget(self.chosen_title)
+        self.message = QLabel('Detectando monitores…', objectName='programText')
+        self.message.setTextFormat(Qt.PlainText)
         self.message.setWordWrap(True)
-        screens = QWidget()
-        screens.setMinimumHeight(164)
-        self.choices = QHBoxLayout(screens)
-        self.choices.setContentsMargins(0, 0, 0, 0)
-        self.choices.setSpacing(12)
-        controls.addWidget(screens)
-        told = QHBoxLayout()
-        told.addWidget(self.message, 1)
-        controls.addLayout(told)
+        words.addWidget(self.message)
+        confirm.addLayout(words, 1)
         # What was done stays on screen after the list is read again.
         self.result = ''
         self.previous = None
         self.undo = QPushButton('Voltar como estava', objectName='link')
-        self.undo.clicked.connect(lambda: self.select(self.previous, True))
+        self.undo.clicked.connect(lambda: self.apply(self.previous))
         self.undo.hide()
-        told.addWidget(self.undo, alignment=Qt.AlignTop)
+        confirm.addWidget(self.undo, alignment=Qt.AlignVCenter)
+        self.accept_button = QPushButton('Definir como principal', objectName='install')
+        self.accept_button.setMinimumWidth(180)
+        self.accept_button.clicked.connect(lambda: self.apply(self.selected()))
+        self.accept_button.hide()
+        confirm.addWidget(self.accept_button, alignment=Qt.AlignVCenter)
+        panel.addLayout(confirm)
         self.options = {}
-        if PORTABLE and EXTRAS_HELPER.is_file():
+        if not PORTABLE or EXTRAS_HELPER.is_file():
             extras = panel_layout(layout)
-            extras.addWidget(QLabel('O que vai junto para a tela principal', objectName='stage'))
+            extras.addWidget(QLabel('O que acompanha a tela principal', objectName='stage'))
             for key, text in (('painel', 'Painéis e ícones da área de trabalho'),
                               ('overlays', 'Overlay da Steam e do GPU Screen Recorder'),
-                              ('janelas', 'Guardar o lugar de Brave, Spotify, Discord e Steam (abra e posicione antes)'),
-                              ('login', 'Tela de login (pede a senha)')):
+                              *((('janelas', 'Guardar o lugar de Brave, Spotify, Discord e Steam (abra e posicione antes)'),
+                                 ('login', 'Tela de login (pede a senha)')) if PORTABLE else
+                                (('login', 'Tela de login e tela de bloqueio'),))):
                 choice = QCheckBox(text)
                 remember(choice, 'monitor_' + key, default=True)
                 extras.addWidget(choice)
                 self.options[key] = choice
         layout.addStretch()
-        actions = QHBoxLayout()
-        self.refresh = QPushButton('Atualizar lista')
-        self.refresh.clicked.connect(lambda: self.detect())
-        actions.addWidget(self.refresh)
-        settings = QPushButton('Configurações de telas do KDE')
-        settings.clicked.connect(lambda: subprocess.Popen(['systemsettings', 'kcm_kscreen']))
-        actions.addWidget(settings)
-        actions.addStretch()
-        layout.addLayout(actions)
         self.detect()
 
     def execute(self, args, callback):
         self.refresh.setEnabled(False)
         self.back.setEnabled(False)
-        for i in range(self.choices.count()): self.choices.itemAt(i).widget().setEnabled(False)
+        self.accept_button.setEnabled(False)
+        self.undo.setEnabled(False)
+        for tile in self.map.tiles: tile.setEnabled(False)
         process = QProcess(self)
         self.worker = process
         env = QProcessEnvironment.systemEnvironment()
@@ -926,57 +978,72 @@ class MonitorDialog(QDialog):
         if self.worker is not None: return
         self.result = result
         self.undo.hide()
-        while self.choices.count(): self.choices.takeAt(0).widget().deleteLater()
-        self.message.setText('Detectando monitores…')
+        if not result:
+            self.chosen_title.clear(); self.message.setText('Detectando monitores…')
         self.execute(['--list-json'], self.detected)
 
     def detected(self, code, output, error):
+        self.accept_button.setEnabled(True); self.undo.setEnabled(True)
         try:
             if code: raise RuntimeError(error or 'Não foi possível detectar os monitores.')
             self.snapshot = json.loads(output)
             if not self.snapshot: raise RuntimeError('Nenhum monitor ativo encontrado.')
+            tiles = []
             for monitor in sorted(self.snapshot, key=lambda item: (item.get('pos') or {}).get('x', 0)):
                 tile = MonitorTile(monitor, monitor_model(monitor['name']))
-                # With extras, choosing the main screen again takes them along.
-                tile.setEnabled(not tile.primary or bool(self.options))
-                tile.clicked.connect(lambda checked=False, name=monitor['name']: self.select(name))
-                self.choices.addWidget(tile, 1)
-            primary = next((item['name'] for item in self.snapshot if item.get('priority') == 1), None)
-            self.message.setText(self.result or (
-                'As telas estão na mesma ordem da sua mesa.' if len(self.snapshot) > 1 else 'Só uma tela está ligada.'))
-            self.undo.setVisible(bool(self.result and self.previous and self.previous != primary
-                                      and any(item['name'] == self.previous for item in self.snapshot)))
+                tile.clicked.connect(lambda _checked=False: self.choose())
+                tiles.append(tile)
+            primary = next((tile for tile in tiles if tile.primary), tiles[0])
+            primary.setChecked(True)
+            self.map.show_tiles(tiles)
+            self.show_choice()
+            self.undo.setVisible(bool(self.result and self.previous and self.previous != primary.name
+                                      and any(tile.name == self.previous for tile in tiles)))
         except (ValueError, KeyError, TypeError, RuntimeError) as exc:
+            self.map.show_tiles([])
+            self.accept_button.hide(); self.chosen_title.clear()
             self.message.setText(str(exc))
 
-    def select(self, name, confirmed=False):
-        if self.worker is not None: return
-        if not confirmed:
-            label = monitor_model(name) or name
-            text = (f'Definir {label} como a tela principal? Dá para voltar como estava logo depois.' if PORTABLE else
-                    f'Definir {label} como principal para o painel, notificações e login?')
-            if getattr(self, 'controller', None):
-                self.controller.confirm_action('Definir monitor principal', text, lambda: self.select(name, True), 'Aplicar'); return
-            if QMessageBox.question(self, 'Definir monitor principal', text) != QMessageBox.Yes: return
+    def selected(self):
+        return next((tile.name for tile in self.map.tiles if tile.isChecked()), None)
+
+    def choose(self):
+        """A click only selects; the button of the page is what applies."""
+        self.result = ''; self.undo.hide()
+        self.show_choice()
+
+    def show_choice(self):
+        tile = next((tile for tile in self.map.tiles if tile.isChecked()), None)
+        if tile is None: return
+        alone = len(self.map.tiles) < 2
+        self.chosen_title.setText(f'{tile.title} é a tela principal' if tile.primary else tile.title)
+        self.message.setText(self.result or (
+            'Só uma tela está ligada.' if alone else
+            'Se algo ainda abre na outra tela, aplique de novo.' if tile.primary else
+            'O que estiver marcado abaixo vai para esta tela.'))
+        self.accept_button.setVisible(not alone)
+        self.accept_button.setText('Aplicar de novo' if tile.primary else 'Definir como principal')
+        self.accept_button.setObjectName('open' if tile.primary else 'install')
+        self.accept_button.style().unpolish(self.accept_button); self.accept_button.style().polish(self.accept_button)
+
+    def apply(self, name):
+        if self.worker is not None or name is None: return
         self.previous = next((item['name'] for item in self.snapshot if item.get('priority') == 1), None)
         self.chosen = monitor_model(name) or name
         options = ['--com-' + key for key, choice in self.options.items() if choice.isChecked()]
-        self.message.setText('Aplicando configuração…' if PORTABLE else
-                             'Aplicando configuração. Autorize o ajuste do login quando solicitado…')
+        if not options and not PORTABLE: options = ['--so-principal']
+        self.undo.hide()
+        self.message.setText('Aplicando…')
         self.execute(['--set-primary', name, '--expected', json.dumps([o['name'] for o in self.snapshot]),
                       '--gui-auth', *options], self.applied)
 
     def applied(self, code, output, error):
         if code:
-            self.message.setText('Não foi possível concluir. As etapas já confirmadas podem ter sido aplicadas. '
-                                 'O backup foi preservado quando criado. Atualize a lista para conferir.')
-            if getattr(self, 'controller', None): self.message.setText(self.message.text() + '\n' + (error + '\n' + output).strip())
-            else: QMessageBox.warning(self, 'Monitores', (error + '\n' + output).strip())
+            self.detect((error.strip() or output.strip() or 'Não foi possível concluir.').removeprefix('Erro: '))
         else:
-            if PORTABLE: self.detect('\n'.join(filter(None, (f'Pronto: {self.chosen} é a tela principal.', output.strip()))))
-            elif getattr(self, 'controller', None): self.detect(f'Pronto: {self.chosen} é a tela principal. Confira o login na próxima entrada.')
-            else:
-                self.detect(); QMessageBox.information(self, 'Monitores', 'Monitor principal configurado. Confira o login na próxima entrada.')
+            self.detect('\n'.join(filter(None, ('Pronto.', output.strip()))) if PORTABLE else
+                        'Pronto. O login e o bloqueio já usam esta tela na próxima vez.'
+                        if self.options['login'].isChecked() else 'Pronto.')
 
     def reject(self):
         if self.worker is None: super().reject()
@@ -2808,9 +2875,6 @@ CENTRAL_STYLE = '''
     QPushButton#windowControl, QPushButton#windowClose { padding: 0; border: none; border-radius: 7px; background: transparent; }
     QPushButton#windowControl:hover { background: #202933; }
     QPushButton#windowClose:hover { background: #8f2f40; }
-    QPushButton#monitorTile { background: #0a0b0c; border: 1px solid #2a3035; border-radius: 12px; }
-    QPushButton#monitorTile:hover, QPushButton#monitorTile:focus { background: #122031; border-color: #57cff4; }
-    QPushButton#monitorTile[primary="true"] { background: #0d1c29; border-color: #287b9e; }
     QWidget#updateOverlay { background: rgba(0, 0, 0, 170); }
     QFrame#updateCard { background: #0f1317; border: 1px solid #3289ab; border-radius: 14px; }
     QFrame#updateCard QPushButton { text-align: center; }
@@ -5294,6 +5358,21 @@ class SettingsPage(HelperPage):
         self.startup = self.option(
             card, 'Iniciar junto com o sistema',
             'Ao ligar o computador, o ícone já aparece ao lado do relógio, sem abrir a janela.')
+        self.idle = {}
+        if EXTRAS_HELPER.is_file():
+            self.content.addWidget(QLabel('Quando você não está usando', objectName='groupTitle'))
+            card = panel_layout(self.content)
+            for key, title, text in (
+                    ('bloqueio', 'Bloquear a tela sozinha', 'Pede a senha depois de um tempo sem uso e ao voltar da suspensão. '
+                     'Meta+L continua bloqueando na hora.'),
+                    ('tela', 'Desligar a tela sozinha', 'Escurece e apaga os monitores depois de um tempo sem uso.'),
+                    ('suspender', 'Suspender sozinho', 'O computador dorme depois de um tempo sem uso.')):
+                if self.idle:
+                    line = QFrame(objectName='updateDivider'); line.setFixedHeight(1); card.addWidget(line)
+                switch = self.idle[key] = self.option(card, title, text)
+                switch.clicked.connect(lambda on, key=key: self.run((EXTRAS_HELPER, '--descanso', key, 'sim' if on else 'nao'), self.show_idle))
+                self.controls.append(switch)
+            QTimer.singleShot(0, self, lambda: self.run((EXTRAS_HELPER, '--descanso'), self.show_idle))
         self.content.addStretch()
         self.background.clicked.connect(lambda on: self.save('set_background', on))
         self.startup.clicked.connect(lambda on: self.save('set_start_with_system', on))
@@ -5313,6 +5392,9 @@ class SettingsPage(HelperPage):
         row.addWidget(switch, alignment=Qt.AlignVCenter)
         layout.addLayout(row)
         return switch
+
+    def show_idle(self, output):
+        for key, on in json.loads(output).items(): self.idle[key].setChecked(on)
 
     def show_choices(self):
         if self.tray is not None:
@@ -5689,6 +5771,12 @@ class Window(QWidget):
                 if isinstance(self.active_page, SettingsPage): self.spotlight(getattr(self.active_page, name))
             return reveal
 
+        def idle(name):
+            def reveal():
+                self.settings()
+                if isinstance(self.active_page, SettingsPage): self.spotlight(self.active_page.idle[name])
+            return reveal
+
         def program(key):
             def reveal():
                 self.navigate('apps')
@@ -5719,6 +5807,11 @@ class Window(QWidget):
         found += [Finding(title, 'Configurações da Central', 'configure', setting(name), words) for title, name, words in (
             ('Continuar em segundo plano', 'background', 'bandeja icone relogio fechar minimizar memoria'),
             ('Iniciar junto com o sistema', 'startup', 'ligar inicializacao automatico autostart boot'))]
+        if EXTRAS_HELPER.is_file():
+            found += [Finding(title, 'Configurações da Central', 'configure', idle(key), words) for title, key, words in (
+                ('Bloquear a tela sozinha', 'bloqueio', 'bloqueio senha inatividade tempo automatico login'),
+                ('Desligar a tela sozinha', 'tela', 'apagar escurecer monitor inatividade energia descanso'),
+                ('Suspender sozinho', 'suspender', 'hibernar hibernacao dormir inatividade energia suspensao'))]
         if not PORTABLE:
             def repair(title):
                 def reveal():
@@ -6859,6 +6952,10 @@ def main():
         # The Smart Video already installed also receives what the new version changed.
         video = helper_command(EXTRAS_HELPER, '--videos-renovar')
         QTimer.singleShot(5000, window, lambda: QProcess.startDetached(video[0], video[1:]))
+    if not PORTABLE and Path(MONITORS_HELPER).is_file():
+        # Overlays, login and lock screens follow the main screen without waiting for the next login.
+        screens = helper_command(MONITORS_HELPER, '--session')
+        QTimer.singleShot(4200, window, lambda: QProcess.startDetached(screens[0], screens[1:]))
     if GAME_ICONS_HELPER.is_file():
         # Steam games that came from another disk receive their own icons in the shortcuts.
         icons = helper_command(GAME_ICONS_HELPER, '--iniciar')

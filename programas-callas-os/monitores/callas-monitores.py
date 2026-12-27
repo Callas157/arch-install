@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Callas OS: output priority, Plasma desktop and login display.
-Only Steam launch dialogs are routed to the primary output. No display mode changes.
+Steam dialogs and game overlays are routed to the primary output. No display mode changes.
 """
 import argparse
 import configparser
@@ -12,11 +12,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 APP_ID = 'io.github.Callas157.Monitores.desktop'
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
 STATE = CONFIG / 'callas-os'
 LIBEXEC = Path('/usr/local/libexec')
+EXTRAS = Path('/usr/local/lib/callas-update/callas-extras.py')
+# What follows the primary output. The number changes when a version adds something to them.
+PARTS = ('painel', 'overlays', 'login')
+REVISION = 1
+OVERLAYS = {'callas-overlay-steam': ('gameoverlayui', 'overlay da Steam'),
+            'callas-overlay-gsr': ('gpu-screen-recorder', 'GPU Screen Recorder'),
+            'callas-overlay-gsr-ui': ('gsr-ui', 'overlay do GPU Screen Recorder')}
 
 
 def run(*args):
@@ -101,6 +109,76 @@ def remap_rule_screens(old_order, new_order):
         dbus.Interface(bus().get_object('org.kde.KWin', '/KWin'), 'org.kde.KWin').reconfigure()
 
 
+def overlay_rules():
+    """New overlay windows open on the primary output; KWin's screen 0 is always the primary."""
+    path = CONFIG / 'kwinrulesrc'
+    cfg = configparser.ConfigParser(interpolation=None, strict=True)
+    cfg.optionxform = str
+    original = path.read_text() if path.exists() else ''
+    cfg.read_string(original)
+    for section, (window, title) in OVERLAYS.items():
+        cfg[section] = {'Description': 'Callas OS: ' + title + ' no monitor principal', 'wmclass': window,
+                        'wmclassmatch': '2', 'wmclasscomplete': 'false', 'screen': '0', 'screenrule': '3'}
+    if not cfg.has_section('General'):
+        cfg.add_section('General')
+    general = cfg['General']
+    # KWin 6.8 uses Order and drops what an older, incomplete list leaves out.
+    key = 'Order' if 'Order' in general else 'rules'
+    groups = [name for name in cfg.sections() if name != 'General' and not name.startswith('$') and '][' not in name]
+    order = [name for name in dict.fromkeys([*general.get(key, '').split(','), *groups]) if name in groups]
+    general[key] = ','.join(order)
+    if key == 'rules':
+        general['count'] = str(len(order))
+    import io
+    out = io.StringIO()
+    cfg.write(out, space_around_delimiters=False)
+    if out.getvalue() == original:
+        return
+    atomic(path, out.getvalue())
+    import dbus
+    dbus.Interface(bus().get_object('org.kde.KWin', '/KWin'), 'org.kde.KWin').reconfigure()
+
+
+def login_screens(name):
+    """Login and lock screens; the helper checks the output again as root."""
+    result = subprocess.run([str(LIBEXEC / 'callas-kde-desligamento-login'), '--monitor', name],
+                            text=True, capture_output=True, check=False)
+    print(result.stdout, end='')
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or 'o ajuste do login não terminou.')
+
+
+def remember_choice(name, parts):
+    atomic(STATE / 'monitors.json', json.dumps({'primary': name, 'parts': list(parts), 'revision': REVISION}, indent=2) + '\n')
+
+
+def apply_parts(name, parts):
+    """One part that fails does not keep the others from the chosen output."""
+    steps = {'painel': (('Painel e área de trabalho', lambda: wait_plasma(name)), ('Painel e área de trabalho', apply_desktop)),
+             'overlays': (('Overlays', overlay_rules),
+                          ('Janelas da Steam', lambda: run(str(LIBEXEC / 'callas-janelas'), '--steam-dialogs'))),
+             'login': (('Tela de login e de bloqueio', lambda: login_screens(name)),)}
+    failures = []
+    for part in PARTS:
+        for title, step in steps[part] if part in parts else ():
+            try:
+                step()
+            except Exception as error:
+                detail = (getattr(error, 'stderr', None) or str(error)).strip()
+                failures.append(f'{title}: {detail}')
+    return failures
+
+
+def wait_plasma(name):
+    """Plasma numbers its screens again shortly after the change; the primary becomes 0."""
+    for _ in range(12):
+        try:
+            plasma('if (screenForConnector(%s) !== 0) throw new Error("aguardando"); print("CALLAS_OK");' % json.dumps(name))
+            return
+        except Exception:
+            time.sleep(.25)
+
+
 def apply_desktop():
     desktop_dir = run('xdg-user-dir', 'DESKTOP').strip()
     if not desktop_dir.startswith('/'):
@@ -136,7 +214,7 @@ print("CALLAS_OK");
     print('Painel e notificações no principal; novos arquivos da Área de Trabalho aparecem nele.')
 
 
-def choose(primary=None, expected=None, gui_auth=False):
+def choose(primary=None, expected=None, gui_auth=False, parts=PARTS):
     current = outputs()
     if expected is not None and sorted(o['name'] for o in current) != sorted(expected):
         raise RuntimeError('Os monitores mudaram. Atualize a lista novamente.')
@@ -159,18 +237,23 @@ def choose(primary=None, expected=None, gui_auth=False):
         raise RuntimeError('Os monitores mudaram. Abra a lista novamente.')
     backup()
     # Authorize login changes before touching the desktop; never restart SDDM.
-    run('sudo', *(['-A'] if gui_auth else []), '-v')
+    if 'login' in parts:
+        run('sudo', *(['-A'] if gui_auth else []), '-v')
     order = [chosen] + sorted((o for o in current if o != chosen), key=lambda o: o.get('priority', 100))
     run('kscreen-doctor', *(f"output.{o['id']}.priority.{i}" for i, o in enumerate(order, 1)))
-    active = outputs()
-    if next(o for o in active if o['name'] == chosen['name']).get('priority') != 1:
+    for _ in range(8):  # KDE answers before the new order is ready.
+        active = outputs()
+        if next((o for o in active if o['name'] == chosen['name']), {}).get('priority') == 1:
+            break
+        time.sleep(.25)
+    else:
         raise RuntimeError('O KDE não confirmou a prioridade. Configurações adicionais não foram aplicadas.')
     remap_rule_screens(sorted(current, key=lambda o: o.get('priority', 100)), sorted(active, key=lambda o: o.get('priority', 100)))
-    atomic(STATE / 'monitors.json', json.dumps({'primary': chosen['name']}, indent=2) + '\n')
     # KScreen saves output geometry asynchronously. The login helper validates its input.
-    apply_desktop()
-    subprocess.run([str(LIBEXEC / 'callas-janelas'), '--steam-dialogs'], check=True)
-    subprocess.run([str(LIBEXEC / 'callas-kde-desligamento-login'), '--monitor', chosen['name']], check=True)
+    failures = apply_parts(chosen['name'], parts)
+    if failures:
+        raise RuntimeError(f"{chosen['name']} já é o principal, mas faltou uma parte.\n" + '\n'.join(failures))
+    remember_choice(chosen['name'], parts)
     print('Principal:', chosen['name'], '— confira o formulário no próximo login.')
     print('Resolução, frequência, escala e disposição física dos monitores foram mantidas.')
 
@@ -219,12 +302,45 @@ X-KDE-autostart-phase=2
 ''', 0o644)
 
 
+def follow_primary():
+    """Overlays, login and lock screens follow the primary output even when it was chosen outside the Central."""
+    try:
+        saved = json.loads((STATE / 'monitors.json').read_text())
+    except (OSError, ValueError):
+        saved = {}
+    current = outputs()
+    primary = next((o['name'] for o in current if o.get('priority') == 1), None)
+    if len(current) < 2 or primary is None or any(o.get('replicationSource', 0) for o in current):
+        return
+    parts = [part for part in saved.get('parts', PARTS) if part in PARTS]
+    if saved.get('primary') == primary and saved.get('revision') == REVISION:
+        return
+    failures = apply_parts(primary, [part for part in parts if part != 'painel'])
+    if failures:
+        raise RuntimeError('\n'.join(failures))
+    remember_choice(primary, parts)
+
+
 def session_setup():
     # Never reassign priority or move panels each boot: KScreen persists the choice.
     # One-time favorites import supports existing Kickoff profiles and manual unpinning.
     if not (STATE / 'menu-favorites-v3').exists():
         favorite()
         atomic(STATE / 'menu-favorites-v3', '1\n')
+
+
+def session_start():
+    """Each part on its own: one that is not ready yet waits for the next login or for the Central."""
+    # Once: this computer does not lock or suspend by itself until the person asks for it in the Central.
+    steps = [session_setup, lambda: run('/usr/bin/python3', str(EXTRAS), '--descanso-padrao'), follow_primary]
+    failed = False
+    for step in steps:
+        try:
+            step()
+        except Exception as error:
+            failed = True
+            print('Aviso:', (getattr(error, 'stderr', None) or str(error)).strip(), file=sys.stderr)
+    return not failed
 
 
 def main():
@@ -235,6 +351,9 @@ def main():
     parser.add_argument('--set-primary')
     parser.add_argument('--expected', type=json.loads)
     parser.add_argument('--gui-auth', action='store_true')
+    for part in PARTS:
+        parser.add_argument('--com-' + part, action='append_const', const=part, dest='parts')
+    parser.add_argument('--so-principal', action='store_true', help='Não levar nada junto.')
     args = parser.parse_args()
     if args.install_system:
         install_system()
@@ -247,10 +366,10 @@ def main():
         print(json.dumps(outputs()))
         return
     if args.set_primary:
-        choose(args.set_primary, args.expected, args.gui_auth)
+        choose(args.set_primary, args.expected, args.gui_auth, () if args.so_principal else args.parts or PARTS)
         return
     if args.session:
-        session_setup()
+        session_start()
         return
     try:
         session_setup()

@@ -52,15 +52,79 @@ class MonitorTests(unittest.TestCase):
         b = {'id': 2, 'name': 'DP-3', 'priority': 2}
         with patch.object(m, 'outputs', side_effect=[[a, b], [a, b], [a | {'priority': 2}, b | {'priority': 1}]]), \
              patch('builtins.input', return_value='2'), patch.object(m, 'run') as run, \
-             patch.object(m, 'apply_desktop') as desktop, \
-             patch.object(m.subprocess, 'run') as login:
+             patch.object(m, 'apply_desktop') as desktop, patch.object(m, 'wait_plasma'), \
+             patch.object(m, 'overlay_rules') as overlays, patch.object(m, 'login_screens') as login:
             m.choose()
         calls = [c.args for c in run.call_args_list]
         self.assertIn(('kscreen-doctor', 'output.2.priority.1', 'output.1.priority.2'), calls)
         self.assertFalse(any('.mode.' in str(c) or '.position.' in str(c) or '.scale.' in str(c) for c in calls))
         self.assertEqual(json.loads((m.STATE / 'monitors.json').read_text())['primary'], 'DP-3')
         desktop.assert_called_once()
-        self.assertEqual(login.call_args.args[0][-1], 'DP-3')
+        overlays.assert_called_once()
+        login.assert_called_once_with('DP-3')
+
+    def choose(self, parts=m.PARTS, answers=None, **changes):
+        a, b = {'id': 1, 'name': 'HDMI-A-1', 'priority': 1}, {'id': 2, 'name': 'DP-3', 'priority': 2}
+        done = [a | {'priority': 2}, b | {'priority': 1}]
+        from unittest.mock import DEFAULT
+        with patch.object(m, 'outputs', side_effect=answers or [[a, b], [a, b], [a, b], done]), \
+             patch.object(m.time, 'sleep') as self.sleep, \
+             patch.multiple(m, run=DEFAULT, apply_desktop=DEFAULT, wait_plasma=DEFAULT, overlay_rules=DEFAULT, login_screens=DEFAULT) as calls:
+            for name, effect in changes.items(): calls[name].side_effect = effect
+            self.calls = calls
+            m.choose('DP-3', ['HDMI-A-1', 'DP-3'], True, parts)
+
+    def test_choice_waits_for_kde_instead_of_failing_the_first_time(self):
+        self.choose()
+        self.sleep.assert_called_once()
+        self.assertEqual(json.loads((m.STATE / 'monitors.json').read_text()),
+                         {'primary': 'DP-3', 'parts': list(m.PARTS), 'revision': m.REVISION})
+
+    def test_unmarked_parts_stay_and_ask_for_nothing(self):
+        self.choose(())
+        for name in ('apply_desktop', 'overlay_rules', 'login_screens'): self.calls[name].assert_not_called()
+        self.assertFalse(any(call.args[0] == 'sudo' for call in self.calls['run'].call_args_list))
+
+    def test_a_failed_part_is_told_and_does_not_stop_the_others(self):
+        with self.assertRaisesRegex(RuntimeError, 'Overlays: sem acesso'):
+            self.choose(overlay_rules=RuntimeError('sem acesso'))
+        self.calls['login_screens'].assert_called_once_with('DP-3')
+        # Without the record, the next opening tries again.
+        self.assertFalse((m.STATE / 'monitors.json').exists())
+
+    def test_overlays_open_on_the_primary_and_keep_the_other_rules(self):
+        path = self.base / 'kwinrulesrc'
+        path.write_text('[General]\nOrder=minha\n[minha]\nwmclass=kate\n[outra]\nwmclass=x\n')
+        fake = types.SimpleNamespace(Interface=lambda *args: types.SimpleNamespace(reconfigure=lambda: None))
+        with patch.dict(sys.modules, {'dbus': fake}), patch.object(m, 'bus', return_value=types.SimpleNamespace(get_object=lambda *args: None)):
+            m.overlay_rules()
+            first = path.read_bytes()
+            m.overlay_rules()
+        self.assertEqual(path.read_bytes(), first)
+        cfg = configparser.ConfigParser(); cfg.optionxform = str; cfg.read(path)
+        self.assertEqual(cfg['General']['Order'], 'minha,outra,' + ','.join(m.OVERLAYS))
+        self.assertEqual(cfg['minha']['wmclass'], 'kate')
+        for name in m.OVERLAYS: self.assertEqual((cfg[name]['screen'], cfg[name]['screenrule']), ('0', '3'))
+
+    def test_primary_chosen_outside_the_central_is_followed_once(self):
+        screens = [{'name': 'DP-3', 'priority': 1}, {'name': 'HDMI-A-1', 'priority': 2}]
+        with patch.object(m, 'outputs', side_effect=lambda: screens), patch.object(m, 'apply_parts', return_value=[]) as apply:
+            m.follow_primary(); m.follow_primary()
+            # The panel is the person's own; only what cannot be moved by hand follows.
+            apply.assert_called_once_with('DP-3', ['overlays', 'login'])
+            screens = [{'name': 'DP-3', 'priority': 2}, {'name': 'HDMI-A-1', 'priority': 1}]
+            m.follow_primary()
+            self.assertEqual(apply.call_args.args[0], 'HDMI-A-1')
+            screens = screens[:1]; apply.reset_mock()
+            m.follow_primary()
+            apply.assert_not_called()
+
+    def test_session_start_goes_on_after_a_failure(self):
+        with patch.object(m, 'session_setup', side_effect=RuntimeError('sem barramento')), \
+             patch.object(m, 'run') as run, patch.object(m, 'follow_primary') as follow:
+            self.assertFalse(m.session_start())
+        self.assertEqual(run.call_args.args[-1], '--descanso-padrao')
+        follow.assert_called_once()
 
     def test_disconnect_between_list_and_choice_aborts(self):
         with patch.object(m, 'outputs', side_effect=[[{'id': 2, 'name': 'DP-3'}], []]), \
@@ -88,7 +152,8 @@ class MonitorTests(unittest.TestCase):
         b = {'id': 2, 'name': 'DP-3', 'priority': 2}
         with patch.object(m, 'outputs', side_effect=[[a, b], [a, b], [a | {'priority': 2}, b | {'priority': 1}]]), \
              patch('builtins.input', side_effect=AssertionError('GUI must not ask for terminal input')), \
-             patch.object(m, 'run') as run, patch.object(m, 'apply_desktop'), patch.object(m.subprocess, 'run'):
+             patch.object(m, 'run') as run, patch.object(m, 'apply_desktop'), patch.object(m, 'wait_plasma'), \
+             patch.object(m, 'overlay_rules'), patch.object(m, 'login_screens'):
             m.choose('DP-3', ['HDMI-A-1', 'DP-3'], True)
         self.assertIn(('sudo', '-A', '-v'), [c.args for c in run.call_args_list])
         self.assertEqual(json.loads((m.STATE / 'monitors.json').read_text())['primary'], 'DP-3')
@@ -202,7 +267,7 @@ if(ps[0].screen!==0 || !logs.includes('CALLAS_OK')) throw Error('panel');
 
     def test_priority_failure_does_not_move_panel_or_record_choice(self):
         original = [{'id': 1, 'name': 'HDMI-A-1', 'priority': 1}, {'id': 2, 'name': 'DP-3', 'priority': 2}]
-        with patch.object(m, 'outputs', side_effect=[original, original, original]), \
+        with patch.object(m, 'outputs', side_effect=[original] * 10), patch.object(m.time, 'sleep'), \
              patch('builtins.input', return_value='2'), patch.object(m, 'run'), patch.object(m, 'apply_desktop') as desktop:
             with self.assertRaises(RuntimeError):
                 m.choose()

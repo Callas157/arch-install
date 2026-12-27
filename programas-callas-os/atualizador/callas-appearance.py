@@ -93,6 +93,60 @@ GLASS_LOCK_VISIBILITY = """        Binding {
             value: lockScreenRoot.uiVisible ? 1 : 0
         }
 """
+# KDE asks for the password on the screen where the mouse is. Callas OS asks on the main one, chosen in the Central.
+# The library is one for all the screens of the locker; without a connected choice, everything stays as in KDE.
+LOCKER_MONITOR = LOCKER_UI.with_name('callas-principal.js')
+LOCK_MONITOR_LIBRARY = """.pragma library
+// Callas OS: main screen of the lock screen, chosen in the Central.
+var output = "%s"
+var screens = []
+function connected(list) {
+    for (let i = 0; output !== "" && i < list.length; ++i)
+        if (list[i].name === output) return true
+    return false
+}
+function wake() {
+    for (const show of screens) {
+        try { show() } catch (error) { }  // A screen that was unplugged.
+    }
+}
+"""
+LOCK_MONITOR_EDITS = (
+    ('import org.kde.breeze.components\n',
+     'import org.kde.breeze.components\nimport "callas-principal.js" as Callas\n'),
+    ('        property bool seenPositionChange: false\n', """        property bool seenPositionChange: false
+        // Callas OS: the password appears only on the main screen; the others wake it up.
+        readonly property bool callasChosen: Callas.connected(Application.screens)
+        readonly property bool callasOther: callasChosen && Screen.name !== Callas.output
+        readonly property bool callasMain: callasChosen && !callasOther
+        function callasShow() {
+            if (!callasMain) return;
+            if (uiVisible) fadeoutTimer.restart();
+            else uiVisible = true;
+            Window.window.requestActivate();
+        }
+"""),
+    ("""        onUiVisibleChanged: {
+            if (uiVisible) {
+                Window.window.requestActivate();
+""", """        onUiVisibleChanged: {
+            if (uiVisible && callasOther) {
+                uiVisible = false;
+                Callas.wake();
+                return;
+            }
+            if (uiVisible) {
+                Window.window.requestActivate();
+"""),
+    ('        Component.onCompleted: launchAnimation.start();\n', """        Component.onCompleted: {
+            launchAnimation.start();
+            Callas.screens.push(callasShow);
+        }
+"""),
+    ('                if(!active) {\n', '                if(!active && !lockScreenRoot.callasMain) {\n'),
+    ('                lockScreenUiVisible: lockScreenRoot.uiVisible\n',
+     '                lockScreenUiVisible: lockScreenRoot.uiVisible || lockScreenRoot.callasOther\n'),
+)
 GLASS_LOCK_STYLE = """        // Callas Glass: decoration only; the native MainBlock handles unlocking.
         Column {
             id: clock
@@ -288,6 +342,29 @@ def refresh_lock_style(root=Path('/')):
     return True
 
 
+def refresh_lock_monitor(output=None, root=Path('/')):
+    """Password of the lock screen only on the main screen; without a name, the choice already made stays."""
+    path, library = (root / item.relative_to('/') for item in (LOCKER_UI, LOCKER_MONITOR))
+    if output and not re.fullmatch(r'[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)+', output):
+        raise ValueError('Saída de vídeo inválida para a tela de bloqueio.')
+    if not path.is_file() or path.is_symlink() or library.is_symlink():
+        return False
+    source = path.read_text(encoding='utf-8')
+    if not all(new in source for _, new in LOCK_MONITOR_EDITS):
+        if any(source.count(old) != 1 for old, _ in LOCK_MONITOR_EDITS):
+            return False
+        for old, new in LOCK_MONITOR_EDITS:
+            source = source.replace(old, new, 1)
+    if output is None:
+        chosen = re.search(r'(?m)^var output = "([a-zA-Z0-9-]*)"$',
+                           library.read_text(encoding='utf-8') if library.is_file() else '')
+        output = chosen[1] if chosen else ''
+    # First the library: the page does not open without it.
+    atomic(library, (LOCK_MONITOR_LIBRARY % output).encode())
+    atomic(path, source.encode(), stat.S_IMODE(path.stat().st_mode))
+    return True
+
+
 def retire_legacy_desktop_overrides(root):
     overrides = {
         'usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/callas-panel-translucent-v2.js':
@@ -309,6 +386,7 @@ def provision(stage, root=Path('/'), *, clean=False):
     try:
         provision_resources(stage, root)
         refresh_lock_style(root)
+        refresh_lock_monitor(root=root)
         hook = f"""[Trigger]
 Operation = Install
 Operation = Upgrade
@@ -1274,6 +1352,7 @@ def main():
     activation = greeter.add_mutually_exclusive_group()
     activation.add_argument('--activate', action='store_true')
     activation.add_argument('--deactivate', action='store_true')
+    commands.add_parser('lock-monitor', help='Tela que pede a senha no bloqueio.').add_argument('output')
     for option in ('startup', 'status', 'mark-clean', 'migrate-menu-icon', 'migrate-lock-wallpaper', 'refresh-lock-style',
                    'restore', 'restore-options'):
         commands.add_parser(option)
@@ -1291,9 +1370,16 @@ def main():
                 raise ValueError('A instalação dos recursos requer acesso administrativo.')
             provision(args.stage, clean=args.clean)
             return
+        if args.command == 'lock-monitor':
+            if os.geteuid() != 0:
+                raise ValueError('A tela de bloqueio é compartilhada e requer autorização administrativa.')
+            if not refresh_lock_monitor(args.output):
+                raise ValueError('A tela de bloqueio desta versão do Plasma não foi reconhecida e ficou como estava.')
+            return
         if args.command == 'refresh-lock-style':
             if os.geteuid() != 0:
                 raise ValueError('A aparência global do bloqueio requer acesso administrativo.')
+            refresh_lock_monitor()
             if not refresh_lock_style():
                 print('Layout do bloqueio do Plasma não reconhecido. Foi mantido o visual original.', flush=True)
             return

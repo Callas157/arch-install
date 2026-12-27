@@ -509,6 +509,42 @@ class MonitorTests(ExtrasCase):
         self.assertEqual(written['monprincipal-overlay', 'screenrule'], '3')
 
 
+class IdleTests(ExtrasCase):
+    def setUp(self):
+        super().setUp()
+        self.saved, self.calls = {}, []
+        self.put('STATE', self.home / 'state')
+        self.put('HERE', self.home)
+
+        def query(argv, **_):
+            if argv[0] == 'kreadconfig6': return self.saved.get(tuple(argv[1:]), '') + '\n'
+            if argv[0] == 'kwriteconfig6': self.saved[tuple(argv[1:-1])] = argv[-1]
+            else: self.calls.append(argv)
+            return ''
+        self.put('query', query)
+
+    def test_callas_os_starts_without_lock_or_suspend_and_asks_only_once(self):
+        self.assertEqual(self.x.idle_state(), dict(bloqueio=True, tela=True, suspender=True))
+        self.x.main(['--descanso-padrao'])
+        self.assertEqual(self.x.idle_state(), dict(bloqueio=False, tela=False, suspender=False))
+        self.assertEqual(self.saved['--file', 'kscreenlockerrc', '--group', 'Daemon', '--key', 'LockOnResume'], 'false')
+        self.assertIn('org.kde.screensaver.configure', self.calls[0])
+        self.x.main(['--descanso', 'bloqueio', 'sim'])
+        self.x.main(['--descanso-padrao'])
+        self.assertEqual(self.x.idle_state(), dict(bloqueio=True, tela=False, suspender=False))
+
+    def test_default_respects_what_the_person_already_wrote(self):
+        key = '--file', 'kscreenlockerrc', '--group', 'Daemon', '--key', 'Autolock'
+        self.saved[key] = 'true'
+        self.x.main(['--descanso-padrao'])
+        self.assertEqual(self.saved[key], 'true')
+
+    def test_other_systems_keep_their_settings(self):
+        (self.home / 'portable.json').write_text('{}')
+        self.x.main(['--descanso-padrao'])
+        self.assertEqual((self.saved, self.calls), ({}, []))
+
+
 class ExtrasGuiTests(unittest.TestCase):
     ROW = dict(id='extra:x', name='x', title='X', icon='x', description='', source='extra', installed=True, version='',
                origin='Projeto', configure=False, desktop='', managed=True, removable=True, notice='Aviso.')
