@@ -41,6 +41,8 @@ class CentralUninstallTests(unittest.TestCase):
             self.state / 'callas-appearance/settings.json', self.state / 'callas-central/choices.json')]
         self.managed.append(self.write(self.data / 'applications/org.kde.dolphin.desktop',
                                        '# Gerenciado pelo Callas OS Glass\n[Desktop Entry]\n'))
+        self.managed.append(self.write(self.data / 'dbus-1/services/org.freedesktop.FileManager1.service',
+                                       '# Gerenciado pelo Callas OS Glass\n[D-BUS Service]\n'))
         self.personal = [self.write(path) for path in (
             self.data / 'callas-claude/app/claude-desktop', self.data / 'applications/com.anthropic.Claude.desktop',
             self.data / 'icons/Callas-pessoal/index.theme', self.config / 'Kvantum/kvantum.kvconfig',

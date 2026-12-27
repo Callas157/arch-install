@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.12 — 2026-12-27
+
+- **Black com vidro visível**: em wallpaper escuro, o preto puro parecia sólido. O Dolphin e a dock agora usam um grafite mais claro e transparente, e a prévia mostra a mesma cor.
+- **Vidro também ao abrir uma pasta por outro programa**: quando um programa mostra um arquivo na pasta, o Dolphin abre com o mesmo visual. Se ele já estava aberto, vale a partir do próximo login.
+
 ## 4.0.11 — 2026-12-27
 
 - **Vidro de verdade no Dolphin e na dock**: os seis temas ficaram bem mais transparentes, o Black também. A barra de ferramentas do Dolphin mostra o mesmo vidro do resto da janela.

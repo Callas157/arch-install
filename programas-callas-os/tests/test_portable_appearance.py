@@ -182,7 +182,7 @@ class PortableAppearanceTests(unittest.TestCase):
                 red, green, blue = map(int, line.partition('=')[2].split(','))
                 self.assertTrue(red == green == blue <= 26, line)
         panel = (self.data / 'plasma/desktoptheme/Callas-black/widgets/panel-background.svg').read_text()
-        self.assertIn('fill="#0a0a0a" fill-opacity="0.60"', panel)
+        self.assertIn('fill="#2a2a2a" fill-opacity="0.45"', panel)
         panel = (self.data / 'plasma/desktoptheme/Callas-violet/widgets/panel-background.svg').read_text()
         self.assertIn('fill-opacity="0.60"', panel)
 
@@ -236,6 +236,17 @@ class PortableAppearanceTests(unittest.TestCase):
         self.session.portable_dolphin(glass=True)
         self.session.portable_dolphin(glass=False)
         self.assertIn('--personal', entry.read_text())
+
+    def test_personal_folder_service_is_preserved(self):
+        service = self.data / 'dbus-1/services/org.freedesktop.FileManager1.service'
+        self.module.dolphin_service(service)
+        self.assertIn('--daemon', service.read_text())
+        self.module.dolphin_service(service, glass=False)
+        self.assertFalse(service.exists())
+        service.write_text('[D-BUS Service]\nExec=/usr/bin/nautilus\n')
+        self.module.dolphin_service(service)
+        self.module.dolphin_service(service, glass=False)
+        self.assertIn('nautilus', service.read_text())
 
     def test_dolphin_glass_choice_is_remembered_until_restored(self):
         self.provision()

@@ -72,6 +72,8 @@ main() {
     local dolphin="$data_home/applications/org.kde.dolphin.desktop" kvantum="$config_home/Kvantum"
     # Só remove o atalho do Dolphin criado pela Central, nunca um pessoal.
     if [[ -f $dolphin ]] && head -n 1 "$dolphin" | grep -qxF '# Gerenciado pelo Callas OS Glass'; then rm -f -- "$dolphin"; fi
+    local pastas="$data_home/dbus-1/services/org.freedesktop.FileManager1.service"
+    if [[ -f $pastas ]] && head -n 1 "$pastas" | grep -qxF '# Gerenciado pelo Callas OS Glass'; then rm -f -- "$pastas"; fi
     # A lista única de vídeos depende da Central; os vídeos e o plugin ficam.
     if [[ -f $config_home/systemd/user/callas-video-sync.path ]]; then
         systemctl --user disable --now callas-video-sync.path >/dev/null 2>&1 || true

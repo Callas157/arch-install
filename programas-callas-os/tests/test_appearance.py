@@ -494,4 +494,7 @@ class AppearanceTests(unittest.TestCase):
         self.assertIn('#f59e0b', (icons / 'scalable/places/folder-documents.svg').read_text())
         override = root / 'usr/local/share/applications/org.kde.dolphin.desktop'
         self.assertIn('Exec=/usr/local/libexec/callas-dolphin %u', override.read_text())
+        service = (root / 'usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service').read_text()
+        self.assertIn('Exec="/usr/local/libexec/callas-dolphin" --daemon', service)
+        self.assertNotIn('SystemdService', service)
         self.assertEqual((root / 'usr/local/libexec/callas-dolphin').stat().st_mode & 0o777, 0o755)

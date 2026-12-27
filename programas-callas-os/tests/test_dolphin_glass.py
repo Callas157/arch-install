@@ -47,6 +47,11 @@ class DolphinGlassTests(unittest.TestCase):
             self.assertEqual(glass.get('fill'), '#252329')
             self.assertGreater(float(glass.get('fill-opacity')), 0)
             self.assertLess(float(glass.get('fill-opacity')), .72)
+            with patch('subprocess.run'):
+                self.assertTrue(DOLPHIN['configure'](root / 'tinted', {**palette, 'panel': '#493128'}, template=template))
+            tinted = {item.get('id'): item for item in ElementTree.parse(
+                root / 'tinted/CallasOSGlassDolphin/CallasOSGlassDolphin.svg').iter()}
+            self.assertEqual(tinted['callas-window-normal'].get('fill'), '#493128')
             self.assertEqual(elements['dock-normal'].get('style'), 'fill:#252329')
             toolbar = config.get('Toolbar', 'interior.element')
             self.assertEqual(elements[f'{toolbar}-normal'].get('fill-opacity'), '0')

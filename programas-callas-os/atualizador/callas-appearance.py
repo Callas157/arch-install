@@ -33,10 +33,12 @@ PLASMA_SURFACES = {
     'violet': ('#3b2f51', '#29243a'),
     'emerald': ('#214238', '#192f2a'),
     'crimson': ('#47272f', '#342128'),
-    'black': ('#0a0a0a', '#050505'),
+    'black': ('#2a2a2a', '#050505'),
 }
 # Panel, popup and Dolphin opacity. The preview in the Central draws with these same values.
-GLASS_OPACITY = ('0.60', '0.80', '.52')
+DEFAULT_OPACITY = ('0.60', '0.80', '.52')
+# Over a dark wallpaper, pure black looks solid at any opacity: Black has a lighter and thinner glass.
+GLASS_OPACITY = {'black': ('0.45', '0.80', '.45')}
 # Folder base, front and edge colours; the other themes use their accent.
 FOLDER_COLORS = {'black': ('#262626', '#525252', '#9e9e9e')}
 BLUE_DESKTOP = 'wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg'
@@ -51,7 +53,7 @@ SDDM_MAIN_CONFIG = Path('/etc/sddm.conf')
 SDDM_SYSTEM_CONFIG = Path('/usr/lib/sddm/sddm.conf.d')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
 SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
-VISUAL_REVISION = 9
+VISUAL_REVISION = 10
 MENU_ICON = Path('/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png')
 # The first one is the default. The Central offers them all, with the names in MENU_ICONS there.
 MENU_ICON_FILES = {'callas': 'callas-kde-menu.png', 'graphite': 'callas-kde-menu-black.png',
@@ -241,6 +243,8 @@ if PORTABLE:
         '/usr/lib64/libexec/plasma-changeicons', '/usr/lib/x86_64-linux-gnu/libexec/plasma-changeicons',
         '/usr/lib/aarch64-linux-gnu/libexec/plasma-changeicons') if Path(path).is_file()), None)
 DOLPHIN_MARKER = '# Gerenciado pelo Callas OS Glass\n'
+# Programs that show a file in its folder open Dolphin by this name, without going through its shortcut.
+DOLPHIN_SERVICE = 'org.freedesktop.FileManager1'
 KVANTUM_STYLES = ('/usr/lib/qt6/plugins', '/usr/lib64/qt6/plugins', '/usr/lib/x86_64-linux-gnu/qt6/plugins',
                   '/usr/lib/aarch64-linux-gnu/qt6/plugins')
 
@@ -463,7 +467,7 @@ def provision_themes(stage, share, art, search):
         atomic(style / 'colors', scheme(theme).encode())
         panel, menu = PLASMA_SURFACES[theme]
         art['install'](stage, share, theme, THEMES[theme], panel=panel, menu=menu, write=atomic, search=search,
-                       opacity=GLASS_OPACITY[:2], folders=FOLDER_COLORS.get(theme))
+                       opacity=GLASS_OPACITY.get(theme, DEFAULT_OPACITY)[:2], folders=FOLDER_COLORS.get(theme))
         package_id = f'org.callasos.glass.{theme}'
         package = share / 'plasma/look-and-feel' / package_id
         metadata['KPackageStructure'] = 'Plasma/LookAndFeel'
@@ -484,7 +488,8 @@ def write_catalog(resources):
          'login': str(wallpaper(ASSETS, theme, 'login')),
          'accent': accent, 'background': background, 'highlight': highlight,
          'surface': mix(background, accent, .04),
-         'opacity': GLASS_OPACITY[2], 'panel_opacity': GLASS_OPACITY[0],
+         'opacity': GLASS_OPACITY.get(theme, DEFAULT_OPACITY)[2],
+         'panel_opacity': GLASS_OPACITY.get(theme, DEFAULT_OPACITY)[0],
          'panel': PLASMA_SURFACES[theme][0], 'menu': PLASMA_SURFACES[theme][1]}
         for theme, (name, accent, background, highlight) in THEMES.items()
     ]
@@ -542,6 +547,18 @@ def build_dolphin_style(source, target):
         print(f'Dolphin: não foi possível instalar o estilo Glass ({detail.strip()}).', flush=True)
 
 
+def dolphin_service(path, *, glass=True):
+    """Folders opened by other programs get the same glass."""
+    if path.is_symlink() or (path.is_file() and not path.read_text(encoding='utf-8').startswith(DOLPHIN_MARKER)):
+        return
+    if glass:
+        # Without SystemdService, which would start the plain Dolphin.
+        atomic(path, (f'{DOLPHIN_MARKER}[D-BUS Service]\nName={DOLPHIN_SERVICE}\n'
+                      f'Exec="{DOLPHIN_LAUNCHER}" --daemon\n').encode())
+    else:
+        path.unlink(missing_ok=True)
+
+
 def provision_dolphin(stage, root):
     source = root / 'usr/share/applications/org.kde.dolphin.desktop'
     if not source.is_file():
@@ -558,6 +575,7 @@ def provision_dolphin(stage, root):
         text = re.sub(r'(?mi)^DBusActivatable=true$', 'DBusActivatable=false', text)
         build_dolphin_style(stage / 'callas-dolphin-style.cpp', root / DOLPHIN_STYLE.relative_to('/'))
         atomic(entry, (marker + text).encode())
+        dolphin_service(root / f'usr/local/share/dbus-1/services/{DOLPHIN_SERVICE}.service')
 
 
 def sddm_theme_configuration(candidate=None, *, omit=()):
@@ -1063,14 +1081,17 @@ class Session:
                                   and not entry.read_text(encoding='utf-8').startswith(DOLPHIN_MARKER)):
             return
         source = Path('/usr/share/applications/org.kde.dolphin.desktop')
+        service = self.data / f'dbus-1/services/{DOLPHIN_SERVICE}.service'
         if not glass or not source.is_file():
             entry.unlink(missing_ok=True)
+            dolphin_service(service, glass=False)
             return
         text, changed = re.subn(r'(?m)^Exec=(?:/usr/bin/)?dolphin(?=\s|$)', lambda _: f'Exec="{DOLPHIN_LAUNCHER}"',
                                 source.read_text(encoding='utf-8'))
         if changed:
             text = re.sub(r'(?mi)^DBusActivatable=true$', 'DBusActivatable=false', text)
             atomic(entry, (DOLPHIN_MARKER + text).encode())
+            dolphin_service(service)
 
     def refresh_titlebar_icons(self):
         """Tell KWin the new icon theme first, then make it drop the icons already drawn."""
@@ -1204,6 +1225,8 @@ class Session:
                 time.sleep(1)
             finally:
                 self.run(['plasma-apply-desktoptheme', current])
+            if PORTABLE and state.get('dolphin_glass'):
+                self.portable_dolphin(glass=True)
             if DOLPHIN_LAUNCHER.is_file():
                 self.run([str(DOLPHIN_LAUNCHER), '--refresh-glass'])
             self.write({**state, 'glass_revision': VISUAL_REVISION})
