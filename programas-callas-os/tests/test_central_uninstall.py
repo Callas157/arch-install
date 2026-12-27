@@ -35,6 +35,7 @@ class CentralUninstallTests(unittest.TestCase):
             self.data / 'icons/hicolor/scalable/apps/bazzite-kde-menu.svg',
             self.data / 'icons/Callas-black/index.theme', self.data / 'color-schemes/Callas-blue.colors',
             self.data / 'plasma/desktoptheme/Callas-violet/colors',
+            self.data / 'plasma/plasmoids/org.callasos.dock-livre/metadata.json',
             self.data / 'plasma/look-and-feel/org.callasos.glass.sunset/metadata.json',
             self.config / 'autostart/callas-appearance.desktop',
             self.config / 'Kvantum/CallasOSGlassDolphin/CallasOSGlassDolphin.svg',

@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.13 — 2026-12-27
+
+- **Dock sempre solta**: ela continua flutuando, com os cantos arredondados, mesmo com um programa maximizado ou encaixado. As janelas maximizadas ficam um pouco mais baixas para dar esse espaço.
+- **Vale para quem já usa a dock da Central**: ao atualizar, ela se solta sozinha. Reverter a opção Dock flutuante devolve o espaço.
+
 ## 4.0.12 — 2026-12-27
 
 - **Black com vidro visível**: em wallpaper escuro, o preto puro parecia sólido. O Dolphin e a dock agora usam um grafite mais claro e transparente, e a prévia mostra a mesma cor.

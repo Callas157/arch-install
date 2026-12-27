@@ -106,6 +106,8 @@ main() {
         rm -rf -- "$kvantum/CallasOSGlassDolphin"
         kwriteconfig6 --file "$kvantum/kvantum.kvconfig" --group Applications --key CallasOSGlassDolphin --delete || true
     fi
+    # Sem restaurar, a dock ainda usa este widget invisível.
+    [[ -z $restaurar ]] || rm -rf -- "$data_home/plasma/plasmoids/org.callasos.dock-livre"
     rm -rf -- "$state_home/callas-appearance" "$state_home/callas-central" "$cache_home/callas-central" "$app"
     if command -v update-desktop-database >/dev/null; then update-desktop-database "$data_home/applications" 2>/dev/null || true; fi
     if command -v kbuildsycoca6 >/dev/null; then kbuildsycoca6 >/dev/null 2>&1 || true; fi

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 PROGRAMS = ROOT / 'programas-callas-os'
-SNAPSHOT = {'panels': [{'id': 2, 'location': 'top', 'height': 40, 'opacity': 'adaptive', 'floating': False,
+SNAPSHOT = {'panels': [{'id': 2, 'location': 'top', 'height': 40, 'opacity': 'adaptive', 'floating': False, 'spacer': False,
                         'menus': [{'id': 3, 'icon': 'distro'}]}],
             'desktops': [{'id': 1, 'plugin': 'example.video', 'image': ''}]}
 KEYS = {'ColorScheme': 'Vapor', 'Theme': 'breeze-dark', 'name': 'Vapor', 'WallpaperPlugin': 'org.kde.image',
@@ -236,6 +236,19 @@ class PortableAppearanceTests(unittest.TestCase):
         self.session.portable_dolphin(glass=True)
         self.session.portable_dolphin(glass=False)
         self.assertIn('--personal', entry.read_text())
+
+    def test_floating_dock_gets_its_room_once(self):
+        shaped = {'id': 2, 'location': 'bottom', 'height': 60, 'opacity': 'translucent', 'floating': True,
+                  'hiding': 'none', 'spacer': False, 'menus': []}
+        for ready, spacer, changes in ((False, False, 0), (True, False, 1), (True, True, 0)):
+            with self.subTest(ready=ready, spacer=spacer), \
+                    patch.object(self.module, 'dock_spacer_ready', return_value=ready), \
+                    patch.object(self.module, 'plasma_reply',
+                                 return_value={'panels': [{**shaped, 'spacer': spacer}], 'desktops': []}), \
+                    patch.object(self.session, 'record_original'), patch.object(self.session, '_apply') as applied:
+                self.session.apply_options('blue', layout=True)
+                self.assertEqual(applied.call_count, changes)
+        self.assertIs(self.session.read()['options_before']['layout'][0]['spacer'], False)
 
     def test_personal_folder_service_is_preserved(self):
         service = self.data / 'dbus-1/services/org.freedesktop.FileManager1.service'

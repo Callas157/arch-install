@@ -53,7 +53,7 @@ SDDM_MAIN_CONFIG = Path('/etc/sddm.conf')
 SDDM_SYSTEM_CONFIG = Path('/usr/lib/sddm/sddm.conf.d')
 SDDM_MANAGED = b'# Gerenciado pelo Callas OS Glass\n[Theme]\nCurrent=callas-glass\n'
 SDDM_LEGACY_BREEZE = b'# Tema gerenciado por Callas KDE\n[Theme]\nCurrent=breeze\n'
-VISUAL_REVISION = 10
+VISUAL_REVISION = 11
 MENU_ICON = Path('/usr/share/icons/hicolor/scalable/apps/callas-kde-menu.png')
 # The first one is the default. The Central offers them all, with the names in MENU_ICONS there.
 MENU_ICON_FILES = {'callas': 'callas-kde-menu.png', 'graphite': 'callas-kde-menu-black.png',
@@ -228,6 +228,58 @@ selected.forEach(panel => {
     panel.floating = true;
 });
 """
+
+# Plasma glues the dock to the edge while a window touches it, and the room it reserves is smaller than its own
+# drawing. This invisible widget reserves the rest, so a maximized window never touches the dock.
+DOCK_SPACER = 'org.callasos.dock-livre'
+DOCK_SPACER_QML = """import QtQuick
+import QtQuick.Layouts
+import QtQuick.Window
+import org.kde.plasma.core as PlasmaCore
+import org.kde.plasma.plasmoid
+import org.kde.layershell as LayerShell
+
+PlasmoidItem {
+    preferredRepresentation: fullRepresentation
+    Plasmoid.status: PlasmaCore.Types.PassiveStatus
+    fullRepresentation: Item {
+        id: spot
+        Layout.minimumWidth: 0; Layout.preferredWidth: 0; Layout.maximumWidth: 0
+        // While the dock is being built this is still the first monitor, so wait for it to settle.
+        readonly property string monitor: Screen.name
+        onMonitorChanged: { reserve.active = false; settle.restart() }
+        Timer { id: settle; interval: 500; running: true; onTriggered: reserve.active = true }
+        Loader {
+            id: reserve
+            active: false
+            sourceComponent: Window {
+                readonly property var where: Qt.application.screens.find(s => s.name === spot.monitor) ?? null
+                screen: where
+                // LayerShell takes the monitor from the position, not from the screen above.
+                x: where ? where.virtualX + 10 : 0
+                y: where ? where.virtualY + 10 : 0
+                visible: where !== null
+                width: 1; height: 18
+                color: "transparent"
+                flags: Qt.FramelessWindowHint | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
+                LayerShell.Window.scope: "callas-dock-livre"
+                LayerShell.Window.layer: LayerShell.Window.LayerBottom
+                LayerShell.Window.anchors: LayerShell.Window.AnchorBottom
+                LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+                LayerShell.Window.exclusionZone: 18
+            }
+        }
+    }
+}
+"""
+DOCK_SPACER_SCRIPT = """
+panels().filter(panel => panel.location === 'bottom' && panel.height === 60 && panel.floating
+                && panel.hiding === 'none').forEach(panel => {
+    if (!panel.widgets('org.callasos.dock-livre').length) panel.addWidget('org.callasos.dock-livre');
+});
+"""
+LAYER_SHELL = ('/usr/lib/qt6/qml', '/usr/lib64/qt6/qml', '/usr/lib/x86_64-linux-gnu/qt6/qml',
+               '/usr/lib/aarch64-linux-gnu/qt6/qml')
 
 # The standalone Central keeps every resource in the user's own folders.
 PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
@@ -454,7 +506,20 @@ NoDisplay=true
     atomic(root / 'etc/xdg/autostart/callas-appearance.desktop', entry)
 
 
+def dock_spacer_ready():
+    """Without the package or KDE's LayerShell, the widget would only show an error in the dock."""
+    share = USER_DATA if PORTABLE else Path('/usr/local/share')
+    return (share / 'plasma/plasmoids' / DOCK_SPACER / 'metadata.json').is_file() and any(
+        Path(folder, 'org/kde/layershell/qmldir').is_file() for folder in LAYER_SHELL)
+
+
 def provision_themes(stage, share, art, search):
+    spacer = share / 'plasma/plasmoids' / DOCK_SPACER
+    atomic(spacer / 'contents/ui/main.qml', DOCK_SPACER_QML.encode())
+    atomic(spacer / 'metadata.json', json.dumps({
+        'KPackageStructure': 'Plasma/Applet', 'NoDisplay': True, 'X-Plasma-API-Minimum-Version': '6.0',
+        'KPlugin': {'Id': DOCK_SPACER, 'Name': 'Dock livre (Central Callas OS)', 'License': 'GPL-2.0-or-later',
+                    'Version': '1.0', 'Category': 'Utilities'}}).encode())
     for theme in THEMES:
         identifier = f'Callas-{theme}'
         atomic(share / 'color-schemes' / f'{identifier}.colors', scheme(theme).encode())
@@ -724,6 +789,7 @@ SNAPSHOT_SCRIPT = """
 print('CALLAS_SNAPSHOT:' + JSON.stringify({
     panels: panels().map(panel => ({id: panel.id, location: panel.location, height: panel.height,
         opacity: panel.opacity, floating: panel.floating,
+        hiding: panel.hiding, spacer: panel.widgets('org.callasos.dock-livre').length > 0,
         menus: panel.widgets('org.kde.plasma.kickoff').map(menu => {
             menu.currentConfigGroup = ['General'];
             return {id: menu.id, icon: String(menu.readConfig('icon', 'start-here-kde-symbolic'))};
@@ -753,6 +819,7 @@ panels().forEach(panel => {
         panel.height = old.height;
         panel.opacity = old.opacity;
         panel.floating = old.floating;
+        if (!old.spacer) panel.widgets('org.callasos.dock-livre').forEach(widget => widget.remove());
     }
     panel.widgets('org.kde.plasma.kickoff').forEach(menu => {
         const icon = old.menus.find(item => item.id === menu.id);
@@ -864,10 +931,13 @@ class Session:
                 current = plasma_reply(self.run(plasma(SNAPSHOT_SCRIPT)))
                 panels = current['panels']
                 shaped = [panel for panel in panels if panel['location'] == 'bottom'] or panels
+                loose = dock_spacer_ready()
                 if layout and not (shaped and all(
                         (panel['location'], panel['height'], panel['opacity'], panel['floating'])
-                        == ('bottom', 60, 'translucent', True) for panel in shaped)):
-                    before['layout'] = [{key: panel[key] for key in ('id', 'location', 'height', 'opacity', 'floating')}
+                        == ('bottom', 60, 'translucent', True) and (panel.get('spacer') or not loose or panel.get('hiding') != 'none')
+                        for panel in shaped)):
+                    before['layout'] = [{key: panel.get(key) for key in ('id', 'location', 'height', 'opacity', 'floating',
+                                                                         'spacer')}
                                         for panel in panels]
                 image = wallpaper(self.assets, theme, 'desktop').as_uri()
                 if desktop and any((item['plugin'], item['image']) != ('org.kde.image', image)
@@ -1178,6 +1248,8 @@ class Session:
                 self.run(['plasma-apply-desktoptheme', identifier])
             if layout or desktop:
                 script = LAYOUT_SCRIPT if layout else ''
+                if layout and dock_spacer_ready():
+                    script += DOCK_SPACER_SCRIPT
                 if desktop:
                     script += desktop_script(wallpaper(self.assets, theme, 'desktop'))
                 self.run(plasma(script))
@@ -1225,6 +1297,9 @@ class Session:
                 time.sleep(1)
             finally:
                 self.run(['plasma-apply-desktoptheme', current])
+            # In another distribution, only the dock that the Central has already changed.
+            if (not PORTABLE or state.get('original')) and dock_spacer_ready():
+                self.run(plasma(DOCK_SPACER_SCRIPT))
             if PORTABLE and state.get('dolphin_glass'):
                 self.portable_dolphin(glass=True)
             if DOLPHIN_LAUNCHER.is_file():
