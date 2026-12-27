@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 import unittest
 import urllib.error
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 ROOT = Path(__file__).resolve().parents[1]
@@ -543,6 +543,42 @@ class IdleTests(ExtrasCase):
         (self.home / 'portable.json').write_text('{}')
         self.x.main(['--descanso-padrao'])
         self.assertEqual((self.saved, self.calls), ({}, []))
+
+
+class RateTests(ExtrasCase):
+    def setUp(self):
+        super().setUp()
+        full, small = {'width': 1920, 'height': 1080}, {'width': 1280, 'height': 720}
+        self.modes = [dict(id='1', size=full, refreshRate=60.0), dict(id='2', size=full, refreshRate=179.998),
+                      dict(id='3', size=small, refreshRate=240.0)]
+        self.now, self.asked, self.stuck = {'DP-3': '1', 'HDMI-A-1': '1'}, [], ()
+        self.put('time', Mock())
+
+        def query(argv, **_):
+            if argv[1] == '-j':
+                return json.dumps({'outputs': [dict(name=name, connected=True, enabled=True, currentModeId=mode, modes=self.modes)
+                                               for name, mode in self.now.items()]})
+            self.asked.append(argv[1:])
+            for word in argv[1:]:
+                _, name, _, mode = word.split('.')
+                if name not in self.stuck: self.now[name] = mode
+            return ''
+        self.put('query', query)
+
+    def test_both_screens_change_in_one_order_and_nothing_else(self):
+        self.x.main(['--hz', '{"DP-3": 179.998, "HDMI-A-1": 179.998}'])
+        self.assertEqual(self.asked, [['output.DP-3.mode.2', 'output.HDMI-A-1.mode.2']])
+
+    def test_rate_of_another_resolution_or_screen_changes_nothing(self):
+        for rates in ('{"DP-3": 240}', '{"DP-9": 60}', '{"DP-3": 179.998, "HDMI-A-1": 75}'):
+            with self.assertRaises(RuntimeError): self.x.main(['--hz', rates])
+        self.assertEqual(self.asked, [])
+
+    def test_refused_rate_takes_all_the_screens_back(self):
+        self.stuck = ('HDMI-A-1',)
+        with self.assertRaisesRegex(RuntimeError, 'voltou como estava'):
+            self.x.main(['--hz', '{"DP-3": 179.998, "HDMI-A-1": 179.998}'])
+        self.assertEqual(self.now, {'DP-3': '1', 'HDMI-A-1': '1'})
 
 
 class ExtrasGuiTests(unittest.TestCase):

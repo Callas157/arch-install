@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 3.96.0 — 2026-12-27
+
+- **Escolha os Hz de cada monitor**: em Monitores e janelas, clique nos Hz dentro do quadro da tela. Dá para mudar as duas e aplicar com um clique só. Voltar como estava desfaz.
+- **Aviso de monitor lento**: se uma tela estiver abaixo do que ela aguenta, como 60 Hz em um monitor de 180, a Central mostra.
+- Aparecem só os Hz que o próprio monitor informa para a resolução em uso. Se uma tela recusar, as duas voltam ao valor de antes. Resolução, escala e posição não mudam.
+
 ## 3.95.0 — 2026-12-27
 
 - **Clicou, atualizou**: clicar em **Nova versão** no topo da Central já abre o Histórico, baixa a atualização e reabre a Central sozinha. A pergunta no meio da tela, com Sim, Mais tarde e Não, não existe mais.

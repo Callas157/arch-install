@@ -325,6 +325,70 @@ class UpdaterGuiTests(unittest.TestCase):
         self.assertEqual(args[5:], ['--com-painel', '--com-overlays', '--com-login'])
         dialog.close()
 
+    def two_screens(self, first='1', second='1'):
+        size = {'width': 1920, 'height': 1080}
+        modes = [dict(id=str(i), size=size, refreshRate=rate) for i, rate in enumerate((60, 59.94, 120, 179.998), 1)]
+        modes.append(dict(id='9', size={'width': 1280, 'height': 720}, refreshRate=240))
+        return json.dumps([dict(name=name, priority=i, size=size, pos={'x': 1920 * (i - 1), 'y': 0}, currentModeId=mode, modes=modes)
+                           for i, (name, mode) in enumerate((('DP-3', first), ('HDMI-1', second)), 1)])
+
+    def rate_dialog(self):
+        with patch.object(gui, 'EXTRAS_HELPER', ROOT / 'central/callas-extras.py'):
+            dialog = self.monitors('[]')
+            dialog.detected(0, self.two_screens(), '')
+        return dialog
+
+    def pick(self, tile, text):
+        tile.hertz.setCurrentIndex(tile.hertz.findText(text)); tile.hertz.activated.emit(tile.hertz.currentIndex())
+
+    def test_rates_of_both_screens_need_one_click(self):
+        dialog = self.rate_dialog()
+        one, two = dialog.map.tiles
+        self.assertEqual([one.hertz.itemText(i) for i in range(one.hertz.count())], ['180 Hz', '120 Hz', '60 Hz'])
+        self.assertIn('aceita até 180 Hz', dialog.message.text())
+        with patch.object(gui, 'EXTRAS_HELPER', ROOT / 'central/callas-extras.py'), patch.object(dialog, 'execute') as execute:
+            self.pick(one, '180 Hz'); self.pick(two, '120 Hz')
+            execute.assert_not_called()
+            self.assertEqual(dialog.accept_button.text(), 'Aplicar Hz')
+            dialog.accept_button.click()
+            args, done, helper = execute.call_args.args
+            self.assertEqual((args[0], json.loads(args[1]), helper), ('--hz', {'DP-3': 179.998, 'HDMI-1': 120}, gui.EXTRAS_HELPER))
+            done(0, '', '')
+            self.assertEqual(execute.call_args.args[0], ['--list-json'])
+            execute.call_args.args[1](0, self.two_screens('4', '3'), '')
+            self.assertIn('DP-3 em 180 Hz, HDMI-1 em 120 Hz', dialog.message.text())
+            self.assertFalse(dialog.undo.isHidden())
+            dialog.undo.click()
+            self.assertEqual(json.loads(execute.call_args.args[0][1]), {'DP-3': 60, 'HDMI-1': 60})
+            # The main screen is not touched by a change of rate.
+            self.assertFalse(any(call.args[0][0] == '--set-primary' for call in execute.call_args_list))
+
+    def test_rate_and_main_screen_go_in_the_same_click(self):
+        dialog = self.rate_dialog()
+        with patch.object(dialog, 'execute') as execute:
+            dialog.map.tiles[1].click(); self.pick(dialog.map.tiles[0], '180 Hz')
+            self.assertEqual(dialog.accept_button.text(), 'Aplicar tudo')
+            dialog.accept_button.click()
+            execute.call_args.args[1](0, '', '')
+            self.assertEqual(execute.call_args.args[0][:2], ['--set-primary', 'HDMI-1'])
+
+    def test_refused_rate_is_told_and_stops_there(self):
+        dialog = self.rate_dialog()
+        with patch.object(dialog, 'execute') as execute:
+            dialog.map.tiles[1].click(); self.pick(dialog.map.tiles[0], '180 Hz'); dialog.accept_button.click()
+            execute.call_args.args[1](1, '', 'Os Hz não mudaram')
+            self.assertEqual(execute.call_args.args[0], ['--list-json'])
+            execute.call_args.args[1](0, self.two_screens(), '')
+        self.assertEqual(dialog.message.text(), 'Os Hz não mudaram')
+        self.assertTrue(dialog.undo.isHidden())
+
+    def test_rate_fits_inside_the_screen_in_every_window_size(self):
+        dialog = self.rate_dialog()
+        for size in ((680, 520), (894, 786), (1890, 1000)):
+            dialog.resize(*size); dialog.show(); APP.processEvents()
+            for tile in dialog.map.tiles: self.assertTrue(tile.rect().contains(tile.hertz.geometry()))
+        dialog.close()
+
     def test_monitor_parts_can_be_left_out(self):
         two = '[{"name":"DP-1","priority":1},{"name":"DP-3","priority":2}]'
         for portable, rest in ((False, ['--so-principal']), (True, [])):

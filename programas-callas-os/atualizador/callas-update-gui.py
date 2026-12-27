@@ -783,6 +783,37 @@ def desk_tabs(page, current):
     return row
 
 
+def refresh_rates(monitor):
+    """Rate in use and the ones the screen announces for the resolution in use, the fastest first."""
+    modes = monitor.get('modes') or ()
+    current = next((mode for mode in modes if mode.get('id') == monitor.get('currentModeId')), {})
+    rate, rates = current.get('refreshRate'), {}
+    for value in sorted((mode['refreshRate'] for mode in modes
+                         if mode.get('refreshRate') and mode.get('size') == current.get('size')), reverse=True):
+        # 59.94 and 60 read the same: one line for both.
+        if value == rate or round(value) not in rates: rates[round(value)] = value
+    return rate, sorted(rates.values(), reverse=True)
+
+
+class RateChoice(QComboBox):
+    """Rates of one screen. The wheel scrolls the page; it never changes them."""
+    def wheelEvent(self, event):
+        event.ignore()
+
+    def showPopup(self):
+        rows = min(self.count(), self.maxVisibleItems())
+        self.view().setMinimumHeight(rows * max(self.view().sizeHintForRow(0), 1) + 6)
+        super().showPopup()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor('#aeb8c2'), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        x, y = self.width() - 15, self.height() / 2
+        painter.drawPolyline([QPointF(x - 4, y - 2), QPointF(x, y + 2), QPointF(x + 4, y - 2)])
+
+
 class MonitorTile(QPushButton):
     """One screen, drawn with the shape it has on the desk."""
     def __init__(self, monitor, model):
@@ -795,17 +826,43 @@ class MonitorTile(QPushButton):
         scale = monitor.get('scale') or 1
         place = monitor.get('pos') or {}
         self.desk = QRectF(place.get('x', 0), place.get('y', 0), self.pixels[0] / scale, self.pixels[1] / scale)
-        rate = next((mode.get('refreshRate') for mode in monitor.get('modes', ())
-                     if mode.get('id') == monitor.get('currentModeId')), None)
+        self.rate, self.rates = refresh_rates(monitor)
         self.title = model or self.name
-        self.info = f"{size.get('width', '?')} × {size.get('height', '?')}" + (f' · {rate:.0f} Hz' if rate else '')
-        if model:
-            self.info += f' · {self.name}'
+        shape = f"{size.get('width', '?')} × {size.get('height', '?')}"
+        rate = f' · {self.rate:.0f} Hz' if self.rate else ''
+        output = f' · {self.name}' if model else ''
+        self.info = shape + rate + output
         super().__init__(f"{self.title} — {self.info}{' — Principal' if self.primary else ''}", objectName='monitorTile')
         self.setToolTip(self.info)
         self.setCheckable(True)
         self.setAutoExclusive(True)
         self.setCursor(Qt.PointingHandCursor)
+        # The rate is chosen inside the screen itself, as soon as there is more than one.
+        self.hertz = None
+        if len(self.rates) > 1 and EXTRAS_HELPER.is_file():
+            self.info = shape + output
+            self.hertz = RateChoice(self, objectName='hertz')
+            for value in self.rates: self.hertz.addItem(f'{value:.0f} Hz', value)
+            self.hertz.setCurrentIndex(self.rates.index(self.rate))
+            self.hertz.setAccessibleName('Hz de ' + self.title)
+            self.hertz.setToolTip('Quantas vezes por segundo a tela se atualiza')
+            self.hertz.setMaxVisibleItems(12)
+
+    def new_rate(self):
+        """The rate that was picked and not applied yet."""
+        picked = self.hertz.currentData() if self.hertz is not None else None
+        return picked if picked != self.rate else None
+
+    def low(self):
+        """With little height, the rate goes to the corner opposite to the badge."""
+        return self.height() < 140
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.hertz is not None:
+            self.hertz.setFixedSize(*((76, 24) if self.low() or self.width() < 120 else (92, 30)))
+            left = self.width() - self.hertz.width() - 8 if self.low() else (self.width() - self.hertz.width()) // 2
+            self.hertz.move(left, 10 if self.low() else self.height() // 2 + 14)
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -824,7 +881,7 @@ class MonitorTile(QPushButton):
             font.setPixelSize(pixels); font.setWeight(weight); painter.setFont(font); painter.setPen(QColor(color))
             place = QRectF(area.x() + 10, top, area.width() - 20, pixels + 8)
             painter.drawText(place, Qt.AlignCenter, QFontMetrics(font).elidedText(text, Qt.ElideRight, int(place.width())))
-        middle = area.center().y()
+        middle = area.center().y() + (0 if self.hertz is None else 12 if self.low() else -12)
         line(middle - 27, 17, QFont.DemiBold, self.title, '#f1f6ff')
         line(middle + 1, 12, QFont.Normal, self.info, '#aeb8c2')
         if self.primary:
@@ -892,11 +949,11 @@ class MonitorDialog(QDialog):
         layout.setContentsMargins(26, 16, 26, 16)
         layout.setSpacing(12)
         self.back = back_button(self.reject)
-        page_heading(layout, 'Monitores', 'video-display', 'Escolha a tela principal e o que vai junto com ela.', back=self.back)
+        page_heading(layout, 'Monitores', 'video-display', 'Escolha a tela principal, os Hz de cada uma e o que vai junto.', back=self.back)
         layout.addLayout(desk_tabs(self, 'Monitores'))
         panel = panel_layout(layout)
         head = QHBoxLayout()
-        head.addWidget(QLabel('Tela principal', objectName='stage'), 1)
+        head.addWidget(QLabel('Suas telas', objectName='stage'), 1)
         self.refresh = QPushButton('Procurar monitores', objectName='link')
         self.refresh.setToolTip('Ler de novo os monitores ligados')
         self.refresh.clicked.connect(lambda: self.detect())
@@ -920,14 +977,14 @@ class MonitorDialog(QDialog):
         confirm.addLayout(words, 1)
         # What was done stays on screen after the list is read again.
         self.result = ''
-        self.previous = None
+        self.previous, self.previous_rates = None, {}
         self.undo = QPushButton('Voltar como estava', objectName='link')
-        self.undo.clicked.connect(lambda: self.apply(self.previous))
+        self.undo.clicked.connect(self.take_back)
         self.undo.hide()
         confirm.addWidget(self.undo, alignment=Qt.AlignVCenter)
         self.accept_button = QPushButton('Definir como principal', objectName='install')
         self.accept_button.setMinimumWidth(180)
-        self.accept_button.clicked.connect(lambda: self.apply(self.selected()))
+        self.accept_button.clicked.connect(self.accept_choices)
         self.accept_button.hide()
         confirm.addWidget(self.accept_button, alignment=Qt.AlignVCenter)
         panel.addLayout(confirm)
@@ -947,7 +1004,7 @@ class MonitorDialog(QDialog):
         layout.addStretch()
         self.detect()
 
-    def execute(self, args, callback):
+    def execute(self, args, callback, helper=None):
         self.refresh.setEnabled(False)
         self.back.setEnabled(False)
         self.accept_button.setEnabled(False)
@@ -971,7 +1028,7 @@ class MonitorDialog(QDialog):
             process.deleteLater()
         process.finished.connect(finished)
         process.errorOccurred.connect(lambda error: finished(1) if error == QProcess.FailedToStart else None)
-        command = helper_command(MONITORS_HELPER, *args)
+        command = helper_command(helper or MONITORS_HELPER, *args)
         process.start(command[0], command[1:])
 
     def detect(self, result=''):
@@ -992,13 +1049,17 @@ class MonitorDialog(QDialog):
             for monitor in sorted(self.snapshot, key=lambda item: (item.get('pos') or {}).get('x', 0)):
                 tile = MonitorTile(monitor, monitor_model(monitor['name']))
                 tile.clicked.connect(lambda _checked=False: self.choose())
+                if tile.hertz is not None: tile.hertz.activated.connect(lambda _index: self.choose())
                 tiles.append(tile)
             primary = next((tile for tile in tiles if tile.primary), tiles[0])
             primary.setChecked(True)
             self.map.show_tiles(tiles)
             self.show_choice()
-            self.undo.setVisible(bool(self.result and self.previous and self.previous != primary.name
-                                      and any(tile.name == self.previous for tile in tiles)))
+            names = {tile.name: tile for tile in tiles}
+            self.previous_rates = {name: rate for name, rate in self.previous_rates.items()
+                                   if name in names and rate in names[name].rates and rate != names[name].rate}
+            if self.previous == primary.name or self.previous not in names: self.previous = None
+            self.undo.setVisible(bool(self.result and (self.previous or self.previous_rates)))
         except (ValueError, KeyError, TypeError, RuntimeError) as exc:
             self.map.show_tiles([])
             self.accept_button.hide(); self.chosen_title.clear()
@@ -1012,28 +1073,59 @@ class MonitorDialog(QDialog):
         self.result = ''; self.undo.hide()
         self.show_choice()
 
+    def new_rates(self):
+        return {tile.name: tile.new_rate() for tile in self.map.tiles if tile.new_rate()}
+
     def show_choice(self):
         tile = next((tile for tile in self.map.tiles if tile.isChecked()), None)
         if tile is None: return
-        alone = len(self.map.tiles) < 2
-        self.chosen_title.setText(f'{tile.title} é a tela principal' if tile.primary else tile.title)
+        alone, rates = len(self.map.tiles) < 2, self.new_rates()
+        slow = next((item for item in self.map.tiles if item.hertz is not None and round(item.rate) < round(item.rates[0])), None)
+        self.chosen_title.setText(', '.join(f'{item.title} em {item.new_rate():.0f} Hz' for item in self.map.tiles if item.new_rate())
+                                  or (f'{tile.title} é a tela principal' if tile.primary else tile.title))
         self.message.setText(self.result or (
+            f'{tile.title} também passa a ser a tela principal.' if rates and not tile.primary else
+            'Falta só aplicar.' if len(rates) == sum(item.hertz is not None for item in self.map.tiles) else
+            'Se quiser, escolha também na outra tela e aplique as duas juntas.' if rates else
+            'O que estiver marcado abaixo vai para esta tela.' if not tile.primary else
+            f'{slow.title} está em {slow.rate:.0f} Hz e aceita até {slow.rates[0]:.0f} Hz.' if slow else
             'Só uma tela está ligada.' if alone else
-            'Se algo ainda abre na outra tela, aplique de novo.' if tile.primary else
-            'O que estiver marcado abaixo vai para esta tela.'))
-        self.accept_button.setVisible(not alone)
-        self.accept_button.setText('Aplicar de novo' if tile.primary else 'Definir como principal')
-        self.accept_button.setObjectName('open' if tile.primary else 'install')
+            'Se algo ainda abre na outra tela, aplique de novo.'))
+        again = tile.primary and not rates
+        self.accept_button.setVisible(bool(rates) or not alone)
+        self.accept_button.setText('Aplicar de novo' if again else 'Definir como principal' if not rates else
+                                   'Aplicar Hz' if tile.primary else 'Aplicar tudo')
+        self.accept_button.setObjectName('open' if again else 'install')
         self.accept_button.style().unpolish(self.accept_button); self.accept_button.style().polish(self.accept_button)
 
-    def apply(self, name):
-        if self.worker is not None or name is None: return
+    def accept_choices(self):
+        rates, tile = self.new_rates(), next((tile for tile in self.map.tiles if tile.isChecked()), None)
+        if tile is not None: self.apply(None if rates and tile.primary else tile.name, rates)
+
+    def take_back(self):
+        self.apply(self.previous, self.previous_rates)
+
+    def apply(self, name, rates=None):
+        """One click: first the rates of every screen, then the main one."""
+        if self.worker is not None or not (name or rates): return
         self.previous = next((item['name'] for item in self.snapshot if item.get('priority') == 1), None)
-        self.chosen = monitor_model(name) or name
-        options = ['--com-' + key for key, choice in self.options.items() if choice.isChecked()]
-        if not options and not PORTABLE: options = ['--so-principal']
+        self.previous_rates = {tile.name: tile.rate for tile in self.map.tiles if tile.name in (rates or {})}
+        self.rates_done = ', '.join(f'{tile.title} em {rates[tile.name]:.0f} Hz' for tile in self.map.tiles if tile.name in (rates or {}))
         self.undo.hide()
         self.message.setText('Aplicando…')
+        if not rates:
+            self.set_primary(name)
+            return
+
+        def changed(code, output, error):
+            if code: self.applied(code, output, error)
+            elif name: self.set_primary(name)
+            else: self.detect(f'Pronto: {self.rates_done}.')
+        self.execute(['--hz', json.dumps(rates)], changed, EXTRAS_HELPER)
+
+    def set_primary(self, name):
+        options = ['--com-' + key for key, choice in self.options.items() if choice.isChecked()]
+        if not options and not PORTABLE: options = ['--so-principal']
         self.execute(['--set-primary', name, '--expected', json.dumps([o['name'] for o in self.snapshot]),
                       '--gui-auth', *options], self.applied)
 
@@ -1041,9 +1133,10 @@ class MonitorDialog(QDialog):
         if code:
             self.detect((error.strip() or output.strip() or 'Não foi possível concluir.').removeprefix('Erro: '))
         else:
-            self.detect('\n'.join(filter(None, ('Pronto.', output.strip()))) if PORTABLE else
-                        'Pronto. O login e o bloqueio já usam esta tela na próxima vez.'
-                        if self.options['login'].isChecked() else 'Pronto.')
+            done = f'Pronto: {self.rates_done}.' if self.rates_done else 'Pronto.'
+            self.detect('\n'.join(filter(None, (done, output.strip()))) if PORTABLE else
+                        done + ' O login e o bloqueio já usam esta tela na próxima vez.'
+                        if self.options['login'].isChecked() else done)
 
     def reject(self):
         if self.worker is None: super().reject()
@@ -2978,6 +3071,9 @@ CENTRAL_STYLE = '''
     QComboBox { padding: 7px 10px; border: 1px solid #343c44;
         border-radius: 8px; background: #0a0b0c; min-height: 23px; }
     QComboBox QAbstractItemView { background: #0a0b0c; color: #f1f6ff; selection-background-color: #17435a; selection-color: #f1f6ff; }
+    QComboBox#hertz { padding: 2px 4px 2px 11px; border-radius: 9px; border-color: #287b9e; background: #0c1a25; combobox-popup: 0; }
+    QComboBox#hertz::drop-down { border: none; background: transparent; width: 18px; }
+    QComboBox#hertz:hover { border-color: #57cff4; }
     QComboBox:focus, QLineEdit:focus, QTableWidget:focus { border-color: #57cff4; }
     QTableWidget { background: #0a0b0c; alternate-background-color: #111315;
         border: 1px solid #343c44; border-radius: 8px; selection-background-color: #17435a;
@@ -5791,6 +5887,8 @@ class Window(QWidget):
                  for heading, tools in self.tool_groups for title, icon, description, _slot in tools]
         found += [
             Finding('Monitor principal', 'Monitores e janelas', 'video-display', self.monitors, 'tela primaria trocar'),
+            Finding('Hz dos monitores', 'Monitores e janelas', 'video-display', self.monitors,
+                    'hertz frequencia taxa atualizacao 60 120 144 165 180 240 fps fluidez'),
             Finding('Encaixe automático', 'Monitores e janelas · Janelas', 'windows',
                     lambda: self.open_page(WindowsPage), 'dividir tela tiling lado metade organizar'),
             Finding('Onde cada programa abre', 'Monitores e janelas · Janelas', 'windows',

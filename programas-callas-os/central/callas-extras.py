@@ -6,6 +6,7 @@ are the exception: they go through sudo, touch one system file each and validate
 everything they receive.
 """
 import ast
+import contextlib
 import gettext
 import hashlib
 import json
@@ -1718,6 +1719,45 @@ def save_windows():
         print(f'O lugar das janelas não foi guardado: {error}')
 
 
+def screen_rates():
+    """Rate in use and modes of the same resolution, for each connected screen."""
+    screens = {}
+    for item in outputs():
+        modes = item.get('modes') or ()
+        current = next((mode for mode in modes if mode['id'] == item.get('currentModeId')), None)
+        if current:
+            screens[item['name']] = current, [mode for mode in modes if mode['size'] == current['size']]
+    return screens
+
+
+def set_rates(chosen):
+    """Only the Hz change; resolution, scale and place stay. If a screen refuses, all go back."""
+    screens, wanted = screen_rates(), {}
+    for name, rate in chosen.items():
+        if name not in screens:
+            raise RuntimeError('Os monitores mudaram. Atualize a lista novamente.')
+        wanted[name] = next((mode for mode in screens[name][1] if abs(mode['refreshRate'] - rate) < .01), None)
+        if wanted[name] is None:
+            raise RuntimeError(f'{name} não oferece {rate:.0f} Hz nesta resolução.')
+
+    def ask(modes):
+        query(['kscreen-doctor', *(f"output.{name}.mode.{mode['id']}" for name, mode in modes.items())])
+    if not wanted:
+        return
+    try:
+        ask(wanted)
+        for _ in range(12):  # The screen takes a moment to come back.
+            now = screen_rates()
+            if all(name in now and abs(now[name][0]['refreshRate'] - mode['refreshRate']) < .01 for name, mode in wanted.items()):
+                return
+            time.sleep(.25)
+        raise RuntimeError('A tela não aceitou.')
+    except RuntimeError as error:
+        with contextlib.suppress(Exception):
+            ask({name: screens[name][0] for name in wanted})
+        raise RuntimeError(f'Os Hz não mudaram e tudo voltou como estava. {error}') from error
+
+
 def apply_monitor(monitor, options):
     unknown = set(options) - set(MONITOR_OPTIONS)
     if unknown:
@@ -2020,6 +2060,8 @@ def main(arguments):
             print(json.dumps(idle_state()))
         case ['--descanso-padrao']:
             idle_default()
+        case ['--hz', rates]:
+            set_rates({str(name): float(rate) for name, rate in json.loads(rates).items()})
         case ['--disks']:
             print(json.dumps(disks(), ensure_ascii=False))
         case ['--mount', uuid, name]:
