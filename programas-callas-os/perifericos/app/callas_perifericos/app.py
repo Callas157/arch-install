@@ -19,6 +19,7 @@ from .pagina_teclado import PaginaTeclado
 from .paginas import PaginaBaterias, PaginaControle, PaginaFone, PaginaGeral, PaginaSobre
 from .teclado import Teclado
 from .visual import AZUL, CINZA, ESTILO, bandeja, icone, logo, texto
+from .voz import Voz
 
 PAGINAS = (PaginaBaterias, PaginaFone, PaginaMouse, PaginaTeclado, PaginaControle, PaginaGeral, PaginaSobre)
 PARADO = 60  # segundos sem sinal até o aparelho sair da lista da bandeja
@@ -28,6 +29,7 @@ class Central(QObject):
     """Recebe as leituras das linhas dos aparelhos e as entrega à interface."""
     leu = Signal(str, object)
     respondeu = Signal(object, object, str)
+    fone_falou = Signal(object, bool)
 
     def __init__(self, iniciar=True):
         super().__init__()
@@ -36,6 +38,9 @@ class Central(QObject):
         self.aparelhos = {classe.chave: classe(memoria, self.leu.emit) for classe in (Fone, Mouse, Teclado, Controle)}
         self.respondeu.connect(lambda resposta, resultado, erro: resposta(resultado, erro))
         self.leu.connect(self.recebeu)
+        self.voz = Voz(self)
+        self.fone_falou.connect(self.voz.falar)
+        self.aparelhos['fone'].falar = self.fone_falou.emit
         self.avisados, self.janela = set(), None
         self.bandeja = item.criar(bandeja())
         self.menu = QMenu()

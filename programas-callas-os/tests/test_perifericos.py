@@ -306,6 +306,23 @@ class FoneTests(Pasta):
         self.assertIn('última carga', outro.leitura.situacao())
 
 
+    def test_voz_so_quando_o_fone_liga_de_verdade(self):
+        aparelho, falas = self.criar(fone.Fone), []
+        aparelho.falar = lambda nivel, ao_ligar: falas.append((nivel, ao_ligar))
+        aparelho.registrar((80, False))  # o app abriu com o fone já ligado
+        aparelho.registrar(None, certeza=False)  # uma resposta perdida no rádio
+        aparelho.registrar((80, False))
+        self.assertEqual(falas, [])
+        aparelho.registrar(None)
+        aparelho.registrar((80, False))
+        aparelho.registrar((80, False))
+        self.assertEqual(falas, [(80, True)])
+        for _ in range(2):
+            aparelho.registrar(None, certeza=False)
+        aparelho.registrar((79, False))
+        self.assertEqual(falas[1:], [(79, True)])
+
+
 class ControleTests(Pasta):
     def test_driver_levels(self):
         fonte = self.pasta / 'gip0.0'
@@ -690,6 +707,41 @@ class InterfaceTests(unittest.TestCase):
                 self.qt.processEvents()
             abrir.assert_called_once()
         self.assertIn('Logitech G733: bateria em 10%', Path(str(falso) + '.txt').read_text())
+
+    def test_voz_da_bateria_sai_no_fone_e_pode_ser_desligada(self):
+        from callas_perifericos import voz
+        self.assertEqual(sorted(int(frase.stem) for frase in voz.FRASES.glob('*.ogg')), list(range(101)))
+        lista = b'50\talsa_output.pci\tPipeWire\n51\talsa_output.usb-Logitech_G733_Gaming_Headset-00.analog-stereo\tPipeWire\n'
+        saida = 'alsa_output.usb-Logitech_G733_Gaming_Headset-00.analog-stereo'
+        self.assertEqual((voz.saida_do_fone(lista), voz.saida_do_fone(b'')), (saida, ''))
+        pedidos = []
+
+        def executar(central, programa, argumentos, terminou=None):
+            pedidos.append((programa, *argumentos))
+            if terminou:
+                terminou(lista)
+        with patch.object(voz, 'executar', executar), patch.object(voz, 'ESPERA', 0), \
+                patch.object(voz.shutil, 'which', lambda nome: nome):
+            def ligar():
+                pedidos.clear()
+                self.central.voz.ocupada.stop()
+                self.central.aparelhos['fone'].registrar(None)
+                self.central.aparelhos['fone'].registrar((80, False))
+                limite = time.monotonic() + .3
+                while time.monotonic() < limite:
+                    self.qt.processEvents()
+                return pedidos[1:]
+            self.assertEqual(ligar(), [('pw-play', '--target=' + saida, str(voz.FRASES / '80.ogg'))])
+            self.central.abrir('fone')
+            pagina = self.central.janela.paginas['fone']
+            with patch.object(pagina, 'pedir'):
+                pagina.voz.click()
+                self.assertEqual(ligar(), [])
+            pagina.ouvir.click()  # ouvir na hora vale mesmo com a voz automática desligada
+            self.assertEqual(len(pedidos), 2)
+        with patch.object(voz.shutil, 'which', return_value=None):
+            self.central.voz.procurar(80)  # sem tocador, nada acontece
+        self.central.janela.close()
 
     def test_sobre_leva_ao_repositorio(self):
         from callas_perifericos import paginas

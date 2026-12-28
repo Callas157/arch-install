@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.22 — 2026-12-28
+
+- **Voz da bateria no fone**: no Callas Periféricos, ao ligar o Logitech G733, ele fala em português a carga, como "Bateria, 80 por cento". A voz sai no próprio fone e não precisa de internet.
+- **Ouvir quando quiser**: na seção Fone, o botão Ouvir agora fala a carga na hora, e uma caixa desliga a voz automática.
+
 ## 4.0.21 — 2026-12-28
 
 - **Atualizar sistema na mesma tela**: ele abre embaixo e explica por que os aplicativos nativos vão junto. A confirmação só aparece quando você clica em Atualizar sistema, e o andamento e o resultado ficam ali.

@@ -1,0 +1,52 @@
+"""Fala a carga do fone em português. As frases já vêm gravadas: não precisa de internet nem de programa de voz."""
+from pathlib import Path
+import shutil
+
+from PySide6.QtCore import QObject, QTimer
+
+from .alerta import executar
+
+FRASES = Path(__file__).with_name('sons') / 'bateria'
+FONE = 'Logitech_G733'  # parte do nome que o PipeWire e o PulseAudio dão à saída do fone
+ESPERA = 1500  # ao ligar, o fone toca o próprio aviso e só depois recebe som do PC
+INTERVALO = 4000  # maior que a frase mais longa: dois toques seguidos não sobrepõem a voz
+
+
+def saida_do_fone(lista):
+    """Nome da saída do G733 em `pactl list short sinks`, ou vazio."""
+    for linha in lista.decode(errors='replace').splitlines():
+        campos = linha.split('\t')
+        if len(campos) > 1 and FONE in campos[1]:
+            return campos[1]
+    return ''
+
+
+def comando(frase, saida):
+    """Tocador e opções. A voz sai no fone mesmo quando a saída padrão do PC é outra."""
+    for nome, destino in (('pw-play', '--target='), ('paplay', '--device=')):
+        if programa := shutil.which(nome):
+            return programa, [*([destino + saida] if saida else []), str(frase)]
+    return None
+
+
+class Voz(QObject):
+    def __init__(self, central):
+        super().__init__(central)
+        self.central = central
+        self.ocupada = QTimer(self, singleShot=True, interval=INTERVALO)
+
+    def falar(self, nivel, ao_ligar=False):
+        if nivel is None or self.ocupada.isActive() or not self.central.config.ler('voz', True):
+            return
+        self.ocupada.start()
+        QTimer.singleShot(ESPERA if ao_ligar else 0, self, lambda: self.procurar(nivel))
+
+    def procurar(self, nivel):
+        if pactl := shutil.which('pactl'):
+            executar(self.central, pactl, ['list', 'short', 'sinks'], lambda lista: self.tocar(nivel, saida_do_fone(lista)))
+        else:
+            self.tocar(nivel, '')
+
+    def tocar(self, nivel, saida):
+        if pedido := comando(FRASES / f'{max(0, min(100, nivel))}.ogg', saida):
+            executar(self.central, *pedido)

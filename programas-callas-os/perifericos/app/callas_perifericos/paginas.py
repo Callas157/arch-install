@@ -202,10 +202,19 @@ class PaginaFone(Pagina):
         self.retorno.mudou.connect(lambda v: self.agendar('retorno', lambda: self.aparelho.definir_retorno(v)))
         self.desligar.mudou.connect(lambda v: self.agendar('desligar', lambda: self.aparelho.definir_desligar(v)))
         self.area.setEnabled(False)
+        # A voz é do aplicativo, não do fone: dá para ligar e ouvir com o fone desligado.
+        voz = cartao(self.coluna, 'Voz da bateria')
+        self.voz = QCheckBox('Falar a porcentagem da bateria quando o fone ligar')
+        self.voz.setChecked(bool(self.central.config.ler('voz', True)))
+        self.voz.clicked.connect(lambda ligada: self.central.config.por('voz', ligada))
+        voz.addWidget(self.voz)
+        self.ouvir = botao('Ouvir agora', lambda: self.central.voz.procurar(self.aparelho.leitura.nivel))
+        voz.addWidget(self.ouvir, 0, Qt.AlignLeft)
         self.coluna.addWidget(self.area)
 
     def mostrar(self, leitura):
         super().mostrar(leitura)
+        self.ouvir.setEnabled(leitura.nivel is not None)
         if not leitura.ligado:
             self.carregado = False
             self.area.setEnabled(False)

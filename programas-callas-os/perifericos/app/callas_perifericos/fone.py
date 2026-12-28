@@ -63,6 +63,8 @@ class Fone(Aparelho):
         super().__init__(*argumentos)
         self.porta, self.indices, self.zonas = None, {}, []
         self.proxima, self.reaplicar = 0.0, True
+        # Só a volta de um desligamento visto aqui conta como "ligou": abrir o app com o fone ligado não fala nada.
+        self.falar, self.apagado, self.falhas = lambda nivel, ao_ligar: None, False, 0
 
     def desconectar(self):
         if self.porta:
@@ -102,9 +104,14 @@ class Fone(Aparelho):
         """O fone avisa sozinho quando liga, desliga ou muda de carga."""
         if dados[0] == 0x11 and dados[2] == self.indices.get(BATERIA) and dados[3] == 0x00:
             self.registrar(carga(dados[4:]))
+        elif not self.leitura.ligado:
+            self.proxima = 0.0  # algo chegou de um fone tido como desligado: pergunta já, sem esperar 5 s
 
-    def registrar(self, valor):
+    def registrar(self, valor, certeza=True):
         if valor is None:
+            # Uma resposta perdida no rádio não é um desligamento; duas seguidas são.
+            self.falhas += 1
+            self.apagado = self.apagado or certeza or self.falhas > 1
             self.reaplicar = True
             self.proxima = time.monotonic() + 5
             self.atualizar(ligado=False, cabo=False, receptor=True, nota='')
@@ -116,6 +123,9 @@ class Fone(Aparelho):
         if self.leitura.ligado and not carregando and atual is not None and atual - 2 < nivel < atual + 4:
             nivel = atual
         self.atualizar(nivel=nivel, ligado=True, cabo=carregando, receptor=True, quando=self.agora(), nota='')
+        ligou, self.apagado, self.falhas = self.apagado, False, 0
+        if ligou:
+            self.falar(nivel, True)
 
     def passo(self):
         if self.porta is None:
@@ -135,7 +145,7 @@ class Fone(Aparelho):
                 self.reaplicar = False
                 self.restaurar()
         except (TimeoutError, RuntimeError):
-            self.registrar(None)
+            self.registrar(None, certeza=False)
 
     # --- ajustes ---
 

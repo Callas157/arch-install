@@ -16,6 +16,9 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
   última carga conhecida continua na janela, com o horário, mesmo depois de reiniciar o PC.
 - Cabo USB do mouse e do teclado detectado sozinho. No fone, a recarga aparece se ele a informar.
 - Fone: luzes, equalizador, retorno do microfone e desligamento automático.
+- Voz da bateria: quando o fone liga, o app fala "Bateria, 80 por cento" no próprio fone, mesmo que a saída padrão do PC seja outra.
+  São 101 frases gravadas (`sons/bateria/0.ogg` a `100.ogg`), feitas com a voz livre Faber, do Piper (dados CC0), e conferidas por
+  um reconhecedor de fala. Só um desligamento visto pelo app conta: abrir o app com o fone já ligado não fala nada.
 - Mouse: botões, macros, DPI, sensor, luz e taxa de resposta.
 - Controle: nível da bateria (o driver só informa quatro níveis) e brilho do botão Xbox.
 - Teclado: bateria, cabo e brilho do RGB. Macros ficam para uma segunda etapa: o protocolo não é público.
