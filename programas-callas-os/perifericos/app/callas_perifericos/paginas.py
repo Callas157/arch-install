@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QScrollArea, QVBoxLayout, QWidget
 
-from . import NOME, REPOSITORIO, __version__, alerta, fone, sistema
+from . import NOME, REPOSITORIO, __version__, alerta, fone, sistema, voz as vozes
 from .visual import CINZA, Barra, Cor, Deslizante, Lista, AZUL, botao, cartao, icone, linha, logo, texto
 
 
@@ -208,9 +208,20 @@ class PaginaFone(Pagina):
         self.voz.setChecked(bool(self.central.config.ler('voz', True)))
         self.voz.clicked.connect(lambda ligada: self.central.config.por('voz', ligada))
         voz.addWidget(self.voz)
+        self.modelo = Lista()
+        for codigo, nome in vozes.MODELOS.items():
+            self.modelo.addItem(nome, codigo)
+        self.modelo.setCurrentIndex(self.modelo.findData(self.central.voz.modelo))
+        self.modelo.activated.connect(self.escolher_voz)
+        linha(voz, 'Modelo de voz', self.modelo)
         self.ouvir = botao('Ouvir agora', lambda: self.central.voz.procurar(self.aparelho.leitura.nivel))
         voz.addWidget(self.ouvir, 0, Qt.AlignLeft)
         self.coluna.addWidget(self.area)
+
+    def escolher_voz(self, _):
+        """A escolha já fala a carga, para a pessoa ouvir a diferença."""
+        self.central.config.por('voz_modelo', self.modelo.currentData())
+        self.ouvir.click()
 
     def mostrar(self, leitura):
         super().mostrar(leitura)

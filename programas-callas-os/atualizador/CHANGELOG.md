@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.24 — 2026-12-28
+
+- **Modelos de voz**: no Callas Periféricos, na seção Fone, escolha entre a voz masculina e a feminina para falar a bateria do Logitech G733. Ao trocar, ela já fala, para você ouvir a diferença. A masculina continua como padrão.
+
 ## 4.0.23 — 2026-12-28
 
 - **Bateria no toque do botão**: com o Logitech G733 ligado, um toque curto no botão de ligar/desligar fala a carga em português, pelo Callas Periféricos. O botão de mutar não fala nada.

@@ -729,7 +729,9 @@ class InterfaceTests(unittest.TestCase):
 
     def test_voz_da_bateria_sai_no_fone_e_pode_ser_desligada(self):
         from callas_perifericos import voz
-        self.assertEqual(sorted(int(frase.stem) for frase in voz.FRASES.glob('*.ogg')), list(range(101)))
+        self.assertEqual({pasta.name for pasta in voz.FRASES.iterdir()}, set(voz.MODELOS))
+        for modelo in voz.MODELOS:
+            self.assertEqual(sorted(int(frase.stem) for frase in (voz.FRASES / modelo).glob('*.ogg')), list(range(101)))
         lista = b'50\talsa_output.pci\tPipeWire\n51\talsa_output.usb-Logitech_G733_Gaming_Headset-00.analog-stereo\tPipeWire\n'
         saida = 'alsa_output.usb-Logitech_G733_Gaming_Headset-00.analog-stereo'
         self.assertEqual((voz.saida_do_fone(lista), voz.saida_do_fone(b'')), (saida, ''))
@@ -750,7 +752,7 @@ class InterfaceTests(unittest.TestCase):
                 while time.monotonic() < limite:
                     self.qt.processEvents()
                 return pedidos[1:]
-            self.assertEqual(ligar(), [('pw-play', '--target=' + saida, str(voz.FRASES / '80.ogg'))])
+            self.assertEqual(ligar(), [('pw-play', '--target=' + saida, str(voz.FRASES / 'masculina/80.ogg'))])
             self.central.abrir('fone')
             pagina = self.central.janela.paginas['fone']
             with patch.object(pagina, 'pedir'):
@@ -758,6 +760,12 @@ class InterfaceTests(unittest.TestCase):
                 self.assertEqual(ligar(), [])
             pagina.ouvir.click()  # ouvir na hora vale mesmo com a voz automática desligada
             self.assertEqual(len(pedidos), 2)
+            pedidos.clear()
+            pagina.modelo.setCurrentIndex(pagina.modelo.findData('feminina'))
+            pagina.modelo.activated.emit(pagina.modelo.currentIndex())  # escolher já fala com a voz nova
+            self.assertEqual(pedidos[1][-1], str(voz.FRASES / 'feminina/80.ogg'))
+            self.central.config.por('voz_modelo', 'apagada')
+            self.assertEqual(self.central.voz.modelo, 'masculina')
         with patch.object(voz.shutil, 'which', return_value=None):
             self.central.voz.procurar(80)  # sem tocador, nada acontece
         self.central.janela.close()

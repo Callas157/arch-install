@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, QTimer
 from .alerta import executar
 
 FRASES = Path(__file__).with_name('sons') / 'bateria'
+MODELOS = {'masculina': 'Masculina', 'feminina': 'Feminina'}  # a pasta das frases e o nome na tela; a primeira é a padrão
 FONE = 'Logitech_G733'  # parte do nome que o PipeWire e o PulseAudio dão à saída do fone
 ESPERA = 1500  # ao ligar, o fone toca o próprio aviso e só depois recebe som do PC
 INTERVALO = 4000  # maior que a frase mais longa: dois toques seguidos não sobrepõem a voz
@@ -35,6 +36,11 @@ class Voz(QObject):
         self.central = central
         self.ocupada = QTimer(self, singleShot=True, interval=INTERVALO)
 
+    @property
+    def modelo(self):
+        escolhido = self.central.config.ler('voz_modelo')
+        return escolhido if escolhido in MODELOS else next(iter(MODELOS))
+
     def falar(self, nivel, ao_ligar=False):
         if nivel is None or self.ocupada.isActive() or not self.central.config.ler('voz', True):
             return
@@ -48,5 +54,5 @@ class Voz(QObject):
             self.tocar(nivel, '')
 
     def tocar(self, nivel, saida):
-        if pedido := comando(FRASES / f'{max(0, min(100, nivel))}.ogg', saida):
+        if pedido := comando(FRASES / self.modelo / f'{max(0, min(100, nivel))}.ogg', saida):
             executar(self.central, *pedido)
