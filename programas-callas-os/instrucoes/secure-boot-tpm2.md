@@ -72,7 +72,7 @@ O suporte aqui cobre a cadeia UEFI, os kernels Arch do Callas OS e o acesso ao T
 
 ## CachyOS e componentes do Easy Anti-Cheat
 
-Em **Kernel Linux**, escolha **Selecionar CachyOS**. A Central pergunta se você quer incluir os componentes do EAC para Fortnite e outros jogos que os exigem. **Não, só o kernel** instala o CachyOS padrão. O botão **Baixar componentes EAC** permite adicioná-los depois. O Arch e o Arch LTS ficam disponíveis para voltar.
+Em **Kernel e Driver → Kernel Linux**, o quadro do CachyOS tem um botão só, **Preparar para Fortnite**, que instala o kernel com os componentes do EAC (pedido do usuário em 2026-12-28). O Arch e o Arch LTS ficam disponíveis para voltar.
 
 O Pacman usa as origens de pacotes já configuradas pelo administrador. Se elas não oferecerem os pacotes assinados, a Central mostra quais faltam. A instalação dos componentes inclui o kernel `linux-cachyos-eac`, o systemd-boot assinado pelo CachyOS, a CA pública e os módulos exigidos pela configuração detectada. No perfil padrão, o Pacman pode instalar a versão de pahole exigida pelos headers. No perfil EAC com NVIDIA Open, o pacote `nvidia-open-dkms` não aceita outro fornecedor de módulos NVIDIA. A Central o troca por `nvidia-open` e `nvidia-open-lts`, os módulos prontos do Arch, na mesma transação que instala o módulo EAC assinado pelo CachyOS. Antes de instalar, confere se cada módulo corresponde à versão exata do kernel. Se ainda faltarem dependências compatíveis, a Central informa o motivo e interrompe a transação. O instalador e a opção 5 entregam a mesma interface e seus auxiliares.
 

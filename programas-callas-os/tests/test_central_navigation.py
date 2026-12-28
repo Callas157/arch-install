@@ -44,7 +44,7 @@ class NavigationTests(unittest.TestCase):
                     window.resize(*size); APP.processEvents()
                     cover = window.cover
                     self.assertEqual([plate.text() for plate in cover.plates], [
-                        'Atualizar', 'Programas', 'Aparência', 'Jogos e vídeo', 'Monitores e janelas', 'Limpeza e manutenção'])
+                        'Atualizar', 'Programas', 'Aparência', window.video_area, 'Monitores e janelas', 'Limpeza e manutenção'])
                     places = [cover.title.geometry() if cover.look == 'colunas' else cover.search.geometry(),
                               cover.instruments.geometry(), *(plate.geometry() for plate in cover.plates)]
                     for index, place in enumerate(places):
@@ -103,16 +103,14 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual([tool[0] for heading, tools in groups if heading in window.areas for tool in tools],
                                  [tile.text() for tile in window.buttons])
                 self.assertTrue(all(tool[2] and callable(tool[3]) for _heading, tools in groups for tool in tools))
-                self.assertEqual([len(tools) for _heading, tools in groups], [2, 1, 3] if portable else [2, 3, 5])
+                self.assertEqual([len(tools) for _heading, tools in groups], [2, 2, 4] if portable else [2, 2, 6])
 
     def test_each_plate_opens_its_area_and_back_returns_to_the_first_screen(self):
         for portable in (False, True):
             with patch.object(gui, 'PORTABLE', portable), patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
-                    patch.object(gui.MonitorDialog, 'detect'), patch.object(gui.AppearancePage, 'run'), \
-                    patch.object(gui.GamesPage, 'run'):
+                    patch.object(gui.MonitorDialog, 'detect'), patch.object(gui.AppearancePage, 'run'):
                 window = gui.Window(); window.show()
                 kinds = {'Programas': gui.NativeAppsDialog, 'Aparência': gui.AppearancePage, 'Monitores e janelas': gui.MonitorDialog}
-                if portable: kinds['Jogos e vídeo'] = gui.GamesPage
                 for plate in window.cover.plates:
                     with self.subTest(plate=plate.text(), portable=portable):
                         plate.click(); APP.processEvents()
@@ -127,7 +125,7 @@ class NavigationTests(unittest.TestCase):
         window = gui.Window(); window.show()
         for leave in (lambda: QTest.keyClick(window, gui.Qt.Key_Escape), lambda: QTest.mouseClick(window.areas['Limpeza e manutenção'], gui.Qt.BackButton)):
             window.open_area('Limpeza e manutenção')
-            window.open_page(gui.GamesPage); window.active_page.reject()
+            window.open_page(gui.WindowsPage); window.active_page.reject()
             self.assertIs(window.home_page.currentWidget(), window.areas['Limpeza e manutenção'])
             leave()
             self.assertIs(window.home_page.currentWidget(), window.cover)
@@ -197,15 +195,16 @@ class NavigationTests(unittest.TestCase):
                 bar = [(b.text(), b.isVisible(), b.geometry()) for b in window.strip.findChildren(gui.QPushButton)]
                 plates = [(plate.text(), plate.geometry()) for plate in window.cover.plates]
                 groups = {heading: [tool[:2] for tool in tools] for heading, tools in window.workstation_tools()}
-                games = groups.pop('Jogos e vídeo')
-                groups['Limpeza e manutenção'] = groups['Limpeza e manutenção'][:2]
+                video = [tool[0] for tool in groups.pop(window.video_area)]
+                care = groups['Limpeza e manutenção']
+                groups['Limpeza e manutenção'] = [*care[:2], care[-1]]
                 look = gui.AppearancePage(window)
                 choices = [box.text() for box in look.findChildren(gui.QCheckBox) if not box.isHidden()]
-                return (window.size(), bar, plates, groups, choices), [tool[0] for tool in games]
-        native, native_games = screen(False)
-        other, other_games = screen(True)
+                return (window.size(), bar, plates, groups, choices), video
+        native, native_video = screen(False)
+        other, other_video = screen(True)
         self.assertEqual(native, other)
-        self.assertEqual((native_games, other_games), (['Driver NVIDIA', 'Kernel Linux', 'Diagnóstico de jogo'], ['Diagnóstico de jogo']))
+        self.assertEqual((native_video, other_video), (['Kernel Linux', 'Driver NVIDIA'], ['Kernel Linux', 'Driver de vídeo']))
 
     def test_what_left_the_first_screen_of_callas_os_is_still_reachable(self):
         window = gui.Window()
@@ -216,8 +215,8 @@ class NavigationTests(unittest.TestCase):
                 next(t for t in window.areas['Limpeza e manutenção'].findChildren(gui.ToolTile) if t.text() == title).click()
             start.assert_called_once_with(action)
         with patch.object(gui.QTimer, 'singleShot'), patch.object(window, 'start') as start:
-            window.open_area('Limpeza e manutenção'); window.show_storage()
-            for button in window.disks.findChildren(gui.QPushButton):
+            window.show_panel(gui.DisksPanel)
+            for button in window.panels['DisksPanel'].findChildren(gui.QPushButton):
                 if button.text() in ('Montar os discos a cada início', 'Recriar HD500G'): button.click()
         self.assertEqual([call.args for call in start.call_args_list], [('disks', True), ('hd500',)])
 
@@ -230,7 +229,9 @@ class NavigationTests(unittest.TestCase):
                     patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
                     patch.object(gui.GamesPage, 'run', answer):
                 window = gui.Window(); window.show()
-                page = window.open_page(gui.GamesPage); APP.processEvents()
+                window.show_panel(gui.GamesPage); APP.processEvents()
+                page = window.panels['GamesPage']
+                self.assertIs(window.home_page.currentWidget(), window.areas[gui.CARE_AREA])
                 page.fix.click()
                 self.assertTrue(page.result.isVisible() and page.result.text() == 'Portal 2: ícone corrigido.')
                 self.assertEqual(page.games is None, portable)
@@ -242,11 +243,50 @@ class NavigationTests(unittest.TestCase):
     def test_two_video_cards_share_one_button(self):
         with patch.object(gui, 'graphics_vendors', return_value=('AMD', 'NVIDIA')):
             window = gui.Window(); window.show()
-        with patch.object(window, 'open_page') as opened:
+        self.assertEqual(window.video_area, 'Kernel e Driver de vídeo')
+        with patch.object(window, 'show_panel') as opened:
             next(t for t in window.buttons if t.text() == 'Driver de vídeo').click()
             self.assertEqual([b.text() for b in window.notice.buttons], ['AMD', 'NVIDIA', 'Cancelar'])
             window.notice.buttons[1].click()
         opened.assert_called_once_with(gui.NvidiaDialog)
+
+    def test_kernel_driver_and_game_open_below_their_buttons_and_follow_their_operations(self):
+        with patch.object(gui, 'graphics_vendors', return_value=('NVIDIA',)), patch.object(gui, 'package_state', return_value={}), \
+                patch.object(gui.QProcess, 'start'), patch.object(gui, 'write_log', return_value=True):
+            window = gui.Window(); window.show()
+            tile = lambda name: next(t for t in window.buttons if t.text() == name)
+            for name, kind, action, confirmed in (
+                    ('Kernel Linux', gui.KernelDialog, 'kernel:7.3-1', True), ('Kernel Linux', gui.KernelDialog, 'eac-setup', True),
+                    ('Driver NVIDIA', gui.NvidiaDialog, 'nvidia:620.1', True),
+                    ('Diagnóstico de jogo', gui.GamesPage, 'games:1', False), ('Armazenamento', gui.DisksPanel, 'disks', True)):
+                with self.subTest(name=name, action=action):
+                    page = window.areas[tile(name).area]
+                    window.open_area(tile(name).area); tile(name).click(); APP.processEvents()
+                    panel = window.panels[kind.__name__]
+                    self.assertIs(window.home_page.currentWidget(), page)
+                    self.assertEqual([p for p in window.panels.values() if p.isVisible()], [panel])
+                    self.assertEqual([t.text() for t in page.findChildren(gui.ToolTile) if t.property('open')], [name])
+                    self.assertFalse(window.live.isVisible())
+                    with patch.object(gui, 'action_command', return_value=['/bin/true']):
+                        window.start(action, confirmed)
+                    # Progress and result take the place of the panel, never the history.
+                    window.timer.stop(); window.process.wait(5); window.notifier.setEnabled(False)
+                    self.assertIs(window.home_page.currentWidget(), page)
+                    self.assertIs(window.pages.currentWidget(), window.home_page)
+                    self.assertTrue(window.live.isVisible() and page.results.isAncestorOf(window.live))
+                    self.assertFalse(panel.isVisible())
+                    self.assertEqual((window.live_title, tile(name).state),
+                                     ('Discos a cada início' if action == 'disks' else name, 'running'))
+                    window.poll(); APP.processEvents()
+                    self.assertIsNone(window.process)
+                    self.assertIn(tile(name).state, ('done', 'failed'))
+                    self.assertTrue(window.live.isVisible())
+                    window.notice.hide(); tile(name).click(); APP.processEvents()
+                    self.assertFalse(window.live.isVisible())
+                    window.show_activity(); APP.processEvents()
+                    self.assertTrue(window.live.isVisible()); window.close_activity()
+            window.show_cover()
+            self.assertEqual(window.current_place(), {'area': '', 'panel': ''})
 
     def test_what_a_theme_needs_is_downloaded_in_the_appearance_page(self):
         read = {'kvantum': False, 'dolphin_glass': True}
@@ -396,14 +436,14 @@ class NavigationTests(unittest.TestCase):
     def test_maintenance_shows_its_result_in_its_own_page(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(gui, 'logs_folder', return_value=Path(temporary)):
             window = gui.Window(); window.show(); window.open_area('Limpeza e manutenção')
-            self.assertTrue(window.results.isHidden())
+            self.assertTrue(window.areas[gui.CARE_AREA].results.isHidden())
             report = ('Backups: /x\nCallas OS/a.tar.zst: 100.00 MiB\nCallas OS/b.tar.zst: 50.00 MiB\nSeguranca/c.tar.zst: 0.10 MiB\n'
                       'Partição do sistema: 100.0 GiB usados; 200.0 GiB livres.\n1.0G\t/var/cache/pacman/pkg\n'
                       'Inventário de VMs: não apaga\nPasta: /h\n2048.0 MiB usados | associação não confirmada | /h/win.iso\n')
             self.run_tool(window, 'report', f'print({report!r})')
             self.assertIs(window.pages.currentWidget(), window.home_page)
             self.assertIs(window.home_page.currentWidget(), window.areas['Limpeza e manutenção'])
-            self.assertTrue(window.live.isVisible() and window.results.isAncestorOf(window.live))
+            self.assertTrue(window.live.isVisible() and window.areas[gui.CARE_AREA].results.isAncestorOf(window.live))
             text = window.live.complete_text().split('Texto técnico')[0]
             for piece in ('Disco do sistema: 107,4 GB usados, 214,7 GB livres', 'Pacotes baixados: 1,1 GB',
                           'Callas OS: 2 cópias, 157 MB', 'Segurança do sistema: 1 cópia, menos de 1 MB', 'win.iso: 2,1 GB, sem máquina virtual conhecida'):
@@ -412,7 +452,7 @@ class NavigationTests(unittest.TestCase):
             window.show_activity()
             self.assertTrue(window.live.isVisible() and window.activity_page.isAncestorOf(window.live))
             window.close_activity()
-            self.assertTrue(window.live.isVisible() and window.results.isAncestorOf(window.live))
+            self.assertTrue(window.live.isVisible() and window.areas[gui.CARE_AREA].results.isAncestorOf(window.live))
             # The cleaning opens no question over the window.
             self.run_tool(window, 'clean', "print('O que foi limpo:\\n• Pacotes: 1 GiB\\n\\nLimpeza segura concluída. Espaço liberado: 1 GiB.')")
             self.assertFalse(window.notice.isVisible())
@@ -423,7 +463,7 @@ class NavigationTests(unittest.TestCase):
             self.assertIn('Faltou espaço', window.live.complete_text())
             # What belongs to another area does not appear here.
             window.action = 'sistema'; window.show_cover(); window.open_area('Limpeza e manutenção')
-            self.assertTrue(window.results.isHidden())
+            self.assertTrue(window.areas[gui.CARE_AREA].results.isHidden())
 
     def test_storage_opens_in_the_panel_of_the_area(self):
         listed = ('[{"label": "Jogos", "model": "SSD", "mounted": "/", "automatic": "/mnt/Jogos", "managed": true, "size": 1e12,'
@@ -436,25 +476,25 @@ class NavigationTests(unittest.TestCase):
             tile.click(); APP.processEvents()
             self.assertIs(window.home_page.currentWidget(), window.areas['Limpeza e manutenção'])
             self.assertIsNone(window.active_page)
-            self.assertTrue(window.disks.isVisible() and window.results.isAncestorOf(window.disks))
-            self.assertIn('Jogos', [label.text() for label in window.disks.findChildren(gui.QLabel)])
-            next(b for b in window.disks.findChildren(gui.QPushButton) if b.text() == 'Parar de montar sozinho').click()
+            self.assertTrue(window.panels['DisksPanel'].isVisible() and window.areas[gui.CARE_AREA].results.isAncestorOf(window.panels['DisksPanel']))
+            self.assertIn('Jogos', [label.text() for label in window.panels['DisksPanel'].findChildren(gui.QLabel)])
+            next(b for b in window.panels['DisksPanel'].findChildren(gui.QPushButton) if b.text() == 'Parar de montar sozinho').click()
             self.assertTrue(window.notice.isVisible())
             window.notice.buttons[0].click()
             self.assertEqual([call.args[1][1:] for call in run.call_args_list[-2:]], [('--unmount', 'x'), ('--disks',)])
             # Another tool takes the same place, and the disks come back with a click.
             self.run_tool(window, 'clean', "print('Limpeza segura concluída. Pronto.')")
-            self.assertTrue(window.live.isVisible() and not window.disks.isVisible())
+            self.assertTrue(window.live.isVisible() and not window.panels['DisksPanel'].isVisible())
             tile.click(); APP.processEvents()
-            self.assertTrue(window.disks.isVisible() and not window.live.isVisible())
+            self.assertTrue(window.panels['DisksPanel'].isVisible() and not window.live.isVisible())
             window.show_activity(); self.assertTrue(window.live.isVisible()); window.close_activity()
-            self.assertTrue(window.disks.isVisible() and not window.live.isVisible())
+            self.assertTrue(window.panels['DisksPanel'].isVisible() and not window.live.isVisible())
             window.show_cover(); window.open_area('Limpeza e manutenção')
-            self.assertFalse(window.disks.isVisible())
+            self.assertFalse(window.panels['DisksPanel'].isVisible())
             # While a disk changes, nothing else starts and the window stays.
-            window.disks.worker, window.disks.changing = Mock(), True
+            window.panels['DisksPanel'].worker, window.panels['DisksPanel'].changing = Mock(), True
             with patch.object(gui.subprocess, 'Popen') as popen: window.start('clean'); popen.assert_not_called()
-            self.assertFalse(window.close()); window.disks.worker = None
+            self.assertFalse(window.close()); window.panels['DisksPanel'].worker = None
 
     def test_unused_packages_are_only_removed_when_the_list_is_the_one_seen(self):
         def script(*names):
@@ -519,6 +559,8 @@ class NavigationTests(unittest.TestCase):
                     show = window.show_activity
                     with patch.object(window, 'show_activity', side_effect=lambda **k: (show(**k), seen.append(chosen()))):
                         self.run_tool(window, action, "print('ok')")
+                        # These two are followed in their own area; the person opens the history there.
+                        if action in ('games', 'kernel:x'): self.assertEqual(seen, []); window.show_activity()
                     self.assertEqual(seen[0], [kind])
                     self.assertEqual(chosen(), [kind])
                     self.assertTrue(window.live.isVisible())
@@ -655,7 +697,7 @@ class NavigationTests(unittest.TestCase):
     def test_submenus_share_one_window_and_back_returns_home(self):
         window = gui.Window(); window.show()
         with patch.object(gui.QDialog, 'exec'), patch.object(gui.QTimer, 'singleShot'), patch.object(gui.MonitorDialog, 'detect'):
-            for open_page in (lambda: window.open_page(gui.GamesPage), window.uninstall_apps, window.monitors):
+            for open_page in (lambda: window.open_page(gui.WindowsPage), window.uninstall_apps, window.monitors):
                 open_page(); APP.processEvents()
                 page = window.pages.currentWidget()
                 self.assertIsNot(page, window.home_page)

@@ -70,12 +70,13 @@ class UpdaterGuiTests(unittest.TestCase):
     def test_graphics_buttons_open_each_detected_vendor_page(self):
         for vendor, page in (('AMD', gui.AmdDialog), ('Intel', gui.IntelDialog), ('NVIDIA', gui.NvidiaDialog)):
             with patch.object(gui, 'graphics_vendors', return_value=(vendor,)), patch.object(
-                gui.Window, 'open_page',
-            ) as open_page:
+                gui.Window, 'show_panel',
+            ) as show_panel:
                 window = gui.Window()
                 button = next(button for button in window.buttons if button.text() == f'Driver {vendor}')
                 button.click()
-                self.assertIs(open_page.call_args.args[0], page)
+                self.assertEqual(window.video_area, f'Kernel e Driver {vendor}')
+                self.assertIs(show_panel.call_args.args[0], page)
                 window.close()
 
     def test_single_shared_vulkan_manifest_is_enough_for_multilib(self):
@@ -112,46 +113,42 @@ class UpdaterGuiTests(unittest.TestCase):
         self.assertEqual(gui.action_command('kernel:7.2.15.arch1-1'),
                          [gui.KERNEL_POLICY, '--kernel-select', '7.2.15.arch1-1'])
 
-    def test_kernel_refresh_keeps_selection_and_gates_eac_default(self):
+    def test_kernel_refresh_keeps_selection_and_the_card_shows_only_the_fortnite_button(self):
         with patch.object(gui.QTimer, 'singleShot'):
             dialog = gui.KernelDialog()
-        dialog.render_catalog({'running': '7.3-arch', 'installed': '7.3-1', 'lts': '6.18-1',
-                               'versions': ['7.3-1', '7.2-1'], 'eac': '7.3-1', 'eac_diagnostic': True,
-                               'eac_packages': True, 'secure_boot': 'ativo', 'tpm2': 'ativo'}, False)
+        state = {'running': '7.3-arch', 'installed': '7.3-1', 'lts': '6.18-1', 'versions': ['7.3-1', '7.2-1'],
+                 'eac_packages': True, 'secure_boot': 'ativo', 'tpm2': 'ativo'}
+        dialog.render_catalog(state, False)
         dialog.versions.setEditText('7.2-1')
         dialog.render_catalog({'versions': ['7.3-1', '7.2-1'], 'error': 'Sem rede'}, True)
         self.assertEqual(dialog.versions.currentText(), '7.2-1')
         self.assertIn('6.18-1', dialog.lts.text())
-        self.assertTrue(dialog.eac_once.isEnabled())
-        self.assertFalse(dialog.eac_default.isEnabled())
-        dialog.state['running'] = '7.3-cachyos-eac'
-        dialog.update_button()
-        self.assertTrue(dialog.eac_default.isEnabled())
-        self.assertEqual(gui.action_command('boot-profile:eac-default'),
-                         ['/usr/local/libexec/callas-secure-boot', '--boot-profile', 'eac-default'])
-
-    def test_cachyos_selection_offers_eac_without_forcing_it(self):
-        with patch.object(gui.QTimer, 'singleShot'):
-            dialog = gui.KernelDialog()
+        def shown():
+            return [button.text() for button in dialog.findChildren(gui.QPushButton) if not button.isHidden()]
+        self.assertEqual(shown(), ['Trocar versão', 'Atualizar lista', 'Preparar para Fortnite', 'Preparar Secure Boot'])
+        self.assertEqual((dialog.tags['arch'].text(), dialog.tags['cachyos'].isHidden()), ('Em uso · Principal', True))
+        # Already the main one: there is nothing left to prepare, and Arch can be chosen again.
+        dialog.render_catalog({**state, 'running': '7.3-cachyos-eac', 'eac_default': True}, False)
+        self.assertEqual(shown(), ['Trocar versão', 'Usar como principal', 'Atualizar lista', 'Preparar Secure Boot'])
+        self.assertEqual((dialog.tags['cachyos'].text(), dialog.tags['arch'].isHidden()), ('Em uso · Principal', True))
         dialog.controller = Mock()
-        dialog.render_catalog({'installed': '7.3-1', 'running': '7.3-arch',
-                               'secure_boot': 'desativado', 'tpm2': 'ativo'}, False)
-        for choice, expected in ((gui.QMessageBox.Yes, 'cachyos-install:with-eac'),
-                                 (gui.QMessageBox.No, 'cachyos-install:standard'),
-                                 (gui.QMessageBox.Cancel, None)):
-            with self.subTest(choice=choice), patch.object(gui.QMessageBox, 'exec', return_value=choice):
-                dialog.controller.reset_mock()
-                dialog.cachyos_select.click()
-                if expected:
-                    dialog.controller.start.assert_called_once_with(expected, True)
-                else:
-                    dialog.controller.start.assert_not_called()
-        self.assertTrue(dialog.eac_install.isEnabled())
-        dialog.eac_install.click()
-        confirmation = dialog.controller.confirm_action.call_args.args
-        self.assertIn('linux-cachyos-eac', confirmation[1])
-        confirmation[2]()
-        dialog.controller.start.assert_called_once_with('cachyos-install:eac', True)
+        dialog.arch_default.click()
+        dialog.controller.confirm_action.call_args.args[2]()
+        dialog.controller.start.assert_called_once_with('boot-profile:arch', True)
+
+    def test_locked_nvidia_driver_explains_itself_without_a_useless_list(self):
+        with patch.object(gui.QTimer, 'singleShot'):
+            dialog = gui.NvidiaDialog()
+        state = {'installed': '620.85.02', 'coherent': True, 'packages_coherent': True, 'modules_ok': True, 'versions': []}
+        for change, hidden, action in (({'error': 'Atualizados juntos em Atualizar sistema.'}, True, None),
+                                       ({'error': 'Lista indisponível. Você pode digitar a versão.'}, False, 'Trocar driver'),
+                                       ({'error': 'Atualizados juntos.', 'modules_ok': False}, False, 'Reparar versão instalada'),
+                                       ({'versions': ['620.85.02', '615.10']}, False, 'Trocar driver')):
+            with self.subTest(change=change):
+                dialog.show_state({**state, **change}); dialog.update_button()
+                self.assertEqual(dialog.version.text(), '620.85.02')
+                self.assertEqual((dialog.versions.isHidden(), dialog.apply.isHidden()), (hidden, hidden))
+                if action: self.assertEqual(dialog.apply.text(), action)
 
     def test_fortnite_setup_explains_the_firmware_steps_and_confirms(self):
         with patch.object(gui.QTimer, 'singleShot'):
@@ -159,7 +156,7 @@ class UpdaterGuiTests(unittest.TestCase):
         dialog.controller = Mock()
         self.assertFalse(dialog.eac_setup.isEnabled())
         dialog.render_catalog({'secure_boot': 'desativado', 'eac_setup': 'Falta ativar o Secure Boot na BIOS.'}, False)
-        self.assertEqual(dialog.eac_status.text(), 'Falta ativar o Secure Boot na BIOS.')
+        self.assertEqual(dialog.cachyos_status.text(), 'Falta ativar o Secure Boot na BIOS.')
         dialog.eac_setup.click()
         confirmation = dialog.controller.confirm_action.call_args.args
         self.assertIn('limpe as chaves', confirmation[1])
@@ -200,25 +197,6 @@ class UpdaterGuiTests(unittest.TestCase):
                              ['/usr/local/libexec/callas-secure-boot', '--boot-profile', profile])
         with self.assertRaises(ValueError):
             gui.action_command('cachyos-install:other')
-
-    def test_installed_cachyos_offers_boot_before_promoting_default(self):
-        with patch.object(gui.QTimer, 'singleShot'):
-            dialog = gui.KernelDialog()
-        dialog.controller = Mock()
-        state = {'installed': '7.3-1', 'eac': '7.3-1', 'eac_packages': True,
-                 'eac_diagnostic': True, 'cachyos': '7.3-1', 'cachyos_ready': True,
-                 'secure_boot': 'ativo', 'tpm2': 'ativo', 'running': '7.3-arch'}
-        dialog.render_catalog(state, False)
-        self.assertTrue(dialog.cachyos_select.isEnabled())
-        self.assertFalse(dialog.cachyos_default.isEnabled())
-        dialog.cachyos_select.click()
-        confirmation = dialog.controller.confirm_action.call_args.args
-        confirmation[2]()
-        dialog.controller.start.assert_called_once_with('boot-profile:cachyos-once', True)
-        dialog.render_catalog({**state, 'running': '7.3.0-1-cachyos'}, False)
-        self.assertTrue(dialog.cachyos_default.isEnabled())
-        dialog.render_catalog({**state, 'cachyos_default': True}, False)
-        self.assertFalse(dialog.arch_default.isHidden())
 
     def monitors(self, text, portable=False):
         with patch.object(gui.MonitorDialog, 'detect'), patch.object(gui, 'PORTABLE', portable), \

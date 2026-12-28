@@ -701,6 +701,8 @@ def option_icon(name, color='#88caff'):
         'preferences-desktop-theme': '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4 2 2 0 0 1 1-3h3a3 3 0 0 0 3-3 9 9 0 0 0-9-8zM7 11h.1m3-4h.1m5 0h.1m3 3h.1"/>',
         'windows': '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 4v16M12 11h10"/>',
         'computer': '<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8m-4-5v5"/>',
+        'cpu': '<rect x="6" y="6" width="12" height="12" rx="2.500"/><rect x="10" y="10" width="4" height="4" rx="1"/><path d="M9.500 6V3m5 3V3m-5 18v-3m5 3v-3M6 9.500H3m3 5H3m18-5h-3m3 5h-3"/>',
+        'graphics-card': '<path d="M2.500 4.500v15M2.500 7H20a1.500 1.500 0 0 1 1.500 1.500v7A1.500 1.500 0 0 1 20 17H2.500M7 17v2.500h7V17"/><circle cx="8.500" cy="12" r="2.500"/><circle cx="16" cy="12" r="2.500"/>',
         'tools-wizard': '<path d="m3 19 13-13 3 3L6 22zM13 9l3 3M18 2v3m-1-2h3M21 13v3m-2-2h4"/>',
         'drive-harddisk': '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 14h18m-13 3h.1m4 0h.1"/>',
         'input-gaming': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M3 10h7m4 0h7m-9 4v7"/>',
@@ -3043,464 +3045,6 @@ class UninstallDialog(QDialog):
         else: event.accept()
 
 
-class NvidiaDialog(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.busy = False
-        self.current = ''
-        self.coherent = True
-        self.packages_coherent = True
-        self.modules_ok = True
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 25, 28, 24)
-        layout.setSpacing(14)
-        self.back = back_button(self.reject)
-        page_heading(layout, 'Driver NVIDIA', 'video-display', 'Seleção de versão Open DKMS', back=self.back)
-        form = panel_layout(layout)
-        self.status = QLabel()
-        self.status.setTextFormat(Qt.PlainText)
-        self.status.setWordWrap(True)
-        form.addWidget(self.status)
-        form.addWidget(QLabel('Versões com pacotes Open DKMS no arquivo oficial do Arch'))
-        self.versions = QComboBox()
-        self.versions.setEditable(True)
-        self.versions.setInsertPolicy(QComboBox.NoInsert)
-        self.versions.editTextChanged.connect(self.update_button)
-        form.addWidget(self.versions)
-        layout.addStretch()
-        row = QHBoxLayout()
-        self.reload = QPushButton('Atualizar lista')
-        self.reload.clicked.connect(self.refresh)
-        self.apply = QPushButton('Trocar driver')
-        self.apply.setObjectName('primary')
-        self.apply.setEnabled(False)
-        self.apply.clicked.connect(self.choose)
-        row.addWidget(self.reload)
-        row.addStretch()
-        row.addWidget(self.apply)
-        layout.addLayout(row)
-        QTimer.singleShot(0, self.refresh)
-
-    def update_button(self, *_):
-        version = self.versions.currentText().strip()
-        valid = bool(re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}', version))
-        repair = self.packages_coherent and version == self.current and (not self.coherent or not self.modules_ok)
-        switch = self.packages_coherent and version != self.current
-        self.apply.setEnabled(not self.busy and valid and (repair or switch))
-        self.apply.setText('Reparar versão instalada' if repair else 'Trocar driver')
-
-    def refresh(self):
-        self.busy = True
-        self.reload.setEnabled(False)
-        self.back.setEnabled(False)
-        self.versions.clear()
-        self.update_button()
-        self.status.setText('Consultando o arquivo oficial e os pacotes instalados…')
-        process = QProcess(self)
-
-        def finish(code, *_):
-            self.busy = False
-            self.reload.setEnabled(True)
-            self.back.setEnabled(True)
-            error = bytes(process.readAllStandardError()).decode('utf-8', 'replace').strip()
-            try:
-                if code:
-                    raise ValueError(error or 'Não consegui iniciar o auxiliar NVIDIA.')
-                state = json.loads(bytes(process.readAllStandardOutput()))
-                self.current = state['installed']
-                self.coherent = state['coherent']
-                self.packages_coherent = state.get('packages_coherent', self.coherent)
-                self.modules_ok = state.get('modules_ok', False)
-                self.status.setText(f'Versão instalada {self.current}')
-                if not self.packages_coherent:
-                    self.status.setText(self.status.text() + '\nOs componentes NVIDIA estão em versões diferentes.')
-                elif not self.coherent:
-                    self.status.setText(self.status.text() + '\nO registro anterior diverge da versão instalada. Você pode reparar o driver atual ou escolher outra versão.')
-                elif not self.modules_ok:
-                    self.status.setText(self.status.text() + '\nMódulos ausentes ou incorretos: repare antes de reiniciar.')
-                for version in state['versions']:
-                    self.versions.addItem(version)
-                if self.versions.findText(self.current) < 0:
-                    self.versions.addItem(self.current)
-                self.versions.setCurrentText(self.current)
-                if state.get('error'):
-                    self.status.setText(self.status.text() + '\n' + state['error'])
-            except (ValueError, KeyError, TypeError) as exc:
-                self.status.setText(str(exc))
-            self.update_button()
-            process.deleteLater()
-
-        process.finished.connect(finish)
-        process.errorOccurred.connect(lambda error: finish(1) if error == QProcess.FailedToStart else None)
-        process.start(KERNEL_POLICY, ['--nvidia-list'])
-
-    def choose(self):
-        version = self.versions.currentText().strip()
-        if not self.apply.isEnabled():
-            return
-        if version == self.current and (not self.coherent or not self.modules_ok):
-            self.controller.confirm_action(
-                'Reparar NVIDIA instalada',
-                f'Recompilar a NVIDIA {version} nos kernels Linux e LTS sem baixar outra versão? '
-                'Após validar os módulos e o boot, a Central registrará a versão instalada. '
-                'Se a compilação falhar, a correção será interrompida e os logs serão preservados. '
-                'Feche os jogos antes de continuar. Reinicie somente após confirmação de sucesso.',
-                lambda: self.controller.start('nvidia-repair:' + version, True),
-                'Reparar versão instalada')
-        else:
-            self.controller.confirm_action(
-                'Trocar o driver NVIDIA',
-                f'Trocar para a versão {version}? A Central testa a compilação nos kernels principal e LTS '
-                'antes da troca. Feche os jogos e salve seu trabalho. Após a validação, reinicie para carregar o driver.',
-                lambda: self.controller.start('nvidia:' + version, True), 'Trocar driver')
-
-    def reject(self):
-        if not self.busy:
-            super().reject()
-
-
-class MesaDialog(QDialog):
-    vendor = ''
-    hardware = ''
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 18, 24, 20)
-        layout.setSpacing(12)
-        page_heading(layout, f'Driver {self.vendor or "gráfico"}', 'video-display', 'Perfil Vulkan',
-                     back=back_button(self.reject))
-        form = panel_layout(layout)
-        note = QLabel('O kernel seleciona o módulo da placa. Escolha o driver Vulkan para um jogo ou aplicativo.')
-        note.setWordWrap(True)
-        form.addWidget(note)
-        self.options = QComboBox()
-        for profile in (self.hardware, 'lavapipe'):
-            if profile:
-                self.options.addItem(GRAPHICS_PROFILES[profile][0], profile)
-        form.addWidget(self.options)
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        form.addWidget(self.status)
-        layout.addStretch()
-        self.apply = QPushButton(objectName='primary')
-        self.apply.clicked.connect(self.choose)
-        actions = QHBoxLayout()
-        actions.addStretch()
-        actions.addWidget(self.apply)
-        layout.addLayout(actions)
-        self.options.currentIndexChanged.connect(self.refresh)
-        self.refresh()
-
-    def refresh(self):
-        self.profile = self.options.currentData()
-        _, package = GRAPHICS_PROFILES[self.profile]
-        self.manifests = graphics_manifests(package)
-        if self.manifests:
-            self.status.setText('Cole a opção copiada nas opções de inicialização do jogo na Steam.')
-            self.apply.setText('Copiar opção para Steam')
-        else:
-            self.status.setText(f'Pacotes deste perfil: {package} e lib32-{package}.')
-            self.apply.setText('Instalar driver')
-
-    def choose(self):
-        if self.manifests:
-            QApplication.clipboard().setText('VK_DRIVER_FILES=' + ':'.join(self.manifests) + ' %command%')
-            self.status.setText('Opção copiada. Cole-a nas opções de inicialização do jogo na Steam.')
-            return
-        profile = self.profile
-        description, _ = GRAPHICS_PROFILES[profile]
-        self.controller.confirm_action(
-            'Instalar driver Vulkan', f'Instalar os pacotes oficiais de {description}?',
-            lambda: self.controller.start('graphics:' + profile, True), 'Instalar')
-
-
-class AmdDialog(MesaDialog):
-    vendor = 'AMD'
-    hardware = 'radv'
-
-
-class IntelDialog(MesaDialog):
-    vendor = 'Intel'
-    hardware = 'anv'
-
-
-class KernelDialog(QDialog):
-    EAC_COMPONENTS = (
-        'Os componentes incluem linux-cachyos-eac, systemd-boot-cachyos-signed e '
-        'cachyos-eac-signing-key, além dos módulos compatíveis que o computador precisar. '
-        'O perfil para Fortnite e outros jogos com EAC exige a CA do CachyOS na UEFI, '
-        'Secure Boot, TPM 2.0 e IOMMU. Em NVIDIA, a instalação troca o driver Open DKMS pelos '
-        'módulos prontos para cada kernel, que incluem o módulo assinado. Atualizar sistema '
-        'mantém os componentes do perfil sincronizados.'
-    )
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.process = None
-        self.current = ''
-        self.state = {}
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 16, 24, 16)
-        layout.setSpacing(10)
-        page_heading(layout, 'Kernel Linux', 'system-software-update', back=back_button(self.reject))
-        self.status = QLabel('Lendo kernels instalados…', objectName='subtitle')
-        self.status.setTextFormat(Qt.PlainText)
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-
-        cards = QHBoxLayout()
-        layout.addLayout(cards)
-        arch = panel_layout(cards)
-        arch.addWidget(QLabel('Arch Linux', objectName='panelTitle'))
-        arch.addWidget(QLabel('Versão do kernel principal'))
-        self.versions = QComboBox()
-        self.versions.setEditable(True)
-        self.versions.setInsertPolicy(QComboBox.NoInsert)
-        self.versions.editTextChanged.connect(self.update_button)
-        arch.addWidget(self.versions)
-        self.apply = QPushButton('Trocar versão', objectName='primary')
-        self.apply.clicked.connect(self.choose)
-        arch.addWidget(self.apply)
-        self.arch_default = QPushButton('Usar Arch como principal')
-        self.arch_default.clicked.connect(lambda: self.choose_profile('arch'))
-        self.arch_default.hide()
-        arch.addWidget(self.arch_default)
-        arch.addStretch()
-
-        cachyos = panel_layout(cards)
-        cachyos.addWidget(QLabel('CachyOS', objectName='panelTitle'))
-        self.cachyos_status = QLabel('Consultando instalação…')
-        self.cachyos_status.setTextFormat(Qt.PlainText)
-        self.cachyos_status.setWordWrap(True)
-        cachyos.addWidget(self.cachyos_status)
-        self.cachyos_select = QPushButton('Selecionar CachyOS', objectName='primary')
-        self.cachyos_select.clicked.connect(self.choose_cachyos)
-        cachyos.addWidget(self.cachyos_select)
-        self.cachyos_repair = QPushButton('Reparar ou atualizar CachyOS')
-        self.cachyos_repair.clicked.connect(self.repair_cachyos)
-        cachyos.addWidget(self.cachyos_repair)
-        self.cachyos_default = QPushButton('Usar CachyOS como principal')
-        self.cachyos_default.clicked.connect(lambda: self.choose_profile('cachyos-default'))
-        cachyos.addWidget(self.cachyos_default)
-        self.eac_status = QLabel('Easy Anti-Cheat para Fortnite e outros jogos.')
-        self.eac_status.setTextFormat(Qt.PlainText)
-        self.eac_status.setWordWrap(True)
-        cachyos.addWidget(self.eac_status)
-        self.eac_setup = QPushButton('Preparar para Fortnite', objectName='primary')
-        self.eac_setup.clicked.connect(self.setup_eac)
-        cachyos.addWidget(self.eac_setup)
-        self.eac_install = QPushButton('Baixar componentes EAC')
-        self.eac_install.clicked.connect(self.install_eac)
-        cachyos.addWidget(self.eac_install)
-        self.eac_once = QPushButton('Testar EAC no próximo boot')
-        self.eac_once.clicked.connect(lambda: self.choose_profile('eac-once'))
-        cachyos.addWidget(self.eac_once)
-        self.eac_default = QPushButton('Usar EAC como principal')
-        self.eac_default.clicked.connect(lambda: self.choose_profile('eac-default'))
-        cachyos.addWidget(self.eac_default)
-        cachyos.addStretch()
-
-        recovery = panel_layout(layout)
-        self.lts = QLabel('Arch Linux LTS · recuperação')
-        self.lts.setTextFormat(Qt.PlainText)
-        recovery.addWidget(self.lts)
-        self.secure_boot_prepare = QPushButton('Preparar Secure Boot')
-        self.secure_boot_prepare.clicked.connect(self.prepare_secure_boot)
-        recovery.addWidget(self.secure_boot_prepare)
-        self.catalog_status = QLabel('', objectName='subtitle')
-        self.catalog_status.setWordWrap(True)
-        self.catalog_status.setTextFormat(Qt.PlainText)
-        layout.addWidget(self.catalog_status)
-        layout.addStretch()
-        row = QHBoxLayout()
-        self.reload = QPushButton('Atualizar lista do Arch')
-        self.reload.clicked.connect(lambda: self.load_catalog(remote=True))
-        row.addWidget(self.reload)
-        row.addStretch()
-        layout.addLayout(row)
-        self.update_button()
-        QTimer.singleShot(0, self.load_catalog)
-
-    def update_button(self, *_):
-        version = self.versions.currentText().strip()
-        valid = bool(re.fullmatch(r'[0-9][0-9A-Za-z_.+]*-[0-9]+(?:\.[0-9]+)*', version))
-        self.apply.setEnabled(valid and version != self.current)
-        state = self.state
-        self.secure_boot_prepare.setEnabled(state.get('secure_boot') in (
-            'ativo', 'desativado', 'modo de configuração'))
-        ready = bool(state.get('cachyos_ready'))
-        running = state.get('running', '')
-        promote_standard = ready and running.endswith('-cachyos') and not state.get('cachyos_default')
-        self.cachyos_select.setText('Testar CachyOS no próximo boot' if ready else 'Selecionar CachyOS')
-        self.cachyos_select.setEnabled(bool(state) and not state.get('cachyos_next'))
-        self.cachyos_repair.setVisible(bool(state.get('cachyos')))
-        self.cachyos_default.setEnabled(promote_standard)
-        self.cachyos_default.setVisible(promote_standard)
-        available = (state.get('eac_packages') and state.get('eac_diagnostic')
-                     and state.get('secure_boot') == state.get('tpm2') == 'ativo')
-        self.eac_install.setText('Verificar componentes EAC' if state.get('eac_packages')
-                                 else 'Baixar componentes EAC')
-        self.eac_install.setEnabled(bool(state))
-        self.eac_setup.setVisible(not state.get('eac_default'))
-        self.eac_setup.setEnabled(bool(state))
-        running_eac = running.endswith('-cachyos-eac')
-        test_eac = bool(available) and not running_eac and not state.get('eac_default')
-        promote_eac = bool(available) and running_eac and not state.get('eac_default')
-        self.eac_once.setVisible(test_eac)
-        self.eac_once.setEnabled(test_eac and not state.get('eac_next'))
-        self.eac_default.setVisible(promote_eac)
-        self.eac_default.setEnabled(promote_eac)
-        self.arch_default.setVisible(any(state.get(key) for key in
-                                         ('eac_default', 'eac_next', 'cachyos_default', 'cachyos_next')))
-
-    def render_catalog(self, state, remote):
-        selected = self.versions.currentText()
-        if not remote:
-            self.state = state
-            self.current = state.get('installed', '')
-            preference = ('CachyOS EAC no próximo boot' if state.get('eac_next') else
-                          'CachyOS no próximo boot' if state.get('cachyos_next') else
-                          'CachyOS EAC' if state.get('eac_default') else
-                          'CachyOS' if state.get('cachyos_default') else 'Arch Linux')
-            self.status.setText(f"Em uso: {state.get('running', '—')}  ·  Boot: {preference}\n"
-                                f"Secure Boot: {state.get('secure_boot', '—')}  ·  TPM 2.0: {state.get('tpm2', '—')}")
-            self.lts.setText(f"Arch Linux LTS · recuperação  ·  {state.get('lts') or 'pacote ausente'}")
-            version = state.get('cachyos')
-            self.cachyos_status.setText(f'Kernel padrão {version} instalado. Mantido por Atualizar sistema.' if version
-                                        else 'Não instalado. A Central usa o repositório oficial assinado do CachyOS.')
-            setup = ('Componentes EAC instalados.' if state.get('eac_packages')
-                     else 'Componentes EAC opcionais.')
-            self.eac_status.setText(state.get('eac_setup') or
-                                    'Kernel assinado para Fortnite e outros jogos com EAC. ' + setup)
-        current = self.current
-        items = list(dict.fromkeys(v for v in (current, *state.get('versions', ())) if v))
-        self.versions.blockSignals(True)
-        self.versions.clear()
-        self.versions.addItems(items)
-        self.versions.setEditText(selected or current)
-        self.versions.blockSignals(False)
-        self.catalog_status.setText(state.get('error') or '')
-        self.update_button()
-
-    def load_catalog(self, remote=False):
-        if self.process is not None:
-            return
-        self.reload.setEnabled(False)
-        if remote:
-            self.catalog_status.setText('Atualizando lista do Arch em segundo plano…')
-        process = self.process = QProcess(self)
-        deadline = QTimer(process)
-        deadline.setSingleShot(True)
-        deadline.timeout.connect(process.kill)
-
-        def finish(code, *_):
-            if self.process is not process:
-                return
-            deadline.stop()
-            self.process = None
-            self.reload.setEnabled(True)
-            refresh = False
-            try:
-                if code:
-                    raise ValueError('Não consegui consultar a lista de kernels.')
-                state = json.loads(bytes(process.readAllStandardOutput()))
-                self.render_catalog(state, remote)
-                refresh = not remote and state.get('stale')
-            except (ValueError, TypeError, AttributeError):
-                self.catalog_status.setText('Lista indisponível. Você pode informar uma versão completa do Arch.')
-            process.deleteLater()
-            if refresh:
-                self.load_catalog(remote=True)
-
-        process.finished.connect(finish)
-        process.errorOccurred.connect(lambda error: finish(1) if error == QProcess.FailedToStart else None)
-        process.start(KERNEL_POLICY, ['--kernel-refresh' if remote else '--kernel-list'])
-        if self.process is process:
-            deadline.start(18000 if remote else 10000)
-
-    def reject(self):
-        if self.process is not None:
-            self.process.kill()
-        super().reject()
-
-    def choose(self):
-        if self.apply.isEnabled():
-            version = self.versions.currentText().strip()
-            self.controller.confirm_action(
-                'Trocar o kernel Linux',
-                f'Instalar Linux {version} e os headers correspondentes? O LTS permanece disponível. '
-                'Para iniciar com a versão escolhida, selecione Callas OS Linux ao reiniciar.',
-                lambda: self.controller.start('kernel:' + version, True), 'Trocar kernel')
-
-    def prepare_secure_boot(self):
-        self.controller.confirm_action(
-            'Preparar Secure Boot',
-            'Gerar as entradas assinadas do Arch e Arch LTS e gravar o certificado público na partição EFI? '
-            'Se o Secure Boot estiver desativado, cadastre o certificado na base db do firmware antes de ativá-lo.',
-            lambda: self.controller.start('secure-boot-prepare', True), 'Preparar')
-
-    def choose_cachyos(self):
-        ready = self.state.get('cachyos_ready')
-        if ready and self.state.get('eac_packages'):
-            self.choose_profile('cachyos-once')
-            return
-
-        question = QMessageBox(self)
-        question.setWindowTitle('Selecionar o kernel CachyOS')
-        question.setIcon(QMessageBox.Question)
-        question.setText('Deseja adicionar os componentes do Easy Anti-Cheat junto com o kernel CachyOS?')
-        question.setInformativeText(self.EAC_COMPONENTS)
-        question.setStandardButtons(QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
-        question.button(QMessageBox.Yes).setText('Sim, adicionar EAC')
-        question.button(QMessageBox.No).setText('Não, só o kernel')
-        question.button(QMessageBox.Cancel).setText('Cancelar')
-        question.setDefaultButton(QMessageBox.Cancel)
-        choice = question.exec()
-        if choice == QMessageBox.Yes:
-            self.controller.start('cachyos-install:with-eac', True)
-        elif choice == QMessageBox.No:
-            action = 'boot-profile:cachyos-once' if ready else 'cachyos-install:standard'
-            self.controller.start(action, True)
-
-    def repair_cachyos(self):
-        self.controller.confirm_action(
-            'Reparar ou atualizar CachyOS',
-            'Consultar os pacotes disponíveis e preparar novamente a entrada UEFI do CachyOS padrão?',
-            lambda: self.controller.start('cachyos-install:standard', True), 'Reparar ou atualizar')
-
-    def setup_eac(self):
-        steps = self.state.get('firmware_steps') or (
-            'Ative TPM 2.0 (fTPM ou PTT) e IOMMU (AMD-Vi ou VT-d).',
-            'Em Secure Boot, limpe as chaves (Clear Secure Boot Keys) e deixe o Secure Boot ativado.',
-            'Salve e saia.')
-        self.controller.confirm_action(
-            'Preparar para Fortnite',
-            'A Central instala o kernel assinado e o computador reinicia na BIOS. Lá:\n\n'
-            + '\n'.join(f'{number}. {step}' for number, step in enumerate(steps, 1)) + '\n\n'
-            'O resto é automático e o computador reinicia sozinho até duas vezes. '
-            'Se houver Windows com BitLocker, tenha a chave de recuperação em mãos.',
-            lambda: self.controller.start('eac-setup', True), 'Preparar')
-
-    def install_eac(self):
-        self.controller.confirm_action(
-            'Componentes do Easy Anti-Cheat', self.EAC_COMPONENTS,
-            lambda: self.controller.start('cachyos-install:eac', True), 'Baixar e preparar')
-
-    def choose_profile(self, profile):
-        title, text = {
-            'arch': ('Usar Arch como principal', 'Priorizar o Arch Linux na ordem de inicialização?'),
-            'cachyos-once': ('Testar CachyOS', 'Selecionar o kernel padrão do CachyOS para o próximo boot?'),
-            'cachyos-default': ('Usar CachyOS como principal', 'Priorizar o kernel padrão do CachyOS na UEFI?'),
-            'eac-once': ('Testar CachyOS EAC', 'Selecionar a entrada assinada do CachyOS para o próximo boot?'),
-            'eac-default': ('Usar CachyOS EAC como principal',
-                            'Priorizar a entrada assinada do CachyOS EAC na UEFI? '
-                            'Atualizar sistema manterá essa preferência e atualizará o kernel e seus componentes.'),
-        }[profile]
-        self.controller.confirm_action(title, text, lambda: self.controller.start('boot-profile:' + profile, True),
-                                       'Aplicar')
-
-
 CENTRAL_STYLE = '''
     QWidget { font-size: 14px; }
     QFrame#windowFrame { background: #050506; border: 1px solid #343c44; border-radius: 15px; }
@@ -3552,6 +3096,7 @@ CENTRAL_STYLE = '''
         background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0a1119, stop:1 #211a44); }
     QPushButton#toolTile[wing="left"]:hover, QPushButton#toolTile[wing="right"]:hover { background: #122031; border-color: #57cff4; }
     QPushButton#toolTile[wing="left"]:disabled, QPushButton#toolTile[wing="right"]:disabled { background: #0a0c0e; border-color: #171c21; }
+    QPushButton#toolTile[open="true"] { background: #102a40; border-color: #57cff4; }
     QPushButton#toolTile:hover { background: #122031; border-color: #287b9e; }
     QPushButton#toolTile:focus { border-color: #57cff4; }
     QPushButton#toolTile:pressed { background: #102a40; }
@@ -3570,6 +3115,7 @@ CENTRAL_STYLE = '''
     QLabel#factName, QLabel#meterTitle { font-size: 13px; color: #8fa3b6; }
     QLabel#factValue { font-size: 15px; font-weight: 600; color: #f1f6ff; }
     QLabel#meterValue { font-size: 18px; font-weight: 600; color: #f1f6ff; }
+    QLabel#bigValue { font-size: 27px; font-weight: 680; color: #f1f6ff; }
     QLabel#meterSide { font-size: 13px; color: #a3b4c6; }
     QLabel#title { font-size: 27px; font-weight: 680; }
     QLabel#subtitle { color: palette(placeholder-text); }
@@ -3972,17 +3518,51 @@ class HelperPage(QDialog):
         worker.errorOccurred.connect(lambda error: finish(1) if error == QProcess.FailedToStart else None)
         worker.start(argv[0], argv[1:])
 
+    def working(self):
+        return self.worker is not None
+
     def reject(self):
         if self.worker is None:
             super().reject()
 
 
+class CardsPanel(HelperPage):
+    """Cards in the panel below the tools of an area, two side by side when there is room."""
+    fill = False  # The last card alone takes the whole line.
 
-class DisksPanel(HelperPage):
+    def __init__(self, title, parent, description):
+        super().__init__(title, parent, inside=True, description=description)
+        self.cards, self.columns = [], 0
+        self.grid = QGridLayout(); self.grid.setSpacing(10); self.content.addLayout(self.grid)
+
+    def add_card(self, title):
+        """(layout of the card, tag beside its title)"""
+        card = QFrame(objectName='noteCard'); box = QVBoxLayout(card)
+        box.setContentsMargins(16, 14, 16, 14); box.setSpacing(8)
+        row = QHBoxLayout(); row.setSpacing(8); box.addLayout(row)
+        name = QLabel(title, objectName='stage'); name.setTextFormat(Qt.PlainText)
+        tag = QLabel('', objectName='noteTag'); tag.hide()
+        row.addWidget(name); row.addWidget(tag); row.addStretch()
+        self.cards.append(card)
+        return box, tag
+
+    def arrange(self):
+        self.columns = 2 if self.width() >= 860 else 1
+        for card in self.cards: self.grid.removeWidget(card)
+        for index, card in enumerate(self.cards):
+            alone = self.fill and index == len(self.cards) - 1 and not index % self.columns
+            self.grid.addWidget(card, index // self.columns, index % self.columns, 1, self.columns if alone else 1)
+        for column in range(2): self.grid.setColumnStretch(column, int(column < self.columns))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.columns != (2 if self.width() >= 860 else 1): self.arrange()
+
+
+class DisksPanel(CardsPanel):
     """Free space and the disks that open with the computer, inside Limpeza e manutenção."""
     def __init__(self, parent=None):
-        super().__init__('Armazenamento', parent, inside=True,
-                         description='Quanto espaço resta e quais discos abrem junto com o computador.')
+        super().__init__('Armazenamento', parent, 'Quanto espaço resta e quais discos abrem junto com o computador.')
         self.changing = False
         place = storage_place()
         card = QFrame(objectName='noteCard'); box = QVBoxLayout(card)
@@ -3993,8 +3573,7 @@ class DisksPanel(HelperPage):
                       else 'Sistema e aplicativos.', objectName='subtitle')
         box.addWidget(info)
         box.addStretch()
-        self.cards, self.columns = [card], 0
-        self.grid = QGridLayout(); self.grid.setSpacing(10); self.content.addLayout(self.grid)
+        self.cards.append(card)
         self.arrange()
         note = QLabel('Um disco montado a cada início fica sempre no mesmo lugar, pronto para as bibliotecas da Steam, da Epic '
                       'e de outros jogos. Montar não formata nem apaga nada.', objectName='subtitle')
@@ -4019,17 +3598,6 @@ class DisksPanel(HelperPage):
         self.content.addLayout(actions)
         self.content.addStretch()
         QTimer.singleShot(0, self.refresh)
-
-    def arrange(self):
-        """Two disks side by side when there is room."""
-        self.columns = 2 if self.width() >= 860 else 1
-        for card in self.cards: self.grid.removeWidget(card)
-        for index, card in enumerate(self.cards): self.grid.addWidget(card, index // self.columns, index % self.columns)
-        for column in range(2): self.grid.setColumnStretch(column, int(column < self.columns))
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self.columns != (2 if self.width() >= 860 else 1): self.arrange()
 
     def refresh(self, message=''):
         def loaded(output):
@@ -4111,6 +3679,453 @@ class DisksPanel(HelperPage):
         self.changing = True
         self.run((EXTRAS_HELPER, action, disk['uuid'], *name),
                  lambda output: self.refresh(output.strip().splitlines()[-1] if output.strip() else 'Concluído.'))
+
+
+def words(text='', name='programText'):
+    label = QLabel(text, objectName=name)
+    label.setTextFormat(Qt.PlainText); label.setWordWrap(True)
+    return label
+
+
+class FactRow(QFrame):
+    """What the computer has now, in one line of names and values."""
+    def __init__(self, *names):
+        super().__init__(objectName='noteCard')
+        row = QHBoxLayout(self); row.setContentsMargins(16, 12, 16, 12); row.setSpacing(18)
+        self.values = {}
+        for name in names:
+            column = QVBoxLayout(); column.setSpacing(1); row.addLayout(column, 1)
+            column.addWidget(QLabel(name, objectName='factName'))
+            self.values[name] = words('…', 'factValue')
+            column.addWidget(self.values[name])
+            column.addStretch()
+
+    def show_facts(self, **facts):
+        for name, value in facts.items():
+            self.values[name.replace('_', ' ')].setText(value[:1].upper() + value[1:])
+
+
+class ButtonGrid(QGridLayout):
+    """Buttons of a normal size, two in each line; the hidden ones leave no hole."""
+    def __init__(self, *buttons):
+        super().__init__()
+        self.buttons = buttons
+        self.setSpacing(8); self.setColumnStretch(2, 1)
+        for index, button in enumerate(buttons): self.addWidget(button, index // 2, index % 2)
+
+    def settle(self):
+        for button in self.buttons: self.removeWidget(button)
+        for index, button in enumerate(button for button in self.buttons if not button.isHidden()):
+            self.addWidget(button, index // 2, index % 2)
+
+
+class NvidiaDialog(CardsPanel):
+    def __init__(self, parent=None):
+        super().__init__('Driver NVIDIA', parent, 'A versão instalada e, quando o kernel permite, a troca por outra.')
+        self.busy = False
+        self.current = ''
+        self.coherent = True
+        self.packages_coherent = True
+        self.modules_ok = True
+        box, self.tag = self.add_card('Versão instalada')
+        self.version = QLabel('…', objectName='bigValue')
+        self.version.setTextFormat(Qt.PlainText)
+        box.addWidget(self.version)
+        self.status = words()
+        box.addWidget(self.status)
+        box.addStretch()
+        box, _tag = self.add_card('Trocar de versão')
+        self.about = words()
+        box.addWidget(self.about)
+        self.versions = QComboBox()
+        self.versions.setAccessibleName('Versão do driver')
+        self.versions.setEditable(True)
+        self.versions.setInsertPolicy(QComboBox.NoInsert)
+        self.versions.setFixedWidth(240)
+        self.versions.editTextChanged.connect(self.update_button)
+        box.addWidget(self.versions)
+        self.apply = QPushButton('Trocar driver', objectName='primary')
+        self.apply.setEnabled(False)
+        self.apply.clicked.connect(self.choose)
+        self.reload = QPushButton('Atualizar lista')
+        self.reload.clicked.connect(self.refresh)
+        self.row = ButtonGrid(self.apply, self.reload)
+        box.addLayout(self.row)
+        box.addStretch()
+        self.arrange()
+        self.content.addStretch(1)
+        QTimer.singleShot(0, self, self.refresh)
+
+    def update_button(self, *_):
+        version = self.versions.currentText().strip()
+        valid = bool(re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}', version))
+        repair = self.packages_coherent and version == self.current and (not self.coherent or not self.modules_ok)
+        switch = self.packages_coherent and version != self.current
+        self.apply.setEnabled(not self.busy and valid and (repair or switch))
+        self.apply.setText('Reparar versão instalada' if repair else 'Trocar driver')
+
+    def refresh(self):
+        self.busy = True
+        self.reload.setEnabled(False)
+        self.versions.clear()
+        self.update_button()
+        self.status.setText('Consultando os pacotes instalados…')
+        self.about.setText('Consultando o arquivo oficial do Arch…')
+        process = QProcess(self)
+
+        def finish(code, *_):
+            if not self.busy: return
+            self.busy = False
+            self.reload.setEnabled(True)
+            error = bytes(process.readAllStandardError()).decode('utf-8', 'replace').strip()
+            try:
+                if code:
+                    raise ValueError(error or 'Não consegui iniciar o auxiliar NVIDIA.')
+                self.show_state(json.loads(bytes(process.readAllStandardOutput())))
+            except (ValueError, KeyError, TypeError) as exc:
+                self.version.setText('Indisponível')
+                self.status.setText(str(exc))
+                self.about.setText('')
+            self.update_button()
+            process.deleteLater()
+
+        process.finished.connect(finish)
+        process.errorOccurred.connect(lambda error: finish(1) if error == QProcess.FailedToStart else None)
+        process.start(KERNEL_POLICY, ['--nvidia-list'])
+
+    def show_state(self, state):
+        self.current = state['installed']
+        self.coherent = state['coherent']
+        self.packages_coherent = state.get('packages_coherent', self.coherent)
+        self.modules_ok = state.get('modules_ok', False)
+        self.version.setText(self.current or 'Nenhuma')
+        healthy = self.packages_coherent and self.coherent and self.modules_ok
+        self.status.setText(
+            '' if not self.current else
+            'Os componentes NVIDIA estão em versões diferentes.' if not self.packages_coherent else
+            'O registro anterior diverge da versão instalada. Você pode reparar o driver atual ou escolher outra versão.'
+            if not self.coherent else
+            'Módulos ausentes ou incorretos: repare antes de reiniciar.' if not self.modules_ok else
+            'Pronto para os kernels instalados.')
+        self.tag.setText('Em ordem'); self.tag.setVisible(bool(self.current) and healthy)
+        for version in state['versions']:
+            self.versions.addItem(version)
+        if self.current and self.versions.findText(self.current) < 0:
+            self.versions.addItem(self.current)
+        self.versions.setCurrentText(self.current)
+        error = state.get('error') or ''
+        # Only a list that could not be read still accepts a version typed by the person.
+        locked = bool(error) and healthy and 'digitar' not in error
+        self.about.setText(error or 'Versões da pilha Open DKMS no arquivo oficial do Arch.')
+        for widget in (self.versions, self.apply): widget.setVisible(not locked)
+        self.reload.setText('Verificar de novo' if locked else 'Atualizar lista')
+        self.row.settle()
+
+    def working(self):
+        return self.busy
+
+    def choose(self):
+        version = self.versions.currentText().strip()
+        if not self.apply.isEnabled():
+            return
+        if version == self.current and (not self.coherent or not self.modules_ok):
+            self.controller.confirm_action(
+                'Reparar NVIDIA instalada',
+                f'Recompilar a NVIDIA {version} nos kernels Linux e LTS sem baixar outra versão? '
+                'Após validar os módulos e o boot, a Central registrará a versão instalada. '
+                'Se a compilação falhar, a correção será interrompida e os logs serão preservados. '
+                'Feche os jogos antes de continuar. Reinicie somente após confirmação de sucesso.',
+                lambda: self.controller.start('nvidia-repair:' + version, True),
+                'Reparar versão instalada')
+        else:
+            self.controller.confirm_action(
+                'Trocar o driver NVIDIA',
+                f'Trocar para a versão {version}? A Central testa a compilação nos kernels principal e LTS '
+                'antes da troca. Feche os jogos e salve seu trabalho. Após a validação, reinicie para carregar o driver.',
+                lambda: self.controller.start('nvidia:' + version, True), 'Trocar driver')
+
+
+class MesaDialog(CardsPanel):
+    fill = True
+    vendor = ''
+    hardware = ''
+
+    def __init__(self, parent=None):
+        super().__init__(f'Driver {self.vendor or "de vídeo"}', parent, 'O driver Vulkan usado pelos jogos.')
+        box, _tag = self.add_card('Driver Vulkan')
+        box.addWidget(words('O kernel seleciona o módulo da placa. Escolha o driver Vulkan para um jogo ou aplicativo.'))
+        self.options = QComboBox()
+        self.options.setAccessibleName('Driver Vulkan')
+        self.options.setMaximumWidth(360)
+        for profile in (self.hardware, 'lavapipe'):
+            if profile:
+                self.options.addItem(GRAPHICS_PROFILES[profile][0], profile)
+        box.addWidget(self.options)
+        self.status = words()
+        box.addWidget(self.status)
+        self.apply = QPushButton(objectName='primary')
+        self.apply.clicked.connect(self.choose)
+        box.addLayout(ButtonGrid(self.apply))
+        self.arrange()
+        self.content.addStretch(1)
+        self.options.currentIndexChanged.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self):
+        self.profile = self.options.currentData()
+        _, package = GRAPHICS_PROFILES[self.profile]
+        self.manifests = graphics_manifests(package)
+        if self.manifests:
+            self.status.setText('Cole a opção copiada nas opções de inicialização do jogo na Steam.')
+            self.apply.setText('Copiar opção para Steam')
+        else:
+            self.status.setText(f'Pacotes deste perfil: {package} e lib32-{package}.')
+            self.apply.setText('Instalar driver')
+
+    def choose(self):
+        if self.manifests:
+            QApplication.clipboard().setText('VK_DRIVER_FILES=' + ':'.join(self.manifests) + ' %command%')
+            self.status.setText('Opção copiada. Cole-a nas opções de inicialização do jogo na Steam.')
+            return
+        profile = self.profile
+        description, _ = GRAPHICS_PROFILES[profile]
+        self.controller.confirm_action(
+            'Instalar driver Vulkan', f'Instalar os pacotes oficiais de {description}?',
+            lambda: self.controller.start('graphics:' + profile, True), 'Instalar')
+
+
+class AmdDialog(MesaDialog):
+    vendor = 'AMD'
+    hardware = 'radv'
+
+
+class IntelDialog(MesaDialog):
+    vendor = 'Intel'
+    hardware = 'anv'
+
+
+class SystemPart(CardsPanel):
+    """Kernel or driver in the distributions that bring both together with the system."""
+    def __init__(self, title, parent, facts, text):
+        super().__init__(title, parent, 'O que está em uso neste computador.')
+        row = FactRow(*facts)
+        for name, value in facts.items(): row.values[name].setText(value or 'Não informado')
+        self.content.addWidget(row)
+        self.content.addWidget(words(text))
+        self.update_system = QPushButton('Atualizar sistema', objectName='install')
+        self.update_system.setStyleSheet('padding: 10px 13px;')
+        self.update_system.clicked.connect(lambda: self.controller.start('sistema'))
+        self.content.addLayout(ButtonGrid(self.update_system))
+        self.content.addStretch(1)
+
+
+class SystemKernel(SystemPart):
+    def __init__(self, parent=None):
+        release = os.uname().release
+        super().__init__('Kernel Linux', parent, {'Em uso': kernel_label(release), 'Versão completa': release},
+                         'Nesta distribuição, o kernel vem junto com o sistema. A versão nova chega em Atualizar sistema '
+                         'e começa a valer quando o computador reinicia.')
+
+
+class SystemDriver(SystemPart):
+    def __init__(self, parent=None):
+        vendor, device = graphics_card()
+        super().__init__('Driver de vídeo', parent, {'Placa': vendor, 'Driver em uso': graphics_driver(vendor, device)},
+                         'Nesta distribuição, o driver vem junto com o sistema. A versão nova chega em Atualizar sistema '
+                         'e começa a valer quando o computador reinicia.')
+
+
+class KernelDialog(CardsPanel):
+    fill = True
+    FORTNITE = 'Baixa o kernel do CachyOS com as dependências e os componentes necessários para rodar Fortnite no Linux.'
+
+    def __init__(self, parent=None):
+        super().__init__('Kernel Linux', parent, 'O kernel em uso e com qual o computador liga.')
+        self.process = None
+        self.current = ''
+        self.state = {}
+        self.facts = FactRow('Em uso', 'Liga com', 'Secure Boot', 'TPM 2.0')
+        self.content.insertWidget(self.content.indexOf(self.grid), self.facts)
+        self.tags = {}
+
+        arch, self.tags['arch'] = self.add_card('Arch Linux')
+        arch.addWidget(words('O kernel padrão do sistema. Escolha a versão.'))
+        self.versions = QComboBox()
+        self.versions.setAccessibleName('Versão do kernel')
+        self.versions.setEditable(True)
+        self.versions.setInsertPolicy(QComboBox.NoInsert)
+        self.versions.setFixedWidth(240)
+        self.versions.editTextChanged.connect(self.update_button)
+        arch.addWidget(self.versions)
+        self.apply = QPushButton('Trocar versão', objectName='primary')
+        self.apply.clicked.connect(self.choose)
+        self.arch_default = QPushButton('Usar como principal')
+        self.arch_default.clicked.connect(self.choose_arch)
+        self.arch_default.hide()
+        self.reload = QPushButton('Atualizar lista')
+        self.reload.clicked.connect(lambda: self.load_catalog(remote=True))
+        self.arch_row = ButtonGrid(self.apply, self.arch_default, self.reload)
+        arch.addLayout(self.arch_row)
+        self.catalog_status = words()
+        self.catalog_status.hide()
+        arch.addWidget(self.catalog_status)
+        arch.addStretch()
+
+        cachyos, self.tags['cachyos'] = self.add_card('CachyOS')
+        self.cachyos_about = words(self.FORTNITE)
+        cachyos.addWidget(self.cachyos_about)
+        self.cachyos_status = words()
+        cachyos.addWidget(self.cachyos_status)
+        self.eac_setup = QPushButton('Preparar para Fortnite', objectName='primary')
+        self.eac_setup.clicked.connect(self.setup_eac)
+        cachyos.addLayout(ButtonGrid(self.eac_setup))
+        cachyos.addStretch()
+
+        recovery, self.tags['lts'] = self.add_card('Arch Linux LTS')
+        self.lts = words('Kernel de recuperação')
+        recovery.addWidget(self.lts)
+        recovery.addWidget(words('Com o Secure Boot ligado, só inicia o que está assinado. O botão assina as entradas do Arch e do Arch LTS.'))
+        self.secure_boot_prepare = QPushButton('Preparar Secure Boot')
+        self.secure_boot_prepare.clicked.connect(self.prepare_secure_boot)
+        recovery.addLayout(ButtonGrid(self.secure_boot_prepare))
+        recovery.addStretch()
+        self.arrange()
+        self.content.addStretch(1)
+        self.update_button()
+        QTimer.singleShot(0, self, self.load_catalog)
+
+    def update_button(self, *_):
+        version = self.versions.currentText().strip()
+        valid = bool(re.fullmatch(r'[0-9][0-9A-Za-z_.+]*-[0-9]+(?:\.[0-9]+)*', version))
+        self.apply.setEnabled(valid and version != self.current)
+        state = self.state
+        self.secure_boot_prepare.setEnabled(state.get('secure_boot') in (
+            'ativo', 'desativado', 'modo de configuração'))
+        self.eac_setup.setVisible(not state.get('eac_default'))
+        self.eac_setup.setEnabled(bool(state))
+        self.arch_default.setVisible(any(state.get(key) for key in
+                                         ('eac_default', 'eac_next', 'cachyos_default', 'cachyos_next')))
+        self.arch_row.settle()
+
+    def show_tags(self):
+        """Mark the kernel in use, the main one and the one chosen for the next boot."""
+        state = self.state
+        release = state.get('running', '')
+        running = ('cachyos' if '-cachyos' in release else 'lts' if release.endswith('-lts') else 'arch' if release else '')
+        main = 'cachyos' if state.get('eac_default') or state.get('cachyos_default') else 'arch'
+        following = 'cachyos' if state.get('eac_next') or state.get('cachyos_next') else ''
+        for name, tag in self.tags.items():
+            parts = [text for text, there in (('Em uso', name == running), ('Principal', name == main),
+                                              ('No próximo boot', name == following)) if there]
+            tag.setText(' · '.join(parts)); tag.setVisible(bool(parts))
+
+    def render_catalog(self, state, remote):
+        selected = self.versions.currentText()
+        if not remote:
+            self.state = state
+            self.current = state.get('installed', '')
+            preference = ('CachyOS EAC no próximo boot' if state.get('eac_next') else
+                          'CachyOS no próximo boot' if state.get('cachyos_next') else
+                          'CachyOS EAC' if state.get('eac_default') else
+                          'CachyOS' if state.get('cachyos_default') else 'Arch Linux')
+            self.facts.show_facts(Em_uso=state.get('running', '—'), Liga_com=preference,
+                                  Secure_Boot=state.get('secure_boot', '—'), **{'TPM_2.0': state.get('tpm2', '—')})
+            self.show_tags()
+            self.lts.setText(f"Kernel de recuperação · {state.get('lts') or 'pacote ausente'}")
+            self.cachyos_about.setText('O kernel do CachyOS com os componentes para rodar Fortnite no Linux.' if state.get('eac_default')
+                                       else self.FORTNITE)
+            self.cachyos_status.setText(
+                state.get('eac_setup') or ('Pronto para Fortnite. Atualizar sistema mantém tudo em dia.' if state.get('eac_default') else
+                                           'Os componentes já estão instalados.' if state.get('eac_packages') else ''))
+            self.cachyos_status.setVisible(bool(self.cachyos_status.text()))
+        current = self.current
+        items = list(dict.fromkeys(v for v in (current, *state.get('versions', ())) if v))
+        self.versions.blockSignals(True)
+        self.versions.clear()
+        self.versions.addItems(items)
+        self.versions.setEditText(selected or current)
+        self.versions.blockSignals(False)
+        self.tell_catalog(state.get('error') or '')
+        self.update_button()
+
+    def tell_catalog(self, text):
+        self.catalog_status.setText(text); self.catalog_status.setVisible(bool(text))
+
+    def load_catalog(self, remote=False):
+        if self.process is not None:
+            return
+        self.reload.setEnabled(False)
+        if remote:
+            self.tell_catalog('Atualizando a lista em segundo plano…')
+        process = self.process = QProcess(self)
+        deadline = QTimer(process)
+        deadline.setSingleShot(True)
+        deadline.timeout.connect(process.kill)
+
+        def finish(code, *_):
+            if self.process is not process:
+                return
+            deadline.stop()
+            self.process = None
+            self.reload.setEnabled(True)
+            refresh = False
+            try:
+                if code:
+                    raise ValueError('Não consegui consultar a lista de kernels.')
+                state = json.loads(bytes(process.readAllStandardOutput()))
+                self.render_catalog(state, remote)
+                refresh = not remote and state.get('stale')
+            except (ValueError, TypeError, AttributeError):
+                self.tell_catalog('Lista indisponível. Você pode informar uma versão completa do Arch.')
+            process.deleteLater()
+            if refresh:
+                self.load_catalog(remote=True)
+
+        process.finished.connect(finish)
+        process.errorOccurred.connect(lambda error: finish(1) if error == QProcess.FailedToStart else None)
+        process.start(KERNEL_POLICY, ['--kernel-refresh' if remote else '--kernel-list'])
+        if self.process is process:
+            deadline.start(18000 if remote else 10000)
+
+    def working(self):
+        return self.process is not None
+
+    def choose(self):
+        if self.apply.isEnabled():
+            version = self.versions.currentText().strip()
+            self.controller.confirm_action(
+                'Trocar o kernel Linux',
+                f'Instalar Linux {version} e os headers correspondentes? O LTS permanece disponível. '
+                'Para iniciar com a versão escolhida, selecione Callas OS Linux ao reiniciar.',
+                lambda: self.controller.start('kernel:' + version, True), 'Trocar kernel')
+
+    def prepare_secure_boot(self):
+        self.controller.confirm_action(
+            'Preparar Secure Boot',
+            'Gerar as entradas assinadas do Arch e Arch LTS e gravar o certificado público na partição EFI? '
+            'Se o Secure Boot estiver desativado, cadastre o certificado na base db do firmware antes de ativá-lo.',
+            lambda: self.controller.start('secure-boot-prepare', True), 'Preparar')
+
+    def setup_eac(self):
+        steps = self.state.get('firmware_steps') or (
+            'Ative TPM 2.0 (fTPM ou PTT) e IOMMU (AMD-Vi ou VT-d).',
+            'Em Secure Boot, limpe as chaves (Clear Secure Boot Keys) e deixe o Secure Boot ativado.',
+            'Salve e saia.')
+        # What was prepared before usually only needs to be chosen again.
+        prepared = self.state.get('eac_packages') and self.state.get('secure_boot') == self.state.get('tpm2') == 'ativo'
+        self.controller.confirm_action(
+            'Preparar para Fortnite',
+            'A Central baixa o kernel do CachyOS com os componentes do Easy Anti-Cheat e o driver de vídeo compatível. '
+            + ('Se o computador reiniciar na BIOS, faça lá:\n\n' if prepared else 'Depois, o computador reinicia na BIOS. Lá:\n\n')
+            + '\n'.join(f'{number}. {step}' for number, step in enumerate(steps, 1)) + '\n\n'
+            'O resto é automático e o computador reinicia sozinho até duas vezes. '
+            'Se houver Windows com BitLocker, tenha a chave de recuperação em mãos.',
+            lambda: self.controller.start('eac-setup', True), 'Preparar')
+
+    def choose_arch(self):
+        self.controller.confirm_action(
+            'Usar Arch como principal', 'Priorizar o Arch Linux na ordem de inicialização?',
+            lambda: self.controller.start('boot-profile:arch', True), 'Aplicar')
 
 
 PICTURES = {}
@@ -6120,6 +6135,12 @@ class ToolTile(QPushButton):
         self.setToolTip('Clique para acompanhar' if state == 'running' else message or self.description)
         self.update()
 
+    def show_open(self, opened):
+        """The tool whose panel is on screen stays lit."""
+        if bool(self.property('open')) == opened: return
+        self.setProperty('open', opened)
+        self.style().unpolish(self); self.style().polish(self)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.cancel.move(self.width() - 38, (self.height() - 28) // 2)
@@ -6238,7 +6259,7 @@ SEARCH_WORDS = {
     'Espaço, backups e VMs': 'diagnostico copias maquinas virtuais iso boxes relatorio disco cheio',
     'Pacotes órfãos': 'diagnostico sobra dependencias limpar remover',
     'Reparar Callas OS': 'diagnostico conserto erro problema arquivos faltando',
-    'Kernel Linux': 'nucleo cachyos lts zen anticheat eac',
+    'Kernel Linux': 'nucleo cachyos lts zen anticheat eac fortnite secure boot tpm',
     'Atualizar programas': 'atualizacao aplicativos flatpak flatpaks flathub todos versao nova',
     'Desinstalar aplicativos': 'remover apagar excluir programas',
     'Diagnóstico de jogo': 'jogos travou fechou logs steam proton registros',
@@ -6393,30 +6414,31 @@ class Switch(QCheckBox):
         painter.drawEllipse(QPointF(track.right() - 12 if on else track.left() + 12, track.center().y()), 8, 8)
 
 
-class GamesPage(HelperPage):
+class GamesPage(CardsPanel):
     """What to do when a game crashes, and the icons of the Steam shortcuts."""
+    fill = True
+
     def __init__(self, parent=None):
-        super().__init__('Diagnóstico de jogo', parent, icon='input-gaming',
-                         description='Para quando um jogo dá problema.')
+        super().__init__('Diagnóstico de jogo', parent, 'Para quando um jogo dá problema.')
+        self.changing = False
         def section(title, text):
-            card = panel_layout(self.content)
-            card.addWidget(QLabel(title, objectName='programTitle'))
-            hint = QLabel(text, objectName='programText'); hint.setWordWrap(True)
-            card.addWidget(hint)
+            card, _tag = self.add_card(title)
+            card.addWidget(words(text))
             row = QHBoxLayout(); row.setSpacing(10); card.addLayout(row)
             return card, row
 
         self.games = self.collect = None
         if not PORTABLE:
-            _card, row = section('Um jogo travou ou fechou sozinho',
+            card, row = section('Um jogo travou ou fechou sozinho',
                                  'Escolha o jogo. A Central junta em um arquivo o que o sistema registrou nos últimos 10 minutos. '
                                  'Leva poucos segundos e não muda nada no computador.')
-            self.games = QComboBox(); self.games.setFixedWidth(340)
+            self.games = QComboBox(); self.games.setFixedWidth(280)
             self.games.setAccessibleName('Jogo')
             self.games.addItem('Jogo aberto agora ou de outra loja', '0')
             self.collect = QPushButton('Juntar registros', objectName='install')
             self.collect.clicked.connect(self.start_collection)
             row.addWidget(self.games); row.addWidget(self.collect); row.addStretch()
+            card.addStretch()
         card, row = section('Ícones dos jogos da Steam',
                             'Atalhos com o símbolo da Steam voltam a ter o ícone de cada jogo, na área de trabalho e no menu. '
                             'A Central já faz isso sozinha; use o botão se algum continuar errado.')
@@ -6426,8 +6448,11 @@ class GamesPage(HelperPage):
         self.result = QLabel(objectName='reading'); self.result.setTextFormat(Qt.PlainText)
         self.result.setWordWrap(True); self.result.hide()
         card.addWidget(self.result)
-        self.content.addStretch()
+        card.addStretch()
+        self.arrange()
+        self.content.addStretch(1)
         self.controls = [button for button in (self.collect, self.fix) if button is not None]
+        for button in self.controls: button.setStyleSheet('padding: 10px 13px;')
         if self.games is not None: QTimer.singleShot(0, self, self.load_games)
 
     def load_games(self):
@@ -6442,9 +6467,12 @@ class GamesPage(HelperPage):
 
     def fix_icons(self):
         self.result.hide()
+        def finished(): self.changing = False
         def done(output):
+            finished()
             self.result.setText(output.strip()); self.result.show()
-        self.run((GAME_ICONS_HELPER, '--relatorio'), done)
+        self.changing = True
+        self.run((GAME_ICONS_HELPER, '--relatorio'), done, failed=finished)
         if self.worker is not None: self.feedback.setText('Procurando o ícone de cada jogo…')
 
 
@@ -6578,7 +6606,8 @@ AREA_ICONS = {
     'Atualizar': '<path d="M12 15V4m-4.500 4.500L12 4l4.500 4.500"/><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
     'Programas': '<rect x="3.500" y="3.500" width="7" height="7" rx="2"/><rect x="13.500" y="3.500" width="7" height="7" rx="2"/><rect x="3.500" y="13.500" width="7" height="7" rx="2"/><path d="M17 13.500v7M13.500 17h7"/>',
     'Aparência': '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4 2 2 0 0 1 1-3h3a3 3 0 0 0 3-3 9 9 0 0 0-9-8z"/><path d="M7.500 11h.01M10.500 7.200h.01M15 7.500h.01"/>',
-    'Jogos e vídeo': '<path d="M7.500 7h9a5 5 0 0 1 4.900 4.200l.6 3.900a2.600 2.600 0 0 1-4.500 2.100L15.500 15h-7l-2 2.200A2.600 2.600 0 0 1 2 15.100l.6-3.900A5 5 0 0 1 7.500 7z"/><path d="M8.500 9.500v3M7 11h3M15 10h.01M17 12h.01"/>',
+    # With the name of the video card after it.
+    'Kernel e Driver': '<rect x="6" y="6" width="12" height="12" rx="2.500"/><path d="M12.700 8.700 10 12.300h4l-2.700 3.400M9.500 6V3m5 3V3m-5 18v-3m5 3v-3M6 9.500H3m3 5H3m18-5h-3m3 5h-3"/>',
     'Monitores e janelas': '<rect x="2.500" y="4" width="19" height="13" rx="2"/><path d="M12 4v13M8.500 20.500h7M12 17v3.500"/>',
     'Limpeza e manutenção': '<path d="M12 3l7.500 2.800v5.400c0 4.600-3 8-7.500 9.800-4.500-1.800-7.500-5.200-7.500-9.800V5.800z"/><path d="M8.500 12l2.500 2.500 4.500-5"/>',
 }
@@ -6644,7 +6673,7 @@ class Plate(QPushButton):
         self.setCursor(Qt.PointingHandCursor)
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="76" height="76" viewBox="0 0 24 24"><g fill="none" stroke="'
                f'{"#8fdcfc" if left else "#b9adff"}" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">'
-               f'{AREA_ICONS[title]}</g></svg>')
+               f'{AREA_ICONS.get(title) or AREA_ICONS[VIDEO_AREA]}</g></svg>')
         self.glyph = QPixmap(); self.glyph.loadFromData(svg.encode(), 'SVG')
         self.clicked.connect(lambda _checked=False: slot())
 
@@ -6799,11 +6828,19 @@ class Cover(QWidget):
 
 
 CARE_AREA = 'Limpeza e manutenção'
+VIDEO_AREA = 'Kernel e Driver'
+
+
+def video_area():
+    """The area of the kernel says which driver this computer has."""
+    vendors = graphics_vendors()
+    return f'{VIDEO_AREA} {vendors[0] if len(vendors) == 1 else "de vídeo"}'
 
 
 class AreaPage(QWidget):
     """What is inside one area, under the same light of the first screen."""
     colors = GLOW
+    results = None  # Where the tools of this area open and tell what they did, when it has this place.
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -6990,18 +7027,17 @@ class Window(QWidget):
         self.buttons = []
         self.tiles = {}
         self.areas = {}
-        self.disks, self.storage_open = None, False
+        self.panels, self.open_panel = {}, ''  # Panels already built, by name, and the one on screen.
+        self.video_area = video_area()
         self.tool_groups = self.workstation_tools()
         groups = dict(self.tool_groups)
-        games = groups['Jogos e vídeo']
         for title, description, slot in (
                 ('Atualizar', 'Sistema e programas', None),
                 ('Programas', 'Instalar, abrir e desinstalar', lambda: self.navigate('apps')),
                 ('Aparência', 'Temas, ícones e wallpaper', lambda: self.navigate('appearance')),
-                ('Jogos e vídeo', 'Driver, kernel e jogo que travou' if len(games) > 1 else 'Ícones dos jogos da Steam',
-                 None if len(games) > 1 else games[0][3]),
+                (self.video_area, 'Versões em uso' if PORTABLE else 'Versões e Secure Boot', None),
                 ('Monitores e janelas', 'Tela principal, Hz e encaixe', self.monitors),
-                (CARE_AREA, 'Limpeza, discos e diagnóstico' if PORTABLE else 'Limpeza, discos e reparos', None)):
+                (CARE_AREA, 'Limpeza, discos e diagnósticos', None)):
             if slot is None:
                 self.areas[title] = self.build_area(title, description, groups[title])
                 slot = lambda title=title: self.open_area(title)
@@ -7023,7 +7059,7 @@ class Window(QWidget):
         page = AreaPage()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 16, 24, 16); layout.setSpacing(24)
-        page_heading(layout, title, {'Atualizar': 'system-upgrade', 'Jogos e vídeo': 'input-gaming', CARE_AREA: 'edit-clear'}.get(title, 'computer'),
+        page_heading(layout, title, {'Atualizar': 'system-upgrade', self.video_area: 'cpu', CARE_AREA: 'edit-clear'}.get(title, 'computer'),
                      description, back=back_button(self.show_cover))
         grid = QGridLayout(); grid.setSpacing(10)
         columns = 2 if len(tools) in (2, 4) else 3
@@ -7033,6 +7069,8 @@ class Window(QWidget):
             tile.setFixedHeight(88)
             tile.setProperty('wing', 'left' if title == 'Atualizar' else 'right')
             tile.area = title
+            # Panels that this tool opens below and operations that start in them.
+            tile.panels, tile.handles = getattr(slot, 'panels', ()), getattr(slot, 'handles', ())
             # Here the progress is right below; in the others, it is in the history.
             tile.follow = self.show_result
             tile.cancel.clicked.connect(self.cancel_operation)
@@ -7043,67 +7081,89 @@ class Window(QWidget):
             grid.addWidget(tile, index // columns, index % columns)
             self.buttons.append(tile)
         # On a large screen the tools stay together, not stretched from side to side.
-        tray = QWidget(); tray.setMaximumWidth(1180); tray.setLayout(grid); grid.setContentsMargins(0, 0, 0, 0)
+        tray = QWidget(); tray.setMaximumWidth(780 if title == self.video_area else 1180); tray.setLayout(grid); grid.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout(); row.addStretch(1); row.addWidget(tray, 1000); row.addStretch(1)
         layout.addLayout(row)
-        if title == CARE_AREA:
+        if title in (CARE_AREA, self.video_area):
             # What the tools of this area do and find is shown here, without going to the history.
-            self.results = QFrame(objectName='card'); self.results.setMaximumWidth(1180); self.results.hide()
-            inside = QVBoxLayout(self.results); inside.setContentsMargins(0, 0, 0, 0)
-            row = QHBoxLayout(); row.addStretch(1); row.addWidget(self.results, 1000); row.addStretch(1)
+            results = page.results = QFrame(objectName='card'); results.setMaximumWidth(1180); results.hide()
+            inside = QVBoxLayout(results); inside.setContentsMargins(0, 0, 0, 0)
+            row = QHBoxLayout(); row.addStretch(1); row.addWidget(results, 1000); row.addStretch(1)
             layout.addLayout(row, 1)
         layout.addStretch()
         self.home_page.addWidget(page)
         return page
 
-    def cared_for(self):
-        """The operation of this moment belongs to the area that shows its own results."""
-        tile = self.tiles.get(self.action)
-        return (self.action in ('disks', 'hd500') or tile is not None and tile.area == CARE_AREA) and not self.from_top
+    def tile_of(self, action):
+        """The tool where this operation starts, by itself or from the panel it opens."""
+        return self.tiles.get(action) or next(
+            (tile for tile in self.buttons if (action or '').partition(':')[0] in tile.handles), None)
 
-    def show_storage(self):
-        """The disks, in the same place where the other tools of the area show what they found."""
-        if self.disks is None or self.disks.worker is None:
-            old, self.disks = self.disks, DisksPanel(self)
-            if old is not None: old.hide(); old.deleteLater()
-            self.disks.controller = self
-            self.disks.setWindowFlags(Qt.Widget); self.disks.setMinimumSize(0, 0)
-            self.results.layout().addWidget(self.disks)
-        self.storage_open = True
+    def result_area(self):
+        """The area that shows by itself the operation of this moment; '' when only the history does."""
+        tile = self.tile_of(self.action)
+        return tile.area if tile is not None and self.areas[tile.area].results is not None and not self.from_top else ''
+
+    def show_panel(self, kind):
+        """What a tool has to choose or to show, below the tools of its area."""
+        name = kind.__name__
+        tile = next((tile for tile in self.buttons if name in tile.panels), None)
+        if tile is None: return
+        page = self.areas[tile.area]
+        if self.pages.currentWidget() is not self.home_page or self.home_page.currentWidget() is not page:
+            self.open_area(tile.area)
+            if self.home_page.currentWidget() is not page: return
+        panel = self.panels.get(name)
+        if panel is None or not panel.working():
+            # Opened again, it reads the computer again.
+            if panel is not None: panel.hide(); panel.deleteLater()
+            panel = self.panels[name] = kind(self)
+            panel.controller = self
+            panel.setWindowFlags(Qt.Widget); panel.setMinimumSize(0, 0)
+            page.results.layout().addWidget(panel)
+        self.open_panel = name
         self.place_live()
 
     def told_in_appearance(self):
         """The download of a theme belongs to Aparência, which shows it until the person closes the result."""
         return bool(self.live_title) and self.action == GLASS_ACTION and not self.appearance_told
 
-    def disks_busy(self):
-        return self.disks is not None and self.disks.worker is not None and self.disks.changing
+    def panel_busy(self):
+        """What a panel is changing in the computer now, or ''."""
+        return next((what for name, what in (('DisksPanel', 'A mudança no disco'), ('GamesPage', 'A correção dos ícones'))
+                     if name in self.panels and self.panels[name].working() and self.panels[name].changing), '')
 
     def place_live(self, *_):
         """The running operation has one view, which goes to the page that is showing it."""
-        page = self.areas.get(CARE_AREA)
-        if page is None or self.pages.currentWidget() is not self.home_page:
+        if self.pages.currentWidget() is not self.home_page:
             return
-        if self.home_page.currentWidget() is not page:
-            self.storage_open = False  # Opened again, it reads the disks again.
+        page = self.home_page.currentWidget()
+        results = getattr(page, 'results', None)
+        if self.open_panel and self.panels[self.open_panel].parentWidget() is not results:
+            self.open_panel = ''
+        if results is None:
             return
-        visible = bool(self.live_title) and self.cared_for() and not self.storage_open
-        if visible and self.live.parentWidget() is not self.results:
+        visible = bool(self.live_title) and page is self.areas.get(self.result_area()) and not self.open_panel
+        if visible and self.live.parentWidget() is not results:
             self.operation_views.removeWidget(self.live)
-            self.results.layout().addWidget(self.live)
+            results.layout().addWidget(self.live)
             if self.live_state != 'running': self.explain_live()
-        if self.live.parentWidget() is self.results: self.live.setVisible(visible)
-        if self.disks is not None: self.disks.setVisible(self.storage_open)
-        visible = visible or self.storage_open
-        self.results.setVisible(visible)
-        # In a low window, the tools give their room to the result.
-        for tile in page.findChildren(ToolTile): tile.setFixedHeight(66 if visible and self.height() < 720 else 88)
+        if self.live.parentWidget() is results: self.live.setVisible(visible)
+        for name, panel in self.panels.items():
+            if panel.parentWidget() is results: panel.setVisible(name == self.open_panel)
+        visible = visible or bool(self.open_panel)
+        results.setVisible(visible)
+        for tile in page.findChildren(ToolTile):
+            tile.show_open(bool(self.open_panel) and self.open_panel in tile.panels)
+            # In a low window, the tools give their room to the result.
+            tile.setFixedHeight(66 if visible and self.height() < 720 else 88)
 
     def show_result(self):
         """Take the person to where this operation tells what happened."""
-        if self.cared_for() and not self.page_busy():
-            self.open_area(CARE_AREA)
-            self.storage_open = False; self.place_live()
+        area = self.result_area()
+        if area and not self.page_busy():
+            self.open_area(area)
+            self.open_panel = ''; self.place_live()
         elif self.told_in_appearance() and self.live_state != 'running' and not self.page_busy():
             self.navigate('appearance')
         else:
@@ -7212,32 +7272,40 @@ class Window(QWidget):
         super().mousePressEvent(event)
 
     def workstation_tools(self):
-        """What each area has inside. What only Callas OS has goes in Jogos e vídeo."""
+        """What each area has inside."""
         def run(action):
             def slot(_checked=False):
                 self.start(action)
             slot.action = action
             return slot
-        games = (('Diagnóstico de jogo', 'view-list-details', 'Jogo que travou e ícones da Steam',
-                  lambda _checked=False: self.open_page(GamesPage)),)
-        if not PORTABLE:
-            games = (self.graphics_entry(),
-                     ('Kernel Linux', 'tools-wizard', 'Escolha o kernel e o Secure Boot',
-                      lambda _checked=False: self.kernel()), *games)
+
+        def panel(kind, *handles):
+            def slot(_checked=False):
+                self.show_panel(kind)
+            slot.panels, slot.handles = (kind.__name__,), handles
+            return slot
+        # The other distributions bring the kernel and the driver with the system: there is nothing to choose.
+        video = (
+            ('Kernel Linux', 'cpu', 'A versão em uso', panel(SystemKernel)),
+            ('Driver de vídeo', 'graphics-card', 'O driver em uso', panel(SystemDriver))) if PORTABLE else (
+            ('Kernel Linux', 'cpu', 'Escolha o kernel e o Secure Boot',
+             panel(KernelDialog, 'kernel', 'boot-profile', 'eac-setup', 'secure-boot-prepare')),
+            self.graphics_entry())
         return (
             ('Atualizar', (
                 ('Atualizar sistema', 'system-upgrade', 'O sistema e os programas nativos, juntos', run('sistema')),
                 ('Atualizar programas', 'applications-all', 'Mostra só o que tem versão nova',
                  lambda _checked=False: self.open_updates()))),
-            ('Jogos e vídeo', games),
+            (self.video_area, video),
             (CARE_AREA, (
                 ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
-                ('Armazenamento', 'drive-harddisk', 'Espaço livre e discos extras',
-                 lambda _checked=False: self.show_storage()),
+                ('Armazenamento', 'drive-harddisk', 'Espaço livre e discos extras', panel(DisksPanel, 'disks', 'hd500')),
                 *((('Diagnóstico', 'view-list-details', 'Kernel, drivers, TPM e Secure Boot', run('report')),) if PORTABLE else (
                     ('Espaço, backups e VMs', 'folder-open', 'Mostra o que ocupa o disco', run('report')),
                     ('Pacotes órfãos', 'applications-all', 'Mostra o que ficou sem uso', run('orphans')),
-                    ('Reparar Callas OS', 'tools-wizard', 'Confere os arquivos e repõe o que faltar', run('callas')))))))
+                    ('Reparar Callas OS', 'tools-wizard', 'Confere os arquivos e repõe o que faltar', run('callas')))),
+                ('Diagnóstico de jogo', 'input-gaming',
+                 'Ícones dos jogos da Steam' if PORTABLE else 'Jogo que travou e ícones da Steam', panel(GamesPage, 'games')))))
 
     def open_updates(self, *, from_area=True):
         self.native_apps()
@@ -7306,7 +7374,7 @@ class Window(QWidget):
             Finding('Quem organiza as janelas', 'Monitores e janelas · Janelas', 'windows',
                     lambda: self.open_page(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe formatos layout snap empilhar metade dividir barra trocar desativar livre livres windows'),
             Finding('Ícones dos jogos da Steam', 'Corrige os atalhos na área de trabalho e no menu', 'input-gaming',
-                    lambda: self.open_page(GamesPage), 'icone atalho jogo steam area de trabalho desktop simbolo'),
+                    lambda: self.show_panel(GamesPage), 'icone atalho jogo steam area de trabalho desktop simbolo'),
             Finding('Histórico', 'O que a Central já fez e os logs', 'appointment-soon',
                     lambda: self.history_button.click(), 'registros erros atividade'),
             Finding('Atualizar a Central', 'No topo da janela', 'system-software-update',
@@ -7726,7 +7794,7 @@ class Window(QWidget):
                            'previous': self.version_before}, self.history_folder)
 
     def sync_tile(self, state, message, percent=None):
-        tile = self.tiles.get(self.action)
+        tile = self.tile_of(self.action)
         if tile is not None:
             tile.set_state(state, message, percent)
 
@@ -7769,12 +7837,12 @@ class Window(QWidget):
 
     def start_update(self, action):
         """Followed in the history, and the page behind it stays the one the person was in."""
-        place, storage = self.home_page.currentWidget(), self.storage_open
+        place, panel = self.home_page.currentWidget(), self.open_panel
         self.start(action, stay=True)
         if self.process is not None and self.action in ('central', 'callas'):
             self.from_top = True
             self.home_page.setCurrentWidget(place)
-            self.storage_open = storage
+            self.open_panel = panel
             self.show_activity()
 
     def stop_waiting(self):
@@ -7912,7 +7980,7 @@ class Window(QWidget):
         page = self.active_page
         if page is None:
             area = next((title for title, area in self.areas.items() if area is self.home_page.currentWidget()), '')
-            return {'area': area, 'storage': self.storage_open}
+            return {'area': area, 'panel': self.open_panel}
         if page is self.programs_page:
             config = next((name for name, inner in page.config_pages.items() if inner is page.stack.currentWidget()), '')
             return {'page': 'apps', 'shown': page.shown, 'search': page.search.text(), 'config': config,
@@ -7926,6 +7994,13 @@ class Window(QWidget):
         except ValueError: return
         if not isinstance(place, dict): return
         name = place.get('page')
+        # Up to 4.0.16, the disks had a mark of their own and the other panels were pages.
+        panel = 'DisksPanel' if place.get('storage') else place.get('panel') or name
+        panel = next((kind for kind in (KernelDialog, NvidiaDialog, AmdDialog, IntelDialog, MesaDialog, SystemKernel,
+                                        SystemDriver, DisksPanel, GamesPage) if kind.__name__ == panel), None)
+        if panel is not None:
+            self.show_panel(panel)
+            return
         if place.get('category') == 'apps':  # Voltar of this page goes to Programas.
             self.show_category('apps')
             self.remember_tab('apps')
@@ -7944,13 +8019,13 @@ class Window(QWidget):
             if self.open_page(SettingsPage) is not None and place.get('origin') in ('home', 'apps', 'appearance'):
                 self.settings_from = place['origin']
         elif name:
-            page_type = next((kind for kind in (WindowsPage, GamesPage, UninstallDialog, KernelDialog, NvidiaDialog,
-                                                AmdDialog, IntelDialog, MesaDialog) if kind.__name__ == name), None)
+            page_type = next((kind for kind in (WindowsPage, UninstallDialog) if kind.__name__ == name), None)
             if page_type is None: return
             self.open_page(page_type)
         elif place.get('area') in self.areas:
             self.open_area(place['area'])
-            if place.get('storage') and place['area'] == CARE_AREA: self.show_storage()
+        elif place.get('area') == 'Jogos e vídeo':  # Its name up to 4.0.16.
+            self.open_area(self.video_area)
 
     def return_to_config(self, name, attempts=60):
         """The settings of a program open when the list has arrived, if the person did not go elsewhere."""
@@ -7963,7 +8038,7 @@ class Window(QWidget):
             page.show_config(app)
 
     def operation_busy(self):
-        return self.process is not None or self.page_busy() or self.programs_busy() or self.disks_busy()
+        return self.process is not None or self.page_busy() or self.programs_busy() or bool(self.panel_busy())
 
     def programs_busy(self):
         return bool(self.programs_page is not None and self.programs_page.busy)
@@ -7980,8 +8055,8 @@ class Window(QWidget):
             name, end = self.live_title, f" Você também pode cancelar {'em Aparência' if self.action == GLASS_ACTION else 'pelo Histórico'}." if can_cancel(self.action) else ''
         elif self.programs_busy():
             name, end = 'O que você iniciou em Programas', ''
-        elif self.disks_busy():
-            name, end = 'A mudança no disco', ''
+        elif self.panel_busy():
+            name, end = self.panel_busy(), ''
         else:
             return False
         self.tell('Uma coisa de cada vez', f'{name} ainda não terminou. Espere terminar para começar outra.{end}')
@@ -7992,7 +8067,7 @@ class Window(QWidget):
             return
         self.cancelling = True
         self.live.cancel_button.hide()
-        tile = self.tiles.get(self.action)
+        tile = self.tile_of(self.action)
         if tile is not None:
             tile.cancel.hide()
         self.stage.setText('Cancelando…')
@@ -8136,14 +8211,14 @@ class Window(QWidget):
         def opened(_checked=False):
             if len(vendors) > 1:
                 self.show_notice('Qual placa de vídeo?', 'Este computador tem mais de uma.', (
-                    *((vendor, lambda page=pages[vendor]: self.open_page(page)) for vendor in vendors),
+                    *((vendor, lambda page=pages[vendor]: self.show_panel(page)) for vendor in vendors),
                     ('Cancelar', lambda: None)))
             else:
-                self.open_page(pages[vendors[0]] if vendors else MesaDialog)
-        return (f'Driver {vendors[0]}' if len(vendors) == 1 else 'Driver de vídeo', 'video-display',
+                self.show_panel(pages[vendors[0]] if vendors else MesaDialog)
+        opened.panels = tuple(page.__name__ for page in (*pages.values(), MesaDialog))
+        opened.handles = 'nvidia', 'nvidia-repair', 'graphics'
+        return (f'Driver {vendors[0]}' if len(vendors) == 1 else 'Driver de vídeo', 'graphics-card',
                 'Versão e componentes para jogos', opened)
-
-    def kernel(self): self.open_page(KernelDialog)
 
     def codex(self, confirmed=False):
         if self.process is not None: return
@@ -8199,8 +8274,9 @@ class Window(QWidget):
         try: self.before = package_state()
         except (OSError, subprocess.SubprocessError, RuntimeError): self.before = None
         self.reboot_pending = self.cancelling = self.attention = False; self.restart_panel.hide()
-        for tile in self.tiles.values(): tile.set_state(None)
-        self.live_title = OPERATIONS.get(action, ('Kernel e drivers', ''))[0]
+        for tile in self.buttons: tile.set_state(None)
+        tile = self.tile_of(action)
+        self.live_title = OPERATIONS.get(action, (tile.text() if tile is not None else 'Kernel e drivers', ''))[0]
         self.live_state, self.live_time = 'running', (time.time(), 0)
         self.history_kind = self.live_kind()  # Started with the history open, the filter goes along.
         self.version_before = ''.join(re.findall(r'^Central Callas OS (\d+\.\d+\.\d+)', version_label())) if action in ('central', 'callas') else ''
@@ -8242,18 +8318,16 @@ class Window(QWidget):
         for button in (*self.buttons, self.update_button): button.setEnabled(getattr(button, 'opens_page', False))
         self.live.cancel_button.setVisible(cancellable)
         self.fit_navigation()
-        tile = self.tiles.get(action)
         if tile is not None:
             self.home_page.setCurrentWidget(self.areas[tile.area])
             tile.setEnabled(True)
             tile.cancel.setVisible(cancellable)
             self.sync_tile('running', WAITING_TEXT)
         self.live.refresh()
-        self.storage_open = False
-        if tile is None and self.cared_for(): self.home_page.setCurrentWidget(self.areas[CARE_AREA])
+        self.open_panel = ''
         self.place_live()
         if isinstance(self.active_page, AppearancePage): self.active_page.follow_operation()
-        if tile is None and not self.cared_for() and not (
+        if tile is None and not (
                 self.told_in_appearance() and isinstance(self.active_page, AppearancePage)):
             # What has no button of its own is followed in the history page.
             self.show_activity()
@@ -8468,7 +8542,7 @@ class Window(QWidget):
         short = ('Cancelado. Nada ficou pendente' if self.cancelling else
                  'Reinicie para concluir' if self.reboot_pending else
                  self.status.text().split('. ')[0].rstrip('.') if self.action == 'clean' and code == 0 else
-                 time.strftime('Concluído às %H:%M') if code == 0 else 'Não concluído. Veja o motivo ' + ('abaixo' if self.cared_for() else 'no Histórico'))
+                 time.strftime('Concluído às %H:%M') if code == 0 else 'Não concluído. Veja o motivo ' + ('abaixo' if self.result_area() else 'no Histórico'))
         self.sync_tile(self.live_state, short)
         appearance = isinstance(self.active_page, AppearancePage) and self.told_in_appearance()
         if appearance: self.active_page.operation_finished()
@@ -8476,8 +8550,8 @@ class Window(QWidget):
             self.show_activity()
         elif appearance:
             pass  # The result is already in the page the person is in.
-        elif self.active_page is None and self.cared_for() and self.home_page.currentWidget() is self.areas[CARE_AREA]:
-            if code: self.storage_open = False
+        elif self.active_page is None and self.home_page.currentWidget() is self.areas.get(self.result_area()):
+            if code or self.reboot_pending: self.open_panel = ''
             self.place_live(); self.explain_live()
         elif (code and not self.cancelling) or self.reboot_pending or self.attention:
             if self.active_page is None:

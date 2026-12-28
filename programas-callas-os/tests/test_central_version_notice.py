@@ -153,7 +153,7 @@ class VersionNoticeTests(unittest.TestCase):
             return lambda window: window.open_area(title)
 
         def storage(window):
-            window.open_area(gui.CARE_AREA); window.show_storage()
+            window.show_panel(type(window).__init__.__globals__['DisksPanel'])
 
         def settings(window):
             window.navigate('apps'); window.settings()
@@ -164,10 +164,11 @@ class VersionNoticeTests(unittest.TestCase):
                       programs(shown='installed', search='steam'), programs(updates=True), settings, uninstall,
                       lambda window: window.navigate('appearance'), lambda window: window.monitors(),
                       lambda window: window.open_page(type(window).__init__.__globals__['WindowsPage']),
-                      lambda window: window.open_page(type(window).__init__.__globals__['GamesPage'])]
+                      lambda window: window.show_panel(type(window).__init__.__globals__['GamesPage'])]
         for module in (gui, portable_gui):
-            pages = everywhere + ([area('Jogos e vídeo'), lambda window: window.kernel(),
-                                   lambda window: window.open_page(gui.NvidiaDialog)] if module is gui else [])
+            pages = everywhere + ([lambda window: window.open_area(window.video_area), lambda window: window.show_panel(gui.KernelDialog),
+                                   lambda window: window.show_panel(gui.NvidiaDialog)] if module is gui else
+                                  [lambda window: window.show_panel(portable_gui.SystemKernel)] * 3)
             if module is portable_gui: pages = pages[1::3]
             for index, opened in enumerate(pages):
                 with self.subTest(portable=module.PORTABLE, page=index), \
@@ -206,7 +207,17 @@ class VersionNoticeTests(unittest.TestCase):
         window = self.window()
         for text in ('', '{', '[]', '{"page": "PaginaQueSaiu"}', '{"area": "Área que saiu"}'):
             window.return_to(text)
-            self.assertEqual(window.current_place(), {'area': '', 'storage': False})
+            self.assertEqual(window.current_place(), {'area': '', 'panel': ''})
+
+    def test_places_of_the_previous_version_still_open(self):
+        window = self.window()
+        for place, area, panel in (({'area': 'Jogos e vídeo', 'storage': False}, window.video_area, ''),
+                                   ({'area': gui.CARE_AREA, 'storage': True}, gui.CARE_AREA, 'DisksPanel'),
+                                   ({'page': 'KernelDialog', 'category': 'home'}, window.video_area, 'KernelDialog'),
+                                   ({'page': 'GamesPage', 'category': 'home'}, gui.CARE_AREA, 'GamesPage')):
+            with patch.object(gui.QProcess, 'start'):
+                window.show_cover(); window.return_to(json.dumps(place))
+            self.assertEqual(window.current_place(), {'area': area, 'panel': panel})
 
     def test_update_waits_for_a_page_and_never_runs_beside_an_installation(self):
         window = self.window()

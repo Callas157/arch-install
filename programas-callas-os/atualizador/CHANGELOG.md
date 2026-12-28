@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 4.0.17 — 2026-12-28
+
+- **Kernel e Driver NVIDIA**: é o novo nome de Jogos e vídeo na tela inicial, com ícone próprio. Em computadores com placa AMD ou Intel, o nome acompanha a placa.
+- **Kernel e driver abrem embaixo**: ao clicar, as opções aparecem na mesma tela, como em Limpeza e manutenção. O andamento e o resultado também ficam ali.
+- **Kernel mais simples de entender**: cada quadro mostra qual kernel está em uso e com qual o computador liga.
+- **CachyOS com um botão só**: Preparar para Fortnite baixa o kernel e tudo o que o jogo precisa. O botão some quando esse kernel já é o principal.
+- **Driver NVIDIA mostra a versão instalada em destaque**: quando o kernel do Fortnite trava a troca, a tela explica o motivo em vez de mostrar uma lista vazia.
+- **Diagnóstico de jogo mudou de lugar**: agora fica em Limpeza e manutenção.
+
 ## 4.0.16 — 2026-12-27
 
 - **Cantos do Dolphin ligam na hora**: na atualização anterior eles foram instalados, mas só apareciam depois de sair da conta. Agora a Central liga assim que a atualização termina, e confere de novo sempre que abre.
