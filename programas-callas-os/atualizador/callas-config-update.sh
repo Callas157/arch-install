@@ -691,6 +691,9 @@ migration_closed=1
 rm -f /var/lib/callas-os/installation-failed
 
 /usr/local/libexec/callas-secure-boot
+# Quem já preparou o kernel do Fortnite recebe o Arch LTS no menu de boot.
+/usr/local/libexec/callas-secure-boot --refresh-menu ||
+  aviso 'O menu de boot não foi atualizado. O kernel principal continua o mesmo.'
 
 printf '\nConfigurações atualizadas: '
 /usr/local/libexec/callas-version --label

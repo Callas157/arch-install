@@ -35,6 +35,8 @@ Teste de 2026-12-24 em VM (QEMU, OVMF com Secure Boot, TPM 2.0 virtual, sem NVID
 
 Em placas ASUS, a Central mostra os nomes do firmware: **Boot → Secure Boot → OS Type → Windows UEFI Mode** ativa o Secure Boot, e **Boot → Secure Boot → Key Management → Clear Secure Boot Keys** limpa as chaves. Se a opção **Secure Boot Mode** aparecer, mude-a antes para **Custom**. Algumas placas, como a TUF Gaming B550M-Plus, não têm essa opção, e o passo não se aplica. As chaves padrão não devem ser reinstaladas, porque isso remove a CA do CachyOS.
 
+Com o kernel do Fortnite como principal, o computador inicia pelo systemd-boot assinado pelo CachyOS, porque a passagem pelo GRUB não é aceita pelo EAC. O menu aparece por 5 segundos com **CachyOS (EAC)** selecionado e oferece **Arch Linux LTS** e **Arch Linux** para emergência. As duas entradas abrem as imagens assinadas em `EFI/CallasOS-UKI`. A entrada automática **EFI Default Loader** é ocultada, porque aponta para o GRUB sem assinatura, que o Secure Boot recusa. As entradas **Callas OS Secure Boot** e **Callas OS Secure Boot LTS** continuam no menu da placa-mãe.
+
 Se o certificado local estiver na base `db`, mas a KEK do firmware for de outro dono, o acréscimo da CA é recusado e a Central pede a limpeza das chaves. A IOMMU é conferida pelas tabelas ACPI antes do primeiro boot EAC.
 
 A tela azul do MokManager, usada pelo Bazzite, não se aplica: o carregador e o kernel EAC do CachyOS são verificados pela base `db`, e o EAC exige que toda MOK cadastrada seja de um fornecedor reconhecido.

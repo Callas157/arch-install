@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.20 — 2026-12-28
+
+- **Arch Linux LTS no menu de boot**: quem usa o kernel do Fortnite vê por 5 segundos, ao ligar, as opções CachyOS (EAC), Arch Linux LTS e Arch Linux. O CachyOS continua como principal e entra sozinho. As outras duas servem para emergência e funcionam com o Secure Boot ligado.
+- A opção "EFI Default Loader" saiu do menu. Ela abria o GRUB, que o Secure Boot recusa.
+- Quem já preparou o Fortnite recebe o menu novo no Callas OS Update, sem voltar à BIOS.
+
 ## 4.0.19 — 2026-12-28
 
 - **Pausar atualizações da Central**: em Atualizar, escolha 7, 10, 15, 20, 25 ou 30 dias, ou marque o último dia no calendário.

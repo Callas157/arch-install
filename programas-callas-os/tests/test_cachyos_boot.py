@@ -75,6 +75,52 @@ class CachyOSBootTests(unittest.TestCase):
                 self.assertEqual(other.read_text(), 'title Another system\n')
                 write.assert_not_called()
 
+    def eac_profile(self, config=boot.EAC_LOADER_CONFIG):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        esp = Path(temporary.name)
+        output = esp / 'EFI/CallasOS-UKI'
+        for folder in (output, esp / 'loader/entries'):
+            folder.mkdir(parents=True)
+        for path in (output / 'linux.efi', output / 'linux-lts.efi', esp / 'prepared', esp / 'eac'):
+            path.write_text('1')
+        (esp / 'loader/entries/cachyos-eac.conf').write_text('title CachyOS (EAC)\n')
+        (esp / 'loader/loader.conf').write_bytes(config)
+        patcher = patch.multiple(boot, BOOT=esp, OUTPUT=output, PREPARED=esp / 'prepared', EAC_STATE=esp / 'eac')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return esp
+
+    def test_menu_offers_lts_below_the_eac_kernel_that_stays_the_default(self):
+        esp = self.eac_profile()
+        for _ in range(2):
+            boot.refresh_eac_menu()
+            self.assertEqual((esp / 'loader/loader.conf').read_text(),
+                             'default cachyos-eac.conf\ntimeout 5\nauto-entries no\n')
+            # systemd-boot sorts entries without a sort-key by name, last first.
+            entries = sorted((esp / 'loader/entries').iterdir(), reverse=True)
+            self.assertEqual([path.read_text().splitlines()[0] for path in entries],
+                             ['title CachyOS (EAC)', 'title Arch Linux LTS', 'title Arch Linux'])
+            self.assertIn('efi /EFI/CallasOS-UKI/linux-lts.efi\n', entries[1].read_text())
+
+    def test_menu_never_points_to_a_missing_image_or_hides_windows(self):
+        esp = self.eac_profile()
+        (esp / 'EFI/Microsoft').mkdir()
+        boot.refresh_eac_menu()
+        self.assertNotIn('auto-entries', (esp / 'loader/loader.conf').read_text())
+        for image in boot.OUTPUT.iterdir():
+            image.unlink()
+        boot.refresh_eac_menu()
+        self.assertEqual((esp / 'loader/loader.conf').read_bytes(), boot.EAC_LOADER_CONFIG)
+        self.assertEqual([path.name for path in (esp / 'loader/entries').iterdir()], ['cachyos-eac.conf'])
+
+    def test_menu_of_another_owner_is_preserved(self):
+        custom = b'default cachyos-eac.conf\ntimeout 9\n'
+        esp = self.eac_profile(custom)
+        boot.refresh_eac_menu()
+        self.assertEqual((esp / 'loader/loader.conf').read_bytes(), custom)
+        self.assertEqual(len(list((esp / 'loader/entries').iterdir())), 1)
+
     def test_iommu_rejects_untranslated_non_gpu_even_if_another_group_is_dma(self):
         with tempfile.TemporaryDirectory() as tmp:
             groups = Path(tmp)

@@ -51,6 +51,10 @@ EAC_FINGERPRINT = '2decb6430e3ad1221a4e6fd32000297f13be51dc76ab76f41f26fe44c5e83
 EAC_SIGNED_LOADER = Path('/usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed')
 EAC_ARGS = ('lockdown=integrity', 'lsm=landlock,lockdown,yama,integrity,bpf', 'iommu.passthrough=0',
             'intel_iommu=on', 'module.sig_enforce=1', 'sysctl.kernel.kexec_load_disabled=1')
+EAC_LOADER_CONFIG = b'default cachyos-eac.conf\ntimeout 0\n'
+# systemd-boot lists these names in reverse order, below cachyos-eac.conf.
+EAC_MENU = (('linux-lts', 'arch-callas-lts.conf', 'Arch Linux LTS'),
+            ('linux', 'arch-callas-current.conf', 'Arch Linux'))
 SYSTEMD_EFI_GUID = '4a67b082-0a4c-41cf-b6c7-440b29bb8c4f'
 TOOLS = {'systemd-ukify': '/usr/lib/systemd/ukify', 'sbsigntools': '/usr/bin/sbsign',
          'sbctl': '/usr/bin/sbctl', 'efibootmgr': '/usr/bin/efibootmgr'}
@@ -306,6 +310,43 @@ def eac_definition():
     return ('\n'.join(lines) + '\n').encode()
 
 
+def eac_menu():
+    """The loader configuration and the signed Arch entries offered below the EAC kernel."""
+    entries = {}
+    if PREPARED.is_file():
+        for kernel, name, title in EAC_MENU:
+            image = OUTPUT / (kernel + '.efi')
+            if image.is_file():
+                entries[name] = f'title {title}\nefi /{image.relative_to(BOOT)}\n'.encode()
+    if not entries:
+        return EAC_LOADER_CONFIG, entries
+    config = b'default cachyos-eac.conf\ntimeout 5\n'
+    if not (BOOT / 'EFI/Microsoft').exists():
+        # The automatic entry is the unsigned GRUB, which Secure Boot refuses.
+        config += b'auto-entries no\n'
+    return config, entries
+
+
+def own_loader_config(content):
+    return re.fullmatch(rb'default cachyos-eac\.conf\ntimeout [05]\n(auto-entries no\n)?', content) is not None
+
+
+def refresh_eac_menu():
+    """Keep the boot menu of a prepared EAC profile. Another owner's configuration stays intact."""
+    _, eac, path = eac_paths()
+    if not EAC_STATE.is_file() or not eac.is_file() or not path.is_file() or not own_loader_config(path.read_bytes()):
+        return
+    config, entries = eac_menu()
+    for _, name, _ in EAC_MENU:
+        entry = eac.with_name(name)
+        if name not in entries:
+            entry.unlink(missing_ok=True)
+        elif not entry.is_file() or entry.read_bytes() != entries[name]:
+            managed_file(entry, content=entries[name])
+    if path.read_bytes() != config:
+        managed_file(path, content=config)
+
+
 def installed_release(kernel):
     releases = [path.parent.name for path in Path('/usr/lib/modules').glob('*/pkgbase')
                 if path.read_text().strip() == kernel]
@@ -393,10 +434,9 @@ def prepare_eac():
         if EAC_STATUS.is_file():
             return
         raise ValueError('Já existe uma entrada EAC personalizada nesta partição EFI.')
-    expected_config = b'default cachyos-eac.conf\ntimeout 0\n'
     foreign_loader = (BOOT / 'EFI/systemd/systemd-bootx64.efi').exists()
     foreign_entry = any(path != entry for path in entry.parent.glob('*.conf'))
-    if ((config.exists() and config.read_bytes() != expected_config)
+    if ((config.exists() and not own_loader_config(config.read_bytes()))
             or (not config.exists() and (foreign_loader or foreign_entry))):
         raise ValueError('A ESP já tem outra configuração de boot. O padrão existente foi preservado.')
     eac_certificate()
@@ -408,9 +448,10 @@ def prepare_eac():
     managed_file(image, source=EAC_SIGNED_LOADER)
     managed_file(entry, content=expected)
     if not config.exists():
-        managed_file(config, content=expected_config)
+        managed_file(config, content=EAC_LOADER_CONFIG)
     register_profile(firmware, EAC_LOADER, 'CachyOS EAC')
     managed_file(EAC_STATE, content=b'1\n')
+    refresh_eac_menu()
 
 
 def validate_eac(*, running, require_trust=True):
@@ -426,7 +467,7 @@ def validate_eac(*, running, require_trust=True):
     verify_vendor_signature(image)
     verify_vendor_signature(BOOT / ('vmlinuz-' + EAC_KERNEL))
     if (entry.read_bytes() != eac_definition()
-            or config.read_bytes() != b'default cachyos-eac.conf\ntimeout 0\n'):
+            or not own_loader_config(config.read_bytes())):
         raise ValueError('A configuração EAC mudou. Reaplique os componentes antes de iniciar.')
     verify_cachyos_modules(EAC_KERNEL)
     if not running:
@@ -1068,6 +1109,7 @@ def prepare(*, installation=False, prefer=False):
         print('Só ative o Secure Boot após cadastrar o certificado.')
     else:
         print('Certificado presente na base db da UEFI.')
+    refresh_eac_menu()
     print('Teste as entradas Callas OS Secure Boot e Callas OS Secure Boot LTS no menu UEFI.')
 
 
@@ -1119,6 +1161,7 @@ def check_profiles():
         entry, expected = eac_paths()[1], eac_definition()
         if entry.is_file() and entry.read_bytes() != expected:
             managed_file(entry, content=expected)
+        refresh_eac_menu()
         validate_eac(running=False, require_trust=False)
 
 
@@ -1154,6 +1197,7 @@ def main():
     action.add_argument('--verify-eac-certificate', type=Path, help=argparse.SUPPRESS)
     action.add_argument('--verify-eac-image', nargs=2, type=Path, help=argparse.SUPPRESS)
     action.add_argument('--check-profiles', action='store_true', help=argparse.SUPPRESS)
+    action.add_argument('--refresh-menu', action='store_true', help=argparse.SUPPRESS)
     action.add_argument('--verify-kernel-copy', nargs=2, metavar=('KERNEL', 'RELEASE'), help=argparse.SUPPRESS)
     action.add_argument('--prepare', action='store_true', help='assinar e registrar as entradas UEFI locais')
     action.add_argument('--refresh', metavar='INITRAMFS', help=argparse.SUPPRESS)
@@ -1171,6 +1215,11 @@ def main():
         return
     if args.check_profiles:
         check_profiles()
+        return
+    if args.refresh_menu:
+        if EAC_STATE.is_file():
+            esp()
+            refresh_eac_menu()
         return
     if args.verify_kernel_copy:
         verify_kernel_copy(*args.verify_kernel_copy)
