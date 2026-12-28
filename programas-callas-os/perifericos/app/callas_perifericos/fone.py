@@ -5,7 +5,8 @@ from .aparelho import Aparelho
 from .hid import Hidraw, localizar
 
 VID, PID, INTERFACE = 0x046D, 0x0AB5, 3
-BATERIA, LUZES, RETORNO, EQUALIZADOR = 0x1F20, 0x8070, 0x8300, 0x8310
+BATERIA, LUZES, RETORNO, EQUALIZADOR, BOTOES = 0x1F20, 0x8070, 0x8300, 0x8310, 0x8010
+LIGAR = 0x02  # toque curto no botão de ligar/desligar; o fone manda 02 e, logo depois, 00
 MARCA = 0x0B  # identifica as nossas perguntas; o Solaar usa outras
 DESLIGADA, FIXA, RESPIRAR, CICLO = 0x00, 0x01, 0x0A, 0x03
 TENSAO = ((4186, 100), (4067, 90), (3989, 80), (3922, 70), (3859, 60), (3811, 50), (3778, 40), (3751, 30),
@@ -104,6 +105,9 @@ class Fone(Aparelho):
         """O fone avisa sozinho quando liga, desliga ou muda de carga."""
         if dados[0] == 0x11 and dados[2] == self.indices.get(BATERIA) and dados[3] == 0x00:
             self.registrar(carga(dados[4:]))
+        elif dados[0] == 0x11 and dados[2] == self.indices.get(BOTOES) and dados[3] == 0x00:
+            if dados[4] & LIGAR and self.leitura.ligado:
+                self.falar(self.leitura.nivel, False)
         elif not self.leitura.ligado:
             self.proxima = 0.0  # algo chegou de um fone tido como desligado: pergunta já, sem esperar 5 s
 
@@ -127,6 +131,13 @@ class Fone(Aparelho):
         if ligou:
             self.falar(nivel, True)
 
+    def conhecer_botoes(self):
+        """Descobre uma vez onde chegam os avisos dos botões. Sem isso, o resto do fone funciona igual."""
+        try:
+            self.recurso(BOTOES)
+        except RuntimeError:
+            self.indices[BOTOES] = None
+
     def passo(self):
         if self.porta is None:
             caminho = localizar(VID, PID, INTERFACE)
@@ -141,6 +152,8 @@ class Fone(Aparelho):
             return
         try:
             self.registrar(carga(self.perguntar(self.recurso(BATERIA), 0x00)))
+            if self.leitura.ligado:
+                self.conhecer_botoes()
             if self.leitura.ligado and self.reaplicar:
                 self.reaplicar = False
                 self.restaurar()

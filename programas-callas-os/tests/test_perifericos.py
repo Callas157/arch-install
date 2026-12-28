@@ -323,6 +323,25 @@ class FoneTests(Pasta):
         self.assertEqual(falas[1:], [(79, True)])
 
 
+    def test_toque_no_botao_de_ligar_fala_a_carga(self):
+        aparelho, falas = self.criar(fone.Fone), []
+        aparelho.falar = lambda nivel, ao_ligar: falas.append((nivel, ao_ligar))
+        aviso = lambda estado_: bytes.fromhex('11ff0500' + estado_).ljust(20, b'\0')  # lidos de um G733
+        aparelho.indices = {fone.BATERIA: 8, fone.BOTOES: 5}
+        aparelho.novidade(aviso('02'))
+        self.assertEqual(falas, [])  # desligado: nada a dizer
+        aparelho.registrar((72, False))
+        for estado_ in ('02', '00', '01', '00'):  # 01 é outro botão
+            aparelho.novidade(aviso(estado_))
+        aparelho.novidade(bytes.fromhex('11ff080b0f6b01').ljust(20, b'\0'))  # resposta comum da bateria
+        self.assertEqual(falas, [(72, False)])
+        aparelho.indices = {}
+        with patch.object(aparelho, 'perguntar', return_value=b'\0'):
+            aparelho.conhecer_botoes()  # fone sem esse aviso
+        aparelho.novidade(aviso('02'))
+        self.assertEqual(len(falas), 1)
+
+
 class ControleTests(Pasta):
     def test_driver_levels(self):
         fonte = self.pasta / 'gip0.0'

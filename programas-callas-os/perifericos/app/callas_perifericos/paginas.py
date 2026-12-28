@@ -204,7 +204,7 @@ class PaginaFone(Pagina):
         self.area.setEnabled(False)
         # A voz é do aplicativo, não do fone: dá para ligar e ouvir com o fone desligado.
         voz = cartao(self.coluna, 'Voz da bateria')
-        self.voz = QCheckBox('Falar a porcentagem da bateria quando o fone ligar')
+        self.voz = QCheckBox('Falar a bateria quando o fone ligar ou ao dar um toque no botão de ligar')
         self.voz.setChecked(bool(self.central.config.ler('voz', True)))
         self.voz.clicked.connect(lambda ligada: self.central.config.por('voz', ligada))
         voz.addWidget(self.voz)

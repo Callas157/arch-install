@@ -19,6 +19,8 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
 - Voz da bateria: quando o fone liga, o app fala "Bateria, 80 por cento" no próprio fone, mesmo que a saída padrão do PC seja outra.
   São 101 frases gravadas (`sons/bateria/0.ogg` a `100.ogg`), feitas com a voz livre Faber, do Piper (dados CC0), e conferidas por
   um reconhecedor de fala. Só um desligamento visto pelo app conta: abrir o app com o fone já ligado não fala nada.
+- O toque curto no botão de ligar também fala a carga. O G733 avisa sozinho pelo recurso `8010` (`02` e, 18 ms depois, `00`); o de
+  mutar, o volume e o desligamento segurando o botão não geram esse aviso. Conferido no aparelho do Callas em 2026-12-28.
 - Mouse: botões, macros, DPI, sensor, luz e taxa de resposta.
 - Controle: nível da bateria (o driver só informa quatro níveis) e brilho do botão Xbox.
 - Teclado: bateria, cabo e brilho do RGB. Macros ficam para uma segunda etapa: o protocolo não é público.

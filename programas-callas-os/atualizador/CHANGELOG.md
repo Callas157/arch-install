@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.23 — 2026-12-28
+
+- **Bateria no toque do botão**: com o Logitech G733 ligado, um toque curto no botão de ligar/desligar fala a carga em português, pelo Callas Periféricos. O botão de mutar não fala nada.
+
 ## 4.0.22 — 2026-12-28
 
 - **Voz da bateria no fone**: no Callas Periféricos, ao ligar o Logitech G733, ele fala em português a carga, como "Bateria, 80 por cento". A voz sai no próprio fone e não precisa de internet.
