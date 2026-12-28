@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.25 — 2026-12-28
+
+- **Fim da bolinha azul falsa**: o escudo ao lado do relógio apaga a bolinha e tira o Atualizar do menu assim que a atualização termina. Antes, os dois podiam continuar ali sem ter nada novo, e clicar não fazia nada. A causa: quando a atualização não mudava a janela da Central, ninguém avisava o escudo. Agora ele é avisado e também confere sozinho a cada minuto e ao abrir o menu. Vale para o Callas OS e as outras distros.
+
 ## 4.0.24 — 2026-12-28
 
 - **Modelos de voz**: no Callas Periféricos, na seção Fone, escolha entre a voz masculina e a feminina para falar a bateria do Logitech G733. Ao trocar, ela já fala, para você ouvir a diferença. A masculina continua como padrão.

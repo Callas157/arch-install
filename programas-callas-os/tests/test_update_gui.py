@@ -525,8 +525,11 @@ class UpdaterGuiTests(unittest.TestCase):
                 with patch.object(gui, 'package_state', return_value=packages), \
                      patch.object(gui, 'OS_RELEASE', Path('/nonexistent')), \
                      patch.object(gui.Path, 'exists', return_value=False), \
+                     patch.object(gui, 'load_tray', return_value=Mock(paused_until=Mock(return_value=0))), \
+                     patch.object(gui, 'start_tray') as tray, \
                      patch.object(window, 'refresh_programs'):
                     window.poll()
+                tray.assert_called_once()  # Even without reopening, the icon beside the clock learns about it.
                 self.assertEqual(window.reboot_pending, reboot)
                 self.assertEqual(window.restart_panel.isHidden(), not reboot)
                 self.assertFalse(window.notice.isVisible())

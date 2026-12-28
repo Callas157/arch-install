@@ -256,6 +256,37 @@ class IconTests(Folder):
         self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON))
         self.assertIsNone(process.poll())
 
+    def test_update_installed_without_opening_the_central_clears_the_mark(self):
+        """Nobody tells the icon: it has to notice, and Plasma only reads it again after the signals."""
+        self.client.ask('AddMatch', 's', ("type='signal'",))
+        self.publish('3.81.0')
+        self.quick_start()
+        self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON_NEW))
+        self.message(lambda message: message['member'] == 'LayoutUpdated')
+        old = self.labels()['Atualizar para a versão 3.81.0']
+        self.queue.clear()
+        (self.app / 'portable.json').write_text('{"version": "3.81.0"}')
+        for member in ('NewIcon', 'NewToolTip', 'LayoutUpdated'):
+            self.message(lambda message: message['member'] == member)
+        self.assertEqual(list(self.labels()), ['Abrir a Central', 'Configurações', 'Sair'])
+        # A menu that was already on the screen still opens the Central, which says it is the newest one.
+        self.call(self.tray.MENU, 'com.canonical.dbusmenu', 'Event', 'isvu', (old, 'clicked', ('s', ''), 0))
+        self.until(lambda: self.opened() == ["(['--atualizar'], None)"])
+
+    def test_opening_the_menu_already_shows_what_is_installed(self):
+        self.client.ask('AddMatch', 's', ("type='signal'",))
+        self.publish('3.81.0')
+        self.start()
+        subprocess.run(self.tray.command(), env=self.environment, timeout=5)
+        self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON_NEW))
+        about = (self.tray.MENU, 'com.canonical.dbusmenu', 'AboutToShow', 'i', (0,))
+        self.assertEqual(self.call(*about), [0])
+        (self.app / 'portable.json').write_text('{"version": "3.81.0"}')
+        self.queue.clear()
+        self.assertEqual(self.call(*about), [1])
+        self.message(lambda message: message['member'] == 'NewIcon')
+        self.assertEqual(self.call(*about), [0])
+
     def notification(self):
         """Answer as the notification service of KDE and return what was asked."""
         message = self.message(lambda message: message['member'] == 'Notify')
@@ -312,7 +343,7 @@ class IconTests(Folder):
         self.client.ask('RequestName', 'su', (self.tray.NOTICES, 4))
         self.publish('4.0.0')
         self.quick_start()
-        self.assertEqual(self.notification()[3:5], ('Nova versão da Central Callas OS', 'A versão 4.0 já está disponível.'))
+        self.assertEqual(tuple(self.notification()[3:5]), ('Nova versão da Central Callas OS', 'A versão 4.0 já está disponível.'))
         self.assertIn('Atualizar para a versão 4.0', self.labels())
         (self.app / 'portable.json').write_text('{"version": "4.0.0"}')
         self.publish('4.0.1')

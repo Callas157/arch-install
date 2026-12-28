@@ -474,7 +474,7 @@ class Tray:
         self.running = True
         self.notice_request = self.notice = None  # Question to the notification service and the notice it made.
         self.silent_until = 0
-        self.paused = bool(paused_until())
+        self.shown = self.offer()  # What the panel was last told to show.
 
     @staticmethod
     def file_stamp():
@@ -518,6 +518,10 @@ class Tray:
                         f'Atualizar para a versão {public_name(new)}', 'update')} if new else {}),
                 3: ('Configurações', 'settings'), 4: ('', None), 5: ('Sair', 'quit')}
 
+    def offer(self):
+        """The line that offers a new version; the blue mark goes with it. None when there is nothing to offer."""
+        return self.entries().get(2)
+
     def properties(self, number):
         if number == 0:
             return {'children-display': ('s', 'submenu')}
@@ -525,7 +529,17 @@ class Tray:
         # An underline would be read as a keyboard mark.
         return {'label': ('s', label.replace('_', '__'))} if action else {'type': ('s', 'separator')}
 
+    def follow(self):
+        """True when the panel was showing something old and was told to read the icon and the menu again.
+
+        The version can be installed, and a pause can begin or end, without anybody telling this process."""
+        if self.offer() == self.shown:
+            return False
+        self.refresh()
+        return True
+
     def refresh(self):
+        self.shown = self.offer()
         self.revision += 1
         for member in ('NewIcon', 'NewToolTip'):
             self.bus.signal(ITEM, 'org.kde.StatusNotifierItem', member)
@@ -553,7 +567,8 @@ class Tray:
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
 
     def event(self, number, kind):
-        action = self.entries().get(number, ('', None))[1]
+        # The offer may have left while the menu was open: the Central opens and says that it is up to date.
+        action = 'update' if number == 2 else self.entries().get(number, ('', None))[1]
         if kind == 'clicked' and action:
             self.act(action)
 
@@ -650,9 +665,9 @@ class Tray:
             for number, kind, *_ in body[0]:
                 self.event(number, kind)
         elif path == MENU and member == 'AboutToShow':
-            bus.reply(message, 'b', (False,))
+            bus.reply(message, 'b', (self.follow(),))
         elif path == MENU and member == 'AboutToShowGroup':
-            bus.reply(message, 'aiai', ([], []))
+            bus.reply(message, 'aiai', ([0] if self.follow() else [], []))
         else:
             bus.refuse(message)
 
@@ -660,11 +675,8 @@ class Tray:
 
     def check(self):
         self.next_check = time.monotonic() + INTERVAL
-        paused = bool(paused_until())
-        if paused != self.paused:
-            self.paused = paused
-            self.refresh()
-        if self.query is None and (not paused or installed()[1]):
+        self.follow()
+        if self.query is None and (not paused_until() or installed()[1]):
             self.asked = None
             self.ask(REFS, 1024 * 1024)
 
@@ -694,10 +706,8 @@ class Tray:
             else:
                 self.announce()
             return
-        before = self.new_version()
         self.commit, self.published = self.asked, text.strip()
-        if self.new_version() != before:
-            self.refresh()
+        self.follow()
         self.announce()
 
     def renew(self):

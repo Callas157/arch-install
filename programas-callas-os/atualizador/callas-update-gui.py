@@ -8637,6 +8637,9 @@ class Window(QWidget):
         migration_status = read_json_file(OS_RELEASE, {}).get('status') if self.action == 'callas' else None
         if self.action == 'callas':
             self.show_version()
+            # An update that did not change the window does not reopen it, and the icon beside the clock has to know.
+            tray = load_tray()
+            if tray is not None and tray.background(): start_tray(tray)
         if self.action == 'callas' and (code == 2 or (
                 code == 0 and migration_status in ('pending', 'incomplete', 'incompatible-boot'))):
             self.reboot_pending = False
