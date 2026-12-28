@@ -215,7 +215,9 @@ ICON_NOTICE_DELAY = .3
 DOLPHIN_LAUNCHER = Path('/usr/local/libexec/callas-dolphin')
 DOLPHIN_STYLE = Path('/usr/local/lib/callas-os/qt6/plugins/styles/libcallas-dolphin-style.so')
 # KWin only loads an effect built for its exact version, so each KWin update builds it again.
-DOLPHIN_CORNERS = Path('/usr/lib/qt6/plugins/kwin/effects/plugins/callas-cantos.so')
+# A running KWin keeps the code of a name that it has already loaded: a change in the effect needs a new name here.
+DOLPHIN_CORNERS = Path('/usr/lib/qt6/plugins/kwin/effects/plugins/callas-moldura.so')
+OLD_DOLPHIN_CORNERS = DOLPHIN_CORNERS.with_name('callas-cantos.so')
 DOLPHIN_CORNERS_SOURCE = Path('/usr/local/lib/callas-os/callas-dolphin-corners.cpp')
 DOLPHIN_CORNERS_HOOK = Path('/etc/pacman.d/hooks/95-callas-dolphin-corners.hook')
 CHANGE_ICONS = '/usr/lib/plasma-changeicons'
@@ -653,9 +655,11 @@ def build_dolphin_corners(source, target):
             command([moc, *cflags, str(cpp), '-o', str(cpp.with_suffix('.moc'))])
             output = build / target.name
             command([compiler, '-std=c++23', '-shared', '-fPIC', '-O2', *cflags, str(cpp), '-o', str(output),
-                     '-lkwin', '-lkdecorations3', '-lKF6CoreAddons', '-lKF6ConfigCore', *libraries])
+                     '-lkwin', '-lkdecorations3', '-lKF6CoreAddons', '-lKF6ConfigCore', '-lKF6ColorScheme',
+                     '-lKF6GuiAddons', *libraries])
             # A new file, never the one that KWin may have open.
             atomic(target, output.read_bytes(), 0o755)
+            target.with_name(OLD_DOLPHIN_CORNERS.name).unlink(missing_ok=True)
     except (OSError, subprocess.SubprocessError) as error:
         detail = getattr(error, 'stderr', None) or str(error)
         print(f'Dolphin: não foi possível instalar os cantos arredondados ({detail.strip()[-400:]}).', flush=True)
@@ -1353,13 +1357,18 @@ class Session:
             settings.read(self.config / 'kwinrc', encoding='utf-8')
         except (OSError, ConfigError, UnicodeError):
             return
-        if settings.get('Plugins', f'{DOLPHIN_CORNERS.stem}Enabled', fallback='true').lower() == 'false':
+        if any(settings.get('Plugins', f'{effect.stem}Enabled', fallback='true').lower() == 'false'
+               for effect in (DOLPHIN_CORNERS, OLD_DOLPHIN_CORNERS)):
             return  # Turned off by hand in KDE.
 
-        def effects(method):
+        def effects(method, effect=DOLPHIN_CORNERS):
             return self.run(['gdbus', 'call', '--session', '--dest', 'org.kde.KWin', '--object-path', '/Effects',
-                             '--method', f'org.kde.kwin.Effects.{method}', DOLPHIN_CORNERS.stem])
-        if 'true' not in effects('isEffectLoaded') and 'true' not in effects('loadEffect'):
+                             '--method', f'org.kde.kwin.Effects.{method}', effect.stem])
+        if 'true' in effects('isEffectLoaded'):
+            return
+        # The one from an earlier version would dispute the same window.
+        effects('unloadEffect', OLD_DOLPHIN_CORNERS)
+        if 'true' not in effects('loadEffect'):
             print('Dolphin: o KWin não carregou os cantos arredondados.', flush=True)
 
     def refresh(self):

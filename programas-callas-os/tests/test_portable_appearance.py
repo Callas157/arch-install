@@ -241,13 +241,14 @@ class PortableAppearanceTests(unittest.TestCase):
         self.assertIn('--personal', entry.read_text())
 
     def test_corners_are_loaded_whenever_kwin_does_not_have_them(self):
-        effect = self.data / 'callas-cantos.so'
+        effect = self.data / 'callas-moldura.so'
         effect.parent.mkdir(parents=True, exist_ok=True)
         effect.write_bytes(b'')
         config = self.session.config
         config.mkdir(parents=True, exist_ok=True)
-        for loaded, setting, expected in (('false', '', ['isEffectLoaded', 'loadEffect']),
+        for loaded, setting, expected in (('false', '', ['isEffectLoaded', 'unloadEffect', 'loadEffect']),
                                           ('true', '', ['isEffectLoaded']),
+                                          ('false', '[Plugins]\ncallas-molduraEnabled=false\n', []),
                                           ('false', '[Plugins]\ncallas-cantosEnabled=false\n', [])):
             (config / 'kwinrc').write_text(setting)
             with self.subTest(loaded=loaded, setting=setting), patch.object(self.module, 'PORTABLE', False), \

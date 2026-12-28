@@ -197,13 +197,22 @@ def configure(kvantum, palette, *, template=TEMPLATE):
     write(theme / f'{THEME}.kvconfig', kvconfig)
     write(theme / f'{THEME}.svg', svg)
     titlebar = titlebar_scheme(f"Callas-{palette.get('id')}", tint, opacity)
+    revision = sha256((kvconfig + svg + (titlebar or '')).encode()).hexdigest()
+    marker = theme / '.palette'
+    previous = marker.read_text(encoding='utf-8') if marker.is_file() else ''
     if titlebar:
-        write(theme / 'titulo.colors', titlebar)
+        # KWin reads each file only once and ignores what changes in it, so each palette needs a name of its own.
+        write(theme / f'titulo-{revision}.colors', titlebar)
     if applications.get('Applications', THEME, fallback='') != 'dolphin':
         subprocess.run(['kwriteconfig6', '--file', str(config_path), '--group', 'Applications',
                         '--key', THEME, 'dolphin'], check=True, timeout=8)
     # Publish only after both files are ready for the running Qt style to read.
-    write(theme / '.palette', sha256((kvconfig + svg + (titlebar or '')).encode()).hexdigest())
+    write(marker, revision)
+    # An open Dolphin may still be using the previous one.
+    keep = {f'titulo-{name}.colors' for name in (revision, previous)}
+    for old in theme.glob('titulo-*.colors'):
+        if old.name not in keep:
+            old.unlink(missing_ok=True)
     return True
 
 

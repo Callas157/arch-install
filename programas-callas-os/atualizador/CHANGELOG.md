@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.0.26 — 2026-12-28
+
+- **Topo do Dolphin acompanha o tema**: ao trocar de tema, a barra de cima podia continuar com a cor do tema anterior. A causa: o KDE lê o arquivo de cores uma vez só e não percebia a troca. Agora cada tema tem o seu arquivo, e a cor muda na hora, com o Dolphin aberto.
+- **Vidro também em tela cheia**: com a janela maximizada, o topo virava uma cor sólida. Agora continua de vidro.
+- **Cantos sem sobra**: a pintura do topo passava para fora da curva do canto, o que aparecia mais no tema Black. A sobra e a faixa mais escura embaixo do título sumiram, e o topo ficou com o mesmo vidro do resto da janela.
+- Vale para os seis temas, no Callas OS. Se o Dolphin estiver aberto durante a atualização, feche e abra de novo.
+
 ## 4.0.25 — 2026-12-28
 
 - **Fim da bolinha azul falsa**: o escudo ao lado do relógio apaga a bolinha e tira o Atualizar do menu assim que a atualização termina. Antes, os dois podiam continuar ali sem ter nada novo, e clicar não fazia nada. A causa: quando a atualização não mudava a janela da Central, ninguém avisava o escudo. Agora ele é avisado e também confere sozinho a cada minuto e ao abrir o menu. Vale para o Callas OS e as outras distros.

@@ -29,8 +29,9 @@ public:
             + QStringLiteral("/Kvantum/CallasOSGlassDolphin");
         const QString marker = directory + QStringLiteral("/.palette");
         // Only the titlebar follows these colours: KWin is told which scheme to draw it with.
-        const auto titlebar = [application, directory] {
-            const QString scheme = directory + QStringLiteral("/titulo.colors");
+        // Each palette has a file of its own, because KWin never reads the same one again.
+        const auto titlebar = [application, directory, marker] {
+            const QString scheme = directory + QStringLiteral("/titulo-%1.colors").arg(QString::fromLatin1(paletteRevision(marker)));
             if (!QFile::exists(scheme))
                 return;
             application->setProperty("KDE_COLOR_SCHEME_PATH", scheme);

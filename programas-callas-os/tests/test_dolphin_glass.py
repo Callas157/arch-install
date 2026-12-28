@@ -83,3 +83,31 @@ class DolphinGlassTests(unittest.TestCase):
                     **palette, 'accent': '#3daee9', 'highlight': '#88caff',
                 }, template=template))
             self.assertNotEqual(marker.read_text(), sunset)
+
+    def test_each_palette_gives_the_titlebar_a_file_of_its_own(self):
+        """KWin ignores a change inside a scheme that it already knows, so the titlebar kept the colour of the last theme."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            template = root / 'stock'
+            template.mkdir()
+            (template / 'KvArcDark.kvconfig').write_text(
+                '[%General]\n[GeneralColors]\n[Hacks]\n[Focus]\n[ItemView]\n[Toolbar]\n')
+            (template / 'KvArcDark.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+            schemes = root / 'data/color-schemes'
+            schemes.mkdir(parents=True)
+            theme = root / 'Kvantum/CallasOSGlassDolphin'
+            names = []
+            for name, tint in (('emerald', '#214238'), ('crimson', '#47272f'), ('black', '#2a2a2a')):
+                (schemes / f'Callas-{name}.colors').write_text('[Colors:Header]\nBackgroundNormal=6,6,6\n')
+                palette = {'id': name, 'background': '#252329', 'accent': '#f59e0b', 'highlight': '#ffbd63',
+                           'panel': tint, 'opacity': '.52'}
+                with patch('subprocess.run'), patch.dict('os.environ', {'XDG_DATA_HOME': str(root / 'data')}):
+                    self.assertTrue(DOLPHIN['configure'](root / 'Kvantum', palette, template=template))
+                revision = (theme / '.palette').read_text()
+                self.assertEqual(len(revision), 64, 'the Qt style reads 64 characters')
+                current = theme / f'titulo-{revision}.colors'
+                self.assertIn(','.join(map(str, bytes.fromhex(tint[1:]))), current.read_text())
+                names.append(current.name)
+            self.assertEqual(len(set(names)), 3)
+            # An open Dolphin may still use the last one; the older ones go away.
+            self.assertEqual({path.name for path in theme.glob('titulo*')}, set(names[1:]))
