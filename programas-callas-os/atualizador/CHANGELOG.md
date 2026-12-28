@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.0.19 — 2026-12-28
+
+- **Pausar atualizações da Central**: em Atualizar, escolha 7, 10, 15, 20, 25 ou 30 dias, ou marque o último dia no calendário.
+- **Silêncio durante a pausa**: a Central não procura versão nova, não avisa e não faz som, nem pelo ícone ao lado do relógio. No fim do prazo, ela volta sozinha.
+- **Retomar quando quiser**: clique em Atualizações pausadas, no topo, e depois em Retomar agora.
+- **O que continua igual**: Atualizar sistema e Atualizar programas funcionam normalmente quando você clicar.
+
 ## 4.0.18 — 2026-12-28
 
 - **Kernel e Driver de vídeo**: o nome na tela inicial agora é fixo, igual para placas NVIDIA, AMD e Intel. O botão de dentro também se chama Driver de vídeo.

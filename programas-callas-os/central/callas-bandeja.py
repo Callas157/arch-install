@@ -35,6 +35,7 @@ SYSTEM, COPY = Path('/usr/local/lib/callas-update'), DATA / 'callas-os/central' 
 REFS = 'https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack'
 PUBLISHED = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/programas-callas-os/atualizador/VERSION'
 INTERVAL = 60
+PAUSE_DAYS = 7, 30  # Shortest and longest pause of the new versions.
 ICON, ICON_NEW = 'callas-central-bandeja', 'callas-central-bandeja-nova'
 ITEM, MENU = '/StatusNotifierItem', '/MenuBar'
 WATCHER = 'org.kde.StatusNotifierWatcher'
@@ -113,6 +114,27 @@ def set_start_with_system(enabled):
     atomic(AUTOSTART, '[Desktop Entry]\nType=Application\nName=Central Callas OS\n'
            'Comment=Ícone da Central ao lado do relógio\n'
            f'Exec={program}\nIcon=callas-update\nTerminal=false\nOnlyShowIn=KDE;\nX-KDE-autostart-phase=2\n')
+
+
+def paused_until():
+    """When the notices of new versions come back, in seconds since 1970; 0 when they are not paused."""
+    until = read_json(SETTINGS).get('pausa_ate')
+    if type(until) not in (int, float):
+        return 0
+    # A clock that went back must not turn it into a pause without end. One hour more for daylight saving time.
+    return until if 0 < until - time.time() <= PAUSE_DAYS[1] * 86400 + 3600 else 0
+
+
+def set_pause(days):
+    """Pause for this many days, up to this same time of the last one. 0 ends the pause."""
+    settings = read_json(SETTINGS)
+    settings.pop('pausa_ate', None)
+    if days:
+        if not PAUSE_DAYS[0] <= days <= PAUSE_DAYS[1]:
+            raise ValueError('A pausa vai de 7 a 30 dias.')
+        now = time.localtime()
+        settings['pausa_ate'] = time.mktime((now.tm_year, now.tm_mon, now.tm_mday + days, *now[3:6], 0, 0, -1))
+    atomic(SETTINGS, json.dumps(settings) + '\n')
 
 
 # One icon per person: the lock says who has it.
@@ -451,6 +473,7 @@ class Tray:
         self.running = True
         self.notice_request = self.notice = None  # Question to the notification service and the notice it made.
         self.silent_until = 0
+        self.paused = bool(paused_until())
 
     @staticmethod
     def file_stamp():
@@ -464,7 +487,9 @@ class Tray:
 
     def new_version(self):
         current, unfinished = installed()
-        return self.published if self.published and (unfinished or newer(self.published, current)) else ''
+        if unfinished:
+            return self.published
+        return self.published if newer(self.published, current) and not paused_until() else ''
 
     @staticmethod
     def new_name(version):
@@ -538,7 +563,7 @@ class Tray:
 
     def announce(self):
         version = self.new_version()
-        if (newer(version, installed()[0]) and time.monotonic() >= self.silent_until and claim_notice(version)):
+        if (newer(version, installed()[0]) and not paused_until() and time.monotonic() >= self.silent_until and claim_notice(version)):
             self.notify(version)
 
     def notify(self, version):
@@ -634,7 +659,11 @@ class Tray:
 
     def check(self):
         self.next_check = time.monotonic() + INTERVAL
-        if self.query is None:
+        paused = bool(paused_until())
+        if paused != self.paused:
+            self.paused = paused
+            self.refresh()
+        if self.query is None and (not paused or installed()[1]):
             self.asked = None
             self.ask(REFS, 1024 * 1024)
 

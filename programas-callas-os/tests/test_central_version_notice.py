@@ -8,6 +8,7 @@ import runpy
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -369,6 +370,83 @@ class VersionNoticeTests(unittest.TestCase):
                     window.check_version()
                 self.assertTrue(window.update_button.isEnabled())
                 window.version_query = None
+
+    def test_pause_silences_the_central_until_the_day_chosen(self):
+        for module in (gui, portable_gui):
+            with patch.object(module, 'TRAY_HELPER', ROOT / 'central/callas-bandeja.py'):
+                tray = module.load_tray()
+                for path in (tray.ANNOUNCED, tray.SETTINGS):
+                    self.assertTrue(path.is_relative_to(STATE.name))
+                    self.addCleanup(path.unlink, missing_ok=True)
+                tray.ANNOUNCED.unlink(missing_ok=True); tray.SETTINGS.unlink(missing_ok=True)
+                window = self.window(module); window.resize(1200, 800)
+                window.show_published('3.51.0')
+                window.show_panel(module.PausePanel)
+                panel = window.panels['PausePanel']
+                self.assertTrue(wait_for(lambda: panel.isVisible() and not panel.state.isVisible(), 2000))
+                self.assertEqual(list(panel.choices), [7, 10, 15, 20, 25, 30])
+                panel.choices[15].click(); panel.apply.click()
+                self.assertAlmostEqual(tray.paused_until() - time.time(), 15 * 86400, delta=3700)
+                self.assertEqual((window.update_button.text(), window.update_button.objectName(), window.published),
+                                 ('Atualizações pausadas', 'quiet', None))
+                self.assertTrue(panel.state.isVisible())
+                with patch.object(module.QProcess, 'start') as start, patch.object(module, 'announce_version') as notice:
+                    window.version_timer.timeout.emit()
+                    window.check_version()
+                    tray.claim_notice('3.52.0'); window.read_known_version()
+                    # The button at the top, and an old notice still on the screen, lead to the pause.
+                    for ask in (window.update_button.click, window.update_now):
+                        window.show_cover(); ask()
+                        self.assertEqual(window.open_panel, 'PausePanel')
+                    start.assert_not_called(); notice.assert_not_called()
+                self.assertEqual(window.update_button.text(), 'Atualizações pausadas')
+                self.assertTrue(window.update_button.isEnabled())
+                self.assertFalse(window.notice.isVisibleTo(window))
+                # The day arrives, and everything comes back alone.
+                with patch.object(module.QProcess, 'start') as start, patch('time.time', return_value=time.time() + 16 * 86400):
+                    window.version_timer.timeout.emit()
+                    start.assert_called_once()
+                self.assertEqual(window.paused_until, 0)
+                window.version_query = None
+                window.follow_pause()
+                with patch.object(module.QProcess, 'start') as start:
+                    window.panels['PausePanel'].resume.click()
+                    start.assert_called_once()
+                window.version_query = None
+                self.assertEqual(window.update_button.text(), 'Nova versão 3.52.0')
+
+    def test_pause_made_while_github_answers_wins(self):
+        with patch.object(gui, 'TRAY_HELPER', ROOT / 'central/callas-bandeja.py'), tempfile.TemporaryDirectory() as temporary:
+            settings = gui.load_tray().SETTINGS
+            self.addCleanup(settings.unlink, missing_ok=True)
+            window = self.window()
+            fake = Path(temporary) / 'curl'
+            fake.write_text('#!/bin/sh\nsleep 0.2; echo 3.60.0\n'); fake.chmod(0o755)
+            original = gui.QProcess.start
+            with patch.object(gui.QProcess, 'start', lambda process, program, arguments: original(
+                    process, str(fake) if program == 'curl' else program, arguments)):
+                window.check_version(asked=True)
+                self.assertEqual(window.pause_updates(7), '')
+                self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
+            self.assertEqual(window.update_button.text(), 'Atualizações pausadas')
+            self.assertTrue(window.update_button.isEnabled())
+
+    def test_calendar_offers_only_from_7_to_30_days(self):
+        real = gui.QDate
+        for today in ((2026, 12, 28), (2027, 1, 31), (2028, 2, 29), (2027, 2, 1), (2026, 10, 31)):
+            with self.subTest(today=today), patch.object(gui, 'QDate', wraps=real) as date:
+                date.currentDate.return_value = start = real(*today)
+                calendar = gui.MiniCalendar(); calendar.show_days(7)
+                chosen = []; calendar.chosen.connect(chosen.append)
+                while calendar.before.isEnabled(): calendar.before.click()
+                while True:
+                    for button in calendar.days:
+                        if button.isEnabled(): button.click()
+                    if not calendar.after.isEnabled(): break
+                    calendar.after.click()
+                self.assertEqual(chosen, list(range(7, 31)))
+                calendar.show_days(30)
+                self.assertEqual([button.text() for button in calendar.days if button.isChecked()], [str(start.addDays(30).day())])
 
     def test_version_comes_from_the_newest_commit_and_is_downloaded_once(self):
         window = self.window()

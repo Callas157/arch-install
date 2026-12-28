@@ -1,4 +1,5 @@
 """Settings of the Central and its icon beside the clock, on a private D-Bus."""
+import json
 import configparser
 import importlib.util
 import os
@@ -77,6 +78,28 @@ class ChoiceTests(Folder):
         for text in ('', '[]', '{"segundo_plano": "sim"}', '{'):
             self.tray.atomic(self.tray.SETTINGS, text)
             self.assertFalse(self.tray.background())
+
+    def test_pause_goes_from_7_to_30_days_and_keeps_the_other_choices(self):
+        tray = self.tray
+        tray.set_background(True)
+        self.assertEqual(tray.paused_until(), 0)
+        for days in (7, 30):
+            tray.set_pause(days)
+            self.assertAlmostEqual(tray.paused_until() - time.time(), days * 86400, delta=3700)
+        for days in (6, 31, -1):
+            with self.assertRaises(ValueError):
+                tray.set_pause(days)
+        self.assertTrue(tray.paused_until())
+        tray.set_background(True)
+        self.assertTrue(tray.paused_until())
+        with patch.object(tray.time, 'time', return_value=time.time() - 5 * 86400):
+            self.assertEqual(tray.paused_until(), 0)  # The clock went back.
+        tray.set_pause(0)
+        self.assertEqual(tray.paused_until(), 0)
+        self.assertTrue(tray.background())
+        for value in ('"x"', 'true', 'null', '1', 'NaN', 'Infinity'):
+            tray.atomic(tray.SETTINGS, '{"pausa_ate": %s}' % value)
+            self.assertEqual(tray.paused_until(), 0)
 
     def test_messages_survive_the_round_trip(self):
         tray = self.tray
@@ -291,6 +314,25 @@ class IconTests(Folder):
         self.publish('4.0.1')
         self.assertEqual(self.notification()[3], 'Nova atualização da Central Callas OS')
         self.assertIn('Atualizar a Central', self.labels())
+
+    def test_pause_keeps_the_icon_quiet_and_the_end_brings_the_notice(self):
+        self.client.ask('RequestName', 'su', (self.tray.NOTICES, 4))
+        self.publish('3.81.0')
+        self.quick_start()
+        self.notification()
+        self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON_NEW))
+        with patch.dict(os.environ, self.environment):
+            self.tray.set_pause(7)
+        self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON))
+        self.assertEqual(list(self.labels()), ['Abrir a Central', 'Configurações', 'Sair'])
+        self.publish('3.82.0')
+        time.sleep(2.5)
+        self.item()
+        self.assertFalse(self.notices())
+        settings = json.loads(self.tray.SETTINGS.read_text())
+        self.tray.atomic(self.tray.SETTINGS, json.dumps({**settings, 'pausa_ate': time.time() + 1}))
+        self.assertIn('3.82.0', self.notification()[4])
+        self.assertIn('Atualizar para a versão 3.82.0', self.labels())
 
     def test_notice_that_nobody_showed_is_tried_again(self):
         self.tray.claim_notice('3.81.0')

@@ -151,7 +151,7 @@ if __name__ == '__main__' and __spec__ is None:
                               str(compiled_folder()), *sys.argv[1:]])
 
 from shiboken6 import isValid
-from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QFileSystemWatcher, QProcess, QProcessEnvironment, QVariantAnimation, QEasingCurve
+from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QDate, QDateTime, QLocale, QFileSystemWatcher, QProcess, QProcessEnvironment, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QBrush, QImage, QRadialGradient, QRegion
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
@@ -175,6 +175,8 @@ GLASS_SDDM_AFTER_LEGACY = GLASS_SDDM.with_name('99-callas-os-glass.conf')
 PUBLISHED_REFS = 'https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack'
 PUBLISHED_VERSION = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/programas-callas-os/atualizador/VERSION'
 VERSION_INTERVAL = 60 * 1000
+PAUSE_LIMITS = 7, 30  # Days; the same of PAUSE_DAYS in callas-bandeja.py.
+PAUSE_CHOICES = 7, 10, 15, 20, 25, 30
 REOPENED_AS = 'CALLAS_CENTRAL_REABERTA'  # How the window was when it reopened after an update.
 REOPENED_AT = 'CALLAS_CENTRAL_PAGINA'  # The page the person was in before that update.
 PORTABLE = Path(__file__).resolve().with_name('portable.json').is_file()
@@ -701,6 +703,7 @@ def option_icon(name, color='#88caff'):
         'preferences-desktop-theme': '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4 2 2 0 0 1 1-3h3a3 3 0 0 0 3-3 9 9 0 0 0-9-8zM7 11h.1m3-4h.1m5 0h.1m3 3h.1"/>',
         'windows': '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 4v16M12 11h10"/>',
         'computer': '<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8m-4-5v5"/>',
+        'media-playback-pause': '<circle cx="12" cy="12" r="9"/><path d="M9.500 8.500v7m5-7v7"/>',
         'cpu': '<rect x="6" y="6" width="12" height="12" rx="2.500"/><rect x="10" y="10" width="4" height="4" rx="1"/><path d="M9.500 6V3m5 3V3m-5 18v-3m5 3v-3M6 9.500H3m3 5H3m18-5h-3m3 5h-3"/>',
         'graphics-card': '<path d="M2.500 4.500v15M2.500 7H20a1.500 1.500 0 0 1 1.500 1.500v7A1.500 1.500 0 0 1 20 17H2.500M7 17v2.500h7V17"/><circle cx="8.500" cy="12" r="2.500"/><circle cx="16" cy="12" r="2.500"/>',
         'tools-wizard': '<path d="m3 19 13-13 3 3L6 22zM13 9l3 3M18 2v3m-1-2h3M21 13v3m-2-2h4"/>',
@@ -3174,6 +3177,13 @@ CENTRAL_STYLE = '''
     QPushButton#cardRemove { background: transparent; border-color: #2a3035;
         padding: 7px 0px; text-align: center; }
     QPushButton#cardRemove:hover, QPushButton#cardRemove:focus { background: #3a1a25; border-color: #c06a7c; }
+    QPushButton#pauseDays { text-align: center; font-size: 15px; font-weight: 600; }
+    QPushButton#pauseDays:hover, QPushButton#pauseDays:focus { border-color: #57cff4; }
+    QPushButton#pauseDays:checked { background: #102a40; border-color: #57cff4; color: #d2f3ff; }
+    QPushButton#monthDay { text-align: center; padding: 0; font-size: 13px; border-color: transparent; border-radius: 7px; background: transparent; }
+    QPushButton#monthDay:hover, QPushButton#monthDay:focus { border-color: #57cff4; }
+    QPushButton#monthDay:disabled { color: #46525e; background: transparent; }
+    QPushButton#monthDay:checked { background: #57cff4; color: #031419; font-weight: 700; }
     QPushButton#filter { background: transparent; border-color: transparent; color: #aeb8c2; padding: 8px 12px; }
     QPushButton#filter:hover, QPushButton#filter:focus { border-color: #287b9e; }
     QPushButton#filter:checked { background: #102a40; border-color: #287b9e; color: #d2f3ff; }
@@ -3679,6 +3689,122 @@ class DisksPanel(CardsPanel):
         self.changing = True
         self.run((EXTRAS_HELPER, action, disk['uuid'], *name),
                  lambda output: self.refresh(output.strip().splitlines()[-1] if output.strip() else 'Concluído.'))
+
+
+class MiniCalendar(QWidget):
+    """One month at a time. Only the days in which the pause can end are lit."""
+    chosen = Signal(int)  # Days from today.
+
+    def __init__(self):
+        super().__init__()
+        self.locale_ = QLocale(QLocale.Portuguese, QLocale.Brazil)
+        self.setFixedWidth(7 * 38)
+        grid = QGridLayout(self); grid.setContentsMargins(0, 0, 0, 0); grid.setSpacing(2)
+        self.before, self.after = (QPushButton(text, objectName='monthDay') for text in ('‹', '›'))
+        for button in (self.before, self.after): button.setStyleSheet('font-size: 20px;')
+        self.name = QLabel('', objectName='noteTitle'); self.name.setAlignment(Qt.AlignCenter)
+        for button, name, column, step in ((self.before, 'Mês anterior', 0, -1), (self.after, 'Próximo mês', 6, 1)):
+            button.setAccessibleName(name); button.setToolTip(name); button.setFixedSize(36, 28)
+            button.clicked.connect(lambda _checked=False, step=step: self.show_month(self.month.addMonths(step)))
+            grid.addWidget(button, 0, column)
+        grid.addWidget(self.name, 0, 1, 1, 5)
+        for column, text in enumerate(('D', 'S', 'T', 'Q', 'Q', 'S', 'S')):
+            label = QLabel(text, objectName='factName'); label.setAlignment(Qt.AlignCenter)
+            grid.addWidget(label, 1, column)
+        self.days = []
+        for index in range(42):
+            button = QPushButton(objectName='monthDay'); button.setCheckable(True); button.setFixedSize(36, 28)
+            button.clicked.connect(lambda _checked=False, index=index: self.chosen.emit(
+                self.today.daysTo(self.first.addDays(index))))
+            grid.addWidget(button, 2 + index // 7, index % 7)
+            self.days.append(button)
+
+    def show_days(self, days):
+        """Mark the day in which a pause of this many days ends."""
+        self.today = QDate.currentDate()
+        self.last = self.today.addDays(days)
+        self.show_month(self.last)
+
+    def show_month(self, day):
+        month = self.month = QDate(day.year(), day.month(), 1)
+        self.first = month.addDays(-(month.dayOfWeek() % 7))
+        self.name.setText(f'{self.locale_.monthName(month.month())} de {month.year()}')
+        shortest, longest = (self.today.addDays(days) for days in PAUSE_LIMITS)
+        self.before.setEnabled(month > shortest)
+        self.after.setEnabled(month.addMonths(1) <= longest)
+        for index, button in enumerate(self.days):
+            date = self.first.addDays(index)
+            inside = date.month() == month.month()
+            button.setText(str(date.day()) if inside else '')
+            button.setEnabled(inside and shortest <= date <= longest)
+            button.setChecked(inside and date == self.last)
+            button.setAccessibleName(day_name(date) if inside else '')
+
+
+def day_name(date):
+    return f'{date.day()}{"º" if date.day() == 1 else ""} de {QLocale(QLocale.Portuguese, QLocale.Brazil).monthName(date.month())}'
+
+
+class PausePanel(CardsPanel):
+    """How long the Central stays without looking for new versions of itself."""
+    def __init__(self, parent=None):
+        super().__init__('Pausar atualizações', parent,
+                         'Sem versão nova, sem aviso e sem som. No fim, volta sozinha.')
+        self.content.removeWidget(self.feedback)
+        state = self.state = QFrame(objectName='noteCard')
+        row = QHBoxLayout(state); row.setContentsMargins(16, 12, 16, 12); row.setSpacing(12)
+        self.until = words('', 'noteLead'); row.addWidget(self.until, 1)
+        self.resume = QPushButton('Retomar agora'); row.addWidget(self.resume)
+        self.resume.clicked.connect(lambda: self.save(0))
+        self.content.insertWidget(2, state)
+        card, _tag = self.add_card('Escolha os dias')
+        grid = QGridLayout(); grid.setSpacing(8); card.addLayout(grid)
+        self.choices = {}
+        for index, days in enumerate(PAUSE_CHOICES):
+            button = self.choices[days] = QPushButton(f'{days} dias', objectName='pauseDays')
+            button.setCheckable(True); button.setMinimumHeight(52)
+            button.clicked.connect(lambda _checked=False, days=days: self.choose(days))
+            grid.addWidget(button, index // 3, index % 3)
+        card.addStretch()
+        self.summary = words('', 'noteLead'); card.addWidget(self.summary)
+        self.apply = QPushButton(objectName='install'); self.apply.setStyleSheet('padding: 10px 22px;')
+        self.apply.clicked.connect(lambda: self.save(self.days))
+        row = QHBoxLayout(); row.addWidget(self.apply); row.addStretch(); card.addLayout(row)
+        card, _tag = self.add_card('Ou marque o último dia')
+        self.calendar = MiniCalendar(); self.calendar.chosen.connect(self.choose)
+        card.addWidget(self.calendar, alignment=Qt.AlignHCenter)
+        card.addStretch()
+        self.arrange()
+        self.content.addWidget(self.feedback)
+        note = words('Vale só para a Central. Atualizar sistema e Atualizar programas continuam funcionando quando você clicar.',
+                     'subtitle')
+        self.content.addWidget(note)
+        self.content.addStretch(1)
+        self.choose(PAUSE_CHOICES[0])
+        # The window that holds this panel is only known after it is built.
+        QTimer.singleShot(0, self, self.refresh)
+
+    def choose(self, days):
+        self.days = days
+        for value, button in self.choices.items(): button.setChecked(value == days)
+        self.calendar.show_days(days)
+        self.day = self.calendar.today
+        self.summary.setText(f'{days} dias, até {day_name(self.calendar.last)}.')
+
+    def refresh(self):
+        until = self.controller.paused_until
+        self.state.setVisible(bool(until))
+        if until: self.until.setText('Pausadas até ' + pause_end(until, True) + '.')
+        self.apply.setText('Mudar o prazo' if until else 'Pausar')
+        if self.day != QDate.currentDate(): self.choose(self.days)  # It stayed open past midnight.
+
+    def save(self, days):
+        self.feedback.setText(self.controller.pause_updates(days))
+
+
+def pause_end(until, hour=False):
+    moment = QDateTime.fromSecsSinceEpoch(int(until))
+    return day_name(moment.date()) + (moment.toString(", 'às' HH:mm") if hour else '')
 
 
 def words(text='', name='programText'):
@@ -6254,6 +6380,7 @@ SEARCH_ACTIONS = {'abrir', 'atualizar', 'baixar', 'configurar', 'desinstalar', '
 # What a person may call each tool, besides its name and description.
 SEARCH_WORDS = {
     'Atualizar sistema': 'atualizacao update upgrade distro bazzite fedora arch versao',
+    'Pausar atualizações': 'parar adiar silenciar aviso notificacao som barulho dias calendario retomar central',
     'Limpeza segura': 'limpar cache lixo temporarios memoria espaco',
     'Diagnóstico': 'erro problema relatorio informacoes logs tpm secure boot placa',
     'Espaço, backups e VMs': 'diagnostico copias maquinas virtuais iso boxes relatorio disco cheio',
@@ -6829,12 +6956,14 @@ class Cover(QWidget):
 
 CARE_AREA = 'Limpeza e manutenção'
 VIDEO_AREA = 'Kernel e Driver de vídeo'
+PAUSE_TEXT = 'A Central sem avisos por 7 a 30 dias'
 
 
 class AreaPage(QWidget):
     """What is inside one area, under the same light of the first screen."""
     colors = GLOW
-    results = None  # Where the tools of this area open and tell what they did, when it has this place.
+    results = None  # Where the tools of this area open, when it has this place.
+    tells = False  # What its operations did is also told there.
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -6988,16 +7117,19 @@ class Window(QWidget):
             button.setObjectName('navItem'); button.setIconSize(QSize(18, 18)); button.setAccessibleName(name)
             strip.addWidget(button)
         self.published = None
+        self.paused_until = 0
         self.update_wanted = self.update_waiting = False
         self.update_button = QPushButton('Procurar atualização', objectName='quiet')
-        self.update_button.setToolTip(
+        self.update_hint = (
             'Atualiza só a Central. O sistema e os programas não mudam.' if PORTABLE else
             'Atualiza a Central, os temas e as configurações do Callas OS. O kernel e o driver NVIDIA não mudam.')
+        self.update_button.setToolTip(self.update_hint)
         self.update_button.clicked.connect(self.request_update)
         strip.addWidget(self.update_button)
         # Open or minimized, the button finds a new version by itself.
         self.version_timer = QTimer(self); self.version_timer.setInterval(VERSION_INTERVAL)
         self.version_timer.timeout.connect(self.watch_version); self.version_timer.start()
+        self.follow_pause()
         self.follow_known_version()
         # The first screen and, over it, the area that is open.
         self.home_page = QStackedWidget(); self.pages.addWidget(self.home_page)
@@ -7037,6 +7169,7 @@ class Window(QWidget):
             self.cover.plates.append(Plate(title, description, len(self.cover.plates) < 3, slot, self.cover))
         self.setTabOrder(self.search, self.cover.plates[0])
         for before, after in zip(self.cover.plates, self.cover.plates[1:]): self.setTabOrder(before, after)
+        self.show_pause()
         self.home_page.currentChanged.connect(self.place_live)
         self.pages.currentChanged.connect(self.place_live)
         self.prepare_readings()
@@ -7077,8 +7210,9 @@ class Window(QWidget):
         tray = QWidget(); tray.setMaximumWidth(780 if title == VIDEO_AREA else 1180); tray.setLayout(grid); grid.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout(); row.addStretch(1); row.addWidget(tray, 1000); row.addStretch(1)
         layout.addLayout(row)
-        if title in (CARE_AREA, VIDEO_AREA):
+        if title in ('Atualizar', CARE_AREA, VIDEO_AREA):
             # What the tools of this area do and find is shown here, without going to the history.
+            page.tells = title != 'Atualizar'  # Updating the system is long and stays in the history.
             results = page.results = QFrame(objectName='card'); results.setMaximumWidth(1180); results.hide()
             inside = QVBoxLayout(results); inside.setContentsMargins(0, 0, 0, 0)
             row = QHBoxLayout(); row.addStretch(1); row.addWidget(results, 1000); row.addStretch(1)
@@ -7095,7 +7229,7 @@ class Window(QWidget):
     def result_area(self):
         """The area that shows by itself the operation of this moment; '' when only the history does."""
         tile = self.tile_of(self.action)
-        return tile.area if tile is not None and self.areas[tile.area].results is not None and not self.from_top else ''
+        return tile.area if tile is not None and self.areas[tile.area].tells and not self.from_top else ''
 
     def show_panel(self, kind):
         """What a tool has to choose or to show, below the tools of its area."""
@@ -7288,7 +7422,8 @@ class Window(QWidget):
             ('Atualizar', (
                 ('Atualizar sistema', 'system-upgrade', 'O sistema e os programas nativos, juntos', run('sistema')),
                 ('Atualizar programas', 'applications-all', 'Mostra só o que tem versão nova',
-                 lambda _checked=False: self.open_updates()))),
+                 lambda _checked=False: self.open_updates()),
+                *((('Pausar atualizações', 'media-playback-pause', PAUSE_TEXT, panel(PausePanel)),) if TRAY_HELPER.is_file() else ()))),
             (VIDEO_AREA, video),
             (CARE_AREA, (
                 ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
@@ -7801,9 +7936,45 @@ class Window(QWidget):
         wide = self.width() >= 830
         self.gear.setText('Configurações' if wide else '')
         self.history_button.setText(('Em andamento' if self.process is not None else 'Histórico') if wide else '')
-        self.update_button.setText('Atualizar' if not wide else
-                                   self.published_label if self.published else 'Procurar atualização')
+        self.update_button.setText(('Atualizações pausadas' if wide else 'Pausadas') if self.paused_until else
+                                   'Atualizar' if not wide else self.published_label if self.published else 'Procurar atualização')
         for layout in (self.strip.layout(), self.titlebar.layout()): layout.activate()
+
+    def follow_pause(self):
+        """Read the pause chosen by the person; True while the Central keeps quiet about new versions."""
+        tray = load_tray()
+        # An update that stopped halfway still has to be finished.
+        until = tray.paused_until() if tray is not None and not unfinished_update() else 0
+        if until != self.paused_until:
+            self.paused_until = until
+            self.show_published(None if until else self.published)
+            self.show_pause()
+        return bool(until)
+
+    def show_pause(self):
+        """The pause in the button at the top, in its tool and in its panel."""
+        until = self.paused_until
+        self.update_button.setToolTip(f'Pausadas até {pause_end(until, True)}. Clique para retomar.' if until else self.update_hint)
+        for tile in getattr(self, 'buttons', ()):
+            if PausePanel.__name__ in tile.panels:
+                tile.description = f'Pausadas até {pause_end(until)}' if until else PAUSE_TEXT
+                tile.set_state(tile.state, tile.message, tile.percent)
+        panel = getattr(self, 'panels', {}).get(PausePanel.__name__)
+        if panel is not None: panel.refresh()
+
+    def pause_updates(self, days):
+        """Pause for these days, or resume with 0. Returns what went wrong, or ''."""
+        if days and unfinished_update():
+            return 'Uma atualização parou no meio. Termine em Continuar atualização e depois pause.'
+        tray = load_tray()
+        try: tray.set_pause(days)
+        except (OSError, OverflowError) as error:
+            return f'Não foi possível salvar: {getattr(error, "strerror", None) or error}'
+        if not self.follow_pause():
+            self.read_known_version()
+            self.check_version()
+        if tray.background(): start_tray(tray)  # The icon beside the clock follows at once.
+        return ''
 
     def request_update(self):
         """The button at the top: look for a version or, when it already shows one, update."""
@@ -7875,17 +8046,24 @@ class Window(QWidget):
             self.known_watcher.addPath(path)
         try: version = self.known_version.read_text(encoding='utf-8').strip()
         except (OSError, UnicodeError): return
+        if self.paused_until: return
         if newer_version(version, self.published or installed_version()) and newer_version(version, installed_version()):
             self.show_published(version)
 
     def watch_version(self):
-        if self.process is None:
+        paused = self.follow_pause()
+        if paused: self.show_pause()  # The days of an open panel change at midnight.
+        if self.process is None and not paused:
             self.check_version(quiet=True)
 
     def check_version(self, asked=False, quiet=False):
         """Ask GitHub, without blocking the window, whether a newer Central exists.
 
         A quiet check, made with the window already in use, also shows the notice of KDE."""
+        if self.follow_pause():
+            self.update_wanted = False
+            if asked: self.show_panel(PausePanel)
+            return
         running = self.version_query is not None
         self.version_asked = asked or (running and self.version_asked)
         self.version_quiet = quiet and (not running or self.version_quiet)
@@ -7923,6 +8101,9 @@ class Window(QWidget):
             if code == 0 and commit:
                 self.version_seen = (commit, published)
             self.update_button.setEnabled(self.process is None)
+            if self.follow_pause():  # Paused while GitHub was answering.
+                self.update_wanted = False
+                return
             # Without internet, the Central opens normally and asks another time.
             if code == 0 and (newer_version(published, installed_version()) or unfinished_update()):
                 if published != self.published:
@@ -7990,7 +8171,7 @@ class Window(QWidget):
         # Up to 4.0.16, the disks had a mark of their own and the other panels were pages.
         panel = 'DisksPanel' if place.get('storage') else place.get('panel') or name
         panel = next((kind for kind in (KernelDialog, NvidiaDialog, AmdDialog, IntelDialog, MesaDialog, SystemKernel,
-                                        SystemDriver, DisksPanel, GamesPage) if kind.__name__ == panel), None)
+                                        SystemDriver, DisksPanel, GamesPage, PausePanel) if kind.__name__ == panel), None)
         if panel is not None:
             self.show_panel(panel)
             return
