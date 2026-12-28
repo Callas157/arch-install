@@ -73,9 +73,9 @@ class UpdaterGuiTests(unittest.TestCase):
                 gui.Window, 'show_panel',
             ) as show_panel:
                 window = gui.Window()
-                button = next(button for button in window.buttons if button.text() == f'Driver {vendor}')
+                button = next(button for button in window.buttons if button.text() == 'Driver de vídeo')
                 button.click()
-                self.assertEqual(window.video_area, f'Kernel e Driver {vendor}')
+                self.assertIn('Kernel e Driver de vídeo', [plate.text() for plate in window.cover.plates])
                 self.assertIs(show_panel.call_args.args[0], page)
                 window.close()
 

@@ -44,7 +44,7 @@ class NavigationTests(unittest.TestCase):
                     window.resize(*size); APP.processEvents()
                     cover = window.cover
                     self.assertEqual([plate.text() for plate in cover.plates], [
-                        'Atualizar', 'Programas', 'Aparência', window.video_area, 'Monitores e janelas', 'Limpeza e manutenção'])
+                        'Atualizar', 'Programas', 'Aparência', gui.VIDEO_AREA, 'Monitores e janelas', 'Limpeza e manutenção'])
                     places = [cover.title.geometry() if cover.look == 'colunas' else cover.search.geometry(),
                               cover.instruments.geometry(), *(plate.geometry() for plate in cover.plates)]
                     for index, place in enumerate(places):
@@ -195,7 +195,7 @@ class NavigationTests(unittest.TestCase):
                 bar = [(b.text(), b.isVisible(), b.geometry()) for b in window.strip.findChildren(gui.QPushButton)]
                 plates = [(plate.text(), plate.geometry()) for plate in window.cover.plates]
                 groups = {heading: [tool[:2] for tool in tools] for heading, tools in window.workstation_tools()}
-                video = [tool[0] for tool in groups.pop(window.video_area)]
+                video = [tool[0] for tool in groups.pop(gui.VIDEO_AREA)]
                 care = groups['Limpeza e manutenção']
                 groups['Limpeza e manutenção'] = [*care[:2], care[-1]]
                 look = gui.AppearancePage(window)
@@ -204,7 +204,7 @@ class NavigationTests(unittest.TestCase):
         native, native_video = screen(False)
         other, other_video = screen(True)
         self.assertEqual(native, other)
-        self.assertEqual((native_video, other_video), (['Kernel Linux', 'Driver NVIDIA'], ['Kernel Linux', 'Driver de vídeo']))
+        self.assertEqual((native_video, other_video), (['Kernel Linux', 'Driver de vídeo'], ['Kernel Linux', 'Driver de vídeo']))
 
     def test_what_left_the_first_screen_of_callas_os_is_still_reachable(self):
         window = gui.Window()
@@ -243,8 +243,7 @@ class NavigationTests(unittest.TestCase):
     def test_two_video_cards_share_one_button(self):
         with patch.object(gui, 'graphics_vendors', return_value=('AMD', 'NVIDIA')):
             window = gui.Window(); window.show()
-        self.assertEqual(window.video_area, 'Kernel e Driver de vídeo')
-        with patch.object(window, 'show_panel') as opened:
+        with patch.object(gui, 'graphics_vendors', return_value=('AMD', 'NVIDIA')), patch.object(window, 'show_panel') as opened:
             next(t for t in window.buttons if t.text() == 'Driver de vídeo').click()
             self.assertEqual([b.text() for b in window.notice.buttons], ['AMD', 'NVIDIA', 'Cancelar'])
             window.notice.buttons[1].click()
@@ -257,7 +256,7 @@ class NavigationTests(unittest.TestCase):
             tile = lambda name: next(t for t in window.buttons if t.text() == name)
             for name, kind, action, confirmed in (
                     ('Kernel Linux', gui.KernelDialog, 'kernel:7.3-1', True), ('Kernel Linux', gui.KernelDialog, 'eac-setup', True),
-                    ('Driver NVIDIA', gui.NvidiaDialog, 'nvidia:620.1', True),
+                    ('Driver de vídeo', gui.NvidiaDialog, 'nvidia:620.1', True),
                     ('Diagnóstico de jogo', gui.GamesPage, 'games:1', False), ('Armazenamento', gui.DisksPanel, 'disks', True)):
                 with self.subTest(name=name, action=action):
                     page = window.areas[tile(name).area]

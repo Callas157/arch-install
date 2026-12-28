@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.18 — 2026-12-28
+
+- **Kernel e Driver de vídeo**: o nome na tela inicial agora é fixo, igual para placas NVIDIA, AMD e Intel. O botão de dentro também se chama Driver de vídeo.
+- **As opções continuam as da sua placa**: ao clicar em Driver de vídeo, a Central reconhece a placa e abre o que serve para ela.
+
 ## 4.0.17 — 2026-12-28
 
 - **Kernel e Driver NVIDIA**: é o novo nome de Jogos e vídeo na tela inicial, com ícone próprio. Em computadores com placa AMD ou Intel, o nome acompanha a placa.

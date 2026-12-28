@@ -166,7 +166,7 @@ class VersionNoticeTests(unittest.TestCase):
                       lambda window: window.open_page(type(window).__init__.__globals__['WindowsPage']),
                       lambda window: window.show_panel(type(window).__init__.__globals__['GamesPage'])]
         for module in (gui, portable_gui):
-            pages = everywhere + ([lambda window: window.open_area(window.video_area), lambda window: window.show_panel(gui.KernelDialog),
+            pages = everywhere + ([lambda window: window.open_area(gui.VIDEO_AREA), lambda window: window.show_panel(gui.KernelDialog),
                                    lambda window: window.show_panel(gui.NvidiaDialog)] if module is gui else
                                   [lambda window: window.show_panel(portable_gui.SystemKernel)] * 3)
             if module is portable_gui: pages = pages[1::3]
@@ -211,9 +211,10 @@ class VersionNoticeTests(unittest.TestCase):
 
     def test_places_of_the_previous_version_still_open(self):
         window = self.window()
-        for place, area, panel in (({'area': 'Jogos e vídeo', 'storage': False}, window.video_area, ''),
+        for place, area, panel in (({'area': 'Kernel e Driver NVIDIA', 'panel': ''}, gui.VIDEO_AREA, ''),
+                                   ({'area': 'Jogos e vídeo', 'storage': False}, gui.VIDEO_AREA, ''),
                                    ({'area': gui.CARE_AREA, 'storage': True}, gui.CARE_AREA, 'DisksPanel'),
-                                   ({'page': 'KernelDialog', 'category': 'home'}, window.video_area, 'KernelDialog'),
+                                   ({'page': 'KernelDialog', 'category': 'home'}, gui.VIDEO_AREA, 'KernelDialog'),
                                    ({'page': 'GamesPage', 'category': 'home'}, gui.CARE_AREA, 'GamesPage')):
             with patch.object(gui.QProcess, 'start'):
                 window.show_cover(); window.return_to(json.dumps(place))

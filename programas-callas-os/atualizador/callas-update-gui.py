@@ -6260,6 +6260,7 @@ SEARCH_WORDS = {
     'Pacotes órfãos': 'diagnostico sobra dependencias limpar remover',
     'Reparar Callas OS': 'diagnostico conserto erro problema arquivos faltando',
     'Kernel Linux': 'nucleo cachyos lts zen anticheat eac fortnite secure boot tpm',
+    'Driver de vídeo': 'nvidia amd intel arc radeon geforce mesa vulkan placa gpu',
     'Atualizar programas': 'atualizacao aplicativos flatpak flatpaks flathub todos versao nova',
     'Desinstalar aplicativos': 'remover apagar excluir programas',
     'Diagnóstico de jogo': 'jogos travou fechou logs steam proton registros',
@@ -6606,8 +6607,7 @@ AREA_ICONS = {
     'Atualizar': '<path d="M12 15V4m-4.500 4.500L12 4l4.500 4.500"/><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
     'Programas': '<rect x="3.500" y="3.500" width="7" height="7" rx="2"/><rect x="13.500" y="3.500" width="7" height="7" rx="2"/><rect x="3.500" y="13.500" width="7" height="7" rx="2"/><path d="M17 13.500v7M13.500 17h7"/>',
     'Aparência': '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4 2 2 0 0 1 1-3h3a3 3 0 0 0 3-3 9 9 0 0 0-9-8z"/><path d="M7.500 11h.01M10.500 7.200h.01M15 7.500h.01"/>',
-    # With the name of the video card after it.
-    'Kernel e Driver': '<rect x="6" y="6" width="12" height="12" rx="2.500"/><path d="M12.700 8.700 10 12.300h4l-2.700 3.400M9.500 6V3m5 3V3m-5 18v-3m5 3v-3M6 9.500H3m3 5H3m18-5h-3m3 5h-3"/>',
+    'Kernel e Driver de vídeo': '<rect x="6" y="6" width="12" height="12" rx="2.500"/><path d="M12.700 8.700 10 12.300h4l-2.700 3.400M9.500 6V3m5 3V3m-5 18v-3m5 3v-3M6 9.500H3m3 5H3m18-5h-3m3 5h-3"/>',
     'Monitores e janelas': '<rect x="2.500" y="4" width="19" height="13" rx="2"/><path d="M12 4v13M8.500 20.500h7M12 17v3.500"/>',
     'Limpeza e manutenção': '<path d="M12 3l7.500 2.800v5.400c0 4.600-3 8-7.500 9.800-4.500-1.800-7.500-5.200-7.500-9.800V5.800z"/><path d="M8.500 12l2.500 2.500 4.500-5"/>',
 }
@@ -6673,7 +6673,7 @@ class Plate(QPushButton):
         self.setCursor(Qt.PointingHandCursor)
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="76" height="76" viewBox="0 0 24 24"><g fill="none" stroke="'
                f'{"#8fdcfc" if left else "#b9adff"}" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">'
-               f'{AREA_ICONS.get(title) or AREA_ICONS[VIDEO_AREA]}</g></svg>')
+               f'{AREA_ICONS[title]}</g></svg>')
         self.glyph = QPixmap(); self.glyph.loadFromData(svg.encode(), 'SVG')
         self.clicked.connect(lambda _checked=False: slot())
 
@@ -6828,13 +6828,7 @@ class Cover(QWidget):
 
 
 CARE_AREA = 'Limpeza e manutenção'
-VIDEO_AREA = 'Kernel e Driver'
-
-
-def video_area():
-    """The area of the kernel says which driver this computer has."""
-    vendors = graphics_vendors()
-    return f'{VIDEO_AREA} {vendors[0] if len(vendors) == 1 else "de vídeo"}'
+VIDEO_AREA = 'Kernel e Driver de vídeo'
 
 
 class AreaPage(QWidget):
@@ -7028,14 +7022,13 @@ class Window(QWidget):
         self.tiles = {}
         self.areas = {}
         self.panels, self.open_panel = {}, ''  # Panels already built, by name, and the one on screen.
-        self.video_area = video_area()
         self.tool_groups = self.workstation_tools()
         groups = dict(self.tool_groups)
         for title, description, slot in (
                 ('Atualizar', 'Sistema e programas', None),
                 ('Programas', 'Instalar, abrir e desinstalar', lambda: self.navigate('apps')),
                 ('Aparência', 'Temas, ícones e wallpaper', lambda: self.navigate('appearance')),
-                (self.video_area, 'Versões em uso' if PORTABLE else 'Versões e Secure Boot', None),
+                (VIDEO_AREA, 'Versões em uso' if PORTABLE else 'Versões e Secure Boot', None),
                 ('Monitores e janelas', 'Tela principal, Hz e encaixe', self.monitors),
                 (CARE_AREA, 'Limpeza, discos e diagnósticos', None)):
             if slot is None:
@@ -7059,7 +7052,7 @@ class Window(QWidget):
         page = AreaPage()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 16, 24, 16); layout.setSpacing(24)
-        page_heading(layout, title, {'Atualizar': 'system-upgrade', self.video_area: 'cpu', CARE_AREA: 'edit-clear'}.get(title, 'computer'),
+        page_heading(layout, title, {'Atualizar': 'system-upgrade', VIDEO_AREA: 'cpu', CARE_AREA: 'edit-clear'}.get(title, 'computer'),
                      description, back=back_button(self.show_cover))
         grid = QGridLayout(); grid.setSpacing(10)
         columns = 2 if len(tools) in (2, 4) else 3
@@ -7081,10 +7074,10 @@ class Window(QWidget):
             grid.addWidget(tile, index // columns, index % columns)
             self.buttons.append(tile)
         # On a large screen the tools stay together, not stretched from side to side.
-        tray = QWidget(); tray.setMaximumWidth(780 if title == self.video_area else 1180); tray.setLayout(grid); grid.setContentsMargins(0, 0, 0, 0)
+        tray = QWidget(); tray.setMaximumWidth(780 if title == VIDEO_AREA else 1180); tray.setLayout(grid); grid.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout(); row.addStretch(1); row.addWidget(tray, 1000); row.addStretch(1)
         layout.addLayout(row)
-        if title in (CARE_AREA, self.video_area):
+        if title in (CARE_AREA, VIDEO_AREA):
             # What the tools of this area do and find is shown here, without going to the history.
             results = page.results = QFrame(objectName='card'); results.setMaximumWidth(1180); results.hide()
             inside = QVBoxLayout(results); inside.setContentsMargins(0, 0, 0, 0)
@@ -7296,7 +7289,7 @@ class Window(QWidget):
                 ('Atualizar sistema', 'system-upgrade', 'O sistema e os programas nativos, juntos', run('sistema')),
                 ('Atualizar programas', 'applications-all', 'Mostra só o que tem versão nova',
                  lambda _checked=False: self.open_updates()))),
-            (self.video_area, video),
+            (VIDEO_AREA, video),
             (CARE_AREA, (
                 ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
                 ('Armazenamento', 'drive-harddisk', 'Espaço livre e discos extras', panel(DisksPanel, 'disks', 'hd500')),
@@ -8024,8 +8017,8 @@ class Window(QWidget):
             self.open_page(page_type)
         elif place.get('area') in self.areas:
             self.open_area(place['area'])
-        elif place.get('area') == 'Jogos e vídeo':  # Its name up to 4.0.16.
-            self.open_area(self.video_area)
+        elif str(place.get('area')).startswith(('Jogos e vídeo', 'Kernel e Driver')):  # Its names up to 4.0.17.
+            self.open_area(VIDEO_AREA)
 
     def return_to_config(self, name, attempts=60):
         """The settings of a program open when the list has arrived, if the person did not go elsewhere."""
@@ -8206,9 +8199,9 @@ class Window(QWidget):
     def graphics_entry(self):
         """One button for any computer; with two brands of video card, it asks which."""
         pages = {'AMD': AmdDialog, 'Intel': IntelDialog, 'NVIDIA': NvidiaDialog}
-        vendors = graphics_vendors()
 
         def opened(_checked=False):
+            vendors = graphics_vendors()
             if len(vendors) > 1:
                 self.show_notice('Qual placa de vídeo?', 'Este computador tem mais de uma.', (
                     *((vendor, lambda page=pages[vendor]: self.show_panel(page)) for vendor in vendors),
@@ -8217,8 +8210,7 @@ class Window(QWidget):
                 self.show_panel(pages[vendors[0]] if vendors else MesaDialog)
         opened.panels = tuple(page.__name__ for page in (*pages.values(), MesaDialog))
         opened.handles = 'nvidia', 'nvidia-repair', 'graphics'
-        return (f'Driver {vendors[0]}' if len(vendors) == 1 else 'Driver de vídeo', 'graphics-card',
-                'Versão e componentes para jogos', opened)
+        return 'Driver de vídeo', 'graphics-card', 'Versão e componentes para jogos', opened
 
     def codex(self, confirmed=False):
         if self.process is not None: return
