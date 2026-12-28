@@ -147,7 +147,6 @@ class VersionNoticeTests(unittest.TestCase):
                 window.navigate('apps')
                 if 'shown' in choices: window.programs_page.show_only(choices['shown'])
                 window.programs_page.search.setText(choices.get('search', ''))
-                if choices.get('updates'): window.programs_page.show_updates(from_area=True)
             return opened
 
         def area(title):
@@ -162,7 +161,8 @@ class VersionNoticeTests(unittest.TestCase):
         def uninstall(window):
             window.navigate('apps'); window.uninstall_apps()
         everywhere = [lambda window: None, area('Atualizar'), area(gui.CARE_AREA), storage, programs(),
-                      programs(shown='installed', search='steam'), programs(updates=True), settings, uninstall,
+                      programs(shown='installed', search='steam'), lambda window: window.open_updates(),
+                      lambda window: window.show_panel(type(window).__init__.__globals__['SystemUpdatePanel']), settings, uninstall,
                       lambda window: window.navigate('appearance'), lambda window: window.monitors(),
                       lambda window: window.open_page(type(window).__init__.__globals__['WindowsPage']),
                       lambda window: window.show_panel(type(window).__init__.__globals__['GamesPage'])]
@@ -388,7 +388,7 @@ class VersionNoticeTests(unittest.TestCase):
                 panel.choices[15].click(); panel.apply.click()
                 self.assertAlmostEqual(tray.paused_until() - time.time(), 15 * 86400, delta=3700)
                 self.assertEqual((window.update_button.text(), window.update_button.objectName(), window.published),
-                                 ('Atualizações pausadas', 'quiet', None))
+                                 ('Central pausada', 'quiet', None))
                 self.assertTrue(panel.state.isVisible())
                 with patch.object(module.QProcess, 'start') as start, patch.object(module, 'announce_version') as notice:
                     window.version_timer.timeout.emit()
@@ -399,7 +399,7 @@ class VersionNoticeTests(unittest.TestCase):
                         window.show_cover(); ask()
                         self.assertEqual(window.open_panel, 'PausePanel')
                     start.assert_not_called(); notice.assert_not_called()
-                self.assertEqual(window.update_button.text(), 'Atualizações pausadas')
+                self.assertEqual(window.update_button.text(), 'Central pausada')
                 self.assertTrue(window.update_button.isEnabled())
                 self.assertFalse(window.notice.isVisibleTo(window))
                 # The day arrives, and everything comes back alone.
@@ -428,10 +428,10 @@ class VersionNoticeTests(unittest.TestCase):
                 window.check_version(asked=True)
                 self.assertEqual(window.pause_updates(7), '')
                 self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
-            self.assertEqual(window.update_button.text(), 'Atualizações pausadas')
+            self.assertEqual(window.update_button.text(), 'Central pausada')
             self.assertTrue(window.update_button.isEnabled())
 
-    def test_calendar_offers_only_from_7_to_30_days(self):
+    def test_calendar_goes_from_tomorrow_to_the_end_of_this_month_next_year(self):
         real = gui.QDate
         for today in ((2026, 12, 28), (2027, 1, 31), (2028, 2, 29), (2027, 2, 1), (2026, 10, 31)):
             with self.subTest(today=today), patch.object(gui, 'QDate', wraps=real) as date:
@@ -444,7 +444,10 @@ class VersionNoticeTests(unittest.TestCase):
                         if button.isEnabled(): button.click()
                     if not calendar.after.isEnabled(): break
                     calendar.after.click()
-                self.assertEqual(chosen, list(range(7, 31)))
+                end = start.addYears(1)
+                end = real(end.year(), end.month(), end.daysInMonth())
+                self.assertEqual(chosen, list(range(1, start.daysTo(end) + 1)))
+                self.assertLessEqual(chosen[-1], gui.load_tray().PAUSE_DAYS[1] if gui.load_tray() else 396)
                 calendar.show_days(30)
                 self.assertEqual([button.text() for button in calendar.days if button.isChecked()], [str(start.addDays(30).day())])
 

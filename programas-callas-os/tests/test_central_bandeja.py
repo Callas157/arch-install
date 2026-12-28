@@ -79,23 +79,27 @@ class ChoiceTests(Folder):
             self.tray.atomic(self.tray.SETTINGS, text)
             self.assertFalse(self.tray.background())
 
-    def test_pause_goes_from_7_to_30_days_and_keeps_the_other_choices(self):
+    def test_pause_goes_from_tomorrow_to_a_year_and_keeps_the_other_choices(self):
         tray = self.tray
         tray.set_background(True)
         self.assertEqual(tray.paused_until(), 0)
-        for days in (7, 30):
+        for days in (1, 30, 396):
             tray.set_pause(days)
             self.assertAlmostEqual(tray.paused_until() - time.time(), days * 86400, delta=3700)
-        for days in (6, 31, -1):
+        for days in (397, -1):
             with self.assertRaises(ValueError):
                 tray.set_pause(days)
         self.assertTrue(tray.paused_until())
         tray.set_background(True)
         self.assertTrue(tray.paused_until())
+        tray.set_pause(9, tray.SYSTEM_PAUSE)
+        self.assertAlmostEqual(tray.paused_until(tray.SYSTEM_PAUSE) - time.time(), 9 * 86400, delta=3700)
+        self.assertGreater(tray.paused_until(), tray.paused_until(tray.SYSTEM_PAUSE))
         with patch.object(tray.time, 'time', return_value=time.time() - 5 * 86400):
             self.assertEqual(tray.paused_until(), 0)  # The clock went back.
         tray.set_pause(0)
         self.assertEqual(tray.paused_until(), 0)
+        self.assertTrue(tray.paused_until(tray.SYSTEM_PAUSE))
         self.assertTrue(tray.background())
         for value in ('"x"', 'true', 'null', '1', 'NaN', 'Infinity'):
             tray.atomic(tray.SETTINGS, '{"pausa_ate": %s}' % value)

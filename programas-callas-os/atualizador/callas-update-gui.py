@@ -175,7 +175,6 @@ GLASS_SDDM_AFTER_LEGACY = GLASS_SDDM.with_name('99-callas-os-glass.conf')
 PUBLISHED_REFS = 'https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack'
 PUBLISHED_VERSION = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/programas-callas-os/atualizador/VERSION'
 VERSION_INTERVAL = 60 * 1000
-PAUSE_LIMITS = 7, 30  # Days; the same of PAUSE_DAYS in callas-bandeja.py.
 PAUSE_CHOICES = 7, 10, 15, 20, 25, 30
 REOPENED_AS = 'CALLAS_CENTRAL_REABERTA'  # How the window was when it reopened after an update.
 REOPENED_AT = 'CALLAS_CENTRAL_PAGINA'  # The page the person was in before that update.
@@ -1623,6 +1622,7 @@ def card_picture(picture, side=40):
 
 
 class NativeAppsDialog(QDialog):
+    changed = Signal()  # The list, the versions found or what is running.
     FILTERS = (('all', 'Todos'), ('installed', 'Instalados'), ('available', 'Não instalados'))
     UPDATES_INTERVAL = 30 * 60  # Seconds until opening the page asks again what has a newer version.
 
@@ -1634,7 +1634,7 @@ class NativeAppsDialog(QDialog):
         self.columns = 0; self.shown = 'all'
         self.refresh_pending = False
         self.catalog_stale = True
-        self.updates = None; self.updates_wanted = self.updates_from_area = False
+        self.updates = None
         self.checking = None; self.checked_at = None
         root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0)
         self.stack = QStackedWidget(); root.addWidget(self.stack)
@@ -1642,7 +1642,7 @@ class NativeAppsDialog(QDialog):
         layout = QVBoxLayout(self.content); layout.setContentsMargins(24, 14, 24, 14); layout.setSpacing(12)
         self.update_button = QPushButton(option_icon('system-software-update'), 'Atualizar programas')
         self.update_button.setToolTip('Mostra só o que tem versão nova')
-        self.update_button.clicked.connect(lambda: self.update_all() if self.updates_shown() else self.show_updates())
+        self.update_button.clicked.connect(lambda: self.controller.open_updates())
         self.header = WrappingHeader(); layout.addWidget(self.header)
         self.back = back_button(self.go_back)
         self.heading = QLabel('Programas', objectName='title'); self.heading.setContentsMargins(6, 0, 8, 0)
@@ -1693,15 +1693,6 @@ class NativeAppsDialog(QDialog):
         self.selection.hide()
         panel.addWidget(self.selection)
         layout.addWidget(self.catalog_panel, 1)
-        self.updates_panel = QScrollArea(objectName='programScroll')
-        self.updates_panel.setWidgetResizable(True)
-        self.updates_panel.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.updates_list = QWidget(); self.updates_panel.setWidget(self.updates_list)
-        see_through(self.updates_panel)
-        self.updates_layout = QVBoxLayout(self.updates_list)
-        self.updates_layout.setContentsMargins(0, 0, 4, 0); self.updates_layout.setSpacing(8)
-        self.updates_panel.hide()
-        layout.addWidget(self.updates_panel, 1)
         self.activity = QFrame(objectName='card')
         activity = QVBoxLayout(self.activity); activity.setContentsMargins(14, 8, 8, 8); activity.setSpacing(8)
         line = QHBoxLayout()
@@ -1726,12 +1717,8 @@ class NativeAppsDialog(QDialog):
         self.arrange_header()
 
     def arrange_header(self):
-        updates = self.updates_shown()
-        tools = [] if updates else [self.search, self.filter_group]
-        actions = [self.reload] if updates else [self.reload, *([self.discover] if self.discover else []), self.uninstall_button]
-        for widget in (self.search, self.filter_group, self.uninstall_button, self.discover):
-            if widget is not None: widget.setVisible(widget in (*tools, *actions))
-        self.header.arrange(self.width() - 48, [self.back, self.heading], tools, actions, [self.update_button])
+        self.header.arrange(self.width() - 48, [self.back, self.heading], [self.search, self.filter_group],
+                            [self.reload, *([self.discover] if self.discover else []), self.uninstall_button], [self.update_button])
 
     def eventFilter(self, watched, event):
         if watched is self.scroll.viewport() and event.type() == QEvent.Resize:
@@ -1746,15 +1733,11 @@ class NativeAppsDialog(QDialog):
         focused = QApplication.focusWidget()
         if event.key() == Qt.Key_Escape and not on_list:
             self.close_config()
-        elif event.key() == Qt.Key_Escape and self.updates_shown():
-            self.leave_updates()
         elif event.key() == Qt.Key_Escape and self.filtered():
             self.reset_view()
         elif event.key() in (Qt.Key_Return, Qt.Key_Enter):
             # Without this, Enter in the search would press the first button of the page.
             if isinstance(focused, QPushButton): focused.click()
-        elif on_list and self.updates_shown():
-            super().keyPressEvent(event)
         elif on_list and event.matches(QKeySequence.Find):
             self.search.setFocus(); self.search.selectAll()
         elif (on_list and event.text().strip() and event.text().isprintable() and focused is not self.search
@@ -1771,6 +1754,7 @@ class NativeAppsDialog(QDialog):
         """The strip under the list: what is running or how it ended."""
         self.status.setText(text)
         self.activity.setVisible(bool(text))
+        self.changed.emit()
 
     def show_details(self, visible):
         self.details.setVisible(visible)
@@ -1843,7 +1827,6 @@ class NativeAppsDialog(QDialog):
     def reset_view(self):
         """The whole list again, from the top."""
         self.close_config()
-        self.show_updates(False)
         self.search.clear()
         self.show_only('all')
 
@@ -1904,8 +1887,11 @@ class NativeAppsDialog(QDialog):
         if not app['installed']: return False
         if app['id'] in found.get('central', ()): return True
         names = {app['name'], (app.get('removal') or {}).get('id')}
-        kinds = ('flatpak',) if app['source'] == 'flatpak' else ('native', 'aur') if app['source'] in ('native', 'repo', 'aur') else ()
+        kinds = ('flatpak',) if app['source'] == 'flatpak' else (('aur',) if self.system_paused() else ('native', 'aur')) if app['source'] in ('native', 'repo', 'aur') else ()
         return any(row['id'] in names for kind in kinds for row in found.get(kind, ()))
+
+    def system_paused(self):
+        return bool(getattr(self, 'controller', None) and self.controller.pauses.get(SystemUpdatePanel.what))
 
     @staticmethod
     def uninstaller(app):
@@ -2006,6 +1992,7 @@ class NativeAppsDialog(QDialog):
         for app, card in self.card_widgets:
             button = getattr(card, 'update_action', None)
             if button is not None: button.setVisible(self.newer(app))
+        self.changed.emit()
 
     def check_updates(self, force=False):
         """Ask in the background what has a newer version. The list stays free to use, and a failure changes nothing."""
@@ -2020,13 +2007,18 @@ class NativeAppsDialog(QDialog):
             process.deleteLater()
             try:
                 found = json.loads(output) if code == 0 else None
-                if not isinstance(found, dict): return
-            except ValueError: return
+                if not isinstance(found, dict): raise ValueError('Resposta inválida')
+            except ValueError:
+                # Someone is waiting for the answer in Atualizar programas.
+                if force: self.updates = {'failed': ['as versões novas']}
+                self.changed.emit()
+                return
             self.found_updates(found)
         process.finished.connect(finished)
         process.errorOccurred.connect(lambda value: finished(1) if value == QProcess.FailedToStart else None)
         command = helper_command(EXTRAS_HELPER, '--atualizacoes')
         process.start(command[0], command[1:]); process.closeWriteChannel()
+        self.changed.emit()
 
     def stop_check(self):
         process, self.checking = self.checking, None
@@ -2041,7 +2033,7 @@ class NativeAppsDialog(QDialog):
 
     def reload_all(self):
         self.refresh()
-        if not self.updates_shown(): self.check_updates(force=True)
+        self.check_updates(force=True)
 
     def render_cards(self):
         selected = set(self.selected_ids())
@@ -2099,67 +2091,15 @@ class NativeAppsDialog(QDialog):
         elif getattr(self, 'controller', None):
             self.ask('Atualizado junto com o sistema',
                      f'{app["title"]} recebe versões novas quando o sistema é atualizado, em Atualizar. Abrir agora?',
-                     'Abrir', lambda: self.controller.open_area('Atualizar'))
-
-    # What has a newer version
-
-    def updates_shown(self):
-        return not self.updates_panel.isHidden()
+                     'Abrir', lambda: self.controller.open_system_update())
 
     def go_back(self):
         """An update of a program goes on by itself, so this page can always be left."""
         controller = getattr(self, 'controller', None)
-        if self.updates_shown(): self.leave_updates()
-        elif controller is not None: controller.navigate('home')
+        if controller is not None: controller.navigate('home')
         else: self.reject()
 
-    def show_updates(self, shown=True, *, from_area=False):
-        """The list of what has a newer version, in the place of the catalog."""
-        self.updates_from_area = shown and from_area
-        self.updates_panel.setVisible(shown); self.catalog_panel.setVisible(not shown)
-        self.heading.setText('Atualizar programas' if shown else 'Programas')
-        self.update_button.setText('Atualizar todos' if shown else 'Atualizar programas')
-        self.update_button.setObjectName('primary' if shown else '')
-        self.update_button.setIcon(QIcon() if shown else option_icon('system-software-update'))
-        self.update_button.setToolTip('Atualiza agora tudo o que não depende do sistema' if shown else
-                                      'Mostra só o que tem versão nova')
-        self.update_button.style().unpolish(self.update_button); self.update_button.style().polish(self.update_button)
-        self.reload.setText('Procurar de novo' if shown else 'Recarregar lista')
-        if shown:
-            self.render_updates()
-            self.read_updates()
-        else:
-            self.updates_wanted = False
-        self.arrange_header()
-        self.set_catalog_controls()
-
-    def leave_updates(self):
-        controller = getattr(self, 'controller', None)
-        if self.updates_from_area and controller is not None: controller.open_area('Atualizar')
-        self.show_updates(False)
-
-    def read_updates(self):
-        """Ask every source what is new. Only a question: nothing is downloaded or changed."""
-        if self.busy or self.process is not None:
-            self.updates_wanted = True
-            return
-        self.updates_wanted = False
-
-        def loaded(code, output, error):
-            try:
-                found = json.loads(output) if code == 0 else None
-                if not isinstance(found, dict): raise ValueError('Resposta inválida')
-                self.found_updates(found)
-            except (ValueError, KeyError):
-                self.updates = {'failed': ['as versões novas']}
-            self.reload.setText('Procurar de novo' if self.updates_shown() else 'Recarregar lista')
-            self.render_updates()
-            self.set_catalog_controls()
-            if self.refresh_pending:
-                self.refresh_pending = False
-                self.refresh()
-        self.reload.setText('Procurando…')
-        self.run_helper(['--atualizacoes'], False, loaded, helper=EXTRAS_HELPER, background=True)
+    # What has a newer version
 
     def alone(self):
         """[(row, action)] of what is updated right here, without moving the system."""
@@ -2173,56 +2113,6 @@ class NativeAppsDialog(QDialog):
                   lambda key=key: self.change_program(known[key], 'Atualizar', confirmed=not (key == 'claude' and claude_tasks())))
                  for key in found.get('central', ()) if key in known]
         return rows
-
-    def render_updates(self):
-        clear_layout(self.updates_layout)
-        found = self.updates
-        if found is None:
-            waiting = QLabel('Procurando versões novas…', objectName='subtitle')
-            waiting.setAlignment(Qt.AlignCenter); waiting.setContentsMargins(0, 40, 0, 0)
-            self.updates_layout.addWidget(waiting); self.updates_layout.addStretch()
-            return
-
-        def section(title, text, rows, button=None):
-            line = QHBoxLayout()
-            words = QVBoxLayout(); words.setSpacing(1)
-            words.addWidget(QLabel(title, objectName='groupTitle'))
-            hint = QLabel(text, objectName='programText'); hint.setWordWrap(True); hint.setContentsMargins(2, 0, 0, 0)
-            words.addWidget(hint); line.addLayout(words, 1)
-            if button is not None: line.addWidget(button, alignment=Qt.AlignVCenter)
-            self.updates_layout.addLayout(line)
-            grid = QGridLayout(); grid.setSpacing(8)
-            columns = 2 if self.width() >= 1100 else 1
-            for column in range(columns): grid.setColumnStretch(column, 1)
-            for place, row in enumerate(rows): grid.addWidget(row, place // columns, place % columns)
-            self.updates_layout.addLayout(grid)
-            self.updates_layout.addSpacing(12)
-
-        alone = self.alone()
-        parts, others, native = found.get('parts', 0), found.get('others', 0), found.get('native', ())
-        if alone or parts:
-            text = 'Não mexem no sistema. Pode atualizar um por um ou todos.'
-            if parts: text += (' Atualizar todos inclui ' +
-                               ('1 componente compartilhado dos Flatpaks.' if parts == 1 else f'{parts} componentes compartilhados dos Flatpaks.'))
-            section('Atualizam agora', text, [self.update_row(row, action) for row, action in alone])
-        if native or others:
-            system = QPushButton('Atualizar sistema', objectName='open')
-            system.clicked.connect(lambda: self.controller.start('sistema'))
-            text = 'Programas nativos vão junto com o sistema. Atualizar só um deles pode quebrar os outros.'
-            if others: text += f' Há mais {others} {"pacote" if others == 1 else "pacotes"} do sistema.'
-            section('Atualizam com o sistema', text, [self.update_row(dict(app, kind='Nativo')) for app in native], system)
-        failed = found.get('failed', ())
-        if not (alone or parts or native or others):
-            done = QLabel('Tudo atualizado.' if not failed else 'Nenhuma versão nova encontrada.', objectName='panelTitle')
-            done.setAlignment(Qt.AlignCenter); done.setContentsMargins(0, 40, 0, 0)
-            self.updates_layout.addWidget(done)
-        if failed:
-            text = QLabel(f'Não consegui consultar: {", ".join(failed)}. Confira a internet e use Procurar de novo.',
-                          objectName='programText')
-            text.setTextFormat(Qt.PlainText); text.setWordWrap(True)
-            if not (alone or parts or native or others): text.setAlignment(Qt.AlignCenter)
-            self.updates_layout.addWidget(text)
-        self.updates_layout.addStretch()
 
     def update_row(self, app, action=None):
         card = QFrame(objectName='card'); card.setMinimumWidth(1)
@@ -2248,8 +2138,6 @@ class NativeAppsDialog(QDialog):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.arrange_header()
-        if self.updates_shown() and (event.oldSize().width() >= 1100) != (event.size().width() >= 1100):
-            QTimer.singleShot(0, self, self.render_updates)
 
     def update_flatpak(self, app):
         if self.busy or self.waiting(): return
@@ -2436,12 +2324,13 @@ class NativeAppsDialog(QDialog):
     def set_busy(self, busy):
         self.busy = busy
         for widget in (self.cards, self.search, *self.filters.values(), self.select_all, self.clear, self.reload,
-                       self.uninstall_button, self.update_button, self.updates_list): widget.setEnabled(not busy)
+                       self.uninstall_button): widget.setEnabled(not busy)
         self.dismiss.setVisible(not busy)
         self.progress.setVisible(busy)
         if not busy: self.set_catalog_controls()
         self.selection_changed()
         for page in self.config_pages.values(): page.setEnabled(not busy)
+        self.changed.emit()
 
     def show_config(self, app):
         if self.busy or not app['installed']: return
@@ -2502,10 +2391,8 @@ class NativeAppsDialog(QDialog):
 
     def set_catalog_controls(self):
         available = self.process is None and not self.catalog_stale
-        for widget in (self.cards, self.select_all, self.clear, self.updates_list):
+        for widget in (self.cards, self.select_all, self.clear):
             widget.setEnabled(available)
-        self.update_button.setEnabled(available and (not self.updates_shown() or bool(
-            self.alone() or (self.updates or {}).get('parts'))))
         self.reload.setEnabled(self.process is None)
         self.selection_changed()
 
@@ -2525,8 +2412,7 @@ class NativeAppsDialog(QDialog):
             return
         if message: follow_epic()  # A program was installed, updated or removed.
         # A result stays readable while the list is read again.
-        self.updates_wanted = self.updates_shown()
-        self.reload.setText('Procurando…' if self.updates_shown() else 'Recarregando…')
+        self.reload.setText('Recarregando…')
         if message or not self.apps: self.report(message or 'Consultando programas instalados…')
         def loaded(code, output, error):
             if code: show(code, output, error, [])
@@ -2562,13 +2448,12 @@ class NativeAppsDialog(QDialog):
             except (ValueError, RuntimeError) as exc:
                 self.report(str(exc))
                 self.catalog_stale = True
-            self.reload.setText('Procurar de novo' if self.updates_shown() else 'Recarregar lista')
+            self.reload.setText('Recarregar lista')
             self.set_catalog_controls()
+            self.changed.emit()
             if self.refresh_pending:
                 self.refresh_pending = False
                 self.refresh(message=message)
-            elif self.updates_wanted:
-                self.read_updates()
             elif message:
                 self.check_updates(force=True)  # Something was just installed, updated or removed.
 
@@ -3692,7 +3577,7 @@ class DisksPanel(CardsPanel):
 
 
 class MiniCalendar(QWidget):
-    """One month at a time. Only the days in which the pause can end are lit."""
+    """One month at a time, from tomorrow to the end of this month of next year."""
     chosen = Signal(int)  # Days from today.
 
     def __init__(self):
@@ -3729,7 +3614,8 @@ class MiniCalendar(QWidget):
         month = self.month = QDate(day.year(), day.month(), 1)
         self.first = month.addDays(-(month.dayOfWeek() % 7))
         self.name.setText(f'{self.locale_.monthName(month.month())} de {month.year()}')
-        shortest, longest = (self.today.addDays(days) for days in PAUSE_LIMITS)
+        shortest, longest = self.today.addDays(1), self.today.addYears(1)
+        longest = longest.addDays(longest.daysInMonth() - longest.day())
         self.before.setEnabled(month > shortest)
         self.after.setEnabled(month.addMonths(1) <= longest)
         for index, button in enumerate(self.days):
@@ -3745,66 +3631,214 @@ def day_name(date):
     return f'{date.day()}{"º" if date.day() == 1 else ""} de {QLocale(QLocale.Portuguese, QLocale.Brazil).monthName(date.month())}'
 
 
-class PausePanel(CardsPanel):
-    """How long the Central stays without looking for new versions of itself."""
-    def __init__(self, parent=None):
-        super().__init__('Pausar atualizações', parent,
-                         'Sem versão nova, sem aviso e sem som. No fim, volta sozinha.')
-        self.content.removeWidget(self.feedback)
+class PausingPanel(CardsPanel):
+    """A panel with a pause: ready choices, a calendar and, while it lasts, how to end it."""
+    what = 'pausa_ate'  # Name of this pause in callas-bandeja.py.
+    paused_text = 'Pausadas até {}.'
+    late = 'Acima de 30 dias, as correções que saírem também ficam esperando.'
+
+    def add_state(self):
         state = self.state = QFrame(objectName='noteCard')
         row = QHBoxLayout(state); row.setContentsMargins(16, 12, 16, 12); row.setSpacing(12)
         self.until = words('', 'noteLead'); row.addWidget(self.until, 1)
         self.resume = QPushButton('Retomar agora'); row.addWidget(self.resume)
         self.resume.clicked.connect(lambda: self.save(0))
-        self.content.insertWidget(2, state)
-        card, _tag = self.add_card('Escolha os dias')
+        state.hide()
+        self.content.insertWidget(self.content.indexOf(self.grid), state)
+
+    def add_pause(self, title, text=''):
+        card, _tag = self.add_card(title)
+        if text: card.addWidget(words(text))
         grid = QGridLayout(); grid.setSpacing(8); card.addLayout(grid)
         self.choices = {}
         for index, days in enumerate(PAUSE_CHOICES):
             button = self.choices[days] = QPushButton(f'{days} dias', objectName='pauseDays')
-            button.setCheckable(True); button.setMinimumHeight(52)
+            button.setCheckable(True); button.setMinimumHeight(46)
             button.clicked.connect(lambda _checked=False, days=days: self.choose(days))
             grid.addWidget(button, index // 3, index % 3)
         card.addStretch()
         self.summary = words('', 'noteLead'); card.addWidget(self.summary)
-        self.apply = QPushButton(objectName='install'); self.apply.setStyleSheet('padding: 10px 22px;')
+        self.warning = words(self.late); card.addWidget(self.warning)
+        self.apply = QPushButton('Pausar', objectName='install'); self.apply.setStyleSheet('padding: 10px 22px;')
         self.apply.clicked.connect(lambda: self.save(self.days))
         row = QHBoxLayout(); row.addWidget(self.apply); row.addStretch(); card.addLayout(row)
         card, _tag = self.add_card('Ou marque o último dia')
         self.calendar = MiniCalendar(); self.calendar.chosen.connect(self.choose)
         card.addWidget(self.calendar, alignment=Qt.AlignHCenter)
         card.addStretch()
-        self.arrange()
-        self.content.addWidget(self.feedback)
-        note = words('Vale só para a Central. Atualizar sistema e Atualizar programas continuam funcionando quando você clicar.',
-                     'subtitle')
-        self.content.addWidget(note)
-        self.content.addStretch(1)
         self.choose(PAUSE_CHOICES[0])
-        # The window that holds this panel is only known after it is built.
-        QTimer.singleShot(0, self, self.refresh)
 
     def choose(self, days):
         self.days = days
         for value, button in self.choices.items(): button.setChecked(value == days)
         self.calendar.show_days(days)
         self.day = self.calendar.today
-        self.summary.setText(f'{days} dias, até {day_name(self.calendar.last)}.')
+        last = self.calendar.last
+        self.summary.setText(f'{days} {"dia" if days == 1 else "dias"}, até {day_name(last)}'
+                             + (f' de {last.year()}.' if last.year() != self.day.year() else '.'))
+        self.warning.setVisible(days > 30)
+
+    def paused(self): return self.controller.pauses.get(self.what, 0)
 
     def refresh(self):
-        until = self.controller.paused_until
+        until = self.paused()
         self.state.setVisible(bool(until))
-        if until: self.until.setText('Pausadas até ' + pause_end(until, True) + '.')
+        if until: self.until.setText(self.paused_text.format(pause_end(until, True)))
         self.apply.setText('Mudar o prazo' if until else 'Pausar')
         if self.day != QDate.currentDate(): self.choose(self.days)  # It stayed open past midnight.
 
     def save(self, days):
-        self.feedback.setText(self.controller.pause_updates(days))
+        self.feedback.setText(self.controller.pause_updates(days, self.what))
+
+
+class PausePanel(PausingPanel):
+    """How long the Central stays without looking for new versions of itself."""
+    def __init__(self, parent=None):
+        super().__init__('Pausar atualizações da Central Callas OS', parent,
+                         'Esta opção pausa somente as atualizações da Central Callas OS.')
+        self.add_state()
+        self.add_pause('Escolha os dias')
+        self.arrange()
+        self.content.addWidget(words('Durante a pausa, a Central não procura versão nova, não avisa e não faz som. No fim do prazo, '
+                                     'volta sozinha. O sistema e os programas não entram nesta pausa.', 'subtitle'))
+        self.content.addStretch(1)
+        # The window that holds this panel is only known after it is built.
+        QTimer.singleShot(0, self, self.refresh)
+
+
+class SystemUpdatePanel(PausingPanel):
+    """The update of the whole system, and its own pause."""
+    what = 'sistema_pausado_ate'
+    paused_text = 'Sistema pausado até {}.'
+    late = 'Acima de 30 dias, as correções de segurança do sistema também esperam, e a próxima atualização fica maior.'
+
+    def __init__(self, parent=None):
+        super().__init__('Atualizar sistema', parent, 'A base do sistema e os aplicativos nativos, sempre juntos.')
+        platform = portable_platform() if PORTABLE else {}
+        name = (platform or {}).get('name') or 'sistema' if PORTABLE else 'Arch Linux'
+        pauses = TRAY_HELPER.is_file()
+        if pauses: self.add_state()
+        card, _tag = self.add_card('Atualizar agora')
+        card.addWidget(words(
+            f'Atualiza {"o " if name in ("sistema", "Arch Linux") else ""}{name}, a base{", os aplicativos nativos e os Flatpaks" if not PORTABLE else " e os aplicativos nativos"}. '
+            + ('Pode incluir kernel e driver de vídeo.' if PORTABLE else
+               'Inclui o kernel, com as proteções existentes do Callas OS.')))
+        card.addStretch()
+        self.start = QPushButton('Atualizar sistema', objectName='install'); self.start.setStyleSheet('padding: 10px 22px;')
+        self.start.clicked.connect(lambda: self.controller.start('sistema'))
+        row = QHBoxLayout(); row.addWidget(self.start); row.addStretch(); card.addLayout(row)
+        card, _tag = self.add_card('Por que os nativos vão junto')
+        card.addWidget(words(
+            'Nesta distribuição, os programas nativos fazem parte da imagem do sistema ou dependem dela. Por isso a versão nova '
+            'chega com a imagem inteira, e vale depois de reiniciar.' if (platform or {}).get('immutable') else
+            'Programas nativos usam as bibliotecas do próprio sistema, e todos são montados para as versões que estão no repositório '
+            'naquele dia. Se um deles sobe sozinho, pode pedir uma biblioteca mais nova que a instalada, e ele ou outros programas '
+            'param de abrir.' + (' Por isso a Central atualiza tudo de uma vez.' if PORTABLE else
+                                 ' O Arch Linux não dá suporte a atualizar só uma parte.')))
+        card.addWidget(words('Flatpaks trazem as próprias bibliotecas, então atualizam sozinhos sem mexer no sistema.'))
+        card.addStretch()
+        if pauses:
+            self.add_pause('Pausar o sistema',
+                           f'Pausa as atualizações {"do " if name in ("sistema", "Arch Linux") else "de "}{name}, da base e dos aplicativos nativos. '
+                           'Os Flatpaks continuam em Atualizar programas.')
+        self.arrange()
+        if pauses:
+            self.content.addWidget(words('A pausa vale para o que é feito pela Central.', 'subtitle'))
+            QTimer.singleShot(0, self, self.refresh)
+        self.content.addStretch(1)
+
+    def refresh(self):
+        super().refresh()
+        self.start.setEnabled(not self.paused())
+        self.start.setToolTip('Para atualizar, use Retomar agora.' if self.paused() else '')
+
+
+class ProgramsUpdatePanel(CardsPanel):
+    """What has a newer version. Programas does the work, so an update goes on when this panel is left."""
+    def __init__(self, parent=None):
+        super().__init__('Atualizar programas', parent, 'Só aparece o que tem versão nova.')
+        page = self.page = parent.programs_page
+        self.before = '' if page.busy else page.status.text()  # What Programas already said is not repeated here.
+        line = QHBoxLayout(); line.setSpacing(10)
+        self.told = words('', 'noteLead'); line.addWidget(self.told, 1)
+        self.more = QPushButton('Ver detalhes', objectName='quiet'); line.addWidget(self.more)
+        self.more.clicked.connect(lambda: self.show_details(self.details.isHidden()))
+        self.again = QPushButton(option_icon('system-software-update'), 'Procurar de novo', objectName='link')
+        self.again.clicked.connect(lambda: self.page.check_updates(force=True)); line.addWidget(self.again)
+        self.content.insertLayout(self.content.indexOf(self.grid), line)
+        self.progress = QProgressBar(); self.progress.setRange(0, 0); self.progress.setTextVisible(False)
+        self.content.insertWidget(self.content.indexOf(self.grid), self.progress)
+        self.details = QPlainTextEdit(); self.details.setReadOnly(True); self.details.setFixedHeight(125); self.details.hide()
+        self.details.setDocument(page.details.document())
+        self.content.insertWidget(self.content.indexOf(self.grid), self.details)
+        alone, _tag = self.add_card('Flatpaks e programas da Central')
+        self.alone_text = words(); alone.addWidget(self.alone_text)
+        self.every = QPushButton('Atualizar todos', objectName='install'); self.every.setStyleSheet('padding: 10px 22px;')
+        self.every.clicked.connect(lambda: self.page.update_all())
+        self.alone_rows = QVBoxLayout(); self.alone_rows.setSpacing(8); alone.addLayout(self.alone_rows)
+        alone.addStretch()
+        row = QHBoxLayout(); row.addWidget(self.every); row.addStretch(); alone.addLayout(row)
+        native, _tag = self.add_card('Aplicativos do sistema')
+        self.native_text = words(); native.addWidget(self.native_text)
+        self.native_rows = QVBoxLayout(); self.native_rows.setSpacing(8); native.addLayout(self.native_rows)
+        native.addStretch()
+        self.system = QPushButton('Ir para Atualizar sistema'); self.system.setStyleSheet('padding: 10px 22px;')
+        self.system.clicked.connect(lambda: self.controller.open_system_update())
+        row = QHBoxLayout(); row.addWidget(self.system); row.addStretch(); native.addLayout(row)
+        self.arrange()
+        self.content.addStretch(1)
+        # Several changes of the same moment are drawn once, and never inside the click that made them.
+        self.redraw = QTimer(self); self.redraw.setSingleShot(True); self.redraw.setInterval(0)
+        self.redraw.timeout.connect(self.refresh)
+        page.changed.connect(self.redraw.start)
+        self.redraw.start()
+        page.check_updates(force=True)
+
+    def show_details(self, visible):
+        self.details.setVisible(visible)
+        self.more.setText('Ocultar detalhes' if visible else 'Ver detalhes')
+
+    def refresh(self):
+        page, found = self.page, self.page.updates
+        searching = page.checking is not None or found is None and (page.process is not None or not page.apps)
+        said = page.status.text() if page.busy or page.status.text() != self.before else ''
+        if page.busy: self.before = ''
+        self.progress.setVisible(page.busy)
+        self.more.setVisible(bool(said) and not page.details.document().isEmpty())
+        if not said or page.busy and page.details.document().isEmpty(): self.show_details(False)
+        self.again.setEnabled(not page.busy and not searching)
+        self.again.setText('Procurando…' if searching else 'Procurar de novo')
+        failed = (found or {}).get('failed', ())
+        self.told.setText(said or (
+            f'Não consegui consultar: {", ".join(failed)}. Confira a internet e use Procurar de novo.' if failed else
+            'Procurando versões novas…' if found is None and searching else
+            'Não consegui procurar versões novas. Use Procurar de novo.' if found is None else ''))
+        for layout in (self.alone_rows, self.native_rows): clear_layout(layout)
+        alone, parts = page.alone(), (found or {}).get('parts', 0)
+        for row, action in alone: self.alone_rows.addWidget(page.update_row(row, action))
+        shared = '1 componente compartilhado dos Flatpaks' if parts == 1 else f'{parts} componentes compartilhados dos Flatpaks'
+        unknown = found is None or bool(failed)
+        self.alone_text.setText(
+            'Não mexem no sistema. Atualize um por um ou todos.' + (f' Atualizar todos inclui {shared}.' if parts else '')
+            if alone or parts else 'Não mexem no sistema. Aqui aparece o que tiver versão nova.' if unknown else 'Tudo atualizado.')
+        self.every.setVisible(bool(alone or parts))
+        until = self.controller.pauses.get(SystemUpdatePanel.what, 0)
+        native, others = (found or {}).get('native', ()), (found or {}).get('others', 0)
+        text = 'Para atualizar os aplicativos nativos, é preciso atualizar o sistema junto. Atualizar só um deles pode quebrar os outros.'
+        if until: text = f'O sistema está pausado até {pause_end(until)}. Os aplicativos nativos esperam junto com ele.'
+        elif others: text += f' Há {"mais " if native else ""}{others} {"pacote" if others == 1 else "pacotes"} do sistema com versão nova.'
+        elif not native and not unknown: text = 'Tudo atualizado. ' + text.partition('. ')[0] + '.'
+        self.native_text.setText(text)
+        for app in () if until else native: self.native_rows.addWidget(page.update_row(dict(app, kind='Nativo')))
+        for layout in (self.alone_rows, self.native_rows):
+            for index in range(layout.count()): layout.itemAt(index).widget().setEnabled(not page.busy)
+        self.every.setEnabled(not page.busy)
 
 
 def pause_end(until, hour=False):
     moment = QDateTime.fromSecsSinceEpoch(int(until))
-    return day_name(moment.date()) + (moment.toString(", 'às' HH:mm") if hour else '')
+    year = moment.date().year()
+    return day_name(moment.date()) + (f' de {year}' if year != QDate.currentDate().year() else '') + (moment.toString(", 'às' HH:mm") if hour else '')
 
 
 def words(text='', name='programText'):
@@ -6380,7 +6414,7 @@ SEARCH_ACTIONS = {'abrir', 'atualizar', 'baixar', 'configurar', 'desinstalar', '
 # What a person may call each tool, besides its name and description.
 SEARCH_WORDS = {
     'Atualizar sistema': 'atualizacao update upgrade distro bazzite fedora arch versao',
-    'Pausar atualizações': 'parar adiar silenciar aviso notificacao som barulho dias calendario retomar central',
+    'Pausar Central Callas OS': 'pausar atualizacoes parar adiar silenciar aviso notificacao som barulho dias calendario retomar central',
     'Limpeza segura': 'limpar cache lixo temporarios memoria espaco',
     'Diagnóstico': 'erro problema relatorio informacoes logs tpm secure boot placa',
     'Espaço, backups e VMs': 'diagnostico copias maquinas virtuais iso boxes relatorio disco cheio',
@@ -6956,14 +6990,14 @@ class Cover(QWidget):
 
 CARE_AREA = 'Limpeza e manutenção'
 VIDEO_AREA = 'Kernel e Driver de vídeo'
-PAUSE_TEXT = 'A Central sem avisos por 7 a 30 dias'
+PAUSE_TEXTS = {'PausePanel': ('Pausa só as atualizações da Central', 'Pausada até {}'),
+               'SystemUpdatePanel': ('O sistema e os programas nativos, juntos', 'Pausado até {}')}
 
 
 class AreaPage(QWidget):
     """What is inside one area, under the same light of the first screen."""
     colors = GLOW
-    results = None  # Where the tools of this area open, when it has this place.
-    tells = False  # What its operations did is also told there.
+    results = None  # Where the tools of this area open and tell what they did, when it has this place.
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -7117,7 +7151,7 @@ class Window(QWidget):
             button.setObjectName('navItem'); button.setIconSize(QSize(18, 18)); button.setAccessibleName(name)
             strip.addWidget(button)
         self.published = None
-        self.paused_until = 0
+        self.pauses = {}  # Until when each pause goes: the one of the Central and the one of the system.
         self.update_wanted = self.update_waiting = False
         self.update_button = QPushButton('Procurar atualização', objectName='quiet')
         self.update_hint = (
@@ -7212,7 +7246,6 @@ class Window(QWidget):
         layout.addLayout(row)
         if title in ('Atualizar', CARE_AREA, VIDEO_AREA):
             # What the tools of this area do and find is shown here, without going to the history.
-            page.tells = title != 'Atualizar'  # Updating the system is long and stays in the history.
             results = page.results = QFrame(objectName='card'); results.setMaximumWidth(1180); results.hide()
             inside = QVBoxLayout(results); inside.setContentsMargins(0, 0, 0, 0)
             row = QHBoxLayout(); row.addStretch(1); row.addWidget(results, 1000); row.addStretch(1)
@@ -7229,7 +7262,7 @@ class Window(QWidget):
     def result_area(self):
         """The area that shows by itself the operation of this moment; '' when only the history does."""
         tile = self.tile_of(self.action)
-        return tile.area if tile is not None and self.areas[tile.area].tells and not self.from_top else ''
+        return tile.area if tile is not None and self.areas[tile.area].results is not None and not self.from_top else ''
 
     def show_panel(self, kind):
         """What a tool has to choose or to show, below the tools of its area."""
@@ -7240,6 +7273,7 @@ class Window(QWidget):
         if self.pages.currentWidget() is not self.home_page or self.home_page.currentWidget() is not page:
             self.open_area(tile.area)
             if self.home_page.currentWidget() is not page: return
+        if kind is ProgramsUpdatePanel: self.preload_programs()  # It is this page that knows and does everything.
         panel = self.panels.get(name)
         if panel is None or not panel.working():
             # Opened again, it reads the computer again.
@@ -7420,10 +7454,10 @@ class Window(QWidget):
             self.graphics_entry())
         return (
             ('Atualizar', (
-                ('Atualizar sistema', 'system-upgrade', 'O sistema e os programas nativos, juntos', run('sistema')),
-                ('Atualizar programas', 'applications-all', 'Mostra só o que tem versão nova',
-                 lambda _checked=False: self.open_updates()),
-                *((('Pausar atualizações', 'media-playback-pause', PAUSE_TEXT, panel(PausePanel)),) if TRAY_HELPER.is_file() else ()))),
+                ('Atualizar sistema', 'system-upgrade', PAUSE_TEXTS['SystemUpdatePanel'][0], panel(SystemUpdatePanel, 'sistema')),
+                ('Atualizar programas', 'applications-all', 'Mostra só o que tem versão nova', panel(ProgramsUpdatePanel)),
+                *((('Pausar Central Callas OS', 'media-playback-pause', PAUSE_TEXTS['PausePanel'][0], panel(PausePanel)),)
+                  if TRAY_HELPER.is_file() else ()))),
             (VIDEO_AREA, video),
             (CARE_AREA, (
                 ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
@@ -7435,11 +7469,12 @@ class Window(QWidget):
                 ('Diagnóstico de jogo', 'input-gaming',
                  'Ícones dos jogos da Steam' if PORTABLE else 'Jogo que travou e ícones da Steam', panel(GamesPage, 'games')))))
 
-    def open_updates(self, *, from_area=True):
-        self.native_apps()
-        if isinstance(self.active_page, NativeAppsDialog):
-            self.active_page.show_updates(from_area=from_area)
-            self.remember_tab('apps')
+    def open_updates(self):
+        self.show_panel(ProgramsUpdatePanel)
+
+    def open_system_update(self):
+        if self.process is not None and self.action == 'sistema': self.show_result()
+        else: self.show_panel(SystemUpdatePanel)
 
     def findings(self):
         """Everything the search knows. Nothing here changes the computer: it only takes the person there."""
@@ -7503,6 +7538,9 @@ class Window(QWidget):
                     lambda: self.open_page(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe formatos layout snap empilhar metade dividir barra trocar desativar livre livres windows'),
             Finding('Ícones dos jogos da Steam', 'Corrige os atalhos na área de trabalho e no menu', 'input-gaming',
                     lambda: self.show_panel(GamesPage), 'icone atalho jogo steam area de trabalho desktop simbolo'),
+            *([Finding('Pausar o sistema', 'Atualizar · Atualizar sistema', 'media-playback-pause',
+                       lambda: self.show_panel(SystemUpdatePanel), 'parar adiar atualizacoes arch nativos dias calendario')]
+              if TRAY_HELPER.is_file() else []),
             Finding('Histórico', 'O que a Central já fez e os logs', 'appointment-soon',
                     lambda: self.history_button.click(), 'registros erros atividade'),
             Finding('Atualizar a Central', 'No topo da janela', 'system-software-update',
@@ -7749,8 +7787,6 @@ class Window(QWidget):
         if isinstance(page, NativeAppsDialog):
             if page.stack.currentWidget() is not page.content:
                 page.close_config()
-            elif page.updates_shown():
-                page.leave_updates()
             elif page.filtered():
                 page.reset_view()
             else:
@@ -7936,7 +7972,7 @@ class Window(QWidget):
         wide = self.width() >= 830
         self.gear.setText('Configurações' if wide else '')
         self.history_button.setText(('Em andamento' if self.process is not None else 'Histórico') if wide else '')
-        self.update_button.setText(('Atualizações pausadas' if wide else 'Pausadas') if self.paused_until else
+        self.update_button.setText(('Central pausada' if wide else 'Pausada') if self.paused_until else
                                    'Atualizar' if not wide else self.published_label if self.published else 'Procurar atualização')
         for layout in (self.strip.layout(), self.titlebar.layout()): layout.activate()
 
@@ -7945,32 +7981,42 @@ class Window(QWidget):
         tray = load_tray()
         # An update that stopped halfway still has to be finished.
         until = tray.paused_until() if tray is not None and not unfinished_update() else 0
-        if until != self.paused_until:
-            self.paused_until = until
-            self.show_published(None if until else self.published)
+        pauses = {PausePanel.what: until, SystemUpdatePanel.what: tray.paused_until(SystemUpdatePanel.what) if tray is not None else 0}
+        if pauses != self.pauses:
+            changed, self.pauses = until != self.pauses.get(PausePanel.what, 0), pauses
+            if changed: self.show_published(None if until else self.published)
             self.show_pause()
+            if self.programs_page is not None: self.programs_page.mark_newer()
         return bool(until)
 
-    def show_pause(self):
-        """The pause in the button at the top, in its tool and in its panel."""
-        until = self.paused_until
-        self.update_button.setToolTip(f'Pausadas até {pause_end(until, True)}. Clique para retomar.' if until else self.update_hint)
-        for tile in getattr(self, 'buttons', ()):
-            if PausePanel.__name__ in tile.panels:
-                tile.description = f'Pausadas até {pause_end(until)}' if until else PAUSE_TEXT
-                tile.set_state(tile.state, tile.message, tile.percent)
-        panel = getattr(self, 'panels', {}).get(PausePanel.__name__)
-        if panel is not None: panel.refresh()
+    @property
+    def paused_until(self): return self.pauses.get(PausePanel.what, 0)
 
-    def pause_updates(self, days):
+    def show_pause(self):
+        """The pauses in the button at the top, in their tools and in their panels."""
+        until = self.paused_until
+        self.update_button.setToolTip(f'Atualizações da Central pausadas até {pause_end(until, True)}. Clique para retomar.' if until else self.update_hint)
+        for tile in getattr(self, 'buttons', ()):
+            for kind in (PausePanel, SystemUpdatePanel):
+                if kind.__name__ in tile.panels:
+                    (free, paused), end = PAUSE_TEXTS[kind.__name__], self.pauses.get(kind.what)
+                    tile.description = paused.format(pause_end(end)) if end else free
+                    tile.set_state(tile.state, tile.message, tile.percent)
+        for kind in (PausePanel, SystemUpdatePanel):
+            panel = getattr(self, 'panels', {}).get(kind.__name__)
+            if panel is not None and hasattr(panel, 'choices'): panel.refresh()
+
+    def pause_updates(self, days, what='pausa_ate'):
         """Pause for these days, or resume with 0. Returns what went wrong, or ''."""
-        if days and unfinished_update():
+        if days and what == PausePanel.what and unfinished_update():
             return 'Uma atualização parou no meio. Termine em Continuar atualização e depois pause.'
         tray = load_tray()
-        try: tray.set_pause(days)
+        try: tray.set_pause(days, what)
         except (OSError, OverflowError) as error:
             return f'Não foi possível salvar: {getattr(error, "strerror", None) or error}'
-        if not self.follow_pause():
+        paused = self.follow_pause()
+        if what != PausePanel.what: return ''
+        if not paused:
             self.read_known_version()
             self.check_version()
         if tray.background(): start_tray(tray)  # The icon beside the clock follows at once.
@@ -8052,7 +8098,7 @@ class Window(QWidget):
 
     def watch_version(self):
         paused = self.follow_pause()
-        if paused: self.show_pause()  # The days of an open panel change at midnight.
+        if any(self.pauses.values()): self.show_pause()  # The days of an open panel change at midnight.
         if self.process is None and not paused:
             self.check_version(quiet=True)
 
@@ -8157,8 +8203,7 @@ class Window(QWidget):
             return {'area': area, 'panel': self.open_panel}
         if page is self.programs_page:
             config = next((name for name, inner in page.config_pages.items() if inner is page.stack.currentWidget()), '')
-            return {'page': 'apps', 'shown': page.shown, 'search': page.search.text(), 'config': config,
-                    'updates': page.updates_shown(), 'from_area': page.updates_from_area}
+            return {'page': 'apps', 'shown': page.shown, 'search': page.search.text(), 'config': config}
         return {'page': type(page).__name__, 'category': self.category,
                 'origin': self.settings_from if isinstance(page, SettingsPage) else ''}
 
@@ -8171,7 +8216,8 @@ class Window(QWidget):
         # Up to 4.0.16, the disks had a mark of their own and the other panels were pages.
         panel = 'DisksPanel' if place.get('storage') else place.get('panel') or name
         panel = next((kind for kind in (KernelDialog, NvidiaDialog, AmdDialog, IntelDialog, MesaDialog, SystemKernel,
-                                        SystemDriver, DisksPanel, GamesPage, PausePanel) if kind.__name__ == panel), None)
+                                        SystemDriver, DisksPanel, GamesPage, PausePanel, SystemUpdatePanel,
+                                        ProgramsUpdatePanel) if kind.__name__ == panel), None)
         if panel is not None:
             self.show_panel(panel)
             return
@@ -8183,8 +8229,8 @@ class Window(QWidget):
             page = self.programs_page
             if place.get('shown') in page.filters: page.show_only(place['shown'])
             page.search.setText(str(place.get('search') or ''))
-            if place.get('updates'): page.show_updates(from_area=bool(place.get('from_area')))
-            if place.get('config'): self.return_to_config(place['config'])
+            if place.get('updates'): self.open_updates()  # A page of its own up to 4.0.20.
+            elif place.get('config'): self.return_to_config(place['config'])
         elif name == AppearancePage.__name__:
             self.navigate('appearance')
         elif name == MonitorDialog.__name__:
@@ -8428,6 +8474,10 @@ class Window(QWidget):
         if not Path(command[0]).is_file():
             self.tell('Função indisponível', 'O auxiliar desta função não está instalado: ' + command[0]); return
         if action.startswith('games:'): action = 'games'
+        if action == 'sistema':
+            self.follow_pause()
+            if self.pauses[SystemUpdatePanel.what]:
+                self.show_panel(SystemUpdatePanel); return
         if not confirmed and action == 'hd500':
             self.confirm_action(
                 'HD500G — operação destrutiva',

@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 4.0.21 — 2026-12-28
+
+- **Atualizar sistema na mesma tela**: ele abre embaixo e explica por que os aplicativos nativos vão junto. A confirmação só aparece quando você clica em Atualizar sistema, e o andamento e o resultado ficam ali.
+- **Pausa própria para o sistema**: pausa a base e os aplicativos nativos no que é feito pela Central. Os Flatpaks continuam em Atualizar programas.
+- **Atualizar programas em dois lados**: Flatpaks e programas da Central de um lado, aplicativos do sistema do outro. O botão de Programas leva para esta mesma tela.
+- **Calendário livre**: a pausa pode ir de amanhã até um ano, e as setas passam por todos os meses.
+- **Pausar Central Callas OS**: é o novo nome da pausa da Central. A tela avisa que ela não pausa o sistema nem os programas.
+
 ## 4.0.20 — 2026-12-28
 
 - **Arch Linux LTS no menu de boot**: quem usa o kernel do Fortnite vê por 5 segundos, ao ligar, as opções CachyOS (EAC), Arch Linux LTS e Arch Linux. O CachyOS continua como principal e entra sozinho. As outras duas servem para emergência e funcionam com o Secure Boot ligado.

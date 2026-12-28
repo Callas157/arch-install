@@ -35,7 +35,8 @@ SYSTEM, COPY = Path('/usr/local/lib/callas-update'), DATA / 'callas-os/central' 
 REFS = 'https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack'
 PUBLISHED = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/programas-callas-os/atualizador/VERSION'
 INTERVAL = 60
-PAUSE_DAYS = 7, 30  # Shortest and longest pause of the new versions.
+PAUSE_DAYS = 1, 396  # Shortest and longest pause: up to the end of the same month of the next year.
+CENTRAL_PAUSE, SYSTEM_PAUSE = 'pausa_ate', 'sistema_pausado_ate'
 ICON, ICON_NEW = 'callas-central-bandeja', 'callas-central-bandeja-nova'
 ITEM, MENU = '/StatusNotifierItem', '/MenuBar'
 WATCHER = 'org.kde.StatusNotifierWatcher'
@@ -116,24 +117,24 @@ def set_start_with_system(enabled):
            f'Exec={program}\nIcon=callas-update\nTerminal=false\nOnlyShowIn=KDE;\nX-KDE-autostart-phase=2\n')
 
 
-def paused_until():
-    """When the notices of new versions come back, in seconds since 1970; 0 when they are not paused."""
-    until = read_json(SETTINGS).get('pausa_ate')
+def paused_until(what=CENTRAL_PAUSE):
+    """When the updates of the Central, or of the system, come back, in seconds since 1970; 0 when not paused."""
+    until = read_json(SETTINGS).get(what)
     if type(until) not in (int, float):
         return 0
     # A clock that went back must not turn it into a pause without end. One hour more for daylight saving time.
     return until if 0 < until - time.time() <= PAUSE_DAYS[1] * 86400 + 3600 else 0
 
 
-def set_pause(days):
+def set_pause(days, what=CENTRAL_PAUSE):
     """Pause for this many days, up to this same time of the last one. 0 ends the pause."""
     settings = read_json(SETTINGS)
-    settings.pop('pausa_ate', None)
+    settings.pop(what, None)
     if days:
         if not PAUSE_DAYS[0] <= days <= PAUSE_DAYS[1]:
-            raise ValueError('A pausa vai de 7 a 30 dias.')
+            raise ValueError('A pausa vai de amanhã até um ano.')
         now = time.localtime()
-        settings['pausa_ate'] = time.mktime((now.tm_year, now.tm_mon, now.tm_mday + days, *now[3:6], 0, 0, -1))
+        settings[what] = time.mktime((now.tm_year, now.tm_mon, now.tm_mday + days, *now[3:6], 0, 0, -1))
     atomic(SETTINGS, json.dumps(settings) + '\n')
 
 

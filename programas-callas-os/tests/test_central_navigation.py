@@ -84,7 +84,8 @@ class NavigationTests(unittest.TestCase):
             window.cover.plates[0].click()
             self.assertIs(window.home_page.currentWidget(), window.areas['Atualizar'])
             with patch.object(window, 'start') as start:
-                window.tiles['sistema'].click(); start.assert_called_once_with('sistema')
+                window.tile_of('sistema').click(); start.assert_not_called()
+                window.panels['SystemUpdatePanel'].start.click(); start.assert_called_once_with('sistema')
             window.navigate('apps')
             with patch.object(gui, 'action_command', return_value=['/nao/existe']):
                 window.start('central')
@@ -135,13 +136,16 @@ class NavigationTests(unittest.TestCase):
         page.catalog_stale = False
         page.apps = [dict(id='extra:smart-video', name='smart-video', title='Smart Video', icon='', description='', source='extra',
                           origin='KDE Store', version='2', installed=True, managed=True, removable=True, desktop='')]
-        with patch.object(page, 'read_updates'):
-            page.updates = dict(dict(flatpak=[], parts=0, native=[], aur=[], others=0, central=[], failed=[]), **found)
+        page.updates = dict(dict(flatpak=[], parts=0, native=[], aur=[], others=0, central=[], failed=[]), **found)
+        with patch.object(page, 'check_updates') as ask:
             window.open_updates()
+            ask.assert_called_once_with(force=True)
         APP.processEvents()
-        return page
+        return page, window.panels['ProgramsUpdatePanel']
 
-    def test_updates_list_never_offers_a_native_program_alone(self):
+    def panel_words(self, panel): return ' '.join(label.text() for label in panel.findChildren(gui.QLabel) if not label.isHidden())
+
+    def test_updates_panel_never_offers_a_native_program_alone(self):
         flatpak = dict(id='org.x.Y', scope='system', title='Y', icon='', version='1', new='2')
         native = dict(id='firefox', title='Firefox', icon='', version='1', new='2')
         for portable, one, every in (
@@ -151,39 +155,77 @@ class NavigationTests(unittest.TestCase):
                     patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
                     patch.object(gui.pwd, 'getpwuid', return_value=Mock(pw_name='eu')):
                 window = gui.Window(); window.show()
-                page = self.updates_page(window, flatpak=[flatpak], native=[native], others=3, central=['extra:smart-video'])
-                buttons = {b.accessibleName() or b.text(): b for b in page.updates_list.findChildren(gui.QPushButton)}
-                self.assertEqual(set(buttons), {'Atualizar Y', 'Atualizar Smart Video', 'Atualizar sistema'})
+                page, panel = self.updates_page(window, flatpak=[flatpak], native=[native], others=3, central=['extra:smart-video'])
+                self.assertIs(window.home_page.currentWidget(), window.areas['Atualizar'])
+                buttons = {b.accessibleName() or b.text(): b for b in panel.findChildren(gui.QPushButton) if not b.isHidden()}
+                self.assertEqual(set(buttons), {'Atualizar Y', 'Atualizar Smart Video', 'Atualizar todos', 'Ir para Atualizar sistema',
+                                                'Procurar de novo'})
+                self.assertIn('Firefox', self.panel_words(panel)); self.assertIn('mais 3 pacotes', self.panel_words(panel))
                 with patch.object(page, 'run_helper') as run:
                     buttons['Atualizar Y'].click()
                     self.assertEqual(run.call_args.args[:2], one)
-                    run.reset_mock(); page.update_button.click()
+                    run.reset_mock(); buttons['Atualizar todos'].click()
                     self.assertEqual(run.call_args.args[:2], every)
                     run.call_args.args[2](0, '', '')
                     self.assertEqual(run.call_args.args[:2], (['--install', 'smart-video'], False))
+                page.set_busy(True); APP.processEvents()
+                self.assertTrue(panel.progress.isVisible()); self.assertFalse(panel.every.isEnabled())
+                self.assertIn('Atualizando Smart Video', panel.told.text())
+                page.set_busy(False); page.report('Programas atualizados.'); APP.processEvents()
+                self.assertEqual(panel.told.text(), 'Programas atualizados.'); self.assertFalse(panel.progress.isVisible())
+                buttons['Ir para Atualizar sistema'].click()
+                self.assertEqual(window.open_panel, 'SystemUpdatePanel')
                 with patch.object(window, 'start') as start:
-                    buttons['Atualizar sistema'].click(); start.assert_called_once_with('sistema')
+                    window.panels['SystemUpdatePanel'].start.click(); start.assert_called_once_with('sistema')
                 self.assertTrue(window.leave_subpage())
-                self.assertIs(window.home_page.currentWidget(), window.areas['Atualizar'])
-                self.assertFalse(page.updates_shown())
+                self.assertIs(window.home_page.currentWidget(), window.cover)
 
-    def test_updates_list_says_when_all_is_new_and_when_it_could_not_ask(self):
+    def test_updates_panel_says_when_all_is_new_and_when_it_could_not_ask(self):
         window = gui.Window(); window.show()
-        def words(page): return ' '.join(label.text() for label in page.updates_list.findChildren(gui.QLabel) if not label.isHidden())
-        page = self.updates_page(window)
-        self.assertIn('Tudo atualizado.', words(page)); self.assertFalse(page.update_button.isEnabled())
-        page = self.updates_page(window, failed=['Flatpak'])
-        self.assertNotIn('Tudo atualizado', words(page)); self.assertIn('Não consegui consultar: Flatpak', words(page))
-        def answer(arguments, privileged, callback, **options):
-            self.assertEqual((arguments, privileged), (['--atualizacoes'], False)); callback(1, '', 'erro')
-        with patch.object(page, 'run_helper', side_effect=answer): page.read_updates()
-        APP.processEvents()
-        self.assertNotIn('Tudo atualizado', words(page)); self.assertIn('Não consegui consultar', words(page))
-        # From Programas, the same button opens the list, and Voltar brings the catalog again.
-        window.navigate('apps'); self.assertTrue(page.catalog_panel.isVisible())
-        with patch.object(page, 'read_updates') as read: page.update_button.click(); read.assert_called_once()
-        self.assertTrue(page.updates_shown()); QTest.keyClick(page, gui.Qt.Key_Escape)
-        self.assertTrue(page.catalog_panel.isVisible() and window.active_page is page)
+        page, panel = self.updates_page(window)
+        self.assertIn('Tudo atualizado.', self.panel_words(panel)); self.assertTrue(panel.every.isHidden())
+        page, panel = self.updates_page(window, failed=['Flatpak'])
+        self.assertNotIn('Tudo atualizado', self.panel_words(panel)); self.assertIn('Não consegui consultar: Flatpak', self.panel_words(panel))
+        with patch.object(gui, 'EXTRAS_HELPER', Path(sys.executable)), \
+                patch.object(gui, 'helper_command', return_value=[sys.executable, '-c', 'raise SystemExit(1)']):
+            panel.again.click(); APP.processEvents()
+            self.assertEqual((panel.again.text(), panel.again.isEnabled()), ('Procurando…', False))
+            for _ in range(200):
+                if page.checking is None: break
+                QTest.qWait(25)
+            QTest.qWait(20)
+        self.assertTrue(panel.again.isEnabled())
+        self.assertNotIn('Tudo atualizado', self.panel_words(panel)); self.assertIn('Não consegui consultar', self.panel_words(panel))
+        # From Programas, the same button leads to the same place.
+        window.navigate('apps')
+        with patch.object(page, 'check_updates'): page.update_button.click()
+        self.assertIsNone(window.active_page); self.assertEqual(window.open_panel, 'ProgramsUpdatePanel')
+
+    def test_the_system_has_its_own_pause(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(gui, 'TRAY_HELPER', Path(temporary) / 'callas-bandeja.py'):
+            root = Path(gui.__file__).resolve().parents[1]
+            (Path(temporary) / 'callas-bandeja.py').write_text((root / 'central/callas-bandeja.py').read_text().replace(
+                "SETTINGS = STATE / 'configuracoes.json'", f"SETTINGS = Path({temporary!r}) / 'configuracoes.json'"))
+            window = gui.Window(); window.show(); window.show_panel(gui.SystemUpdatePanel); APP.processEvents()
+            panel = window.panels['SystemUpdatePanel']
+            self.assertTrue(panel.start.isEnabled() and panel.state.isHidden())
+            panel.choose(77); self.assertFalse(panel.warning.isHidden())
+            panel.apply.click()
+            self.assertFalse(panel.start.isEnabled() or panel.state.isHidden())
+            self.assertIn('Pausado até', next(tile for tile in window.buttons if tile.text() == 'Atualizar sistema').description)
+            self.assertEqual((window.paused_until, window.update_button.text()), (0, 'Procurar atualização'))
+            # Nothing else in the Central starts it either; what is already asking shows the pause.
+            window.show_cover()
+            with patch.object(window, 'confirm_action') as ask, patch.object(gui, 'action_command', return_value=[sys.executable]): window.start('sistema')
+            ask.assert_not_called(); self.assertEqual(window.open_panel, 'SystemUpdatePanel')
+            native = dict(id='firefox', title='Firefox', icon='', version='1', new='2')
+            page, programs = self.updates_page(window, native=[native], flatpak=[dict(native, id='org.f', title='Outro', scope='user')])
+            words = self.panel_words(programs)
+            self.assertIn('O sistema está pausado até', words); self.assertNotIn('Firefox', words); self.assertIn('Outro', words)
+            app = lambda source, name: dict(id=name, name=name, source=source, installed=True)
+            self.assertEqual([page.newer(app('native', 'firefox')), page.newer(app('flatpak', 'org.f'))], [False, True])
+            panel = window.panels['SystemUpdatePanel']; panel.resume.click()
+            self.assertTrue(panel.start.isEnabled() and page.newer(app('native', 'firefox')))
 
     def test_every_distribution_shows_the_same_screen(self):
         """A change of interface has to reach both modes. Only the kernel, the driver and the reports and repairs of the system belong to Callas OS."""
@@ -362,11 +404,11 @@ class NavigationTests(unittest.TestCase):
             window.notice.hide()
             window.action = 'sistema'
             self.finish(window, 1, 'error: sem internet')
-            self.assertEqual(window.tiles['sistema'].state, 'failed')
+            self.assertEqual(window.tile_of('sistema').state, 'failed')
             # A failure opens its reason by itself.
-            self.assertIs(window.pages.currentWidget(), window.activity_page)
+            self.assertIs(window.home_page.currentWidget(), window.areas['Atualizar'])
+            self.assertTrue(window.live.isVisible())
             self.assertIn('sem internet', window.live.reading.text())
-            window.close_activity()
 
     def test_a_running_operation_leaves_the_rest_free_and_can_be_cancelled(self):
         with patch.object(gui, 'PORTABLE', True), patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
@@ -763,10 +805,6 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual([page.newer(app) for app in page.apps], [False, True, True])
                 page.check_updates()
                 command.assert_called_once()  # Opening the page again soon does not ask twice.
-        page.show_updates()
-        self.assertTrue(page.search.isHidden() and page.uninstall_button.isHidden())
-        page.show_updates(False)
-        self.assertFalse(page.search.isHidden() or page.uninstall_button.isHidden())
 
     def test_catalog_survives_leaving_and_reentering_programs(self):
         window = gui.Window()

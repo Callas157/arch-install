@@ -163,7 +163,8 @@ class DefaultsGuiTests(unittest.TestCase):
         dialog.set_busy(True)
         with patch.object(gui.QDialog, 'reject') as reject:
             dialog.reject(); reject.assert_not_called()
-        self.assertFalse(dialog.update_button.isEnabled())
+        # The button at the top only leads to Atualizar programas, which shows the progress.
+        self.assertTrue(dialog.update_button.isEnabled()); self.assertFalse(dialog.cards.isEnabled())
         dialog.set_busy(False)
 
     def test_update_sends_only_the_installed_app_id_and_refreshes(self):
