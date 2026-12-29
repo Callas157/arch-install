@@ -924,6 +924,29 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual([m.nome for m in editor.macros], ['Clique automático', 'Clique automático 2'])
         self.central.janela.close()
 
+    def test_macro_apagada_e_criada_igual_volta_para_o_botao(self):
+        self.central.abrir('mouse')
+        pagina = self.central.janela.paginas['mouse']
+        copia = {'ajustes': ajustes(), 'macros': {}}
+
+        def aplicar():  # o que `gravar_ajustes` faz sem fio: a cópia guarda as macros antigas
+            novos, enviar = pagina.recolher()
+            copia['macros'].update({posicao: macro for posicao, macro in enviar})
+            copia['ajustes'] = self.m.Ajustes(novos.blocos)
+            pagina.recebeu((copia['ajustes'], dict(copia['macros'])), '')
+        pagina.recebeu((copia['ajustes'], {}), '')
+        editor = pagina.macros
+        editor.mapa.numeros[7].click()
+        for _ in range(3):
+            editor.criar_automatico.click()
+            self.assertTrue(pagina.tem_mudanca())
+            aplicar()
+            self.assertEqual((copia['ajustes'].botao(7), editor.escolha.valor), ((0x12, 0, 8), ('macro', 0)))
+            editor.apagar.click()
+            aplicar()
+            self.assertEqual((copia['ajustes'].botao(7), editor.atual), ((5, 0, 0), None))
+        self.central.janela.close()
+
     def test_gravador_mede_as_esperas_e_solta_as_teclas(self):
         self.central.abrir('mouse')
         editor = self.central.janela.paginas['mouse'].macros

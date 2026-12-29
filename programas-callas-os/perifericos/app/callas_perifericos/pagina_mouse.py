@@ -592,7 +592,9 @@ class PaginaMouse(Pagina):
         if erro:
             self.liberar(self.ajustes is not None)
             return
-        self.ajustes, self.guardadas = resultado
+        self.ajustes, guardadas = resultado
+        # A macro continua na memória do mouse depois que o botão volta a fazer outra coisa; só vale a que um botão usa.
+        self.guardadas = {posicao: macro for posicao, macro in guardadas.items() if self.ajustes.botao(posicao)[0] == 0x12}
         biblioteca = self.biblioteca()
         ligadas = {}
         for posicao, macro in self.guardadas.items():

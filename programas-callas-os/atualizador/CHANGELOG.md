@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.34 — 2026-12-29
+
+- **Macro apagada e criada de novo não chegava ao botão**: no Attack Shark X6, a tela mostrava a macro no botão 5, mas ele continuava voltando a página do navegador. Agora o botão recebe a macro toda vez. A causa: o programa achava que a macro antiga ainda estava em uso e não trocava a função do botão.
+
 ## 4.0.33 — 2026-12-29
 
 - **Macro sem parar dava um clique só**: no Attack Shark X6, a repetição sem parar agora é gravada do mesmo jeito que o programa original gravava. Se você já tem uma macro assim, atualize e clique em Aplicar no mouse. A causa provável: a macro era tão curta que terminava com o dedo ainda no botão, e o mouse entendia isso como pedido para parar.
