@@ -752,7 +752,7 @@ class InterfaceTests(unittest.TestCase):
                 while time.monotonic() < limite:
                     self.qt.processEvents()
                 return pedidos[1:]
-            self.assertEqual(ligar(), [('pw-play', '--target=' + saida, str(voz.FRASES / 'masculina/80.ogg'))])
+            self.assertEqual(ligar(), [('pw-play', '--target=' + saida, '--volume=1.0000', str(voz.FRASES / 'masculina/80.ogg'))])
             self.central.abrir('fone')
             pagina = self.central.janela.paginas['fone']
             with patch.object(pagina, 'pedir'):
@@ -763,8 +763,16 @@ class InterfaceTests(unittest.TestCase):
             pedidos.clear()
             pagina.modelo.botoes[list(voz.MODELOS).index('feminina')].click()  # escolher já fala com a voz nova
             self.assertEqual(pedidos[1][-1], str(voz.FRASES / 'feminina/80.ogg'))
+            pedidos.clear()
+            pagina.volume.barra.setValue(10)  # soltar a barra fala no volume novo, que fica guardado
+            limite = time.monotonic() + 3
+            while len(pedidos) < 2 and time.monotonic() < limite:
+                self.qt.processEvents()
+            self.assertEqual((self.central.voz.volume, pedidos[1][2]), (50, '--volume=0.1250'))
             self.central.config.por('voz_modelo', 'apagada')
             self.assertEqual(self.central.voz.modelo, 'masculina')
+        with patch.object(voz.shutil, 'which', lambda nome: nome if nome == 'paplay' else None):
+            self.assertEqual(voz.comando('80.ogg', saida, 50), ('paplay', ['--device=' + saida, '--volume=32768', '80.ogg']))
         with patch.object(voz.shutil, 'which', return_value=None):
             self.central.voz.procurar(80)  # sem tocador, nada acontece
         self.central.janela.close()

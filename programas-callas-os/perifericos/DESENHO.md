@@ -21,6 +21,7 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
   masculina, a padrão, com a voz Faber do Piper (dados CC0), e feminina, no estilo de heroína de anime, com a voz
   brasileira Shaiane do ElevenLabs (escolhida pelo Callas; tom médio perto de 290 Hz). O plano gratuito só permite uso sem fins
   lucrativos e exige o crédito "elevenlabs.io": ele fica na tela da voz e no título de cada arquivo. Só um desligamento visto pelo app conta: abrir o app com o fone já ligado não fala nada.
+- O volume da voz (10 a 100%) é só dela: vai como opção do tocador e não mexe no volume do fone nem no do sistema.
 - O toque curto no botão de ligar também fala a carga. O G733 avisa sozinho pelo recurso `8010` (`02` e, 18 ms depois, `00`); o de
   mutar, o volume e o desligamento segurando o botão não geram esse aviso. Conferido no aparelho do Callas em 2026-12-28.
 - Mouse: botões, macros, DPI, sensor, luz e taxa de resposta.

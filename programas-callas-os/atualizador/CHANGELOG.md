@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.36 — 2026-12-29
+
+- **Volume da voz da bateria**: em Callas Periféricos, Fone, Voz da bateria, uma barra deixa a voz mais baixa ou mais alta, sem mexer no volume do fone nem no do computador. Ao soltar a barra, a voz já fala no volume novo.
+
 ## 4.0.35 — 2026-12-29
 
 - **Voz feminina nova no fone**: em Callas Periféricos, a voz que fala a bateria do Logitech G733 agora é a de uma heroína de anime, com sotaque do Brasil. Se você usa a masculina, troque em Fone, Voz da bateria, Modelo de voz.

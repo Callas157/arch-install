@@ -272,6 +272,12 @@ class PaginaFone(Pagina):
         self.modelo.por(list(vozes.MODELOS).index(self.central.voz.modelo))
         self.modelo.mudou.connect(self.escolher_voz)
         linha(voz, 'Modelo de voz', self.modelo)
+        self.volume = Deslizante(10, 100, lambda v: f'{v}%', 5)
+        self.volume.por(self.central.voz.volume)
+        self.provar = QTimer(self, singleShot=True, interval=500)  # fala uma vez, quando a barra para de andar
+        self.provar.timeout.connect(lambda: self.ouvir.click())
+        self.volume.mudou.connect(lambda v: (self.central.config.por('voz_volume', v), self.provar.start()))
+        linha(voz, 'Volume da voz', self.volume)
         self.ouvir = botao('Ouvir agora', lambda: self.central.voz.procurar(self.aparelho.leitura.nivel))
         voz.addWidget(self.ouvir, 0, Qt.AlignLeft)
         voz.addWidget(texto('Voz feminina feita em elevenlabs.io', 'fraco'))  # crédito que o plano gratuito exige
