@@ -1,8 +1,11 @@
 #!/usr/bin/python3
 """Launch Dolphin with a per-application glass style on a compatible compositor."""
+from base64 import b64encode
 from configparser import ConfigParser, Error as ConfigError
+from datetime import datetime
+import errno
 import fcntl
-from hashlib import sha256
+from hashlib import sha1, sha256
 from io import StringIO
 import json
 import os
@@ -11,6 +14,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from urllib.parse import quote
 
 
 DOLPHIN = '/usr/bin/dolphin'
@@ -299,6 +303,111 @@ def style_arguments():
     return ['-style', 'callas-glass']
 
 
+# Dolphin separates these places by date on its own, whatever the user picks for the other folders.
+# The rest of each style stays as Dolphin has it: the newest first, and the recent files as a list.
+VIEW_ATTRIBUTE = 'user.kde.fm.viewproperties#1'
+NEWEST_FIRST = {'SortOrder': '1', 'SortFoldersFirst': 'false', 'GroupedSorting': 'false'}
+DOWNLOADS_VIEW = {**NEWEST_FIRST, 'SortRole': 'modificationtime'}
+RECENT_VIEW = {**NEWEST_FIRST, 'SortRole': 'accesstime', 'ViewMode': '1',
+               'VisibleRoles': 'Details_text,Details_path,Details_accesstime,CustomizedDetails'}
+
+
+def view_config(text=''):
+    config = ConfigParser(interpolation=None, strict=False, delimiters=('=',), allow_no_value=True)
+    config.optionxform = str
+    config.read_string(text)
+    return config
+
+
+def read_view(folder):
+    """What Dolphin keeps about a folder, and the file that holds it when it is not in the attribute."""
+    file = folder / '.directory'
+    if file.is_file():
+        config = view_config(file.read_text(encoding='utf-8'))
+        if config.has_section('Dolphin') or config.has_section('Settings'):
+            return config, file
+    try:
+        return view_config(os.getxattr(folder, VIEW_ATTRIBUTE).decode()), None
+    except OSError as error:
+        if error.errno == errno.ENOTSUP:
+            return view_config(file.read_text(encoding='utf-8') if file.is_file() else ''), file
+        return view_config(), None
+
+
+def view_time(value):
+    """KConfig writes dates as year,month,day,hour,minute,second."""
+    try:
+        return [float(part) for part in value.split(',')]
+    except (AttributeError, ValueError):
+        return []
+
+
+def ungroup_view(folder, style, general, valid_since, *, first):
+    config, file = read_view(folder)
+    stored = config.has_section('Dolphin') or config.has_section('Settings')
+    if stored and view_time(config.get('Dolphin', 'Timestamp', fallback='')) >= valid_since:
+        # Later on, whoever turns the groups on in the menu of Dolphin keeps them.
+        if not first or config.get('Dolphin', 'GroupedSorting', fallback='false') != 'true':
+            return
+        config['Dolphin']['GroupedSorting'] = 'false'
+    else:
+        # Dolphin would use its own style here, over what is chosen for every folder.
+        for section in ('Dolphin', 'Settings'):
+            config.remove_section(section)
+            if general.has_section(section):
+                config[section] = dict(general[section])
+        if not config.has_section('Dolphin'):
+            config.add_section('Dolphin')
+        config['Dolphin'].pop('ZoomLevel', None)
+        config['Dolphin'].update(style, Version='4')
+    now = datetime.now()
+    config['Dolphin']['Timestamp'] = (f'{now.year},{now.month},{now.day},{now.hour},{now.minute},'
+                                      f'{now.second}.{now.microsecond // 1000:03}')
+    output = StringIO()
+    config.write(output, space_around_delimiters=False)
+    if file:
+        write(file, output.getvalue())
+    else:
+        os.setxattr(folder, VIEW_ATTRIBUTE, output.getvalue().encode())
+
+
+def downloads_view_folder(config_home, views):
+    """The folder where Dolphin keeps the view of Downloads."""
+    home = Path.home()
+    names = config_home / 'user-dirs.dirs'
+    match = re.search(r'(?m)^\s*XDG_DOWNLOAD_DIR="(.*)"', names.read_text(encoding='utf-8')) if names.is_file() else None
+    path = Path(match[1].replace('$HOME', str(home), 1) if match else home / 'Downloads')
+    if not path.is_dir():
+        return None
+    path = path.resolve()
+    if str(path).startswith(str(home)) and os.access(path, os.W_OK):
+        return path
+    # Outside the home folder, Dolphin names it after the address.
+    address = 'file://' + quote(str(path), safe="/!$&'()*+,;=:@~")
+    return views / 'local' / b64encode(sha1(address.encode()).digest()).decode().replace('/', '-')
+
+
+def remove_date_groups():
+    config_home = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
+    data = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+    views = data / 'dolphin/view_properties'
+    marker = data / 'callas-os/dolphin-sem-grupos'
+    dolphinrc = config_home / 'dolphinrc'
+    options = view_config(dolphinrc.read_text(encoding='utf-8') if dolphinrc.is_file() else '')
+    valid_since = view_time(options.get('General', 'ViewPropsTimestamp', fallback=''))
+    general = read_view(views / 'global')[0]
+    first = not marker.is_file()
+    folders = [(downloads_view_folder(config_home, views), DOWNLOADS_VIEW),
+               (views / 'recentlyused', RECENT_VIEW), (views / 'timeline', RECENT_VIEW)]
+    for folder, style in folders:
+        if folder:
+            if folder.is_relative_to(views):
+                folder.mkdir(parents=True, exist_ok=True)
+            ungroup_view(folder, style, general, valid_since, first=first)
+    if first:
+        write(marker, '')
+
+
 def main():
     if sys.argv[1:] == ['--refresh-glass']:
         try:
@@ -306,6 +415,11 @@ def main():
         except (OSError, ValueError, KeyError, ConfigError, subprocess.SubprocessError) as error:
             sys.exit(f'Dolphin: não foi possível atualizar o estilo Glass ({error}).')
         return
+
+    try:
+        remove_date_groups()
+    except (OSError, ValueError, ConfigError) as error:
+        print(f'Dolphin: não foi possível tirar a separação por data ({error}).', file=sys.stderr)
 
     try:
         flags = [] if any(arg in ('-style', '--style') or arg.startswith(('-style=', '--style='))

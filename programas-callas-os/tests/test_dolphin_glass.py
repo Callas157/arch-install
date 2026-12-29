@@ -1,4 +1,5 @@
 from configparser import ConfigParser
+import errno
 from pathlib import Path
 import runpy
 import tempfile
@@ -122,3 +123,74 @@ class DolphinGlassTests(unittest.TestCase):
             self.assertEqual(len(set(names)), 3)
             # An open Dolphin may still use the last one; the older ones go away.
             self.assertEqual({path.name for path in theme.glob('titulo*')}, set(names[1:]))
+
+
+class DolphinDateGroupsTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.home = Path(scratch.name).resolve()
+        self.downloads = self.home / 'Downloads'
+        self.downloads.mkdir()
+        (self.home / '.config').mkdir()
+        self.dolphinrc('2026,12,26,20,54,41.468')
+        self.attributes = {}
+        variables = {'HOME': str(self.home), 'XDG_CONFIG_HOME': '', 'XDG_DATA_HOME': ''}
+        for patcher in (patch.dict('os.environ', variables),
+                        patch('os.getxattr', self.get), patch('os.setxattr', self.put)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def get(self, folder, name):
+        if folder not in self.attributes:
+            raise OSError(errno.ENODATA, 'sem atributo')
+        return self.attributes[folder]
+
+    def put(self, folder, name, value):
+        self.attributes[folder] = value
+
+    def dolphinrc(self, since):
+        (self.home / '.config/dolphinrc').write_text(f'[General]\nViewPropsTimestamp={since}\n')
+
+    def view(self, folder=None):
+        config = ConfigParser(interpolation=None)
+        config.optionxform = str
+        config.read_string(self.attributes[folder or self.downloads].decode())
+        return config['Dolphin']
+
+    def test_downloads_and_recent_files_lose_the_groups_and_keep_the_newest_first(self):
+        views = self.home / '.local/share/dolphin/view_properties'
+        self.attributes[views / 'global'] = b'[Dolphin]\nViewMode=2\nZoomLevel=5\n'
+        DOLPHIN['remove_date_groups']()
+        view = self.view()
+        self.assertEqual((view['GroupedSorting'], view['SortRole'], view['SortOrder']), ('false', 'modificationtime', '1'))
+        self.assertEqual(view['ViewMode'], '2')
+        self.assertNotIn('ZoomLevel', view)
+        for name in ('recentlyused', 'timeline'):
+            self.assertEqual(self.view(views / name)['GroupedSorting'], 'false')
+            self.assertEqual(self.view(views / name)['ViewMode'], '1')
+
+    def test_keeps_the_choices_already_made_and_groups_turned_on_later(self):
+        grouped = b'[Dolphin]\nGroupedSorting=true\nSortRole=size\nZoomLevel=7\nTimestamp=2026,12,28,1,1,1\n'
+        self.attributes[self.downloads] = grouped
+        DOLPHIN['remove_date_groups']()
+        view = self.view()
+        self.assertEqual((view['GroupedSorting'], view['SortRole'], view['ZoomLevel']), ('false', 'size', '7'))
+        self.attributes[self.downloads] = grouped
+        DOLPHIN['remove_date_groups']()
+        self.assertEqual(self.attributes[self.downloads], grouped)
+        # A view applied to every folder makes Dolphin go back to its own style in Downloads.
+        self.dolphinrc('2026,12,28,2,0,0')
+        DOLPHIN['remove_date_groups']()
+        self.assertEqual(self.view()['GroupedSorting'], 'false')
+
+    def test_without_attributes_the_folder_file_keeps_its_icon(self):
+        def unsupported(*args):
+            raise OSError(errno.ENOTSUP, 'sem suporte')
+        file = self.downloads / '.directory'
+        file.write_text('[Desktop Entry]\nIcon=folder-red\n')
+        with patch('os.getxattr', unsupported), patch('os.setxattr', unsupported):
+            DOLPHIN['remove_date_groups']()
+        text = file.read_text()
+        self.assertIn('Icon=folder-red', text)
+        self.assertIn('GroupedSorting=false', text)

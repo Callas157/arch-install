@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.40 — 2026-12-29
+
+- **Dolphin sem a separação por data**: em Downloads e em Recentes, os arquivos agora ficam todos lado a lado, sem Hoje, Ontem e os meses. Os mais novos continuam primeiro, e a data segue em Propriedades. Feche e abra o Dolphin uma vez para valer.
+
 ## 4.0.39 — 2026-12-29
 
 - **Clique automático do mouse**: o Linux tomava os cliques muito rápidos da macro por defeito do botão e juntava todos em um só. Agora o Attack Shark X6 fica fora desse filtro. Saia da sessão e entre de novo, ou reinicie o computador, uma vez para valer.
