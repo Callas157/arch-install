@@ -6,6 +6,7 @@ other by their keys, everything goes encrypted from end to end, and only a phone
 The screen and the input run in processes of their own, only while a phone is watching.
 """
 import asyncio
+import contextlib
 import ctypes
 import ctypes.util
 import fcntl
@@ -40,6 +41,7 @@ KEY, PHONES, OPTIONS = PRIVATE / 'chave', PRIVATE / 'celulares.json', PRIVATE / 
 LIVE = RUNTIME / 'callas-remoto'
 PAIRING, STATUS = LIVE / 'parear.json', LIVE / 'estado.json'
 FILES = DATA / 'callas-remoto'
+CARD = Path('/run/callas-remoto/estado.ini')  # what the login and the lock screen show
 UNIT = 'callas-remoto.service'
 UNIT_FILE = CONFIG / 'systemd/user' / UNIT
 ENTRY = DATA / 'applications/callas-remoto-tela.desktop'
@@ -766,7 +768,7 @@ class Visit:
     """One phone, from its arrival until it leaves."""
     def __init__(self, service, connection):
         self.service, self.connection = service, connection
-        self.id = str(connection.remote_id())
+        self.id, self.since = str(connection.remote_id()), time.monotonic()
         self.environment, self.screens, self.number = {}, [], 0
         self.hands = self.watching = self.watch = None
         self.writing = asyncio.Lock()
@@ -811,6 +813,7 @@ class Visit:
             {'nome': screen['nome'], 'rotulo': screen['rotulo'], 'largura': screen['largura'], 'altura': screen['altura']} for screen in self.screens],
             mac=card.get('mac', ''), rede=broadcast(card['placa']) if card else '', alexa=options().get('alexa', ''),
             app=APP_VERSION, baixar=APP_URL)
+        self.service.changed()
 
     async def start_hands(self):
         command, extra = screen_command('--maos')
@@ -963,11 +966,48 @@ def power(action, environment):
 
 class Service:
     def __init__(self):
-        self.visits, self.online, self.endpoint = set(), False, None
+        self.visits, self.online, self.endpoint, self.news = set(), False, None, ''
 
     def changed(self):
         write(STATUS, json.dumps({'pid': os.getpid(), 'rede': self.online, 'conectados': [
             {'id': visit.id, 'nome': visit.name, 'vendo': visit.watch is not None} for visit in self.visits]}, ensure_ascii=False))
+        self.card()
+
+    def card(self):
+        """The card of the login and of the lock screen: only the phone that arrived last, and nothing private."""
+        if not CARD.parent.is_dir():
+            return  # Callas OS makes the folder; elsewhere there is no card
+        phone = max(self.visits, key=lambda visit: visit.since, default=None)
+        state = 'aguardando' if phone is None else 'conectado' if phone.environment else 'senha'
+        name = re.sub(r'["\\\\]', '', phone.name) if phone else ''
+        try:
+            write(CARD, f'[remoto]\nbatida={int(time.time())}\nestado={state}\nnome="{name}"\ninternet={int(self.online)}\n'
+                        f'ligado={int(time.time() - time.clock_gettime(time.CLOCK_BOOTTIME))}\nnovidades={self.news}\n', 0o644)
+        except OSError:
+            pass  # of another person of this computer
+
+    async def updates(self):
+        """How many programs of the system have a new version: every six hours, and after each change in them."""
+        last, when = None, 0
+        while shutil.which('checkupdates'):
+            try:
+                packages = Path('/var/lib/pacman/local').stat().st_mtime_ns
+            except OSError:
+                return
+            if self.online and (packages != last or time.monotonic() - when > 6 * 3600):
+                process = await asyncio.create_subprocess_exec(
+                    'checkupdates', '--nocolor', env={**os.environ, 'CHECKUPDATES_DB': str(LIVE / 'pacotes')},
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                try:
+                    out, _ = await asyncio.wait_for(process.communicate(), 180)
+                except asyncio.TimeoutError:
+                    out = b''
+                finally:
+                    await stop_process(process, signal.SIGTERM)
+                self.news = str(len(out.splitlines())) if process.returncode in (0, 2) else ''
+                last, when = packages, time.monotonic()
+                self.card()
+            await asyncio.sleep(30)
 
     async def receive(self, incoming):
         visit = None
@@ -1003,6 +1043,14 @@ class Service:
             if online != self.online:
                 self.online = online
                 self.changed()
+            if self.visits:
+                # Somebody entered or left at the computer itself: the phone and the card follow.
+                opened = bool(await asyncio.to_thread(session))
+                for visit in list(self.visits):
+                    if bool(visit.environment) != opened:
+                        with contextlib.suppress(Exception):
+                            await asyncio.wait_for(visit.introduce(), 10)
+            self.card()  # it also says that this service is alive
             allowed = {phone['id'] for phone in phones()}
             for visit in list(self.visits):
                 if visit.id not in allowed:
@@ -1025,15 +1073,18 @@ class Service:
         tasks = set()
         looking = asyncio.create_task(self.look(file_mark()))
         accepting = asyncio.create_task(self.accept(tasks))
+        counting = asyncio.create_task(self.updates())
         ending = asyncio.Event()
         for number in (signal.SIGTERM, signal.SIGINT):
             asyncio.get_running_loop().add_signal_handler(number, ending.set)
         waiting = asyncio.create_task(ending.wait())
         await asyncio.wait({looking, accepting, waiting}, return_when=asyncio.FIRST_COMPLETED)
-        for task in (looking, accepting, waiting, *tasks):
+        for task in (looking, accepting, waiting, counting, *tasks):
             task.cancel()
-        await asyncio.gather(looking, accepting, waiting, *tasks, return_exceptions=True)
+        await asyncio.gather(looking, accepting, waiting, counting, *tasks, return_exceptions=True)
         STATUS.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            CARD.unlink(missing_ok=True)
         try:
             await asyncio.wait_for(self.endpoint.close(), 5)
         except asyncio.TimeoutError:

@@ -61,6 +61,7 @@ MENU_ICON_FILES = {'callas': 'callas-kde-menu.png', 'graphite': 'callas-kde-menu
 LEGACY_MENU_ICON = Path('/usr/share/icons/hicolor/256x256/apps/callas-plasma-icon.png')
 CENTRAL_ENTRY = 'io.github.Callas157.AtualizadorDoSistema.desktop'
 LOCKER_UI = Path('/usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreenUi.qml')
+PHONE_CARD = Path('/etc/tmpfiles.d/callas-remoto.conf')
 LOCKER_HOOK = Path('/etc/pacman.d/hooks/95-callas-lock-style.hook')
 NATIVE_LOCK_CLOCK = """        Clock {
             id: clock
@@ -158,6 +159,7 @@ GLASS_LOCK_STYLE = """        // Callas Horizonte: decoration only; the native M
             session: sessionManagement
             account: users.count ? users.get(0) : null
             bottomRoom: footer.height
+            showCard: clock.visible && lockScreenRoot.callasOther !== true  // one screen, as the password
         }
 
         Binding {
@@ -210,6 +212,7 @@ OLD_LOCK_STYLE = re.compile(r'        // Callas Glass: decoration only.*?\n     
 LOCK_HORIZON = LOCKER_UI.with_name('CallasHorizonte.qml')
 # The same drawing as temas/sddm/Main.qml. The password field and its button stay the ones from KDE, only dressed.
 LOCK_HORIZON_QML = r"""import QtQuick
+import QtCore
 import QtQuick.Controls as QQC2
 import QtQuick.Effects
 import QtQuick.Layouts
@@ -225,6 +228,7 @@ Item {
     property var session
     property var account
     property real bottomRoom: 0
+    property bool showCard: false
 
     readonly property real unit: Math.min(width / 1920, height / 1080)
     // The light of the lake in the Callas OS wallpapers; the photo rises from it.
@@ -283,6 +287,168 @@ Item {
                 PathSvg { path: glyph.path }
             }
         }
+    }
+
+    // Callas Cartão: what remoto/callas-remoto.py says about the phone. The same text in the login and in the lock screen.
+    component CardWords: Text {
+        textFormat: Text.PlainText
+        color: root.ink
+        font.family: root.face
+        font.pixelSize: 16 * root.unit
+        font.weight: Font.Medium
+    }
+    component CardFact: Column {
+        property string title
+        property string value
+        spacing: 3 * root.unit
+        CardWords { text: parent.title; color: "#aeb9c4"; font.pixelSize: 14 * root.unit }
+        CardWords { text: parent.value; font.weight: Font.DemiBold }
+    }
+
+    component PhoneCard: Rectangle {
+        id: card
+        property var says: ({})
+        readonly property bool alive: Math.abs(Date.now() / 1000 - Number(says.batida || 0)) < 30
+        readonly property bool joined: says.estado === "conectado"
+        readonly property bool found: joined || says.estado === "senha"
+        readonly property color soft: "#aeb9c4"
+
+        function age(since) {
+            const minutes = Math.max(0, Math.floor((Date.now() / 1000 - since) / 60)), hours = Math.floor(minutes / 60)
+            if (hours >= 24)
+                return Math.floor(hours / 24) + (hours < 48 ? " dia" : " dias")
+            return hours > 0 ? hours + " h " + minutes % 60 + " min" : minutes + " min"
+        }
+        function read() {
+            const file = note.createObject(card), next = {}
+            for (const key of ["batida", "estado", "nome", "internet", "ligado", "novidades"])
+                next[key] = String(file.value(key, ""))
+            file.destroy()
+            says = next
+        }
+
+        width: 392 * root.unit
+        height: lines.height + 34 * root.unit
+        radius: 16 * root.unit
+        color: "#d40a121c"
+        border.width: Math.max(1, root.unit)
+        border.color: "#22ffffff"
+        opacity: alive ? 1 : 0
+
+        Component {
+            id: note
+            Settings { category: "remoto"; location: "file:///run/callas-remoto/estado.ini" }
+        }
+        Timer {
+            interval: 1000
+            running: card.visible
+            repeat: true
+            triggeredOnStart: true
+            onTriggered: card.read()
+        }
+
+        Column {
+            id: lines
+            x: 20 * root.unit
+            y: 18 * root.unit
+            width: parent.width - 2 * x
+
+            Item {
+                width: parent.width
+                height: 44 * root.unit
+                Shape {
+                    id: shield
+                    width: 64
+                    height: 64
+                    transform: Scale { xScale: root.unit / 2; yScale: root.unit / 2 }
+                    ShapePath {
+                        strokeColor: "transparent"
+                        fillGradient: LinearGradient {
+                            x1: 10; y1: 6; x2: 50; y2: 60
+                            GradientStop { position: 0; color: "#7df0ff" }
+                            GradientStop { position: 0.45; color: "#3f9dff" }
+                            GradientStop { position: 1; color: "#8a4dff" }
+                        }
+                        PathSvg { path: "M58 10 L32 2 L6 10 V31 C6 46 17 56.5 32 62 C43 58 51.7 51.3 55.7 42.5 L46.5 38.5 C43.8 44.5 39.2 48.9 32 52 C21.5 47.5 15.5 40.5 15.5 31 V17 L32 12 L48.5 17 V24 L58 20 Z" }
+                    }
+                    ShapePath { strokeColor: "transparent"; fillColor: "#d5fbff"; PathSvg { path: "M33 18.5 V31.5 H24 Z" } }
+                    ShapePath { strokeColor: "transparent"; fillColor: "#62c9ff"; PathSvg { path: "M33 18.5 V31.5 H42 Z" } }
+                    ShapePath { strokeColor: "transparent"; fillColor: "#4b8dff"; PathSvg { path: "M33 44.5 V31.5 H24 Z" } }
+                    ShapePath { strokeColor: "transparent"; fillColor: "#7a45f0"; PathSvg { path: "M33 44.5 V31.5 H42 Z" } }
+                }
+                CardWords {
+                    x: 44 * root.unit
+                    height: 32 * root.unit
+                    verticalAlignment: Text.AlignVCenter
+                    text: "Central"
+                    font.pixelSize: 20 * root.unit
+                    font.weight: Font.DemiBold
+                }
+                CardWords {
+                    anchors.right: parent.right
+                    height: 32 * root.unit
+                    verticalAlignment: Text.AlignVCenter
+                    text: "ativa"
+                    color: "#cfd5db"
+                }
+            }
+
+            Item {
+                width: parent.width
+                height: 42 * root.unit
+                Glyph {
+                    x: 4 * root.unit
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 24 * root.unit
+                    height: width
+                    color: card.found ? root.accent : "#9fb0c0"
+                    path: "M8.9 2.5 H15.1 Q17.5 2.5 17.5 4.9 V19.1 Q17.5 21.5 15.1 21.5 H8.9 Q6.5 21.5 6.5 19.1 V4.9 Q6.5 2.5 8.9 2.5 Z M10.6 18.8 H13.4"
+                }
+                CardWords {
+                    x: 44 * root.unit
+                    width: parent.width - x - (card.found ? tag.width + 12 * root.unit : 0)
+                    height: parent.height
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                    text: card.found ? card.says.nome : "Aguardando o celular"
+                    color: card.found ? root.ink : card.soft
+                    font.pixelSize: 18 * root.unit
+                    font.weight: card.found ? Font.DemiBold : Font.Medium
+                }
+                CardWords {
+                    id: tag
+                    anchors.right: parent.right
+                    height: parent.height
+                    verticalAlignment: Text.AlignVCenter
+                    visible: card.found
+                    text: card.joined ? "conectado" : "falta a senha"
+                    color: card.joined ? root.accent : "#f2b84b"
+                }
+            }
+
+            Item { width: 1; height: 10 * root.unit }
+            Rectangle { width: parent.width; height: Math.max(1, root.unit); color: "#1fffffff" }
+            Item { width: 1; height: 12 * root.unit }
+
+            Row {
+                spacing: 44 * root.unit
+                CardFact { title: "Internet"; value: card.says.internet === "1" ? "ok" : "sem sinal" }
+                CardFact { title: "PC ligado"; value: card.age(Number(card.says.ligado || 0)) }
+                CardFact {
+                    readonly property string news: card.says.novidades || ""
+                    visible: news !== ""
+                    title: "Sistema"
+                    value: news === "0" ? "em dia" : news === "1" ? "1 atualização" : news + " atualizações"
+                }
+            }
+        }
+    }
+    // Callas Cartão: end.
+
+    PhoneCard {
+        x: 64 * root.unit
+        y: 52 * root.unit
+        visible: root.showCard
     }
 
     Component {
@@ -751,6 +917,11 @@ def provision(stage, root=Path('/'), *, clean=False):
         provision_resources(stage, root)
         refresh_lock_style(root)
         refresh_lock_monitor(root=root)
+        # Where the service of the phone leaves what the card shows: the login screen cannot read the folder of the person.
+        rule = root / PHONE_CARD.relative_to('/')
+        atomic(rule, b'# Callas OS: cartao da Central no login e no bloqueio.\nd /run/callas-remoto 1775 root wheel -\n')
+        if root == Path('/') and Path('/run/systemd/system').is_dir():
+            subprocess.run(['/usr/bin/systemd-tmpfiles', '--create', str(rule)], check=False)
         hook = f"""[Trigger]
 Operation = Install
 Operation = Upgrade

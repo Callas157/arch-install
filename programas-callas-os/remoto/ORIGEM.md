@@ -27,5 +27,10 @@ do SDDM. O aplicativo pede a senha, `callas-extras.py --root-remoto senha` a rec
 mesmo caminho da tela de login (`src/common/Messages.h`, conferido na 0.21.0). Quem confere é o SDDM. A senha não vai para
 argumento, arquivo nem registro, e só é entregue depois de conferir que quem atende é o SDDM do sistema.
 
+## Cartão no login e no bloqueio
+O serviço escreve `/run/callas-remoto/estado.ini` a cada 5 segundos; a pasta vem de `callas-appearance.py` (tmpfiles.d). O mesmo
+desenho está em `temas/sddm/Main.qml` e em `LOCK_HORIZON_QML` (há teste). Só o celular em uso aparece. Sem o arquivo, ou com
+ele parado há 30 segundos, o cartão some. O bloqueio do KDE não deixa o QML usar a rede: por isso arquivo, lido com `Settings`.
+
 ## Licenças
 iroh e iroh-ffi (MIT ou Apache 2.0), JNA (Apache 2.0 ou LGPL 2.1), Kotlin e kotlinx.coroutines (Apache 2.0), ZXing (Apache 2.0).

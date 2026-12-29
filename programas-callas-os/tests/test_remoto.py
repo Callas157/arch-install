@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,6 +85,31 @@ class ServiceTests(unittest.TestCase):
     def test_the_picture_is_not_asked_without_a_video_card(self):
         # KWin 6.8 closes, with the whole session, when it draws without one.
         self.assertIn("glob('renderD*')", HELPER.read_text().partition('async def photographed')[2][:200])
+
+    def test_the_card_shows_only_the_phone_in_use(self):
+        card = self.home / 'cartao/estado.ini'
+        with patch.object(self.x, 'CARD', card):
+            service = self.x.Service()
+            service.card()
+            self.assertFalse(card.exists())  # without the folder of Callas OS there is no card
+            card.parent.mkdir()
+            service.card()
+            self.assertIn('estado=aguardando', card.read_text())
+            old, new = Mock(since=1, environment={}), Mock(since=2, environment={})
+            old.name, new.name = 'Galaxy A32', 'Galaxy "A56"\\'
+            service.visits = {old, new}
+            service.card()
+            text = card.read_text()
+            self.assertIn('estado=senha', text); self.assertIn('nome="Galaxy A56"\n', text); self.assertNotIn('A32', text)
+            new.environment = {'WAYLAND_DISPLAY': 'wayland-0'}
+            service.card()
+            self.assertIn('estado=conectado', card.read_text())
+            self.assertEqual(card.stat().st_mode & 0o777, 0o644)  # the login screen is another user
+
+    def test_login_and_lock_screen_draw_the_same_card(self):
+        def drawing(path):
+            return path.read_text().split('// Callas Cartão: what')[1].split('// Callas Cartão: end.')[0]
+        self.assertEqual(drawing(ROOT / 'temas/sddm/Main.qml'), drawing(ROOT / 'atualizador/callas-appearance.py'))
 
     def test_the_program_of_the_repository_is_the_one_the_central_offers(self):
         manifest = (ROOT / 'remoto/android/AndroidManifest.xml').read_text()

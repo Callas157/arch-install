@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.2.3 — 2026-12-29
+
+- **Central na tela de login e na de bloqueio**: um cartão no canto superior esquerdo mostra que a Central está ativa e o celular conectado, pelo nome. Sem celular, mostra que está aguardando.
+- **O que mais ele mostra**: se a internet funciona, há quanto tempo o PC está ligado e se o sistema está em dia ou quantas atualizações há.
+- **Falta a senha**: se o celular chegou e a senha do Linux ainda não foi digitada, o cartão avisa.
+- **Só com Controlar pelo celular ativado**: desligado, o cartão não aparece.
+
 ## 4.2.2 — 2026-12-29
 
 - **Senha do Linux no celular**: com o computador parado na tela de login, o aplicativo Callas OS pede a senha do Linux. Quem confere é a própria tela de login: com a senha certa o KDE abre e o celular já mostra a tela. Com a errada, nada abre.
