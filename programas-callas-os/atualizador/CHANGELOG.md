@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.44 — 2026-12-29
+
+- **Ultron em Programas**: um assistente de voz com IA, em aplicativo próprio. Chame "Ultron" no microfone e peça: trocar a saída de som, mudar o volume, abrir programas e sites, ver o que está na tela, olhar pastas e ler arquivos. Ele responde falando, em português.
+- **Conversa com arquivos**: na janela dele dá para escrever e soltar arquivos, imagens e áudios. Com um áudio, ele também pode imitar a voz; use só a sua ou a de quem deixou.
+- **Para começar**, ele pede uma chave gratuita da NVIDIA, com o botão que leva ao site. Ela fica guardada só no seu computador.
+
 ## 4.0.43 — 2026-12-29
 
 - **Cursor RGB com a seta clássica**: o ponteiro agora tem a forma da seta do Windows, com o arco-íris correndo pelo contorno. As setas de mudar o tamanho das janelas acompanham o desenho novo. Quem já usa o Cursor RGB vê o botão Atualizar em Programas.

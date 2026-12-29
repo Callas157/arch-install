@@ -83,6 +83,11 @@ CURSOR_FOLDER = DATA / 'icons' / CURSOR
 CURSOR_LINK = HOME / '.icons' / CURSOR  # Plasma 6.8 does not list the ones of ~/.local/share/icons
 CURSOR_PACKAGE = HERE / 'callas-cursor-rgb.tar.gz'
 CURSOR_BEFORE = STATE / 'cursor-anterior.json'  # the pointer the person had, to give back on removal
+ULTRON = DATA / 'callas-ultron'  # a voz imitada e o reconhecimento de fala também moram aqui
+ULTRON_PACKAGE = HERE / 'callas-ultron.tar.gz'
+ULTRON_ENTRY = APPLICATIONS / 'callas-ultron.desktop'
+ULTRON_ICON = DATA / 'icons/hicolor/scalable/apps/callas-ultron.svg'
+ULTRON_AUTOSTART = CONFIG / 'autostart/callas-ultron.desktop'
 PERIPHERALS_REFUSED = STATE / 'perifericos-removido'  # taken out by the person: Callas OS Update does not bring it back
 # Callas OS had Callas Baterias and Solaar where this app is now.
 BATTERIES_APPLET = 'br.com.callas.ordem-baterias'
@@ -424,6 +429,8 @@ DEPENDENCIES = {
                'zypper': 'qt6-multimedia-imports'}),
     'gtk3': ('GTK 3', 'Falta o componente que desenha a janela deste programa.',
              {'pacman': 'gtk3', 'dnf': 'gtk3', 'apt': 'libgtk-3-0', 'zypper': 'libgtk-3-0'}),
+    'som': ('PulseAudio Utils', 'Faltam os comandos de som que o Ultron usa para ouvir e falar.',
+            {'pacman': 'libpulse', 'dnf': 'pulseaudio-utils', 'apt': 'pulseaudio-utils', 'zypper': 'pulseaudio-utils'}),
     'pkexec': ('pkexec', 'Falta o componente que pede a senha ao abrir este programa.',
                {'pacman': 'polkit', 'dnf': 'polkit', 'apt': 'pkexec', 'zypper': 'pkexec'}),
 }
@@ -445,6 +452,8 @@ def dependency_present(key):
         return bool(query([system_python(), '-c', 'import ensurepip, venv; print(1)'], optional=True))
     if key == 'pyside6':
         return has_qt(system_python())
+    if key == 'som':
+        return all(map(shutil.which, ('pactl', 'parec', 'paplay')))
     if key == 'gtk3':
         ldconfig = shutil.which('ldconfig', path='/usr/sbin:/sbin:/usr/bin')
         return ldconfig is not None and 'libgtk-3.so.0' in query([ldconfig, '-p'], optional=True)
@@ -1633,6 +1642,90 @@ def remove_cursor():
     print('Cursor RGB desinstalado. O cursor que você usava antes voltou.')
 
 
+# --- Ultron ------------------------------------------------------------------
+
+def ultron_text(version):
+    found = re.search(r"^VERSION = '([^']+)'", version, re.M)
+    return found[1] if found else ''
+
+
+def ultron_version():
+    try:
+        return ultron_text((ULTRON / 'app/callas_ultron/__init__.py').read_text(encoding='utf-8'))
+    except OSError:
+        return ''
+
+
+def packaged_ultron():
+    with tarfile.open(ULTRON_PACKAGE) as package:
+        return ultron_text(package.extractfile('app/callas_ultron/__init__.py').read().decode())
+
+
+def ultron_python(requirements):
+    """Its own Python 3.12: a system update never leaves the voice libraries without a matching version."""
+    venv, mark = ULTRON / 'venv', ULTRON / 'venv/callas-pronto'
+    digest = hashlib.sha256(requirements.read_bytes()).hexdigest()
+    if mark.is_file() and mark.read_text(encoding='utf-8') == digest and (venv / 'bin/python').exists():
+        return
+    environment = {key: value for key, value in os.environ.items() if key not in ('PYTHONHOME', 'PYTHONPATH', 'VIRTUAL_ENV')}
+    print('==> Baixando o Ultron (cerca de 400 MB)', flush=True)
+    with tempfile.TemporaryDirectory(prefix='.baixando-', dir=ULTRON) as scratch:
+        environment |= {'UV_CACHE_DIR': scratch + '/baixados', 'UV_PYTHON_INSTALL_DIR': str(ULTRON / 'python'),
+                        'UV_PYTHON_PREFERENCE': 'only-managed', 'UV_NO_CONFIG': '1', 'UV_NO_PROGRESS': '1'}
+        try:
+            run([system_python(), '-m', 'venv', scratch + '/uv'], env=environment)
+        except RuntimeError:
+            raise RuntimeError('Falta o módulo venv do Python (pacote python3-venv no Debian e no Ubuntu).') from None
+        only = Path(scratch) / 'uv.txt'
+        text = requirements.read_text(encoding='utf-8')
+        write(only, re.search(r'^uv==(?:.*\\\n)*.*\n', text, re.M)[0])
+        run([scratch + '/uv/bin/python', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--quiet',
+             '--require-hashes', '-r', str(only)], env=environment)
+        uv = scratch + '/uv/bin/uv'
+        run([uv, 'venv', '--quiet', '--clear', '--python', '3.12', str(venv)], env=environment)
+        run([uv, 'pip', 'install', '--quiet', '--python', str(venv / 'bin/python'), '--require-hashes', '--only-binary', ':all:',
+             '-r', str(requirements)], env=environment)
+    write(mark, digest)
+
+
+def install_ultron():
+    if not ULTRON_PACKAGE.is_file():
+        raise RuntimeError('Atualize a Central para instalar o Ultron.')
+    first, launcher = not ultron_version(), ULTRON / 'ultron'
+    ULTRON.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(ULTRON).free < 4 * 1024 ** 3:
+        raise RuntimeError('O Ultron precisa de 4 GB livres no disco para instalar.')
+    with tempfile.TemporaryDirectory(prefix='callas-ultron-') as scratch:
+        extract(ULTRON_PACKAGE, Path(scratch))
+        if launcher.is_file():
+            query([str(launcher), '--sair'], optional=True)
+        ultron_python(Path(scratch) / 'app/requirements.txt')
+        new = Path(scratch) / 'app'
+        print('==> Preparando o reconhecimento de voz (cerca de 540 MB na primeira vez)', flush=True)
+        run([str(ULTRON / 'venv/bin/python'), '-m', 'callas_ultron', '--preparar'],
+            env={**os.environ, 'PYTHONPATH': f'{new}:{new}/openultron', 'PYTHONDONTWRITEBYTECODE': '1'})
+        replace_folder(new, ULTRON / 'app')
+    write(launcher, f'#!/bin/sh\nexport PYTHONPATH="{ULTRON}/app:{ULTRON}/app/openultron"\n'
+                    f'exec "{ULTRON}/venv/bin/python" -m callas_ultron "$@"\n', 0o755)
+    write(ULTRON_ENTRY, '[Desktop Entry]\nType=Application\nName=Ultron\nComment=Assistente de voz que ouve, responde e mexe no '
+                        f'computador\nExec="{launcher}"\nIcon=callas-ultron\nTerminal=false\nCategories=Utility;\n'
+                        'Keywords=assistente;voz;ia;microfone;\nStartupWMClass=callas-ultron\n')
+    write(ULTRON_ICON, (ULTRON / 'app/callas_ultron/callas-ultron.svg').read_bytes())
+    refresh_menu()
+    print('Ultron instalado. Abra e cole a sua chave gratuita da NVIDIA para começar.' if first else 'Ultron atualizado. Abra de novo para usar.')
+
+
+def remove_ultron():
+    launcher = ULTRON / 'ultron'
+    if launcher.is_file():
+        query([str(launcher), '--sair'], optional=True)
+    for path in (ULTRON_ENTRY, ULTRON_ICON, ULTRON_AUTOSTART):
+        path.unlink(missing_ok=True)
+    shutil.rmtree(ULTRON, ignore_errors=True)
+    refresh_menu()
+    print('Ultron removido. A sua chave e as vozes continuam guardadas para uma nova instalação.')
+
+
 def clock(*arguments):
     helper = next((path for path in (HERE / 'callas-widget.py', Path('/usr/local/libexec/callas-widget'))
                    if path.is_file()), None)
@@ -1651,6 +1744,9 @@ NOTICES = {
     'cursor-rgb': '',  # Nothing to warn about: one click installs and applies.
     'perifericos': 'O ícone fica ao lado do relógio e inicia com o sistema. Funciona com Logitech G733, Attack Shark X6, '
                    'FreeWolf F75 e controle Xbox no receptor USB.' + password(' A senha é pedida para liberar o acesso aos aparelhos.'),
+    'ultron': 'Ocupa cerca de 2 GB. Ao abrir, ele pede uma chave gratuita da NVIDIA, que é a IA que responde. '
+              'O que você fala vira texto neste computador; o texto, os arquivos enviados e a foto da tela, quando você pedir, '
+              'vão para a NVIDIA. A voz dele usa o serviço da Microsoft.',
     'nvibrant': 'As cores ficam mais vivas na hora e a cada início do sistema. A intensidade é ajustada em Configurar.',
     'discord': 'É a versão oficial do site do Discord, sem Flatpak, para detectar seus jogos. '
                'Ela fica na pasta Discord dos seus documentos.',
@@ -1694,6 +1790,10 @@ def rows(platform):
         'Baterias, luzes, macros e ajustes do fone, mouse, teclado e controle', bool(version), version, origin='Callas OS',
         desktop=str(PERIPHERALS_ENTRY),
         needs=[] if version or has_qt(system_python()) else ['pyside6' if family == 'arch' else 'venv'])
+    if x86:
+        version = ultron_version()
+        add('ultron', 'Ultron', 'callas-ultron', 'Assistente de voz com IA: chame pelo nome, peça e envie arquivos', bool(version), version,
+            origin='Callas OS', desktop=str(ULTRON_ENTRY), needs=[] if version else ['venv', 'som'])
     if NVIDIA.exists() and x86 or NVIBRANT.exists():
         packaged = family == 'arch' and not native and query(['pacman', '-Si', '--', NVIBRANT_PACKAGE], optional=True)
         add('nvibrant', 'Digital Vibrance (NVIDIA)', 'nvibrant', 'Cores mais vivas na tela, aplicadas a cada início',
@@ -1727,7 +1827,7 @@ def rows(platform):
 
 def installers(platform):
     return {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'cursor-rgb': install_cursor,
-            'discord': install_discord,
+            'ultron': install_ultron, 'discord': install_discord,
             'nvibrant': lambda: install_nvibrant(platform), 'perifericos': lambda: install_peripherals(platform),
             'epic': install_epic, 'risemode': lambda: install_rise(platform),
             'ventoy': lambda: install_ventoy(platform)}
@@ -1744,6 +1844,8 @@ def already_current(row, platform):
             return bool(platform.get('native'))  # Callas OS updates it together with the other packages.
         case 'cursor-rgb':
             return row['version'] == packaged_cursor()
+        case 'ultron':
+            return row['version'] == packaged_ultron()
         case 'perifericos':
             return peripherals_current()
         case 'risemode':
@@ -1858,7 +1960,7 @@ def central_updates(platform):
     found, failed = [], []
     for row in rows(platform):
         # The others answer nothing about versions, or are renewed when they open.
-        if row['name'] not in ('ventoy', 'perifericos', 'risemode', 'smart-video', 'epic', 'cursor-rgb') or not (
+        if row['name'] not in ('ventoy', 'perifericos', 'risemode', 'smart-video', 'epic', 'cursor-rgb', 'ultron') or not (
                 row['installed'] and row['managed']):
             continue
         try:
@@ -1947,7 +2049,7 @@ def install(key, platform):
 
 def remove(key):
     actions = {'smart-video': remove_video, 'relogio-japones': lambda: clock('--uninstall'), 'cursor-rgb': remove_cursor,
-               'discord': remove_discord,
+               'ultron': remove_ultron, 'discord': remove_discord,
                'nvibrant': remove_nvibrant, 'perifericos': remove_peripherals, 'epic': remove_epic, 'risemode': remove_rise,
                'ventoy': remove_ventoy}
     if key not in actions:
