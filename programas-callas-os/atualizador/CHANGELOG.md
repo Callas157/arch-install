@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.1 — 2026-12-29
+
+- **Senha do login sempre obrigatória**: retirada a entrada pelo celular sem senha, que veio na 4.1.6. O computador liga e para na tela de login do KDE, também quando é ligado pelo celular. Ao atualizar, a permissão que permitia isso é removida de quem já tinha ativado.
+
 ## 4.2.0 — 2026-12-29
 
 - **Tela de início nova**: depois do menu de kernel aparece o dragão em C, a logo nova do Callas OS, com o nome, a versão instalada e uma barra de carregamento, tudo em fundo preto.

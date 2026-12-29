@@ -389,7 +389,7 @@ Cmnd_Alias CALLAS_CENTRAL = \
   /usr/local/libexec/callas-native ^--install( (alsa-lib|at-spi2-core|curl|gcc|git|gnupg|gtk3|hidapi|libnotify|libsecret|libxss|libxtst|nodejs|npm|nss|pkgconf|pyside6|rust|tar|xdg-utils|xz|zstd))+$, \
   /usr/bin/python3 ^-I /usr/local/lib/callas-update/callas-extras[.]py --root-(mount|unmount|pacote|risemode|perifericos) .+$, \
   /usr/bin/python3 ^-I /usr/local/lib/callas-update/callas-extras[.]py --root-ventoy (idioma|remover)$, \
-  /usr/bin/python3 ^-I /usr/local/lib/callas-update/callas-extras[.]py --root-remoto (entrar|desligar|reiniciar|suspender|(acordar|padrao) [A-Za-z0-9_.-]{1,15})$, \
+  /usr/bin/python3 ^-I /usr/local/lib/callas-update/callas-extras[.]py --root-remoto (desligar|reiniciar|suspender|(acordar|padrao) [A-Za-z0-9_.-]{1,15})$, \
   /usr/bin/bash ^-- /usr/local/libexec/callas-kde-desligamento-login --sistema (aplicar|monitor) [A-Za-z0-9-]+$
 Defaults!CALLAS_CENTRAL secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
 %wheel ALL=(root) NOPASSWD: CALLAS_CENTRAL
@@ -397,6 +397,8 @@ SUDO
   chmod 0440 /etc/sudoers.d/20-callas-security.novo
   visudo -cf /etc/sudoers.d/20-callas-security.novo
   mv -f /etc/sudoers.d/20-callas-security.novo /etc/sudoers.d/20-callas-security
+  # 4.1.6 could enter from the phone without the password; nothing of that stays.
+  rm -f /etc/sddm.conf.d/zzz-callas-remoto.conf /run/callas-remoto-entrada.conf
 
   cat > /etc/sysctl.d/60-callas-security.conf <<'SYSCTL'
 fs.protected_hardlinks = 1

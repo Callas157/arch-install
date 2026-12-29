@@ -103,9 +103,9 @@ class AdministratorTests(unittest.TestCase):
         line = next(line for line in rules.splitlines() if '--root-remoto' in line)
         rule = re.compile(line.strip().removesuffix(', \\').partition(' ')[2])
         start = '-I /usr/local/lib/callas-update/callas-extras.py --root-remoto '
-        for good in ('entrar', 'desligar', 'reiniciar', 'suspender', 'acordar enp5s0', 'padrao enp5s0'):
+        for good in ('desligar', 'reiniciar', 'suspender', 'acordar enp5s0', 'padrao enp5s0'):
             self.assertTrue(rule.search(start + good), good)
-        for bad in ('entrar root', 'acordar', 'acordar a b', 'acordar ../x', 'desligar; id', 'acordar ' + 'a' * 16):
+        for bad in ('entrar', 'entrar root', 'acordar', 'acordar a b', 'acordar ../x', 'desligar; id', 'acordar ' + 'a' * 16):
             self.assertFalse(rule.search(start + bad), bad)
 
     def test_a_strange_card_is_refused_before_anything(self):
@@ -115,42 +115,11 @@ class AdministratorTests(unittest.TestCase):
                     self.x.wake_on_lan(card, True)
         query.assert_not_called()
 
-    def enter(self, sessions, active='active\n', opens=True):
-        """Runs the entry inside a folder; returns what the login screen saw at the restart."""
-        with tempfile.TemporaryDirectory() as folder:
-            once, link = Path(folder) / 'run.conf', Path(folder) / 'sddm.conf.d/zzz.conf'
-            seen, state = [], list(sessions)
-
-            def query(argv, **_options):
-                if argv[1] == 'is-active':
-                    return active
-                if argv[1] == 'restart':
-                    seen.append(link.read_text())
-                    if opens:
-                        state.append(('wayland', 'user', 'ana'))
-                if argv[1] == 'list-sessions':
-                    return json.dumps([{'session': str(place)} for place in range(len(state))])
-                if argv[1] == 'show-session':
-                    kind, group, name = state[int(argv[2])]
-                    return f'Type={kind}\nClass={group}\nName={name}\n'
-                return ''
-            with patch.object(self.x, 'query', query), patch.object(self.x, 'SDDM_ONCE', once), patch.object(self.x, 'SDDM_LINK', link), \
-                    patch.object(self.x.time, 'sleep'), patch.object(Path, 'glob', lambda *_: [Path('plasma.desktop')]):
-                try:
-                    self.x.enter_session('ana')
-                finally:
-                    self.assertFalse(link.is_symlink() or once.exists())
-            return seen
-
-    def test_entering_leaves_the_login_screen_as_it_was(self):
-        greeter = ('wayland', 'greeter', 'sddm')
-        self.assertEqual(self.enter([greeter]), ['[Autologin]\nUser=ana\nSession=plasma\nRelogin=false\n'])
-        with self.assertRaisesRegex(RuntimeError, 'a tempo'):
-            self.enter([greeter], opens=False)
-        with self.assertRaisesRegex(RuntimeError, 'Já existe'):
-            self.enter([('wayland', 'user', 'bia')])
-        with self.assertRaisesRegex(RuntimeError, 'não aceita'):
-            self.enter([greeter], active='inactive\n')
+    def test_nothing_opens_the_session_without_the_password(self):
+        with patch.object(self.x.os, 'geteuid', return_value=0), self.assertRaisesRegex(ValueError, 'inválida'):
+            self.x.main(['--root-remoto', 'entrar'])
+        for path in (ROOT / 'central/callas-extras.py', HELPER):
+            self.assertNotIn('[Autologin]', path.read_text())
 
 
 gui = load('remoto_gui', ROOT / 'atualizador/callas-update-gui.py')

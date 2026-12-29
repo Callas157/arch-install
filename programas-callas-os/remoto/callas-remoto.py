@@ -901,12 +901,8 @@ class Visit:
                     await self.tell(t='pong')
                 case 'energia':
                     await self.power(order.get('a'))
-                case 'entrar':
-                    error = await asyncio.to_thread(administrator, 'entrar')
-                    if error:
-                        await self.tell(t='erro', texto=error)
-                    else:
-                        await self.introduce()
+                case 'entrar':  # the program of 4.1.6 still has this button
+                    await self.tell(t='erro', texto='O computador está na tela de login. Digite a senha nele para entrar.')
 
     async def power(self, action):
         if action not in ('desligar', 'reiniciar', 'suspender'):
