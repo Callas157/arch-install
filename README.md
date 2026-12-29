@@ -174,7 +174,7 @@ O Callas OS inicia com o tema **Callas Blue** e o wallpaper escuro nas telas de 
   </tr>
 </table>
 
-Veja também a [tela de inicialização](assets/plymouth/callas/splash.png) e a [coleção de wallpapers](assets/wallpapers/).
+Veja também a [tela de inicialização](assets/plymouth/tela-de-inicio.gif) e a [coleção de wallpapers](assets/wallpapers/).
 
 ## Atualizações
 
