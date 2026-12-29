@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.35 — 2026-12-29
+
+- **Voz feminina nova no fone**: em Callas Periféricos, a voz que fala a bateria do Logitech G733 agora é a de uma heroína de anime, com sotaque do Brasil. Se você usa a masculina, troque em Fone, Voz da bateria, Modelo de voz.
+
 ## 4.0.34 — 2026-12-29
 
 - **Macro apagada e criada de novo não chegava ao botão**: no Attack Shark X6, a tela mostrava a macro no botão 5, mas ele continuava voltando a página do navegador. Agora o botão recebe a macro toda vez. A causa: o programa achava que a macro antiga ainda estava em uso e não trocava a função do botão.

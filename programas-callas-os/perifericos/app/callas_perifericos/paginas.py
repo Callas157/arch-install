@@ -274,6 +274,7 @@ class PaginaFone(Pagina):
         linha(voz, 'Modelo de voz', self.modelo)
         self.ouvir = botao('Ouvir agora', lambda: self.central.voz.procurar(self.aparelho.leitura.nivel))
         voz.addWidget(self.ouvir, 0, Qt.AlignLeft)
+        voz.addWidget(texto('Voz feminina feita em elevenlabs.io', 'fraco'))  # crédito que o plano gratuito exige
         self.contar()
 
     def liberar(self, ligado):
