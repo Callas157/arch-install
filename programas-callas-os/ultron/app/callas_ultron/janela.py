@@ -28,11 +28,12 @@ STATES = {  # texto, cor da esfera, agitação
     'thinking': ('Pensando', '#ffb03a', 1.0),
     'speaking': ('Falando', '#ff2d2d', 1.6),
     'mudo': ('Microfone mudo. Clique no microfone para voltar', '#7d8394', .15),
+    'na call': ('Conversando na call', '#ff6a3a', .9),
     'paused': ('Microfone desligado', '#7d8394', .15),
     'error': ('Não encontrei o microfone', '#b45cff', .2),
     'sem modelo': ('Baixando o reconhecimento de voz', '#8a8fa3', .5),
 }
-DOING = {'ver_tela': 'Olhando a tela', 'web_search': 'Pesquisando', 'get_weather': 'Vendo o tempo', 'listar_pasta': 'Olhando a pasta',
+DOING = {'voz_no_microfone': 'Preparando a voz', 'conversar_na_call': 'Entrando na conversa', 'falar_na_call': 'Falando na call', 'ver_tela': 'Olhando a tela', 'web_search': 'Pesquisando', 'get_weather': 'Vendo o tempo', 'listar_pasta': 'Olhando a pasta',
          'ler_arquivo': 'Lendo o arquivo', 'ouvir_audio': 'Ouvindo o áudio', 'trocar_saida_de_som': 'Trocando o som',
          'investigar': 'Investigando', 'corrigir_arquivo': 'Preparando a correção', 'mover_som_de_programa': 'Trocando o som',
          'abrir_programa': 'Abrindo', 'abrir_site': 'Abrindo'}
@@ -465,6 +466,8 @@ class Window(QWidget):
                 self.progress.setVisible(bool(value))
             case 'microfone':
                 self.show_mic()
+            case 'na call':
+                self.add('Na call: ' + value, False)
 
     def set_state(self, state):
         text, color, energy = STATES.get(state, STATES['idle'])
@@ -611,6 +614,31 @@ class Window(QWidget):
         menu.addAction('Imitar a voz de um áudio...', self.new_voice)
         if current:
             menu.addAction(f'Esquecer a voz {current}', lambda: self.engine.forget_voice(current))
+        menu.addSeparator()
+        studio = self.engine.studio
+        mine = menu.addMenu('Minha voz no microfone')
+        group = QActionGroup(mine)
+
+        def option(title, checked, work):
+            action = mine.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(checked)
+            group.addAction(action)
+            action.triggered.connect(lambda _=False: self.change_mine(work))
+        option('Normal', not studio.kind, studio.normal)
+        mine.addSeparator()
+        for name in studio.effects():
+            option(name.capitalize(), (studio.kind, studio.name) == ('efeito', name), lambda name=name: studio.effect(name))
+        if self.engine.imitator.can_change() and self.engine.voices():
+            mine.addSeparator()
+            for name in self.engine.voices():
+                option(name, (studio.kind, studio.name) == ('voz', name), lambda name=name: studio.voice(name))
+
+    def change_mine(self, work):
+        def run():
+            text = self.engine.quietly(work) or 'Não consegui mudar a voz do microfone.'
+            self.engine.emit('lembrete', text)
+        threading.Thread(target=run, daemon=True).start()
 
     def pick_voice(self, name):
         text = self.engine.choose_voice(name or 'normal')

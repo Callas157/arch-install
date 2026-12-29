@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.0.47 — 2026-12-29
+
+- **Vozes no seu microfone com o Ultron**: peça "me deixa com voz de monstro" e os amigos ouvem assim na call do Discord. São dez: robô, monstro, gigante, esquilo, criança, velhinho, locutor, telefone, alienígena e caverna. "Volta minha voz normal" desfaz.
+- **Voz de um amigo no seu microfone**: com um áudio dele e a autorização dele, diga "pega o áudio em Downloads e aplica no meu microfone". Precisa de placa de vídeo NVIDIA e baixa a troca de voz na primeira vez.
+- **Ultron conversa na call do Discord**: diga "conversa com o pessoal enquanto eu vou ali". Ele se apresenta, ouve e responde. Quando voltar, diga "Ultron, voltei". Quem está na call só conversa com ele, sem acesso ao computador.
+- **Pedidos ao Ultron fora da call**: depois que você chama "Ultron", o que você fala para ele não vai para os amigos.
+
 ## 4.0.46 — 2026-12-29
 
 - **Ultron cuida do áudio do PC**: fale do seu jeito e cite qualquer programa. "Joga o Brave na P2", "joga de volta pro meu fone", "esse aplicativo aqui tá muito alto". Se o programa ainda não estiver tocando, ele muda assim que o som começar.

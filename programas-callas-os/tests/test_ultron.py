@@ -124,6 +124,60 @@ class SoundRequestTests(unittest.TestCase):
             self.check(said)
 
 
+class CallTests(unittest.TestCase):
+    """A voz da pessoa no microfone e a conversa do Ultron na call."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        try:
+            from callas_ultron import efeitos, microfone
+        except ImportError as error:
+            self.skipTest(str(error))
+        self.effects, self.microphone, self.done = efeitos, microfone, []
+        test = self
+
+        class Part:
+            mode, open, name = '', True, ''
+
+            def __getattr__(self, name):
+                return lambda *values, **more: test.done.append((name, *values, *more.values())) or 'feito'
+        self.app = Part()
+        self.app.studio, self.app.call, self.app.imitator = Part(), Part(), Part()
+        self.app.voices = lambda: ['Neto 57']
+
+    def check(self, said, *expected, mode=''):
+        self.done.clear()
+        self.app.call.mode = mode
+        self.microphone.understand(said, self.app)
+        self.assertEqual(expected, tuple(item for item in self.done if item[0] != 'can_change'), said)
+
+    def test_requests(self):
+        self.check('Ultron, me deixa com voz de monstro', ('effect', 'monstro'))
+        self.check('Ultron, aplica a voz do Neto 57 no meu microfone', ('voice', 'Neto 57'))
+        self.check('volta minha voz normal', ('normal',))
+        self.check('Ultron, conversa com o pessoal aí enquanto eu vou ali no banheiro', ('start', False, True))
+        self.check('Ultron, voltei', ('stop', True), mode='livre')
+
+    def test_what_belongs_to_others_is_left_alone(self):
+        for said in ('muta meu microfone', 'volta meu microfone', 'fala com voz de robô', 'volta pra sua voz normal', 'joga o Discord no fone',
+                     'abre o Discord', 'voltei', 'pega o áudio na pasta downloads e aplica no meu microfone'):
+            self.check(said)
+
+    def test_effects_keep_size_and_never_overflow(self):
+        import numpy as np
+        wave = sum(np.sin(np.arange(48000) * 2 * np.pi * tone / 48000) * .25 for tone in (150, 900)).astype(np.float32)
+        for name, (recipe, _) in self.effects.EFFECTS.items():
+            work = recipe()
+            out = np.concatenate([work(wave[start:start + 960]) for start in range(0, 48000, 960)])
+            self.assertEqual(48000, len(out), name)
+            self.assertTrue(np.isfinite(out).all() and .05 < abs(out[9600:]).max() < 2, name)
+
+    def test_the_call_reaches_no_tool(self):
+        text = (SOURCE / 'app/callas_ultron/chamada.py').read_text(encoding='utf-8')
+        self.assertNotRegex(text, r"_run_tool|import .*ferramentas|ferramentas\.|reply_events|\.ask\(|'tools'")
+
+
 class InstallTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

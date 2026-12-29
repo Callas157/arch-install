@@ -8,7 +8,7 @@ do inglês. Tudo roda em um processo só, sem abrir porta na rede.
 import os
 from pathlib import Path
 
-VERSION = '1.2.0'
+VERSION = '1.3.0'
 
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'callas-ultron'
 DATA = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share') / 'callas-ultron'

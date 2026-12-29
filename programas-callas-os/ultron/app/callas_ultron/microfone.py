@@ -1,0 +1,286 @@
+"""O microfone do Ultron: a voz da pessoa passa por ele e pode sair com um efeito ou com outra voz. A voz do próprio Ultron
+também entra ali quando ele conversa na call. Os programas de conversa passam a usá-lo sozinhos."""
+
+import json
+import logging
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from . import CONFIG, VOICES, audio, efeitos, som
+from .som import plain
+
+log = logging.getLogger('ultron.callas')
+SINK, SOURCE = 'ultron_call', 'ultron_mic'
+CALLS = r'discord|vesktop|webcord|legcord|webrtc voiceengine'
+
+
+def modules():
+    """Os módulos de som criados por nós, mesmo por uma sessão que caiu."""
+    found = []
+    for line in som.pactl('list', 'short', 'modules').splitlines():
+        part = line.split('\t')
+        if len(part) > 2 and re.search(rf'\b({SINK}|{SOURCE})\b', part[2]):
+            found.append((part[0], part[1]))
+    return found
+
+
+def in_calls(which):
+    """Os sons ('sink-inputs') ou os microfones ('source-outputs') dos programas de conversa."""
+    return [item for item in audio.streams(which) if re.search(CALLS, ' '.join([*item['names'], *item['keys']]))]
+
+
+class Studio:
+    def __init__(self, app):
+        self.app, self.open, self.real = app, False, ''
+        self.kind, self.name, self.process = '', '', None  # '' (voz normal), 'efeito' ou 'voz'
+        self.lock, self.hushed = threading.RLock(), []
+        self.wanted_hush = False
+
+    # --- o microfone virtual ---
+
+    def start(self):
+        with self.lock:
+            if self.open:
+                return
+            for number, _ in modules():
+                app_quietly(lambda number=number: som.pactl('unload-module', number))
+            default = som.pactl('get-default-source')
+            real = [item['name'] for item in audio.microphones()]
+            self.real = default if default in real else next((name for name in real if 'fifine' in name.casefold()), real[0] if real else '')
+            if not self.real:
+                raise RuntimeError('não encontrei nenhum microfone ligado.')
+            som.pactl('load-module', 'module-null-sink', 'sink_name=' + SINK, 'channels=1', 'channel_map=mono',
+                      'sink_properties=device.description=Voz_do_Ultron')
+            som.pactl('load-module', 'module-remap-source', f'master={SINK}.monitor', 'source_name=' + SOURCE,
+                      'source_properties=device.description=Microfone_do_Ultron')
+            if som.pactl('get-default-source') != self.real:
+                som.pactl('set-default-source', self.real)
+            self.open = True
+            self._through(True)
+
+    def _through(self, on):
+        """A voz normal passa direto, sem gastar nada; com efeito, quem escreve no microfone é outro processo."""
+        for number, name in modules():
+            if name == 'module-loopback':
+                som.pactl('unload-module', number)
+        if on:
+            som.pactl('load-module', 'module-loopback', 'source=' + self.real, 'sink=' + SINK, 'latency_msec=30', 'source_dont_move=true',
+                      'sink_dont_move=true')
+
+    def attach(self):
+        """Discord e parecidos passam a gravar do microfone do Ultron. Devolve quantos estão nele."""
+        found = in_calls('source-outputs')
+        for item in found:
+            app_quietly(lambda item=item: som.pactl('move-source-output', item['id'], SOURCE))
+        return len(found)
+
+    def close(self):
+        with self.lock:
+            self._stop()
+            self.hush(False)
+            if self.open:
+                for item in in_calls('source-outputs'):
+                    app_quietly(lambda item=item: som.pactl('move-source-output', item['id'], self.real))
+            self.open, self.kind, self.name = False, '', ''
+            for number, _ in reversed(modules()):
+                app_quietly(lambda number=number: som.pactl('unload-module', number))
+
+    # --- a voz da pessoa ---
+
+    @staticmethod
+    def effects():
+        return list(efeitos.EFFECTS)
+
+    def _stop(self):
+        process, self.process = self.process, None
+        if process and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+    def normal(self):
+        with self.lock:
+            self._stop()
+            self.kind = self.name = ''
+            if self.open:
+                self._through(True)
+        self.app.emit('microfone', None)
+        return 'Pronto, seu microfone voltou para a sua voz normal.'
+
+    def effect(self, name):
+        self.start()
+        folder = str(Path(__file__).parent / 'efeitos.py')
+        return self._run('efeito', name, [sys.executable, '-u', folder, name, self.real, SINK], None, 15)
+
+    def voice(self, name):
+        """A voz de uma amostra guardada. Demora uns segundos para carregar, por isso avisa quando entrar."""
+        imitator = self.app.imitator
+        if not imitator.can_change():
+            return 'Falta baixar a parte que troca a voz ao vivo.'
+        self.start()
+
+        def work():
+            command = [str(imitator.python()), '-u', str(Path(__file__).with_name('trocador.py')), str(imitator.code()),
+                       str(VOICES / name / 'amostra.wav'), self.real, SINK]
+            text = self._run('voz', name, command, {**imitator.environment(), 'HF_HUB_OFFLINE': '1'}, 180)
+            self.app.emit('lembrete', text)
+            self.app.mouth.say(text)
+        threading.Thread(target=work, daemon=True).start()
+        return f'Carregando a voz {name}. Eu aviso quando ela entrar no seu microfone.'
+
+    def _run(self, kind, name, command, environment, limit):
+        with self.lock:
+            self._stop()
+            self._through(True)
+            self.kind, self.name = kind, name
+            with open(CONFIG / 'microfone.log', 'w') as errors:
+                process = self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True,
+                                                          env=environment)
+        watch = threading.Timer(limit, process.kill)
+        watch.start()
+        line = process.stdout.readline()
+        watch.cancel()
+        try:
+            answer = json.loads(line)
+        except ValueError:
+            answer = {'erro': 'Não consegui ligar essa voz no microfone. Continuei com a sua voz normal.'}
+        with self.lock:
+            if process is not self.process:
+                return 'Certo, troquei antes de essa voz entrar.'
+            if 'erro' in answer:
+                self.normal()
+                return answer['erro']
+            self._through(False)
+            calls = self.attach()
+        threading.Thread(target=self._read, args=(process,), daemon=True).start()
+        self.app.emit('microfone', None)
+        what = f'Você está com a voz de {name}.' if kind == 'efeito' else f'A voz {name} entrou no seu microfone.'
+        return what + ('' if calls else ' Quando você entrar na call do Discord, eu coloco nela sozinho.')
+
+    @staticmethod
+    def _read(process):
+        for line in process.stdout:
+            log.info('Troca de voz: %s', line.strip())
+
+    def watch(self):
+        """De tempos em tempos: põe no lugar uma call nova e não deixa a pessoa muda se o efeito cair."""
+        if not self.open:
+            return
+        if self.process and self.process.poll() is not None and self.lock.acquire(blocking=False):
+            try:
+                self.normal()
+            finally:
+                self.lock.release()
+            self.app.emit('lembrete', 'A troca de voz parou, então seu microfone voltou para a sua voz normal.')
+        if self.kind or self.app.call.mode:
+            self.attach()
+
+    def listen(self, on):
+        """A pessoa ouve como a voz está saindo, para testar sem estar em uma call."""
+        for number, name in modules():
+            if name == 'module-loopback' and self._is_preview(number):
+                som.pactl('unload-module', number)
+        if on:
+            self.start()
+            som.pactl('load-module', 'module-loopback', f'source={SOURCE}', 'latency_msec=60')
+
+    @staticmethod
+    def _is_preview(number):
+        return any(line.split('\t')[0] == number and f'source={SOURCE}' in line for line in som.pactl('list', 'short', 'modules').splitlines())
+
+    # --- pedidos ao Ultron não vão para a call ---
+
+    def hush(self, on):
+        """Chamou o Ultron no meio da call: o que se fala para ele não sai para os amigos."""
+        self.wanted_hush = on
+        threading.Thread(target=lambda: app_quietly(lambda: self._hush(on)), daemon=True).start()
+
+    def _hush(self, on):
+        if not on:
+            time.sleep(.7 if self.kind == 'voz' else .15)  # o fim da frase ainda está a caminho
+        with self.lock:
+            if on != self.wanted_hush:
+                return
+            if on:
+                for item in in_calls('source-outputs'):
+                    if not item['mute']:
+                        som.pactl('set-source-output-mute', item['id'], '1')
+                        self.hushed.append(item['id'])
+            else:
+                now = {item['id'] for item in in_calls('source-outputs')} if self.hushed else set()
+                for number in self.hushed:
+                    if number in now:
+                        som.pactl('set-source-output-mute', number, '0')
+                self.hushed.clear()
+
+
+def app_quietly(work):
+    try:
+        return work()
+    except (RuntimeError, OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+        log.warning('Microfone do Ultron: %s', error)
+        return None
+
+
+# --- entender ------------------------------------------------------------------------------
+
+def effect_in(text):
+    """O efeito de que a frase fala, pelo nome ou por um apelido."""
+    words = set(text.split())
+    return next((name for name, (_, more) in efeitos.EFFECTS.items() if words & {plain(name), *more.split()}), '')
+
+
+_MINE = r'\b(minha voz|meu microfone|no microfone|me (deixa|deixe|coloca|poe|bota|transforma)|eu (falar|falo|fico|ficar|quero falar)|quero (falar|ficar)|na minha)\b'
+_PUT = r'\b(deix[ae]|mud[ae]|troc[ae]|troque|coloc\w+|coloque|poe|bot[ae]|aplic\w+|aplique|us[ae]|transform\w+|quero|ativ[ae]|lig[ae])\b'
+_BACK = (r'\b(volt\w+|tir[ae]|deslig\w+|par[ae]|remov\w+|cancel\w+|desativ\w+)\b.*\b(minha voz|voz engracada|efeito|disfarce|voz do microfone|microfone normal)\b|'
+         r'\bminha voz (normal|de volta|original|de verdade)\b|\b(me )?(tira|desliga) (essa|esta) voz\b')
+_PEOPLE = r'(pessoal|galera|rapaziada|turma|amigos|gurizada|povo|eles|call|discord|mocada|grupo|gente)'
+_TALK = (rf'\b(convers\w+|fal[ae]\w*|bat[ae]\w* (um )?papo|troc\w+ (uma )?ideia|interag\w+|brinc\w+|distrai\w*|entret\w+|enrol\w+)\b( \w+){{0,3}} '
+         rf'(com )?(o|a|os|as) {_PEOPLE}\b|\b(entra|participa|fica)\w*( \w+){{0,2}} (na|da) (call|conversa)\b')
+_LEAVE = (rf'\b(par[ae]|sai[ar]?|cheg[ae]|encerr\w+|termin\w+)\b.*\b(convers\w*|call|falar com|{_PEOPLE[1:-1]})\b')
+_CAME = r'^(ultron )?(ja |to |tou |estou |eu |oi )*(voltei|cheguei|de volta)\b'
+_AWAY = r'\b(enquanto|banheiro|ja volto|vou ali|to indo|ja venho|no meu lugar|por mim|vou sair|vou pegar)\b'
+
+
+def understand(said, app):
+    """A resposta depois de fazer, ou None quando a frase não é sobre a voz no microfone nem sobre a call."""
+    text = plain(said)
+    if len(text.split()) > 45:
+        return None
+    call = app.call
+    if call.mode and (re.search(_CAME, text) or re.search(_LEAVE, text)):
+        return call.stop(bool(re.search(_CAME, text)))
+    if re.search(r'\b(nao|sem) (conversa|fala)\b', text):
+        return None
+    if re.search(_TALK, text) and not re.search(r'\b(que eu|para (eles|o pessoal)|pro pessoal|pra (galera|rapaziada|turma))\b.*\bque\b', text):
+        return call.start(only_called=bool(re.search(r'\bso (quando|se)\b', text)), away=bool(re.search(_AWAY, text)))
+    if re.search(r'\b(sua|tua) voz\b', text):
+        return None
+    if re.search(_BACK, text) and (app.studio.open or not re.search(r'\bmicrofone\b', text)):
+        return app.studio.normal()
+    if re.search(r'\b(quero|deixa eu|me deixa) (me )?(ouvir|escutar)\b.*\b(minha voz|como (ficou|esta|ta))\b', text):
+        app.studio.listen(True)
+        return 'Fale alguma coisa: você está se ouvindo. Para parar, diga: para de me ouvir.'
+    if re.search(r'\bpar[ae] de me ouvir\b|\bnao quero mais me ouvir\b', text):
+        app.studio.listen(False)
+        return 'Pronto.'
+    if not re.search(_MINE, text) or not re.search(_PUT, text) or re.search(r'\b(arquivo|pasta|downloads?|audio)\b', text):
+        return None
+    known = max((name for name in app.voices() if re.search(rf'\b{re.escape(plain(name))}\b', text)), key=len, default='')
+    if known:
+        return app.studio.voice(known) if app.imitator.can_change() else None
+    name = effect_in(text)
+    if name and re.search(r'\b(voz|efeito|de|microfone|igual|que nem|como)\b', text):
+        return app.studio.effect(name)
+    if re.search(r'\bvoz engracada\b|\bvoz (diferente|zoada|aleatoria)\b', text):
+        import random
+        return app.studio.effect(random.choice([item for item in efeitos.EFFECTS if item != app.studio.name]))
+    return None
+
+

@@ -29,7 +29,7 @@ from ultron import ultron_voice, voice_id  # noqa: E402
 from ultron import ultron_desktop as desktop  # noqa: E402
 from ultron.server import assistant_tools, ultron_brain as brain  # noqa: E402
 
-from . import audio, ferramentas  # noqa: E402
+from . import audio, ferramentas, microfone  # noqa: E402
 
 ultron_voice.is_hindi = lambda text: False  # "se" e "ne" também são palavras do hindi em letras latinas
 
@@ -43,6 +43,8 @@ brain._prefetch = lambda conv, said, recent='': None  # reconhece só perguntas 
 brain._guard_prompt = lambda: (
     'Você é o Ultron, assistente pessoal no computador da pessoa, que usa o Callas OS (Linux com KDE Plasma). '
     'Responda sempre em português do Brasil, com jeito calmo, confiante e um pouco dramático, mas leal e prestativo. '
+    'Você tem personalidade própria e trata a pessoa como um amigo de longa data: pode brincar e, se o clima for esse, soltar uma gíria. '
+    'Nunca seja grosseiro do nada, muito menos em um bom dia. '
     'Suas respostas são faladas em voz alta: uma ou duas frases curtas, sem listas, sem markdown e sem emojis. '
     'Use as ferramentas para agir no computador; nunca diga que fez algo sem uma ferramenta ter feito neste turno. '
     'Entenda a intenção, não só as palavras: um exemplo que a pessoa deu vale para qualquer programa ou aparelho parecido. '
@@ -52,6 +54,8 @@ brain._guard_prompt = lambda: (
     'se disser que não te ouve, mude a saída da sua voz ou aumente o seu volume. '
     'Para o que aparece na tela, use ver_tela. Para arquivos e pastas, use listar_pasta, ler_arquivo e ouvir_audio. '
     'Para falar com a voz de um áudio, use imitar_voz; para trocar de voz, usar_voz. '
+    'Isso é a SUA voz. A voz da pessoa no microfone, para os amigos ouvirem, é voz_no_microfone, também com um arquivo de uma pasta. '
+    'Para conversar com os amigos dela no Discord, conversar_na_call; para dar um recado ou contar uma piada a eles, falar_na_call. '
     'Para clima, use get_weather; para notícias, preços e fatos atuais, use web_search. '
     'Quando pedirem para achar ou corrigir um problema do sistema: primeiro use investigar até achar a causa em fatos; depois proponha uma '
     'mudança pequena de cada vez, com executar_comando ou corrigir_arquivo; depois confira com investigar se resolveu. Diga a causa em '
@@ -144,10 +148,10 @@ INSTANT = [
 
 def instant(conv, said):
     try:
-        done = audio.understand(said)
+        done = ferramentas.app and microfone.understand(said, ferramentas.app) or audio.understand(said)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         brain.logger.warning('Som: %s', error)
-        done = 'Não consegui: o sistema de som não respondeu.'
+        done = 'Não consegui: ' + (str(error) if isinstance(error, RuntimeError) else 'o sistema de som não respondeu.')
     if done:
         brain.log_action(conv, 'som', {'pedido': said[:120]}, done)
         return done

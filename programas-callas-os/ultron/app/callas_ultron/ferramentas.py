@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ultron.server import assistant_tools, pc_control
 
-from . import CONFIG, audio, sistema, som
+from . import CONFIG, VOICES, audio, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
@@ -68,6 +68,15 @@ TOOLS = [
     tool('ouvir_audio', 'Ouve um arquivo de áudio ou vídeo e diz o que é falado nele.', {'arquivo': 'string', 'pasta': 'string'}, ['arquivo']),
     tool('imitar_voz', 'Aprende a voz de um arquivo de áudio e passa a falar com ela. nome é como a voz vai se chamar.',
          {'arquivo': 'string', 'pasta': 'string', 'nome': 'string'}, ['arquivo']),
+    tool('voz_no_microfone', 'Muda a voz da PESSOA no microfone dela, para os amigos ouvirem na call. voz: "normal", um efeito (robô, monstro, '
+         'gigante, esquilo, criança, velhinho, locutor, telefone, alienígena, caverna) ou o nome de uma voz já guardada. Para a voz de um '
+         'arquivo, preencha arquivo e pasta, e em voz o nome da pessoa, se ela disser.',
+         {'voz': 'string', 'arquivo': 'string', 'pasta': 'string'}),
+    tool('conversar_na_call', 'Entra na conversa da call do Discord e fala com os amigos da pessoa, ou sai dela.',
+         {'acao': choice('entrar', 'sair'), 'so_quando_chamarem': 'boolean', 'pessoa_vai_sair': 'boolean'}, ['acao']),
+    tool('falar_na_call', 'Fala uma frase só na call do Discord, como um recado ou uma piada que a pessoa pediu para dar aos amigos.',
+         {'texto': 'string'}, ['texto']),
+    tool('esquecer_turma', 'Apaga o que o Ultron lembra das conversas com os amigos na call.'),
     tool('usar_voz', 'Troca a voz com que o Ultron fala: "normal" ou o nome de uma voz já aprendida.', {'nome': 'string'}, ['nome']),
     tool('estado_do_pc', 'Uso de processador, memória e disco, e os programas mais pesados.'),
     tool('area_de_transferencia', 'Lê o texto que a pessoa copiou, só quando ela pergunta sobre ele.'),
@@ -430,6 +439,30 @@ def microphone(text, arguments):
     return audio.mute_microphone(int(max(0, min(minutes, 720)) * 60))
 
 
+def microphone_voice(text):
+    from . import microfone
+    wanted = som.plain(text.get('voz', ''))
+    if text.get('arquivo') or text.get('pasta'):
+        path = find_file(text.get('arquivo'), text.get('pasta', ''), AUDIOS)
+        name = text.get('voz') if wanted not in ('', 'normal') and not microfone.effect_in(wanted) else path.stem
+        size = '' if app.imitator.can_change() else (
+            'Antes preciso baixar a troca de voz, que ocupa uns 3 GB no disco. ' if app.imitator.installed() else
+            'Antes preciso baixar a troca de voz, que ocupa uns 12 GB no disco. ')
+        return confirm(f'{size}Posso colocar a voz de {path.name} no seu microfone? Só com a voz de quem deixou.', 'voz-microfone',
+                       {'arquivo': str(path), 'nome': name})
+    if wanted in ('', 'normal', 'minha', 'original'):
+        return app.studio.normal()
+    known = next((name for name in app.voices() if som.plain(name) == wanted), None) or next(
+        (name for name in app.voices() if wanted in som.plain(name)), None)
+    if known and not app.imitator.can_change():
+        return confirm('Preciso baixar a troca de voz ao vivo, que ocupa uns 3 GB a mais. Posso?', 'voz-microfone',
+                       {'arquivo': str(VOICES / known / 'amostra.wav'), 'nome': known})
+    if known:
+        return app.studio.voice(known)
+    effect = microfone.effect_in(wanted)
+    return app.studio.effect(effect) if effect else 'Não conheço essa voz. Peça à pessoa um arquivo de áudio com ela, ou um dos efeitos.'
+
+
 def short(title):
     return re.sub(r'\s+', ' ', title.replace('(plugged in)', '')).strip()
 
@@ -534,6 +567,15 @@ def run(name, arguments, said):
                                f'{path.name}? Use só a sua voz ou a de quem deixou.', 'baixar-imitador', {'arquivo': str(path), 'nome': label})
             return confirm(f'Posso aprender a voz de {path.name}? Use só a sua voz ou a de quem deixou.', 'imitar',
                            {'arquivo': str(path), 'nome': label})
+        case 'voz_no_microfone':
+            return microphone_voice(text)
+        case 'conversar_na_call':
+            return app.call.stop() if text.get('acao') == 'sair' else app.call.start(
+                only_called=arguments.get('so_quando_chamarem') is True, away=arguments.get('pessoa_vai_sair') is True)
+        case 'falar_na_call':
+            return app.call.say_once(text.get('texto', '')[:500])
+        case 'esquecer_turma':
+            return app.call.forget()
         case 'usar_voz':
             return app.choose_voice(text.get('nome', ''))
         case 'estado_do_pc':
@@ -592,6 +634,10 @@ def execute(action, arguments):
             return look_at_screen(arguments)
         case 'imitar':
             return app.learn_voice(arguments['arquivo'], arguments['nome'])
+        case 'voz-microfone':
+            if app.imitator.can_change():
+                return app.learn_for_microphone(arguments['arquivo'], arguments['nome'])
+            return app.install_imitator(arguments['arquivo'], arguments['nome'], microphone=True)
         case 'baixar-imitador':
             return app.install_imitator(arguments['arquivo'], arguments['nome'])
         case 'energia':

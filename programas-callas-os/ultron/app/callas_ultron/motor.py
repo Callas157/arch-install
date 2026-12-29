@@ -1,6 +1,7 @@
 """Ouvir, falar e pensar: junta o OpenUltron, o som do Linux e a voz imitada. Sem janela aqui."""
 
 import collections
+import io
 import json
 import logging
 import os
@@ -9,14 +10,16 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
 from pathlib import Path
 
+import httpx
 import numpy as np
 
-from . import CONFIG, DATA, VOICES, cerebro, fala, ferramentas, som
+from . import CONFIG, DATA, VOICES, cerebro, chamada, fala, ferramentas, microfone, som
 from . import audio as audio_pc
 
 desktop = cerebro.desktop
@@ -44,6 +47,7 @@ class Imitator:
 
     FOLDER = DATA / 'imitador'
     IDLE = 600
+    CHANGER = '51383efd921027683c89e5348211d93ff12ac2a8'  # a versão do Seed-VC que troca a voz ao vivo
 
     def __init__(self, notify):
         self.notify = notify
@@ -60,6 +64,12 @@ class Imitator:
 
     def installed(self):
         return (self.FOLDER / 'pronto').is_file() and self.python().is_file()
+
+    def code(self):
+        return self.FOLDER / ('seed-vc-' + self.CHANGER)
+
+    def can_change(self):
+        return self.installed() and (self.FOLDER / 'trocador-pronto').is_file() and self.code().is_dir()
 
     def environment(self):
         # Sem o PYTHONPATH do aplicativo: aqui o Python e as bibliotecas são outros.
@@ -93,9 +103,40 @@ class Imitator:
                     raise RuntimeError('O download não terminou. Confira a internet e peça de novo.')
             (self.FOLDER / 'pronto').touch()
         finally:
-            shutil.rmtree(self.FOLDER / 'baixados', ignore_errors=True)
-            self.busy = False
-            self.notify('')
+            self._done()
+
+    def install_changer(self):
+        """A parte ao vivo usa o mesmo ambiente do imitador, mais o Seed-VC (GPL-3.0), que vem do projeto original."""
+        if self.busy:
+            return
+        if not self.installed():
+            self.install()
+        self.busy = True
+        try:
+            self.notify('Baixando a troca de voz ao vivo (uns 2 GB)')
+            shutil.rmtree(self.code(), ignore_errors=True)
+            pack = httpx.get('https://codeload.github.com/Plachtaa/seed-vc/tar.gz/' + self.CHANGER, timeout=120, follow_redirects=True)
+            pack.raise_for_status()
+            with tarfile.open(fileobj=io.BytesIO(pack.content)) as package:
+                package.extractall(self.FOLDER, filter='data')
+            uv = Path(sys.executable).with_name('uv')
+            for command in ([str(uv) if uv.is_file() else shutil.which('uv') or 'uv', 'pip', 'install', '--quiet', '--python', str(self.python()),
+                             'munch==4.0.0'],
+                            [str(self.python()), str(Path(__file__).with_name('trocador.py')), str(self.code()), '--baixar']):
+                result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=self.environment())
+                if result.returncode:
+                    log.error('Troca de voz: %s', result.stderr[-1500:])
+                    raise RuntimeError('O download não terminou. Confira a internet e peça de novo.')
+            (self.FOLDER / 'trocador-pronto').touch()
+        except httpx.HTTPError as error:
+            raise RuntimeError('O download não terminou. Confira a internet e peça de novo.') from error
+        finally:
+            self._done()
+
+    def _done(self):
+        shutil.rmtree(self.FOLDER / 'baixados', ignore_errors=True)
+        self.busy = False
+        self.notify('')
 
     def start(self):
         """Carrega sem esperar: enquanto não fica pronto, a voz normal responde."""
@@ -203,7 +244,7 @@ class Mouth:
             result = subprocess.run([espeak, '-v', 'pt-br', '--stdout'], input=text.encode(), capture_output=True, timeout=30)
             if result.returncode == 0:
                 return soundfile.read(io.BytesIO(result.stdout), dtype='float32')
-        self.app.notice('Sem internet, só consigo responder por escrito.')
+        self.app.notice('O serviço de voz não respondeu. Desta vez, só por escrito.')
         return None
 
     def _make(self):
@@ -290,6 +331,8 @@ class Engine:
         self.mouth = Mouth(self)
         self.brain = self  # os ouvidos chamam app.brain.ask(texto)
         ferramentas.app = audio_pc.app = self
+        self.studio = microfone.Studio(self)
+        self.call = chamada.Call(self)
         self.ears = Ears(self)
 
     def start(self):
@@ -303,6 +346,8 @@ class Engine:
     def close(self):
         if (self.s.get('mic_mudo') or {}).get('volta'):  # sem ele aberto, ninguém ligaria o microfone de volta
             self.quietly(audio_pc.unmute_microphone)
+        self.call.stop()
+        self.quietly(self.studio.close)
         self.mouth.stop()
         self.imitator.stop()
 
@@ -311,7 +356,11 @@ class Engine:
             state = 'speaking' if self.mouth.speaking else 'thinking'  # os ouvidos já voltaram, mas a resposta ainda vem
         if state in ('idle', 'follow') and self.s.get('mic_mudo'):
             state = 'mudo'
+        if state == 'idle' and self.call.mode:
+            state = 'na call'
         if state != self.state:
+            if 'hearing' in (state, self.state):
+                self.studio.hush(state == 'hearing')
             self.state = state
             self.emit('estado', state)
 
@@ -371,6 +420,7 @@ class Engine:
                 self.quietly(audio_pc.check_pending)
             if turn % 3 == 0 or (self.s.get('mic_mudo') or {}).get('volta'):
                 self.watch_microphone()
+                self.quietly(self.studio.watch)
             for event in cerebro.assistant_tools.pop_events():
                 text = event['text'].replace('Reminder: ', 'Lembrete: ', 1)
                 self.emit('lembrete', text)
@@ -440,9 +490,10 @@ class Engine:
         if not audio or not re.search(r'(imit|copi|clon|aprend|us[ae]|fal[ae]).{0,40}(voz|igual|assim|ele|ela)', text, re.I):
             return ''
         self.history.append({'role': 'user', 'content': f'{text} [áudio: {audio.name}]'})
-        cerebro.brain._run_tool('callas', 'imitar_voz', {'arquivo': str(audio)}, text)
+        mine = re.search(r'microfone|minha voz|eu (come[çc]\w+ a )?fal[ao]r?|quando eu', text, re.I)
+        result = cerebro.brain._run_tool('callas', 'voz_no_microfone' if mine else 'imitar_voz', {'arquivo': str(audio)}, text)
         draft = cerebro.brain._DRAFTS.get('callas')
-        return draft['say'] if draft else 'Não consegui abrir esse áudio.'
+        return draft['say'] if draft else str(result).removeprefix('Tool failed: ') if mine else 'Não consegui abrir esse áudio.'
 
     def transcribe(self, path):
         for _ in range(120):
@@ -478,15 +529,20 @@ class Engine:
         return sorted(path.parent.name for path in VOICES.glob('*/amostra.wav'))
 
     def learn_voice(self, path, label):
+        return self.choose_voice(self.keep_voice(path, label))
+
+    def learn_for_microphone(self, path, label):
+        return self.studio.voice(self.keep_voice(path, label))
+
+    def keep_voice(self, path, label):
         """Guarda até 15 segundos de fala, do trecho em que a pessoa mais fala."""
         import soundfile
-        from faster_whisper.audio import decode_audio
         rate = 24000
-        audio = decode_audio(str(path), sampling_rate=rate)
+        audio = beginning(path, rate)
         level = np.sqrt(np.convolve(audio ** 2, np.ones(rate // 10) / (rate // 10), 'same')) if len(audio) else audio
         voiced = level > max(.01, float(level.max(initial=0)) * .08)
         if voiced.sum() < rate * 3:
-            return 'Esse áudio tem pouca fala. Preciso de pelo menos uns cinco segundos, com uma pessoa só.'
+            raise RuntimeError('Esse áudio tem pouca fala. Preciso de pelo menos uns cinco segundos, com uma pessoa só.')
         size = min(len(audio), rate * 15)
         total = np.concatenate([[0], np.cumsum(voiced)])
         starts = np.arange(0, len(audio) - size + 1, rate // 2)
@@ -497,13 +553,17 @@ class Engine:
         folder = VOICES / name
         folder.mkdir(parents=True, exist_ok=True)
         soundfile.write(folder / 'amostra.wav', piece, rate, subtype='PCM_16')
-        return self.choose_voice(name)
+        return name
 
-    def install_imitator(self, path, label):
+    def install_imitator(self, path, label, microphone=False):
         def work():
             try:
-                self.imitator.install()
-                text = 'O imitador está pronto. ' + self.learn_voice(path, label)
+                if microphone:
+                    self.imitator.install_changer()
+                    text = 'A troca de voz está pronta. ' + self.learn_for_microphone(path, label)
+                else:
+                    self.imitator.install()
+                    text = 'O imitador está pronto. ' + self.learn_voice(path, label)
             except Exception as error:  # noqa: BLE001
                 text = 'Não consegui preparar o imitador. ' + str(error)
             self.emit('lembrete', text)
@@ -538,6 +598,24 @@ class Engine:
             shutil.rmtree(VOICES / name)
             if self.s.get('voz') == name:
                 self.choose_voice('normal')
+
+
+def beginning(path, rate, limit=900):
+    """Os primeiros minutos do áudio: uma live inteira não cabe na memória, e a amostra só precisa de segundos."""
+    import av
+    pieces, size = [], 0
+    with av.open(str(path), metadata_errors='ignore') as file:
+        if not file.streams.audio:
+            raise RuntimeError('Esse arquivo não tem som.')
+        change = av.AudioResampler(format='flt', layout='mono', rate=rate)
+        for frame in file.decode(file.streams.audio[0]):
+            frame.pts = None
+            for part in change.resample(frame):
+                pieces.append(part.to_ndarray().reshape(-1))
+                size += len(pieces[-1])
+            if size > limit * rate:
+                break
+    return np.concatenate(pieces) if pieces else np.zeros(0, np.float32)
 
 
 def prepare():

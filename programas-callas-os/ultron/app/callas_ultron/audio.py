@@ -107,7 +107,7 @@ def streams(which='sink-inputs'):
     for stream in pactl('list', which, data=True):
         info = stream.get('properties') or {}
         title, binary = info.get('application.name', ''), info.get('application.process.binary', '')
-        if 'Ultron' in (title, info.get('node.name')) or not title and not binary:
+        if 'Ultron' in (title, info.get('node.name')) or not title and not binary or 'ultron_' in info.get('media.name', ''):
             continue
         names = [title, binary, info.get('application.id', ''), info.get('pipewire.access.portal.app_id', '')]
         pid = info.get('application.process.id', '')
@@ -264,7 +264,7 @@ def program_volume(name, found, change=0, level=None, mute=None):
 # --- microfone -------------------------------------------------------------------------------
 
 def microphones():
-    return [item for item in pactl('list', 'sources', data=True) if not item['name'].endswith('.monitor')
+    return [item for item in pactl('list', 'sources', data=True) if not item['name'].endswith('.monitor') and item['name'] != 'ultron_mic'
             and (item.get('properties') or {}).get('device.class') != 'monitor']
 
 

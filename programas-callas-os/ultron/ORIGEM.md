@@ -13,3 +13,9 @@ Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuá
 - A chave da NVIDIA fica só em `~/.config/callas-ultron/cloud-keys.env`, digitada na janela. Nunca vem para o repositório.
 - A imitação de voz usa o Chatterbox (licença MIT), baixado à parte quando a pessoa pede. Ele marca o áudio, de forma que não se
   ouve, como feito por IA: não tirar essa marca.
+- A voz da pessoa no microfone: `microfone.py` cria o "Microfone do Ultron" só enquanto é preciso e o desfaz ao fechar. Os efeitos
+  (`efeitos.py`) são contas nossas. A voz de um áudio usa o [Seed-VC](https://github.com/Plachtaa/seed-vc) (GPL-3.0, commit
+  `51383efd921027683c89e5348211d93ff12ac2a8`), baixado do projeto original quando a pessoa pede; `trocador.py` segue o laço dele e por
+  isso também é GPL-3.0. Precisa de placa NVIDIA. Sempre pede o sim e lembra que é só com a voz de quem deixou.
+- Na call (`chamada.py`) ele se apresenta como IA e só conversa: quem está lá não alcança ferramenta, arquivo nem dado do computador.
+  Não ligar ferramentas ali.

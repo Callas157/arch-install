@@ -7,15 +7,17 @@ import io
 
 from ultron import ultron_voice
 
-VARIATIONS = (('-12Hz', '-6%'), ('-11Hz', '-6%'), ('-12Hz', '-5%'), ('-13Hz', '-7%'), ('-10Hz', '-4%'), ('+0Hz', '+0%'))
-WAIT = .45
+VARIATIONS = [(None, f'-{pitch}Hz', f'-{rate}%') for pitch, rate in (
+    (12, 6), (11, 6), (12, 5), (13, 7), (10, 4), (12, 7), (11, 5), (13, 5), (12, 4), (10, 6))]
+VARIATIONS += [('pt-PT-DuarteNeural', '-12Hz', '-6%'), ('pt-PT-DuarteNeural', '-11Hz', '-6%')]  # melhor o sotaque de Portugal do que silêncio
+WAIT = .4
 _kept = collections.OrderedDict()
 
 
-async def _one(text, pitch, rate):
+async def _one(text, voice, pitch, rate):
     import edge_tts
     data = b''
-    async for chunk in edge_tts.Communicate(text, ultron_voice.VOICE, rate=rate, pitch=pitch).stream():
+    async for chunk in edge_tts.Communicate(text, voice or ultron_voice.VOICE, rate=rate, pitch=pitch).stream():
         if chunk['type'] == 'audio':
             data += chunk['data']
     if not data:
