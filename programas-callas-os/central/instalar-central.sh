@@ -81,6 +81,7 @@ programs=(
     central/callas-bandeja.py
     central/callas-icones-steam.py
     central/callas-epic.py
+    remoto/callas-remoto.py
     claude/instalar-claude.sh
 )
 resources=(

@@ -352,7 +352,7 @@ FIELD_TYPES = {'path': 'o', 'reply': 'u', 'signature': 'g'}
 
 class Bus:
     """The few things of D-Bus that an icon needs."""
-    def __init__(self):
+    def __init__(self, descriptors=False):
         self.serial, self.buffer = 0, bytearray()
         self.link = self.connect()
         self.link.settimeout(10)
@@ -365,6 +365,10 @@ class Bus:
             answer += piece
         if not answer.startswith(b'OK '):
             raise ConnectionError('D-Bus recusou a conexão')
+        if descriptors:  # Callas Remoto receives pictures of the screen by one
+            self.link.sendall(b'NEGOTIATE_UNIX_FD\r\n')
+            if not self.link.recv(1024).startswith(b'AGREE'):
+                raise ConnectionError('A sessão não passa arquivos')
         self.link.sendall(b'BEGIN\r\n')
         self.ask('Hello')
 

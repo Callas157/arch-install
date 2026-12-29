@@ -22,7 +22,7 @@ if [[ ${2:-} == --appearance-only ]]; then
   exit 0
 fi
 
-for name in callas-widget.py relogio-moderno.plasmoid relogio-japones.plasmoid callas-extras.py callas-lugares.py callas-bandeja.py callas-icones-steam.py callas-epic.py smart-video-pt_BR.po callas-perifericos.tar.gz callas-cursor-rgb.tar.gz callas-ultron.tar.gz callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh callas-secure-boot.service callas-secure-boot.initcpio; do
+for name in callas-widget.py relogio-moderno.plasmoid relogio-japones.plasmoid callas-extras.py callas-lugares.py callas-bandeja.py callas-icones-steam.py callas-epic.py callas-remoto.py smart-video-pt_BR.po callas-perifericos.tar.gz callas-cursor-rgb.tar.gz callas-ultron.tar.gz callas-automount.py callas-steam-libraries.py callas-steam-libraries.desktop callas-hd500-reparar.sh callas-secure-boot.service callas-secure-boot.initcpio; do
   [[ -f $stage/$name && ! -L $stage/$name && $(stat -c %u "$stage/$name") == 0 ]] || {
     echo "Arquivo verificado ausente/inseguro: $name" >&2; exit 1;
   }
@@ -389,6 +389,7 @@ Cmnd_Alias CALLAS_CENTRAL = \
   /usr/local/libexec/callas-native ^--install( (alsa-lib|at-spi2-core|curl|gcc|git|gnupg|gtk3|hidapi|libnotify|libsecret|libxss|libxtst|nodejs|npm|nss|pkgconf|pyside6|rust|tar|xdg-utils|xz|zstd))+$, \
   /usr/bin/python3 ^-I /usr/local/lib/callas-update/callas-extras[.]py --root-(mount|unmount|pacote|risemode|perifericos) .+$, \
   /usr/bin/python3 ^-I /usr/local/lib/callas-update/callas-extras[.]py --root-ventoy (idioma|remover)$, \
+  /usr/bin/python3 ^-I /usr/local/lib/callas-update/callas-extras[.]py --root-remoto (entrar|desligar|reiniciar|suspender|(acordar|padrao) [A-Za-z0-9_.-]{1,15})$, \
   /usr/bin/bash ^-- /usr/local/libexec/callas-kde-desligamento-login --sistema (aplicar|monitor) [A-Za-z0-9-]+$
 Defaults!CALLAS_CENTRAL secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
 %wheel ALL=(root) NOPASSWD: CALLAS_CENTRAL

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- O escudo da Central: os mesmos traços de ICON em atualizador/callas-update-gui-install.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp" android:height="64dp" android:viewportWidth="64" android:viewportHeight="64">
+    <group android:translateX="0" android:translateY="0">
+        <path android:pathData="M32,2 L58,10V31C58,46 47,56.5 32,62C17,56.5 6,46 6,31V10Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="32" android:startY="2" android:endX="32" android:endY="62"
+                    android:startColor="#FF101D38" android:endColor="#FF070A16" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M58,10L32,2 6,10V31C6,46 17,56.5 32,62C43,58 51.7,51.3 55.7,42.5L46.5,38.5C43.8,44.5 39.2,48.9 32,52C21.5,47.5 15.5,40.5 15.5,31V17L32,12 48.5,17V24L58,20Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="10" android:startY="6" android:endX="50" android:endY="60">
+                    <item android:offset="0" android:color="#FF7DF0FF" />
+                    <item android:offset="0.45" android:color="#FF3F9DFF" />
+                    <item android:offset="1" android:color="#FF8A4DFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M33,18.5V31.5H24Z" android:fillColor="#FFD5FBFF" />
+        <path android:pathData="M33,18.5V31.5H42Z" android:fillColor="#FF62C9FF" />
+        <path android:pathData="M33,44.5V31.5H24Z" android:fillColor="#FF4B8DFF" />
+        <path android:pathData="M33,44.5V31.5H42Z" android:fillColor="#FF7A45F0" />
+    </group>
+</vector>

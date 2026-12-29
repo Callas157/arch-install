@@ -1,0 +1,25 @@
+# Callas OS no celular
+
+- `callas-remoto.py`: a parte do computador. A Central a usa em Monitores e janelas, Celular. Serviço do usuário
+  (`callas-remoto.service`), só depois que a pessoa ativa. Baixa a biblioteca iroh 2.0.0 do PyPI, conferida por SHA-256.
+- `callas-os.apk`: o aplicativo Android pronto. A Central oferece este arquivo pelo endereço da `main`.
+- `android/`: o código dele. `construir.sh` monta sem Gradle.
+
+## Versão nova do aplicativo
+1. Mudar `versionCode` e `versionName` em `android/AndroidManifest.xml` e `APP_VERSION` em `callas-remoto.py` (iguais; há teste).
+2. Montar com a **mesma chave de assinatura**. Ela é particular, fica fora do repositório, e sem ela o Android só aceita
+   desinstalar e instalar de novo.
+3. O aplicativo instalado mostra sozinho o botão de atualizar.
+
+## Conversa entre os dois
+Ponto a ponto por QUIC (iroh), criptografado de ponta a ponta. Quando a rede não deixa ligar os dois direto, passa pelos
+retransmissores públicos da n0, que não leem o conteúdo e têm limite de velocidade. Não abre porta no roteador.
+Pareamento por código de uso único, 10 minutos. Mensagens: tamanho (4 bytes) e JSON. Imagem: um fluxo por exibição, com o
+número dela (4 bytes) e, para cada quadro, tamanho, tipo (1 H.264, 2 JPEG) e se é inteiro.
+`&e=IP:porta` no código é só para testes sem internet.
+
+Mouse e teclado passam pela interface `org_kde_kwin_fake_input` do KWin, liberada só para uma cópia própria do Python.
+KWin 6.8 fecha a sessão quando alguém pede uma foto da tela sem placa de vídeo ativa: não tirar a checagem de `/dev/dri`.
+
+## Licenças
+iroh e iroh-ffi (MIT ou Apache 2.0), JNA (Apache 2.0 ou LGPL 2.1), Kotlin e kotlinx.coroutines (Apache 2.0), ZXing (Apache 2.0).
