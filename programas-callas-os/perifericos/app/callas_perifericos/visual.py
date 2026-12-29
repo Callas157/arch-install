@@ -45,6 +45,10 @@ QLabel#carga { font-size: 32px; font-weight: 700; }
 QFrame#faixa { border: 1px solid #343c44; border-radius: 14px;
   background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #07121f, stop:0.58 #042344, stop:1 #281a47); }
 QFrame#cartao { background: #0c0d0e; border: 1px solid #2a3035; border-radius: 12px; }
+QPushButton#numero { background: #17212b; border: 1.5px solid #7f97ab; border-radius: 14px; padding: 0; font-weight: 700; }
+QPushButton#numero[macro="true"] { background: #6d4fd0; border-color: #c3b0ff; }
+QPushButton#numero:hover, QPushButton#numero:focus { border-color: #57cff4; }
+QPushButton#numero:checked { background: #57cff4; border-color: #d2f3ff; color: #06141c; }
 QFrame#nivel { background: #0f1317; border: 1px solid #23272b; border-radius: 11px; }
 QFrame#nivel[usado="true"] { background: #102a40; border-color: #57cff4; }
 QPushButton { background: #111a29; border: 1px solid #343c44; border-radius: 8px; padding: 9px 14px; }

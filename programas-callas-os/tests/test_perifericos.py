@@ -787,6 +787,9 @@ class InterfaceTests(unittest.TestCase):
                 for i, area in enumerate(areas):
                     self.assertTrue(inicio.rect().contains(area))
                     self.assertFalse(any(area.intersects(outra) for outra in areas[i + 1:]))
+        alturas = [inicio.aparelhos[chave].y() for chave in ('fone', 'teclado', 'mouse', 'controle')]
+        self.assertEqual(len(set(alturas[:3])), 1)  # tela cheia: três em cima e o controle embaixo
+        self.assertGreater(alturas[3], alturas[0])
         inicio.aparelhos['mouse'].click()
         self.assertIs(janela.pilha.currentWidget(), janela.paginas['mouse'])
         janela.paginas['mouse'].voltar.click()
@@ -853,6 +856,39 @@ class InterfaceTests(unittest.TestCase):
         novos, macros = pagina.recolher()
         self.assertEqual([posicao for posicao, _ in macros], [6])
         self.assertEqual(novos.botao(6), (0x12, 0, 7))
+
+    def test_macro_e_escolhida_pelo_numero_do_botao(self):
+        from callas_perifericos import teclas
+        # Os números do programa original: 4 é o lateral da frente (posição 6 no mouse) e 5, o de trás (posição 7).
+        self.assertEqual((teclas.NUMEROS[6], teclas.NUMEROS[7]), (4, 5))
+        self.assertEqual(sorted(teclas.NUMEROS.values()), list(range(1, 8)))
+        self.central.abrir('mouse')
+        pagina = self.central.janela.paginas['mouse']
+        pagina.recebeu((ajustes(), {}), '')
+        editor = pagina.macros
+        self.assertEqual({p: n.text() for p, n in editor.mapa.numeros.items()}, {p: str(n) for p, n in teclas.NUMEROS.items()})
+        antes = pagina.escolhas[7].valor
+        editor.mapa.numeros[7].click()
+        self.assertIsNone(editor.atual)
+        editor.criar.click()
+        editor.atual.passos += [[4, True, 10], [4, False, 10]]
+        novos, macros = pagina.recolher()
+        self.assertEqual([posicao for posicao, _ in macros], [7])
+        self.assertEqual(novos.botao(7), (0x12, 0, 8))
+        self.assertTrue(editor.mapa.numeros[7].property('macro'))
+        editor.mapa.numeros[0].click()  # a mesma macro em outro botão
+        editor.qual.setCurrentIndex(editor.qual.findData(0))
+        editor.qual.activated.emit(editor.qual.currentIndex())
+        self.assertEqual(sorted(posicao for posicao, _ in pagina.recolher()[1]), [0, 7])
+        self.assertIn('5', editor.situacao.text())
+        editor.mapa.numeros[2].click()
+        editor.criar.click()
+        self.assertEqual(pagina.escolhas[2].valor, ('macro', 1))
+        editor.mapa.numeros[0].click()
+        editor.apagar.click()  # os dois botões voltam ao que faziam, e a outra macro continua no lugar dela
+        self.assertEqual((pagina.escolhas[0].valor, pagina.escolhas[7].valor), (('codigo', (2, 0, 0)), antes))
+        self.assertEqual((pagina.escolhas[2].valor, len(editor.macros)), (('macro', 0), 1))
+        self.central.janela.close()
 
     def test_gravador_mede_as_esperas_e_solta_as_teclas(self):
         self.central.abrir('mouse')

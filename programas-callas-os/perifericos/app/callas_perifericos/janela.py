@@ -81,7 +81,7 @@ class Inicio(QWidget):
     """A mesa: só os aparelhos conhecidos, no maior tamanho que couber na janela."""
     chave = 'baterias'
     ORDEM = ('fone', 'teclado', 'mouse', 'controle')
-    VAO, MAIOR = 14, 360
+    VAO, MAIOR = 14, 460
 
     def __init__(self, central):
         super().__init__(objectName='fundo')
@@ -129,6 +129,8 @@ class Inicio(QWidget):
         if not presentes:
             return
         divisoes = [[presentes]] + [[presentes[:n], presentes[n:]] for n in range(len(presentes) - 1, 0, -1)]
+        if len(presentes) == 4 and self.height() >= 560:
+            del divisoes[0]  # em tela cheia, quatro em linha ficam perdidos no meio: três em cima e o controle embaixo
         fileiras = max(divisoes, key=self.caber)
         alto = self.caber(fileiras)
         peca_alta = alto + Aparelho.TEXTO + 18

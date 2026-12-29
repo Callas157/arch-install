@@ -12,8 +12,11 @@ FUNCOES = (
                  ('Desfazer', (0x11, 1, 0x1D)), ('Trocar de janela', (0x11, 4, 0x2B)),
                  ('Fechar janela', (0x11, 4, 0x3D)))),
 )
-BOTOES = (('Esquerdo', 0), ('Direito', 1), ('Roda (clique)', 2), ('Lateral dianteiro', 6), ('Lateral traseiro', 7),
-          ('Superior dianteiro', 4), ('Superior traseiro', 5))
+# Na ordem e com os números do programa original: 1 a 7. Ao lado, a posição de cada botão na memória do mouse.
+BOTOES = (('Esquerdo', 0), ('Direito', 1), ('Roda (clique)', 2), ('Lateral da frente', 6), ('Lateral de trás', 7),
+          ('Atrás da roda, da frente', 4), ('Atrás da roda, de trás', 5))
+NUMEROS = {posicao: numero for numero, (_, posicao) in enumerate(BOTOES, 1)}
+DE_FABRICA = {0: (2, 0, 0), 1: (3, 0, 0), 2: (4, 0, 0), 6: (6, 0, 0), 7: (5, 0, 0), 4: (14, 0, 0), 5: (15, 0, 0)}
 CLIQUES = {0xF1: 'Clique esquerdo', 0xF2: 'Clique direito', 0xF3: 'Clique do meio', 0xF4: 'Avançar', 0xF5: 'Voltar'}
 MODIFICADORES = ((1, 'Ctrl'), (2, 'Shift'), (4, 'Alt'), (8, 'Meta'), (16, 'Ctrl direito'), (32, 'Shift direito'),
                  (64, 'AltGr'), (128, 'Meta direito'))

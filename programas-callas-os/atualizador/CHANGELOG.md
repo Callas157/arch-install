@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.31 — 2026-12-29
+
+- **Macro do mouse ficou mais fácil**: o Attack Shark X6 aparece desenhado, com um número em cada botão. Clique no número e monte a macro dele ao lado. Os números são os do programa original: 4 é o lateral da frente e 5 é o de trás.
+- **Dá para ver quem já tem macro**: esses botões ficam em roxo no desenho. Apagar uma macro devolve ao botão o que ele fazia antes.
+- **Tela cheia do Callas Periféricos**: fone, teclado e mouse ficam em cima e o controle embaixo, maiores, como na janela pequena.
+
 ## 4.0.30 — 2026-12-29
 
 - **Callas Periféricos redesenhado do zero**: a barra lateral saiu, e a janela agora tem as cores e os cantos redondos da Central.

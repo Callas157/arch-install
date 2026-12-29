@@ -1,13 +1,15 @@
 """Seção do mouse: botões, macros, DPI e sensor, luz e energia."""
 import time
 
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import mouse, teclas
+from .desenhos import TAMANHOS, mouse as desenho_do_mouse
 from .paginas import Pagina
-from .visual import Chave, Cor, Cores, Deslizante, Fluxo, Lista, SemRoda, botao, cartao, linha, opcoes, texto
+from .visual import Chave, Cor, Cores, Desenho, Deslizante, Fluxo, Lista, SemRoda, botao, cartao, linha, opcoes, texto
 
 MODOS = ((mouse.VEZES, 'Um número de vezes'), (mouse.SEGURANDO, 'Enquanto o botão estiver apertado'),
          (mouse.ATE_TECLA, 'Até apertar qualquer tecla'))
@@ -96,31 +98,104 @@ class EscolhaBotao(Lista):
             self.por(('codigo', captura.codigo) if captura.exec() and captura.codigo else self.valor)
         else:
             self.valor = dado
+        self.pagina.macros.mostrar()
         self.pagina.mudou()
 
 
+class MouseNumerado(QWidget):
+    """O mouse visto de cima, com um número clicável em cada botão."""
+    escolheu = Signal(int)
+    # Centro de cada número no desenho; os que ficariam em cima de botão pequeno saem para o lado, com uma linha.
+    LUGARES = {0: (43, 62), 1: (88, 62), 2: (65, 40), 6: (3, 92), 7: (3, 126), 4: (96, 86), 5: (96, 109)}
+    PONTAS = {4: (70, 87), 5: (70, 100)}
+    MARGEM = 14  # em volta do desenho, para os números do lado
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(236, 340)
+        self.svg = Desenho()
+        self.grupo, self.numeros = QButtonGroup(self), {}
+        for nome, posicao in teclas.BOTOES:
+            numero = self.numeros[posicao] = QPushButton(str(teclas.NUMEROS[posicao]), self, objectName='numero')
+            numero.setCheckable(True)
+            numero.setFixedSize(28, 28)
+            numero.setCursor(Qt.PointingHandCursor)
+            numero.setAccessibleName(f'Botão {teclas.NUMEROS[posicao]}: {nome}')
+            self.grupo.addButton(numero, posicao)
+            numero.move(self.ponto(self.LUGARES[posicao]).toPoint() - QPoint(14, 14))
+        self.grupo.idClicked.connect(self.escolheu.emit)
+
+    @property
+    def area(self):
+        largo, alto = TAMANHOS['mouse']
+        escala = min((self.width() - 2 * self.MARGEM) / largo, self.height() / alto)
+        return QRectF((self.width() - largo * escala) / 2, (self.height() - alto * escala) / 2, largo * escala, alto * escala)
+
+    def ponto(self, lugar):
+        area, (largo, alto) = self.area, TAMANHOS['mouse']
+        return QPointF(area.left() + lugar[0] * area.width() / largo, area.top() + lugar[1] * area.height() / alto)
+
+    def marcar(self, posicao, com_macro):
+        self.svg.por(desenho_do_mouse(marcado=posicao))
+        self.numeros[posicao].setChecked(True)
+        for chave, numero in self.numeros.items():
+            numero.setProperty('macro', chave in com_macro)
+            numero.style().unpolish(numero)
+            numero.style().polish(numero)
+        self.update()
+
+    def paintEvent(self, _):
+        pintor = QPainter(self)
+        pintor.setRenderHint(QPainter.Antialiasing)
+        self.svg.pintar(pintor, self.area, self.devicePixelRatioF())
+        pintor.setPen(QPen(QColor('#7f97ab'), 1.4))
+        for posicao, ponta in self.PONTAS.items():
+            pintor.drawLine(self.ponto(ponta), self.ponto(self.LUGARES[posicao]))
+
+
 class EditorMacro(QWidget):
+    """Primeiro o botão, no desenho; ao lado, a macro dele."""
+    NENHUMA, NOVA = -1, -2
+
     def __init__(self, pagina):
         super().__init__()
-        self.pagina, self.macros = pagina, []
+        self.pagina, self.macros, self.posicao = pagina, [], 6
         self.gravando, self.instante, self.carregando = False, 0.0, False
         fora = QVBoxLayout(self)
         fora.setContentsMargins(0, 0, 0, 0)
-        coluna = cartao(fora, 'Macros', 'Crie a macro aqui e escolha em Botões qual botão a executa.')
+        coluna = cartao(fora, 'Macros', 'Clique no número do botão, no desenho, e monte a macro dele ao lado.')
         corpo = QHBoxLayout()
-        corpo.setSpacing(14)
+        corpo.setSpacing(22)
         coluna.addLayout(corpo)
         esquerda = QVBoxLayout()
-        self.lista = QListWidget()
-        self.lista.setAccessibleName('Macros')
-        self.lista.setMaximumWidth(210)
-        self.lista.currentRowChanged.connect(lambda _: self.mostrar())
-        esquerda.addWidget(self.lista)
-        esquerda.addWidget(botao('Nova macro', self.nova))
-        self.apagar = botao('Apagar macro', self.remover)
-        esquerda.addWidget(self.apagar)
+        esquerda.setSpacing(6)
+        self.mapa = MouseNumerado()
+        self.mapa.escolheu.connect(self.escolher_botao)
+        esquerda.addWidget(self.mapa)
+        self.legenda = texto('Em roxo, os botões que já têm macro.', 'fraco')
+        self.legenda.setAlignment(Qt.AlignCenter)
+        esquerda.addWidget(self.legenda)
+        esquerda.addStretch()
         corpo.addLayout(esquerda)
+        lado = QVBoxLayout()
+        lado.setSpacing(10)
+        corpo.addLayout(lado, 1)
+        self.titulo, self.situacao = texto('', 'secao'), texto('', 'fraco')
+        lado.addWidget(self.titulo)
+        lado.addWidget(self.situacao)
+        self.criar = botao('', self.nova, True)
+        fileira = QHBoxLayout()
+        fileira.addWidget(self.criar)
+        fileira.addStretch()
+        lado.addLayout(fileira)
+        self.qual = Lista()
+        self.qual.setAccessibleName('Macro deste botão')
+        self.qual.activated.connect(self.escolher_macro)
+        self.apagar = botao('Apagar macro', self.remover)
+        self.rotulo_qual = linha(lado, 'Macro deste botão', self.qual, self.apagar)
         self.direita = QWidget()
+        lado.addWidget(self.direita)
+        lado.addStretch()
         lado = QVBoxLayout(self.direita)
         lado.setContentsMargins(0, 0, 0, 0)
         lado.setSpacing(10)
@@ -129,7 +204,7 @@ class EditorMacro(QWidget):
         self.nome.setAccessibleName('Nome da macro')
         self.nome.setPlaceholderText('Nome da macro')
         self.nome.textEdited.connect(self.renomear)
-        lado.addWidget(self.nome)
+        rotulos = [self.rotulo_qual, linha(lado, 'Nome', self.nome)]
         fileira = QHBoxLayout()
         self.gravar = botao('Gravar teclas', self.alternar, True)
         self.gravar.setFocusPolicy(Qt.NoFocus)
@@ -142,6 +217,8 @@ class EditorMacro(QWidget):
         self.clique.setAccessibleName('Inserir clique do mouse')
         fileira.addWidget(self.clique, 1)
         lado.addLayout(fileira)
+        self.contagem = texto('', 'fraco')
+        lado.addWidget(self.contagem)
         self.tabela = QTableWidget(0, 3)
         self.tabela.setHorizontalHeaderLabels(['Tecla', 'Ação', 'Espera (ms)'])
         self.tabela.setAccessibleName('Passos da macro')
@@ -149,7 +226,7 @@ class EditorMacro(QWidget):
         self.tabela.horizontalHeader().setFixedHeight(36)
         self.tabela.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tabela.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.tabela.setMinimumHeight(230)
+        self.tabela.setMinimumHeight(200)
         self.tabela.itemChanged.connect(self.editou)
         lado.addWidget(self.tabela)
         fileira = QHBoxLayout()
@@ -163,32 +240,64 @@ class EditorMacro(QWidget):
         self.vezes.setRange(1, 255)
         self.modo.activated.connect(self.repeticao)
         self.vezes.valueChanged.connect(self.repeticao)
-        linha(lado, 'Repetir', self.modo, self.vezes)
-        self.contagem = texto('', 'fraco')
-        lado.addWidget(self.contagem)
-        corpo.addWidget(self.direita, 1)
-        self.mostrar()
+        for rotulo in (*rotulos, linha(lado, 'Repetir', self.modo, self.vezes)):
+            rotulo.setMinimumWidth(130)
+
+    @property
+    def escolha(self):
+        """O que o botão marcado no desenho faz."""
+        return self.pagina.escolhas[self.posicao]
 
     @property
     def atual(self):
-        numero = self.lista.currentRow()
-        return self.macros[numero] if 0 <= numero < len(self.macros) else None
+        tipo, numero = self.escolha.valor
+        return self.macros[numero] if tipo == 'macro' and 0 <= numero < len(self.macros) else None
 
-    def por(self, macros, selecionada=0):
+    def por(self, macros):
         self.macros = macros
-        self.lista.blockSignals(True)
-        self.lista.clear()
-        self.lista.addItems([macro.nome for macro in macros])
-        self.lista.setCurrentRow(min(selecionada, len(macros) - 1))
-        self.lista.blockSignals(False)
         self.mostrar()
 
+    def escolher_botao(self, posicao):
+        self.parar()
+        self.posicao = posicao
+        self.mostrar()
+
+    def escolher_macro(self, _):
+        numero = self.qual.currentData()
+        if numero == self.NOVA:
+            self.nova()
+            return
+        self.parar()
+        self.escolha.por(('macro', numero) if numero >= 0 else ('codigo', self.pagina.sem_macro(self.posicao)))
+        self.mostrar()
+        self.pagina.mudou()
+
     def mostrar(self):
+        self.parar()
         macro, self.carregando = self.atual, True
-        if self.gravando:
-            self.parar()
-        self.direita.setEnabled(macro is not None)
-        self.apagar.setEnabled(macro is not None)
+        numero = teclas.NUMEROS[self.posicao]
+        com_macro = {posicao for posicao, escolha in self.pagina.escolhas.items() if escolha.valor[0] == 'macro'}
+        self.mapa.marcar(self.posicao, com_macro)
+        self.legenda.setVisible(bool(com_macro))
+        self.titulo.setText(f'Botão {numero}: {teclas.BOTOES[numero - 1][0]}')
+        outros = sorted(teclas.NUMEROS[posicao] for posicao in com_macro - {self.posicao}
+                        if self.pagina.escolhas[posicao].valor == self.escolha.valor)
+        funcao = teclas.nome_da_funcao(self.pagina.sem_macro(self.posicao))
+        self.situacao.setText(f'Sem macro. Hoje faz: {teclas.nome_da_funcao(self.escolha.valor[1])}.' if macro is None else
+                              f'O botão {" e o ".join(map(str, outros))} usa a mesma macro: mudar aqui muda lá também.' if outros else '')
+        self.situacao.setVisible(bool(self.situacao.text()))
+        self.criar.setText(f'Criar macro para o botão {numero}')
+        self.criar.setVisible(macro is None)
+        self.qual.clear()
+        self.qual.addItem(f'Nenhuma ({funcao})', self.NENHUMA)
+        for indice, outra in enumerate(self.macros):
+            self.qual.addItem(outra.nome, indice)
+        self.qual.addItem('Criar outra macro…', self.NOVA)
+        self.qual.setCurrentIndex(self.qual.findData(self.escolha.valor[1] if macro else self.NENHUMA))
+        for peca in (self.qual, self.rotulo_qual):
+            peca.setVisible(bool(self.macros))
+        self.apagar.setVisible(macro is not None)
+        self.direita.setVisible(macro is not None)
         self.nome.setText(macro.nome if macro else '')
         self.modo.setCurrentIndex(self.modo.findData(macro.modo if macro else mouse.VEZES))
         self.vezes.setValue(macro.vezes if macro else 1)
@@ -207,30 +316,35 @@ class EditorMacro(QWidget):
                 self.tabela.setItem(numero, coluna, item)
         if linha_atual is not None:
             self.tabela.selectRow(linha_atual)
-        self.contagem.setText(f'{len(macro.pares())} de {mouse.MAX_PASSOS} passos. Dê dois cliques na espera para mudar o tempo.'
-                              if macro else 'Crie uma macro para começar.')
+        self.contagem.setText('Clique em Gravar teclas e digite a sequência.' if not macro or not macro.passos else
+                              f'{len(macro.pares())} de {mouse.MAX_PASSOS} passos. Dê dois cliques na espera para mudar o tempo.')
         self.carregando = False
 
     def nova(self):
-        self.macros.append(mouse.Macro(f'Macro {len(self.macros) + 1}'))
-        self.por(self.macros, len(self.macros) - 1)
+        usados = {macro.nome for macro in self.macros}
+        self.parar()
+        self.macros.append(mouse.Macro(next(nome for nome in (f'Macro {n}' for n in range(1, 999)) if nome not in usados)))
+        self.escolha.valor = ('macro', len(self.macros) - 1)
+        self.mostrar()
         self.pagina.macros_mudaram()
 
     def remover(self):
-        numero = self.lista.currentRow()
-        if any(escolha.valor == ('macro', numero) for escolha in self.pagina.escolhas.values()):
-            self.contagem.setText('Um botão usa esta macro. Escolha outra função para ele em Botões e apague depois.')
-            return
-        del self.macros[numero]
-        for escolha in self.pagina.escolhas.values():
-            if escolha.valor[0] == 'macro' and escolha.valor[1] > numero:
-                escolha.valor = ('macro', escolha.valor[1] - 1)
-        self.por(self.macros, max(0, numero - 1))
+        """Os botões que usavam a macro voltam a fazer o que faziam."""
+        tirada = self.escolha.valor[1]
+        self.parar()
+        del self.macros[tirada]
+        for posicao, escolha in self.pagina.escolhas.items():
+            tipo, numero = escolha.valor
+            if tipo == 'macro' and numero == tirada:
+                escolha.valor = ('codigo', self.pagina.sem_macro(posicao))
+            elif tipo == 'macro' and numero > tirada:
+                escolha.valor = ('macro', numero - 1)
+        self.mostrar()
         self.pagina.macros_mudaram()
 
     def renomear(self, nome):
         self.atual.nome = nome.strip() or 'Macro'
-        self.lista.currentItem().setText(self.atual.nome)
+        self.qual.setItemText(self.qual.currentIndex(), self.atual.nome)
         self.pagina.macros_mudaram()
 
     def repeticao(self, *_):
@@ -338,6 +452,7 @@ class PaginaMouse(Pagina):
         self.montar_botoes()
         self.macros = EditorMacro(self)
         self.colunas['macros'].addWidget(self.macros)
+        self.macros.mostrar()
         self.montar_dpi()
         self.montar_luz()
         self.rodape.addWidget(botao('Ler do mouse', lambda: self.ler(True)))
@@ -348,14 +463,14 @@ class PaginaMouse(Pagina):
     def montar_botoes(self):
         coluna = cartao(self.colunas['botoes'], 'O que cada botão faz')
         self.escolhas, celulas = {}, []
-        for nome, posicao in teclas.BOTOES:
+        for numero, (nome, posicao) in enumerate(teclas.BOTOES, 1):
             escolha = self.escolhas[posicao] = EscolhaBotao(self)
             escolha.setAccessibleName(nome)
             celula = QWidget(objectName='fundo')
             pilha = QVBoxLayout(celula)
             pilha.setContentsMargins(0, 0, 0, 0)
             pilha.setSpacing(5)
-            pilha.addWidget(QLabel(nome, objectName='fraco'))
+            pilha.addWidget(QLabel(f'{numero}. {nome}', objectName='fraco'))
             pilha.addWidget(escolha)
             celulas.append(celula)
         coluna.addWidget(Fluxo(celulas, 270, 3, 14))
@@ -486,9 +601,9 @@ class PaginaMouse(Pagina):
         a, self.montando = self.ajustes, True
         for posicao, escolha in self.escolhas.items():
             escolha.valor = ligadas.get(posicao, ('codigo', a.botao(posicao)))
-        self.macros.por(biblioteca)
         for escolha in self.escolhas.values():
             escolha.preencher(biblioteca)
+        self.macros.por(biblioteca)
         dpis = a.dpis()
         for (valor, cor, _), dpi, tom in zip(self.niveis, dpis + [800] * 8, a.cores()):
             valor.setValue(dpi)
@@ -550,6 +665,11 @@ class PaginaMouse(Pagina):
             peca.setVisible(modo == 1)
         for peca in (self.velocidade, self.rotulo_velocidade):
             peca.setVisible(modo in (2, 3, 4, 6, 7))
+
+    def sem_macro(self, posicao):
+        """O que o botão faz sem macro: a função que ele já tinha no mouse ou, se era outra macro, a de fábrica."""
+        codigo = self.ajustes.botao(posicao) if self.ajustes else None
+        return codigo if codigo and codigo[0] != 0x12 else teclas.DE_FABRICA[posicao]
 
     def macros_mudaram(self):
         for escolha in self.escolhas.values():

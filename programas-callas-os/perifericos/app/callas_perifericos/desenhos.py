@@ -88,11 +88,13 @@ def fone(cores=(ACESO, ACESO), ligado=True):
     return moldura('fone', corpo, brilho('luz0', cores[0]) + brilho('luz1', cores[-1]))
 
 
-def mouse(cor=ACESO, ligado=True):
-    """Visto de cima: dois botões, a roda e os dois botões do lado."""
+def mouse(cor=ACESO, ligado=True, marcado=None):
+    """Visto de cima: dois botões, a roda, os dois do lado e os dois atrás da roda. `marcado` acende um deles pela posição."""
+    tom = {marcado: ACESO}
     cor = cor if ligado else APAGADO
     corpo = ((f'<ellipse cx="65" cy="112" rx="65" ry="108" fill="url(#luz)"/>' if ligado else '')
-             + '<rect x="16" y="82" width="7" height="25" rx="3" fill="#33414f"/><rect x="15" y="112" width="7" height="25" rx="3" fill="#33414f"/>'
+             + f'<rect x="16" y="82" width="7" height="25" rx="3" fill="{tom.get(6, "#33414f")}"/>'
+             f'<rect x="15" y="112" width="7" height="25" rx="3" fill="{tom.get(7, "#33414f")}"/>'
              '<path d="M65 14C35 14 23 32 22 62c-1 26 2 36 0 66-1 46 14 78 43 78s44-32 43-78c-2-30 1-40 0-66C107 32 95 14 65 14z" '
              'fill="url(#casco)" stroke="url(#borda)" stroke-width="1.8"/>'
              '<path d="M22 100c12 7 27 10 43 10s31-3 43-10" fill="none" stroke="#070b0f" stroke-width="2.4"/>'
@@ -101,7 +103,8 @@ def mouse(cor=ACESO, ligado=True):
              '<rect x="56" y="38" width="18" height="40" rx="9" fill="#070b0f"/>'
              f'<rect x="59.5" y="43" width="11" height="30" rx="5.5" fill="{mistura("#0e141b", cor, .85 if ligado else .5)}"/>'
              '<path d="M60 50h10M60 55h10M60 60h10M60 65h10" stroke="#070b0f" stroke-opacity=".55" stroke-width="1.5"/>'
-             '<rect x="60" y="88" width="10" height="7" rx="3.5" fill="#070b0f"/>'
+             f'<rect x="60" y="83" width="10" height="8" rx="3.5" fill="{tom.get(4, "#2a3642")}" stroke="#070b0f" stroke-width="1.5"/>'
+             f'<rect x="60" y="96" width="10" height="8" rx="3.5" fill="{tom.get(5, "#2a3642")}" stroke="#070b0f" stroke-width="1.5"/>'
              f'<path d="M42 178c6 11 13 16 23 16s17-5 23-16" fill="none" stroke="{cor}" stroke-width="3.6" stroke-linecap="round"/>'
              f'<path d="M56 150l9-13 9 13-9 5z" fill="{mistura("#141c24", cor, .6)}"/>')
     return moldura('mouse', corpo, brilho('luz', cor, .42))

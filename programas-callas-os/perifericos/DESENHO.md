@@ -42,6 +42,11 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
   com nome e carga. Clicar em um abre a página dele; Voltar, Esc ou o botão lateral do mouse voltam para a mesa.
 - Página do aparelho: faixa com o desenho e a carga, uma fileira de quadros com as partes (no fone: Luzes, Equalizador, Microfone e
   Voz da bateria) e, embaixo, só a parte aberta. Avisos e início e Sobre ficam na barra de título.
+- Com os quatro aparelhos, são três em cima e o controle embaixo também em tela cheia: em linha ele achou feio.
+- Macros do mouse: primeiro o botão, pelo número no desenho, e a macro dele ao lado. Os números são os do programa original (conferidos
+  em uma captura do programa do R1, da mesma fabricante, e no rust-shark): 1 esquerdo, 2 direito, 3 roda, 4 lateral da frente,
+  5 lateral de trás, 6 e 7 atrás da roda. O Callas lembrava do 4 como o de trás, mas a macro que ele gravou no programa original
+  estava na posição 6 da memória, a do lateral da frente.
 - Os desenhos são SVG feitos em `desenhos.py`, e a luz deles segue a última lida do aparelho ou escolhida no app (`luzes`, na
   configuração). Desligado, o desenho apaga. Nada é enviado ou lido a mais por causa do desenho.
 - `janela.py` tem a janela e a mesa; `visual.py`, as cores e as peças; `paginas.py`, `pagina_mouse.py` e `pagina_teclado.py`, as páginas.
