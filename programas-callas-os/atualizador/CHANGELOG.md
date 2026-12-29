@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.0.37 — 2026-12-29
+
+- **Macros do mouse refeitas**: em Callas Periféricos, você monta a macro livremente, com apertar e soltar quantas vezes quiser. Dá para duplicar, mudar a ordem e trocar a espera de todos os passos de uma vez.
+- **Gravação igual à do programa oficial**: o Attack Shark X6 recebe os botões e as macros na mesma ordem e com as mesmas pausas do programa da fabricante.
+- **Teste da macro na tela**: um quadro conta os cliques e avisa se o botão ainda está sem a macro.
+- **Bateria do mouse sem o 100% falso**: sem fio, o X6 informa sempre 100%. Agora o programa pede o cabo por um minuto para medir a carga e, depois, mostra uma estimativa que desce com o uso.
+
 ## 4.0.36 — 2026-12-29
 
 - **Volume da voz da bateria**: em Callas Periféricos, Fone, Voz da bateria, uma barra deixa a voz mais baixa ou mais alta, sem mexer no volume do fone nem no do computador. Ao soltar a barra, a voz já fala no volume novo.

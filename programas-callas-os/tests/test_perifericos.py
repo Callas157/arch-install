@@ -117,12 +117,12 @@ class MouseTests(Pasta):
 
     def test_sem_fio_a_carga_desce_no_ritmo_aprendido(self):
         carga, h = mouse.carga_confiavel, {}
-        self.assertEqual(carga(0x10, 100, False, h, 2)[:2], (100, True))
+        self.assertEqual(carga(0x10, 100, False, h, 2)[:2], (None, False))   # sem medida no cabo, o 100% não vale nada
         nivel, estimada, h = carga(0x10, 100, True, h)
         self.assertEqual((nivel, estimada), (100, False))
         for _ in range(5):
             nivel, estimada, h = carga(0x10, 100, False, h, 3600)
-        self.assertEqual((nivel, estimada), (100, True))      # ainda não há ritmo: vale a última do cabo
+        self.assertEqual((nivel, estimada), (95, True))       # ainda não há ritmo: vale o inicial, 1% por hora
         _, _, parcial = carga(0x10, 100, True, h, estavel=False)
         self.assertEqual(parcial, h)                          # a primeira medida do cabo não ensina nada
         nivel, _, h = carga(0x10, 80, True, h)
@@ -414,6 +414,8 @@ class SemFioTests(Pasta):
 
             def ate(self, espera, aceita):
                 ultimo = teste.enviados[-1] if teste.enviados else b'\0\0\0\0'
+                if teste.confirma == 'botões' and ultimo[0] == mouse.MACRO:
+                    return None
                 if teste.confirma and (ultimo[0] != mouse.MACRO or ultimo[3] == 2):
                     return aceita(bytes([3, 0x10, 0x50, 0, ultimo[0]]))
                 return None
@@ -442,7 +444,9 @@ class SemFioTests(Pasta):
     def test_grava_com_confirmacao_e_atualiza_a_copia(self):
         macro = mouse.Macro('m', [[4, True, 10], [4, False, 10]])
         novos, macros = self.mouse.gravar_ajustes(self.nova_taxa(), [(6, macro)])
-        self.assertEqual([dados[0] for dados in self.enviados], [mouse.MACRO] * 3 + [mouse.TAXA])
+        # A ordem do programa oficial: os botões vão antes das macros, mesmo sem mudança neles.
+        self.assertEqual([dados[0] for dados in self.enviados], [mouse.TAXA, mouse.BOTOES] + [mouse.MACRO] * 3)
+        self.assertEqual(self.enviados[2][9:29], bytes(20))  # como ele, sem o nome da macro
         self.assertEqual(novos.taxa, 2)
         self.assertTrue(macros[6].igual(macro))
         self.assertEqual(self.mouse.ler_ajustes()[0].taxa, 2)
@@ -455,12 +459,27 @@ class SemFioTests(Pasta):
         with self.assertRaisesRegex(OSError, 'interrompida'):
             self.mouse.gravar_ajustes(novo.alterados())
         self.assertEqual(len({dados[0] for dados in self.enviados}), 1)
-        self.assertLessEqual(len(self.enviados), 5)
+        self.assertLessEqual(len(self.enviados), 10)
         self.assertEqual(self.mouse.ler_ajustes()[0].taxa, 1)
         self.enviados.clear()
+        self.confirma = 'botões'
         with self.assertRaisesRegex(RuntimeError, 'não guardou a macro'):
-            self.mouse.gravar_ajustes(novo.alterados(), [(6, mouse.Macro('m', [[4, True, 10], [4, False, 10]]))])
-        self.assertEqual({dados[0] for dados in self.enviados}, {mouse.MACRO})  # nenhum botão foi alterado
+            self.mouse.gravar_ajustes([], [(6, mouse.Macro('m', [[4, True, 10], [4, False, 10]]))])
+        self.assertEqual([dados[0] for dados in self.enviados], [mouse.BOTOES] + [mouse.MACRO] * 15)
+        self.assertNotIn(6, self.mouse.ler_ajustes()[1])  # a cópia não diz que a macro chegou
+
+    def test_cada_parte_da_macro_recebe_o_tempo_do_programa_oficial(self):
+        esperas = []
+        with patch.object(self.mouse, 'esperar', side_effect=esperas.append):
+            self.mouse.enviar_macro(7, mouse.Macro('m', [[0xF1, True, 10], [0xF1, False, 10]], mouse.ATE_TECLA))
+        self.assertEqual([round(espera, 1) for espera in esperas], [1.0, 1.0, 1.0, 0.5])
+
+    def test_nivel_avulso_do_mouse_vira_medida(self):
+        self.mouse.receber(bytes.fromhex('031040010a'))
+        self.assertEqual((self.mouse.leitura.nivel, self.mouse.leitura.valor), (None, '—'))
+        self.mouse.receber(bytes.fromhex('0310600700'))
+        self.mouse.receber(bytes.fromhex('031040010a'))
+        self.assertEqual((self.mouse.leitura.nivel, self.mouse.leitura.estimada), (70, True))
 
 
 class PacoteTests(unittest.TestCase):
@@ -858,9 +877,9 @@ class InterfaceTests(unittest.TestCase):
         novos, macros = pagina.recolher()
         self.assertEqual([bloco[0] for bloco in novos.alterados()], [self.m.DPI])
         self.assertEqual(macros, [])
+        pagina.macros.escolher_botao(6)
         pagina.macros.nova()
         pagina.macros.atual.passos += [[4, True, 10], [4, False, 10]]
-        pagina.escolhas[6].valor = ('macro', 0)
         novos, macros = pagina.recolher()
         self.assertEqual([posicao for posicao, _ in macros], [6])
         self.assertEqual(novos.botao(6), (0x12, 0, 7))
@@ -905,24 +924,30 @@ class InterfaceTests(unittest.TestCase):
         editor = pagina.macros
         editor.mapa.numeros[7].click()
         editor.criar_automatico.click()
-        self.assertEqual((editor.atual.modo, editor.atual.passos), (self.m.ATE_TECLA, [[0xF1, True, 10], [0xF1, False, 10]]))
         self.assertIn('botão 5', editor.explica.text())
         self.assertFalse(editor.vezes.isVisible())
         [(posicao, macro)] = pagina.recolher()[1]
         pacote = macro.pacotes(posicao + 1)[0]
         self.assertEqual((pacote[2], pacote[4]), (8, self.m.ATE_TECLA))  # posição do botão 5 e repetição sem parar
-        macro.verificar()
-        # Igual, passo por passo, à que o programa original gravou no mouse do Callas: uma volta de um clique só não se repete.
+        # Igual, byte por byte, à que o programa original gravou no mouse do Callas, e é isso que a lista mostra.
         original = self.m.Macro.lida(MACRO, 7)
         self.assertTrue(macro.igual(original))
-        self.assertTrue(macro.no_mouse().igual(macro))
-        self.assertEqual(len(editor.atual.passos), 2)
-        # Gravada, não fica pendente; a versão curta que já estiver no mouse precisa ser regravada.
+        self.assertEqual((editor.tabela.rowCount(), pacote[4:64]), (46, MACRO[3:63]))
         novos = pagina.recolher()[0]
-        curta = self.m.Macro.de_dados(editor.atual.dados())
-        for guardada, pendente in ((macro, False), (curta, True)):
-            pagina.recebeu((self.m.Ajustes(novos.blocos), {7: guardada}), '')
-            self.assertEqual((len(editor.macros), pagina.tem_mudanca()), (1, pendente))
+        pagina.recebeu((self.m.Ajustes(novos.blocos), {7: self.m.Macro.de_dados(macro.dados())}), '')
+        self.assertEqual((len(editor.macros), pagina.tem_mudanca()), (1, False))
+        self.assertIn('Gravada', editor.situacao.text())
+        # Sem mudança, ainda dá para gravar de novo na parte das macros.
+        pagina.abrir_parte('macros')
+        self.assertTrue(pagina.aplicar.isEnabled())
+        with patch.object(pagina, 'pedir') as pedir, patch.object(pagina.aparelho, 'gravar_ajustes') as gravar:
+            pagina.gravar()
+            pedir.call_args.args[0]()
+        self.assertEqual([p for p, _ in gravar.call_args.args[1]], [7])
+        pagina.lendo = False
+        pagina.liberar(True)
+        pagina.abrir_parte('dpi')
+        self.assertFalse(pagina.aplicar.isEnabled())
         editor.modo.setCurrentIndex(editor.modo.findData(self.m.VEZES))
         editor.modo.activated.emit(editor.modo.currentIndex())
         self.assertTrue(editor.vezes.isVisibleTo(editor))
@@ -967,6 +992,85 @@ class InterfaceTests(unittest.TestCase):
         editor.parar()
         self.assertEqual(editor.atual.passos, [[4, True, 50], [4, False, 200], [5, True, 10], [5, False, 10]])
         editor.atual.verificar()
+
+    def abrir_macro(self):
+        self.central.abrir('mouse')
+        pagina = self.central.janela.paginas['mouse']
+        pagina.recebeu((ajustes(), {}), '')
+        editor = pagina.macros
+        editor.mapa.numeros[7].click()
+        editor.criar.click()
+        return pagina, editor
+
+    def test_passos_sao_montados_livremente(self):
+        pagina, editor = self.abrir_macro()
+        self.assertEqual(editor.atual.modo, self.m.ATE_TECLA)
+        editor.quantas.setValue(3)
+        editor.par.click()  # apertar e soltar, três vezes
+        self.assertEqual(editor.atual.passos, [[0xF1, True, 10], [0xF1, False, 10]] * 3)
+        editor.quantas.setValue(1)
+        editor.espera.setValue(50)
+        editor.tecla.setCurrentIndex(editor.tecla.findData(4))
+        editor.tabela.clearSelection()
+        editor.tabela.selectRow(1)  # entra depois do passo marcado
+        editor.aperta.click()
+        editor.solta.click()
+        self.assertEqual(editor.atual.passos[1:5], [[0xF1, False, 10], [4, True, 50], [4, False, 50], [0xF1, True, 10]])
+        editor.tabela.clearSelection()
+        editor.passos([2, 3])
+        editor.duplicar()
+        self.assertEqual(editor.atual.passos[4:6], [[4, True, 50], [4, False, 50]])
+        editor.mover(-1)
+        self.assertEqual((editor.marcadas(), editor.atual.passos[3]), ([3, 4], [4, True, 50]))
+        editor.tirar()
+        self.assertEqual(len(editor.atual.passos), 8)
+        editor.tabela.item(0, 3).setText('37')
+        self.assertEqual(editor.atual.passos[0][2], 40)
+        editor.inverter(0, 2)
+        self.assertFalse(editor.atual.passos[0][1])
+        editor.espera.setValue(20)
+        editor.igualar()
+        self.assertEqual({passo[2] for passo in editor.atual.passos}, {20})
+        editor.limpar()
+        editor.quantas.setValue(25)
+        editor.par.click()
+        self.assertEqual((len(editor.atual.passos), editor.par.isEnabled()), (50, False))
+        editor.passos([0, 1])
+        editor.duplicar()
+        self.assertIn('Não cabe', editor.contagem.text())
+        editor.tirar()
+        editor.adicionar(True, False)
+        self.assertIn('Couberam só 1 de 25', editor.contagem.text())
+        self.assertIn('Ainda não está no mouse', editor.situacao.text())
+        self.central.janela.close()
+
+    def test_macro_curta_das_versoes_antigas_mostra_o_que_esta_no_mouse(self):
+        self.central.abrir('mouse')
+        pagina = self.central.janela.paginas['mouse']
+        par = [[0xF1, True, 10], [0xF1, False, 10]]
+        self.central.config.por('macros', [self.m.Macro('Clique automático', par * 2, self.m.ATE_TECLA).dados()])
+        a = ajustes()
+        a.definir_botao(6, (6, 0, 0))
+        a.definir_botao(7, (0x12, 0, 8))
+        pagina.recebeu((self.m.Ajustes(a.blocos), {7: self.m.Macro('Clique automático', par * 22, self.m.ATE_TECLA)}), '')
+        self.assertEqual([(m.nome, len(m.passos)) for m in pagina.macros.macros], [('Clique automático', 44)])
+        self.assertEqual((pagina.escolhas[7].valor, pagina.tem_mudanca()), (('macro', 0), False))
+        self.central.janela.close()
+
+    def test_area_de_teste_conta_os_cliques_e_acusa_botao_sem_macro(self):
+        from PySide6.QtCore import Qt
+        pagina, editor = self.abrir_macro()
+        teste = editor.teste
+        for numero in range(51):
+            teste.recebeu(Qt.LeftButton, 10 + numero * .02)
+        self.assertEqual((teste.titulo.text(), teste.conta.text()), ('51 cliques', '50 por segundo. Clicando…'))
+        teste.conferir()
+        self.assertIn('Parou', teste.conta.text())
+        teste.recebeu(Qt.LeftButton, 20)
+        self.assertEqual(teste.titulo.text(), '1 clique')
+        teste.recebeu(Qt.BackButton, 20.1)
+        self.assertIn('sem macro', teste.conta.text())
+        self.central.janela.close()
 
 
 if __name__ == '__main__':

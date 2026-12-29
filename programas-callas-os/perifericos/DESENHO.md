@@ -51,10 +51,13 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
   estava na posição 6 da memória, a do lateral da frente.
 - Repetição da macro, feita pelo próprio mouse (byte 3): `01` repete sem parar até o próximo clique, e é o que o Callas usa em jogos, no
   botão 5; `02`, enquanto o botão estiver apertado; `00`, de 1 a 255 vezes. "Criar clique automático" já monta o clique esquerdo com 10 ms.
-- `Macro.no_mouse` repete a sequência curta de uma macro sem parar até perto de 460 ms, como a do programa original do Callas (23 cliques).
-  Medido no X6 dele em 2026-12-29, sem fio, só escutando: o modo `01` repete e para, com cerca de 24 ms por clique na volta de 2 cliques
-  e 20 ms na de 22, porque o mouse soma uns 10 ms por volta. A volta curta também funcionou; a repetição serve só para clicar mais rápido.
-  O defeito confirmado era outro: apagar e recriar a mesma macro deixava o botão em Voltar (corrigido na 2.2.2).
+- A lista mostra exatamente os passos que vão para o mouse: a pessoa junta "Apertar e soltar", "Só apertar" e "Só soltar" quantas
+  vezes quiser, até 50. O clique automático são os 23 cliques que o programa original gravou no mouse do Callas. Macro curta de versões
+  antigas, que ia repetida às escondidas, aparece agora com os passos que estão no mouse.
+- O quadro Teste aqui conta os cliques que chegam e avisa se o botão ainda faz Voltar ou Avançar. Ele só escuta a janela.
+- Na parte Macros, Aplicar no mouse fica ligado mesmo sem mudança, para gravar de novo se o mouse não ficou com a macro.
+- Medido no X6 dele em 2026-12-29, sem fio, só escutando: o modo `01` repete e para, com volta curta ou longa. A cópia guardada e o
+  mouse não tinham a mesma macro.
 - Os desenhos são SVG feitos em `desenhos.py`, e a luz deles segue a última lida do aparelho ou escolhida no app (`luzes`, na
   configuração). Desligado, o desenho apaga. Nada é enviado ou lido a mais por causa do desenho.
 - `janela.py` tem a janela e a mesa; `visual.py`, as cores e as peças; `paginas.py`, `pagina_mouse.py` e `pagina_teclado.py`, as páginas.
@@ -68,6 +71,10 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
   que põe o mouse em modo de gravação de firmware.
 - Os X6 de identificação `0x10` informam 100% sempre que estão fora do cabo. Sem fio, a carga é estimada (`~80%`) pela
   última leitura no cabo e pelo tempo de uso; o ritmo é aprendido a cada recarga. Nada é enviado ao mouse para isso.
+  Sem nenhuma leitura no cabo, o app mostra "—" e pede o cabo, nunca o 100%. Até a primeira recarga, a descarga vale 1% por hora de
+  uso, uma suposição. O programa oficial só mostra o que o mouse informa, então também fica em 100% nesses X6.
+- Gravação igual à do programa oficial, lida no `X6.exe` sem executá-lo: DPI, luz, taxa, botões e só então as macros; o bloco dos botões
+  vai sempre que houver macro; um segundo depois de cada parte da macro, meio segundo depois de cada confirmação, sem o nome da macro.
 - Sem fio, o app segue o programa oficial do X6: só envia se houve um aviso de bateria nos últimos 6 s, espera a
   confirmação de cada bloco e para na primeira falha. Os ajustes vêm da cópia guardada na última leitura ou gravação;
   o rádio só é lido se ainda não há cópia ou quando a pessoa pede. No cabo, tudo é relido depois de gravar.

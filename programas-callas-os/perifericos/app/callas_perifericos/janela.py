@@ -72,7 +72,7 @@ class Aparelho(QPushButton):
         inicio = (area.width() - total) / 2
         escrever(QRectF(inicio, y + 26, largo, 28), valor, 20, '#f1f6ff' if leitura.ligado else '#a3b4c6', QFont.Bold, Qt.AlignLeft)
         pintar_carga(pintor, QRectF(inicio + largo + 12, y + 37, total - largo - 12, 6), leitura)
-        escrever(QRectF(8, y + 56, area.width() - 16, 20), leitura.nota if leitura.nota and not leitura.ligado
+        escrever(QRectF(8, y + 56, area.width() - 16, 20), leitura.nota if leitura.nota and not (leitura.ligado and leitura.conhecida)
                  else leitura.situacao().replace('Desligado · última', 'Última'), 13,
                  CARGA if leitura.cabo else '#8fa3b6')
 

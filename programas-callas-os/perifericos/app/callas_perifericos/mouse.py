@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import time
 
 from .aparelho import Aparelho
+from .estado import Leitura
 from .hid import Hidraw, localizar
 
 VID, RECEPTOR, CABO, INTERFACE = 0x1D57, 0xFA60, 0xFA61, 2
@@ -19,11 +20,13 @@ MACRO_LIDA, MAX_PASSOS, MAX_ESPERA = 131, 50, 50000
 SILENCIO = 30.0
 PRESENCA = 6.0  # o mesmo prazo do programa oficial
 USO_MINIMO = 2 * 3600  # segundos sem fio para aprender o ritmo de descarga
+RITMO_INICIAL = 1.0  # % por hora de uso até a primeira recarga ensinar o ritmo de verdade; o fabricante anuncia o dobro disso
 LUZES = ((0, 'Desligada'), (1, 'Cor fixa'), (5, 'Cor de cada DPI'), (2, 'Respirar'), (4, 'Respirar trocando de cor'),
          (6, 'Respirar com a cor do DPI'), (3, 'Neon'), (7, 'Arco-íris'))
 TAXAS = ((8, 125), (4, 250), (2, 500), (1, 1000))
 VEZES, ATE_TECLA, SEGURANDO = 0, 1, 2
-VOLTA_MINIMA, PASSOS_DA_VOLTA = 460, 46  # a macro sem parar do programa original no X6 do Callas: 23 cliques de 20 ms
+CLIQUES_DA_VOLTA = 23  # a macro de clique sem parar que o programa original gravou no X6 do Callas
+RITMO = 1.0  # o programa oficial espera um segundo depois de cada parte da macro
 
 
 def soma(dados):
@@ -70,17 +73,11 @@ class Macro:
         return dict(nome=self.nome, passos=[list(passo) for passo in self.passos], modo=self.modo, vezes=self.vezes)
 
     def igual(self, outra):
-        return (self.pares(), self.modo, self.vezes) == (outra.pares(), outra.modo, outra.vezes)
+        return (self.pares(), self.modo, self.voltas) == (outra.pares(), outra.modo, outra.voltas)
 
-    def no_mouse(self):
-        """A macro como ela vai para o mouse. Sem parar, a sequência curta vai repetida: ao fim de cada volta o mouse para se
-        houver um botão apertado, e o dedo ainda está no botão que ligou a macro quando a volta só dura um clique."""
-        passos, vezes = [list(passo) for passo in self.passos], self.vezes if self.modo == VEZES else 1
-        if self.modo == ATE_TECLA and passos:
-            volta = sum(max(10, espera) for _, _, espera in passos)
-            passos = [list(passo) for _ in range(max(1, min(PASSOS_DA_VOLTA // len(self.pares()), -(-VOLTA_MINIMA // volta))))
-                      for passo in passos]
-        return Macro(self.nome, passos, self.modo, vezes)
+    @property
+    def voltas(self):
+        return max(1, min(255, self.vezes)) if self.modo == VEZES else 1
 
     def pares(self):
         saida = []
@@ -110,9 +107,7 @@ class Macro:
         self.verificar()
         logico = bytearray(MACRO_LIDA)
         logico[:4] = MACRO, 0x83, posicao, self.modo
-        logico[7] = max(1, min(255, self.vezes))
-        nome = self.nome.encode()[:20].decode(errors='ignore').encode()
-        logico[8:8 + len(nome)] = nome
+        logico[7] = self.voltas
         pares = self.pares()
         logico[28] = len(pares)
         for indice, par in enumerate(pares):
@@ -230,7 +225,8 @@ def carga_confiavel(tag, nivel, cabo, historico, passou=0.0, estavel=True, agora
     """Decide a carga a mostrar: (nível, se é estimada, histórico atualizado).
 
     Os X6 de identificação 0x10 informam 100% sempre que estão fora do cabo; só a leitura no cabo é real. Sem fio,
-    a carga parte da última medida no cabo e desce conforme o tempo de uso, no ritmo aprendido entre duas recargas.
+    a carga parte da última medida no cabo e desce conforme o tempo de uso, no ritmo aprendido entre duas recargas. Antes da
+    primeira medida no cabo não há o que mostrar: devolve None no lugar do 100% que o mouse inventa.
     Se o mouse mostrar menos de 100% sem fio uma vez, ele informa a carga de verdade e a estimativa deixa de valer.
     """
     h = dict(historico)
@@ -249,8 +245,8 @@ def carga_confiavel(tag, nivel, cabo, historico, passou=0.0, estavel=True, agora
         return nivel, False, h
     h['uso'] = uso + passou
     if not medida:
-        return nivel, True, h
-    return max(1, round(medida[0] - h.get('ritmo', 0.0) * h['uso'] / 3600)), True, h
+        return None, False, h
+    return max(1, round(medida[0] - (h.get('ritmo') or RITMO_INICIAL) * h['uso'] / 3600)), True, h
 
 
 class Mouse(Aparelho):
@@ -261,6 +257,8 @@ class Mouse(Aparelho):
         self.porta, self.caminho, self.no_cabo = None, None, False
         self.ultimo, self.busca, self.desde, self.salvo = 0.0, 0.0, 0.0, 0.0
         self.historico = dict(self.memoria.ler('mouse_carga', {}))
+        if self.leitura.estimada and not self.historico.get('cabo'):
+            self.leitura = Leitura()  # o 100% que versões anteriores guardavam sem nunca terem medido
 
     def desconectar(self):
         if self.porta:
@@ -288,8 +286,17 @@ class Mouse(Aparelho):
             self.atualizar(ligado=False, cabo=False, nota='')
 
     def receber(self, dados):
-        """Bateria: 03 <identificação> 40 <1 bateria, 2 cheia, 3 carregando> <0 a 10, ou 0 a 100 em outros lotes>."""
-        if len(dados) < 5 or dados[0] != 0x03 or dados[2] != 0x40:
+        """Bateria: 03 <identificação> 40 <1 bateria, 2 cheia, 3 carregando> <0 a 10, ou 0 a 100 em outros lotes>.
+
+        O programa oficial também aceita 03 10 60 <1 a 10>, só com o nível. Um nível abaixo de 10 ali é uma medida real.
+        """
+        if len(dados) < 5 or dados[0] != 0x03:
+            return
+        if dados[1:3] == b'\x10\x60' and 1 <= dados[3] < 10 and not self.no_cabo:
+            self.historico = {**self.historico, 'cabo': [dados[3] * 10, time.time()], 'uso': 0.0}
+            self.memoria.por('mouse_carga', self.historico)
+            return
+        if dados[2] != 0x40:
             return
         nivel = dados[4] * (1 if dados[1] == 0xE5 else 10)
         if nivel > 100:
@@ -307,11 +314,12 @@ class Mouse(Aparelho):
             self.salvo = agora
             self.memoria.por('mouse_carga', self.historico)
         nota = ''
-        if estimada:
-            nota = 'Sem fio, este mouse informa sempre 100%. '
-            nota += 'O valor é estimado pela última carga no cabo e pelo tempo de uso.' if self.historico.get('ritmo') else \
-                'Esta é a última carga lida no cabo; o ritmo de descarga é aprendido na próxima recarga.' \
-                if self.historico.get('cabo') else 'Conecte o cabo uma vez para ler a carga real.'
+        if nivel is None:
+            nota = 'Conecte o cabo por um minuto para medir a carga'
+        elif estimada:
+            nota = 'Sem fio, este mouse informa sempre 100%. O valor é estimado pela última carga no cabo e pelo tempo de uso.'
+            if not self.historico.get('ritmo'):
+                nota += ' Fica mais preciso depois da próxima recarga.'
         self.atualizar(nivel=nivel, ligado=True, cabo=cabo, receptor=True, estimada=estimada, quando=self.agora(), nota=nota)
 
     # --- ajustes; tudo roda na linha do mouse, uma operação por vez ---
@@ -374,7 +382,7 @@ class Mouse(Aparelho):
         self.guardar(ajustes, macros)
         return ajustes, macros
 
-    def enviar(self, dados, tentativas=5, espera=0.5):
+    def enviar(self, dados, tentativas=10, espera=0.5):
         """Envia um bloco e devolve se o mouse confirmou."""
         dados = bytes(dados[:ENVIO.get(dados[0])])
 
@@ -390,19 +398,33 @@ class Mouse(Aparelho):
                 return True
         return False
 
+    def enviar_bloco(self, bloco):
+        """Como o programa oficial: repete até a confirmação e dá meio segundo ao mouse antes do próximo envio."""
+        confirmou = self.enviar(bloco)
+        self.esperar(0.5)
+        return confirmou
+
     def enviar_macro(self, posicao, macro):
-        for _ in range(2):
-            # O mouse só confirma a última das três partes, quando a soma fecha.
-            confirmou = [self.enviar(pacote, 1, 1.0) for pacote in macro.pacotes(posicao + 1, self.no_cabo)][-1]
+        for _ in range(5):
+            # O mouse só confirma a última das três partes, quando a soma fecha. O segundo de espera vale mesmo com a confirmação:
+            # é o tempo que o programa oficial dá ao mouse para gravar cada parte.
+            for pacote in macro.pacotes(posicao + 1, self.no_cabo):
+                inicio = time.monotonic()
+                confirmou = self.enviar(pacote, 1, RITMO)
+                self.esperar(max(0.0, RITMO - (time.monotonic() - inicio)))
             if self.no_cabo:
                 guardada = Macro.lida(self.ler_bloco(MACRO, MACRO_LIDA, posicao + 1), posicao + 1)
                 confirmou = guardada is not None and guardada.igual(macro)
             if confirmou:
+                self.esperar(0.5)
                 return
-        raise RuntimeError(f'O mouse não guardou a macro “{macro.nome}”. Os botões não foram alterados.')
+        raise RuntimeError(f'O mouse não guardou a macro “{macro.nome}”. Mexa nele e aplique de novo.')
 
     def gravar_ajustes(self, blocos, macros=()):
-        """Macros primeiro: um botão nunca aponta para uma macro que ainda não chegou."""
+        """Na ordem do programa oficial (X6.exe, 0x414060): DPI, luz, taxa, botões e, por último, as macros.
+
+        O bloco dos botões vai sempre antes das macros, mesmo sem mudança: o programa oficial nunca envia uma sem o outro.
+        """
         copia = None
         if self.no_cabo:
             self.ler_bloco(TAXA, BLOCOS[TAXA])  # falha aqui, antes de gravar, se o mouse não responder
@@ -411,16 +433,23 @@ class Mouse(Aparelho):
             copia = self.copia()
             if copia is None:
                 raise OSError('Leia os ajustes do mouse antes de gravar.')
-        for posicao, macro in macros:
-            self.enviar_macro(posicao, macro)
-            if copia:
-                copia[1][posicao] = Macro.de_dados(macro.dados())
+        blocos = sorted(blocos, key=lambda bloco: bloco[0])
+        if macros and not any(bloco[0] == BOTOES for bloco in blocos):
+            blocos.append(copia[0].originais[BOTOES] if copia else conferir(BOTOES, self.ler_bloco(BOTOES, BLOCOS[BOTOES])))
         for bloco in blocos:
-            confirmou = self.enviar(bloco)
+            confirmou = self.enviar_bloco(bloco)
             if copia:
                 if not confirmou:
                     raise OSError('O mouse parou de confirmar e a gravação foi interrompida. Mexa nele e aplique de novo.')
                 copia = Ajustes({**copia[0].originais, bloco[0]: bytes(bloco)}), copia[1]
+                self.guardar(*copia)
+        for posicao, macro in macros:
+            if copia:
+                copia[1].pop(posicao, None)  # se falhar no meio, a cópia não diz que a macro está lá
+                self.guardar(*copia)
+            self.enviar_macro(posicao, macro)
+            if copia:
+                copia[1][posicao] = Macro.de_dados(macro.dados())
                 self.guardar(*copia)
         if copia:
             return copia
