@@ -31,3 +31,6 @@ Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuá
   o Ultron pela Central mantém `Memoria` e `Vozes`.
 - `copia.py`: todo dia copia `Memoria` e `Vozes` para outro disco, achado pelo UUID e só se estiver montado; as chaves não vão. Cada
   instalação tem um número, e uma instalação nova nunca apaga as cópias da anterior. A volta acontece ao abrir, em `settle()`.
+- `topo.py` e `topo.qml`: a janelinha no topo do monitor principal, com ondas que seguem a voz. O KWin a desenha, como o Relógio nos
+  Jogos: fica por cima da tela cheia, sem foco e com o clique passando para o jogo. Fechada, só um pedido fica em espera no D-Bus;
+  aberta, desenha a 30 quadros. O custo em FPS em um jogo real ainda não foi medido.

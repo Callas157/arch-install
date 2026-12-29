@@ -14,7 +14,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
-from . import LOGS, PROGRAM, copia, ias, local, save_key, settle
+from . import LOGS, PROGRAM, copia, ias, local, save_key, settle, topo
 
 SOCKET = f'callas-ultron-{os.getuid()}'
 AUTOSTART = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'autostart/callas-ultron.desktop'
@@ -251,7 +251,7 @@ class Window(QWidget):
         self.setAcceptDrops(True)
         self.resize(480, 760)
         self.setMinimumSize(380, 520)
-        self.engine, self.factory = None, engine_factory
+        self.engine, self.factory, self.top = None, engine_factory, None
         self.files, self.answer, self.quitting, self.busy = [], None, False, False
         self.saved, self.disks, self.restarting, self.starting = [], [], False, False
         self.event_in.connect(self.receive)
@@ -490,6 +490,9 @@ class Window(QWidget):
         self.start_action = QAction('Iniciar com o sistema', self, checkable=True, checked=AUTOSTART.is_file())
         self.start_action.toggled.connect(set_autostart)
         menu.addAction(self.start_action)
+        self.top_action = QAction('Mostrar no topo da tela', self, checkable=True, checked=True)
+        self.top_action.toggled.connect(self.show_top)
+        menu.addAction(self.top_action)
         self.copy_menu = menu.addMenu('Cópia de segurança')
         self.copy_menu.aboutToShow.connect(self.fill_copies)
         menu.addAction('Limpar a conversa', self.clear)
@@ -570,6 +573,13 @@ class Window(QWidget):
                 if self.messages.count() == 1:
                     self.add('Ultron online. Pode me chamar pelo nome, escrever ou soltar um arquivo aqui.', False)
                 self.engine.start()
+                self.top = topo.Top(self, value)
+                self.top_action.setChecked(value.s.get('topo', True))
+                if value.s.get('topo', True):
+                    self.top.start()
+            case 'falando':
+                if self.top:
+                    self.top.changed()
             case 'copias':
                 self.disks, self.saved = value
                 self.back_button.setVisible(bool(self.saved))
@@ -579,6 +589,8 @@ class Window(QWidget):
                 self.key_checked(*value)
             case 'estado':
                 self.set_state(value)
+                if self.top:
+                    self.top.changed()
             case 'pessoa':
                 self.busy = True
                 self.question.hide()
@@ -741,6 +753,12 @@ class Window(QWidget):
         elif self.engine:
             self.engine.listen(not self.engine.s['listening'])
             self.show_mic()
+
+    def show_top(self, on):
+        if self.top:
+            self.engine.s['topo'] = on
+            self.engine.save()
+            self.top.start() if on else self.top.stop()
 
     def show_mic(self):
         on = self.engine.s['listening'] and not self.engine.s.get('mic_mudo')
@@ -906,6 +924,8 @@ class Window(QWidget):
         self.quitting = True
         if self.engine:
             self.engine.close()
+        if self.top:
+            self.top.stop()
         self.tray.hide()
         QApplication.quit()
 

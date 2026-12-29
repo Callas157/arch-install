@@ -12,6 +12,20 @@ import numpy as np
 from . import CONFIG
 
 NAMES = CONFIG / 'saidas-de-som.json'  # apelidos que a pessoa deu ("home theater")
+STEP = .06  # de quanto em quanto tempo a força da voz muda na janelinha do topo
+
+
+def strength(sound, rate):
+    """A força da voz a cada STEP segundos, de 0 a 1."""
+    sound = np.asarray(sound, np.float32)
+    if sound.ndim > 1:
+        sound = sound.mean(axis=1)
+    size = max(1, int(rate * STEP))
+    pieces = sound[:len(sound) // size * size].reshape(-1, size)
+    if not len(pieces):
+        return []
+    level = np.sqrt((pieces ** 2).mean(axis=1))
+    return np.clip(level / max(float(np.percentile(level, 95)), .01), 0, 1).round(2).tolist()
 
 
 class Microphone:
@@ -22,6 +36,7 @@ class Microphone:
             ['parec', '--raw', '--format=s16le', '--channels=1', f'--rate={rate}', '--latency-msec=60',
              '--client-name=Ultron', '--stream-name=Ouvindo'],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.level = 0.0  # a força do que acabou de ouvir, de 0 a 1
 
     def __enter__(self):
         return self
@@ -34,7 +49,9 @@ class Microphone:
         data = self.process.stdout.read(count * 2)
         if len(data) < count * 2:
             raise OSError('O microfone parou de responder.')
-        return np.frombuffer(data, np.int16).reshape(-1, 1), False
+        sound = np.frombuffer(data, np.int16)
+        self.level = min(1.0, float(np.sqrt(np.mean(sound.astype(np.float32) ** 2))) / 4000) ** .7
+        return sound.reshape(-1, 1), False
 
 
 class Player:

@@ -13,6 +13,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -387,6 +388,53 @@ class MindTests(unittest.TestCase):
         for value, who in (('nvapi-1', 'nvidia'), ('gsk_1', 'groq'), ('AIzaSy1', 'gemini'), ('sk-or-v1-1', 'openrouter'), ('sk-ant-1', '')):
             self.assertEqual(who, self.minds.recognise(value))
         self.assertFalse([who for who in self.minds.PROVIDERS if re.search('claude|anthropic', who)])
+
+
+class TopTests(unittest.TestCase):
+    """A janelinha no topo da tela: some quando não há o que mostrar, e as ondas seguem a voz."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+
+    def test_the_waves_follow_the_voice(self):
+        try:
+            import numpy as np
+
+            from callas_ultron import som
+        except ImportError as error:
+            self.skipTest(str(error))
+        loud = np.sin(np.arange(24000) * .1)
+        waves = som.strength(np.concatenate([loud, loud * 0, loud]), 24000)
+        self.assertEqual(50, len(waves))
+        self.assertGreater(min(waves[:15]), .9)
+        self.assertEqual(0, max(waves[18:32]))
+        self.assertEqual([], som.strength(np.zeros(10), 24000))
+
+    def test_when_it_shows(self):
+        try:
+            from callas_ultron import topo
+        except ImportError as error:
+            self.skipTest(str(error))
+        mouth = SimpleNamespace(busy=False, speaking=False, wave=(time.monotonic() - .13, [.1, .2, .3, .4, .5, .6, .7]))
+        engine = SimpleNamespace(state='idle', turn=threading.Lock(), mouth=mouth, ears=SimpleNamespace(level=.6))
+        top = SimpleNamespace(engine=engine, shown='', until=0)
+        self.assertEqual('', topo.Top.mode(top))
+        engine.state = 'hearing'
+        self.assertEqual('ouvindo', topo.Top.mode(top))
+        self.assertEqual([.6, .6], topo.Top.levels(top, 'ouvindo'))
+        engine.state, mouth.busy = 'speaking', True
+        self.assertEqual('falando', topo.Top.mode(top))
+        self.assertEqual([.3, .4, .5, .6], topo.Top.levels(top, 'falando'))
+        engine.state, mouth.busy = 'follow', False
+        self.assertEqual('falando', topo.Top.mode(top))  # entre duas frases ela não pisca
+        top.until = 0
+        self.assertEqual('', topo.Top.mode(top))
+
+    def test_the_game_keeps_the_mouse_and_the_keyboard(self):
+        text = (SOURCE / 'app/callas_ultron/topo.qml').read_text(encoding='utf-8')
+        for part in ('property bool outputOnly: true', 'Qt.WindowDoesNotAcceptFocus', 'Workspace.screenOrder[0]', 'onSceneGraphError'):
+            self.assertIn(part, text)
 
 
 class GameTests(unittest.TestCase):

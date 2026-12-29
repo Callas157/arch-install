@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.1.3 — 2026-12-29
+
+- **Ultron no topo da tela**: ao ser chamado, ele abre devagar uma janelinha no centro do topo do monitor principal, com ondas que acompanham a voz. Aparece por cima dos jogos, sem tirar o foco nem segurar o clique, e some quando ele termina.
+- **Dá para desligar**: nos três pontinhos do Ultron, em Mostrar no topo da tela.
+
 ## 4.1.2 — 2026-12-29
 
 - **Relógio nos Jogos**: um relógio pequeno de vidro, com hora e data, na quina da tela e por cima de qualquer jogo ou programa em tela cheia. Na área de trabalho ele some. Fica em Programas.

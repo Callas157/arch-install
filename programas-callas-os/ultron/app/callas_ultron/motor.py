@@ -25,7 +25,8 @@ from . import audio as audio_pc
 desktop = cerebro.desktop
 log = logging.getLogger('ultron.callas')
 SETTINGS = CONFIG / 'app.json'
-DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.1}
+DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.1,
+            'topo': True}
 PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
@@ -204,6 +205,7 @@ class Mouth:
         self.said = collections.deque(maxlen=8)
         self.words, self.ready = queue.Queue(), queue.Queue(maxsize=2)
         self.making = False
+        self.wave = (0.0, [])  # quando a frase começou e a força da voz ao longo dela
         self.player = som.Player(app.voice_sink)
         cerebro.ultron_voice.warm()
         threading.Thread(target=self._make, daemon=True, name='ultron-voz').start()
@@ -271,6 +273,8 @@ class Mouth:
             self.said.append((time.time(), text))
             try:
                 sound, rate = audio
+                self.wave = time.monotonic() + .12, som.strength(sound, rate)  # o som leva um instante para sair
+                self.app.emit('falando', None)
                 self.player.play(louder(sound, self.app.s.get('voz_volume', 100)), rate)
             except Exception:  # noqa: BLE001
                 log.warning('O som falhou', exc_info=True)
@@ -286,6 +290,12 @@ class Ears(desktop.Ears):
         return (WhisperModel('tiny', device='cpu', compute_type='int8', cpu_threads=2),
                 WhisperModel(os.environ.get('ULTRON_DESKTOP_STT', 'small'), device='cpu', compute_type='int8',
                              cpu_threads=min(6, os.cpu_count() or 4)))
+
+    stream = None
+
+    @property
+    def level(self):
+        return self.stream.level if self.stream else 0
 
     @staticmethod
     def burst_text(wake, audio):
@@ -309,6 +319,7 @@ class Ears(desktop.Ears):
                 continue
             try:
                 with som.Microphone() as stream:
+                    self.stream = stream
                     self._loop(stream, wake, stt)
             except Exception as error:  # noqa: BLE001 -- microfone tirado, som reiniciado
                 log.warning('Microfone: %s', error)
@@ -391,6 +402,9 @@ class Engine:
         self.emit('microfone', bool(value))
         if not value and self.state == 'mudo':
             self.set_state('idle')
+
+    def save(self):
+        save_settings(self.s)
 
     def set_voice_volume(self, percent):
         self.s['voz_volume'] = percent
