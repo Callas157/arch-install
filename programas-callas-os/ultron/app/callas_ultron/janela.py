@@ -11,7 +11,7 @@ from PySide6.QtDBus import QDBusConnection
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen,
                            QPixmap, QRadialGradient)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
 from . import LOGS, PROGRAM, copia, ias, local, save_key, settle, topo
@@ -780,7 +780,7 @@ class Window(QWidget):
             group.addAction(action)
             action.triggered.connect(lambda _=False, name=name: self.pick_voice(name))
         menu.addSeparator()
-        menu.addAction('O Ultron imita um áudio...', lambda: self.new_voice('Fala com essa voz'))
+        menu.addAction('O Ultron imita um áudio ou vídeo...', lambda: self.new_voice('Fala com essa voz'))
         menu.addAction('O Ultron copia a minha voz', lambda: self.reply('Copia a minha voz'))
         if current:
             menu.addAction(f'Esquecer a voz {current}', lambda: self.engine.forget_voice(current))
@@ -804,7 +804,10 @@ class Window(QWidget):
             for name in self.engine.voices():
                 option(name, (studio.kind, studio.name) == ('voz', name), lambda name=name: studio.voice(name))
         mine.addSeparator()
-        mine.addAction('Usar a voz de um áudio...', lambda: self.new_voice('Aplica essa voz no meu microfone'))
+        mine.addAction('Usar a voz de um áudio ou vídeo...', lambda: self.new_voice('Aplica essa voz no meu microfone'))
+        mine.addAction('Copiar a voz de quem fala na call...', self.copy_from_call)
+        menu.addSeparator()
+        menu.addAction('Use só a voz de quem deixou').setEnabled(False)
 
     # --- cópia de segurança ---
 
@@ -879,12 +882,19 @@ class Window(QWidget):
         self.engine.mouth.say(text)
 
     def new_voice(self, request):
-        path, _ = QFileDialog.getOpenFileName(self, 'Escolha um áudio com uma pessoa falando', '',
-                                              'Áudio e vídeo (*.mp3 *.wav *.ogg *.opus *.m4a *.flac *.aac *.mp4 *.webm *.mkv)')
+        path, _ = QFileDialog.getOpenFileName(self, 'Escolha um áudio ou vídeo com uma pessoa falando', '',
+                                              'Áudio e vídeo (*.mp3 *.wav *.ogg *.opus *.m4a *.flac *.aac *.mp4 *.webm *.mkv *.mov *.m4v *.avi *.ts)')
         if path and not self.busy:
             self.files = [Path(path)]
             self.text.setText(request)
             self.send()
+
+    def copy_from_call(self):
+        """Pela janela, ninguém na call ouve o pedido."""
+        name, sure = QInputDialog.getText(self, 'Copiar a voz da call', 'De quem é a voz? Deixe só essa pessoa sem silenciar no Discord.')
+        if sure:
+            text = self.engine.call.copy(name)
+            self.add(text, False)
 
     # --- janela, bandeja e saída ---
 

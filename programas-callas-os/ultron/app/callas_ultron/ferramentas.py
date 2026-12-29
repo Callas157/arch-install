@@ -19,7 +19,7 @@ from . import CONFIG, FOLDER, VOICES, audio, copia, ias, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida-nuvem'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
-AUDIOS = {'.mp3', '.wav', '.ogg', '.opus', '.m4a', '.flac', '.aac', '.oga', '.webm', '.mp4', '.mkv'}
+AUDIOS = {'.mp3', '.wav', '.ogg', '.opus', '.m4a', '.flac', '.aac', '.oga', '.webm', '.mp4', '.mkv', '.mov', '.m4v', '.avi', '.ts'}
 TEXTS = {'.txt', '.md', '.csv', '.log', '.json', '.xml', '.html', '.ini', '.conf', '.toml', '.yaml', '.yml', '.srt', '.sh', '.py',
          '.js', '.css', '.desktop'}
 ASKED = []  # os últimos pedidos da pessoa, com as palavras dela
@@ -69,14 +69,17 @@ TOOLS = [
          'busca filtra pelo nome.', {'pasta': 'string', 'busca': 'string'}, ['pasta']),
     tool('ler_arquivo', 'Lê um arquivo de texto ou PDF, ou descreve uma imagem.', {'arquivo': 'string', 'pasta': 'string'}, ['arquivo']),
     tool('ouvir_audio', 'Ouve um arquivo de áudio ou vídeo e diz o que é falado nele.', {'arquivo': 'string', 'pasta': 'string'}, ['arquivo']),
-    tool('imitar_voz', 'O próprio ULTRON aprende a voz de um arquivo de áudio e passa a falar com ela. Só quando a pessoa quer que o Ultron fale '
+    tool('imitar_voz', 'O próprio ULTRON aprende a voz de um arquivo de áudio ou vídeo e passa a falar com ela. Só quando a pessoa quer que o Ultron fale '
          'assim; se ela não disser de quem é a vez, use voz_no_microfone. nome é como a voz vai se chamar.',
          {'arquivo': 'string', 'pasta': 'string', 'nome': 'string'}, ['arquivo']),
     tool('copiar_minha_voz', 'O próprio ULTRON aprende a voz da pessoa, gravando uns segundos pelo microfone dela, e passa a falar com ela.'),
     tool('voz_no_microfone', 'Muda a voz da PESSOA no microfone dela, para os amigos ouvirem na call, como o Voicemod. voz: "normal", um efeito (robô, monstro, '
          'gigante, esquilo, criança, velhinho, locutor, telefone, alienígena, caverna) ou o nome de uma voz já guardada. Para a voz de um '
-         'arquivo, preencha arquivo e pasta, e em voz o nome da pessoa, se ela disser.',
+         'arquivo de áudio ou vídeo, preencha arquivo e pasta, e em voz o nome da pessoa, se ela disser.',
          {'voz': 'string', 'arquivo': 'string', 'pasta': 'string'}),
+    tool('copiar_voz_da_call', 'Copia a voz de um amigo que está falando na call do Discord agora, sem falar nada na call. nome: de quem é. '
+         'para: "microfone" para a pessoa usar, que é o normal, ou "ultron" quando ela quer que o Ultron fale com essa voz.',
+         {'nome': 'string', 'para': choice('microfone', 'ultron')}),
     tool('conversar_na_call', 'Entra na conversa da call do Discord e fala com os amigos da pessoa, ou sai dela.',
          {'acao': choice('entrar', 'sair'), 'so_quando_chamarem': 'boolean', 'pessoa_vai_sair': 'boolean'}, ['acao']),
     tool('falar_na_call', 'Fala uma frase só para os amigos na call do Discord. Só quando a pessoa citar a call ou os amigos; uma piada para ela mesma você só responde.',
@@ -239,8 +242,12 @@ def folder_of(name):
             path = Path(call(['xdg-user-dir', _XDG[key]]).strip()).resolve()
             if path.is_dir() and path != Path.home().resolve():
                 return path
-    bases = [Path.home().resolve()]
-    for _ in range(3):  # a pasta citada, até três níveis abaixo da pessoal
+    user = Path.home().name
+    disks = [disk for place in ('/mnt', '/media', f'/media/{user}', f'/run/media/{user}') for disk in visible(Path(place)) if disk.is_dir()]
+    bases = [Path.home().resolve(), *disks]
+    if same := [disk for disk in disks if som.plain(disk.name) == key]:
+        return same[0]
+    for _ in range(3):  # a pasta citada, até três níveis abaixo da pessoal ou de outro disco
         children = [child for base in bases for child in visible(base) if child.is_dir()]
         same = [child for child in children if som.plain(child.name) == key] or [
             child for child in children if key in som.plain(child.name)]
@@ -278,8 +285,9 @@ def find_file(name, folder='', kinds=None):
         if path.is_file() and (som.plain(text) in som.plain(path.name) or path.name == text or not text):
             if not kinds or path.suffix.lower() in kinds:
                 return path
-    places = [folder_of(folder)] if str(folder or '').strip() else [folder_of(key) for key in ('downloads', 'documentos', 'musicas', 'desktop')]
-    words = [word for word in som.plain(text).split() if word not in ('arquivo', 'audio', 'o', 'a', 'de', 'do', 'da', 'ultimo')]
+    places = [folder_of(folder)] if str(folder or '').strip() else [folder_of(key) for key in (
+        'downloads', 'documentos', 'musicas', 'desktop', *(('videos', '') if kinds == AUDIOS else ()))]
+    words = [word for word in som.plain(text).split() if word not in ('arquivo', 'audio', 'video', 'videos', 'clipe', 'mp4', 'o', 'a', 'de', 'do', 'da', 'ultimo')]
     for place in dict.fromkeys(places):
         found = []
         for base, folders, files in os.walk(place):
@@ -456,18 +464,13 @@ def microphone_voice(text):
     if text.get('arquivo') or text.get('pasta'):
         path = find_file(text.get('arquivo'), text.get('pasta', ''), AUDIOS)
         name = text.get('voz') if wanted not in ('', 'normal') and not microfone.effect_in(wanted) else path.stem
-        size = '' if app.imitator.can_change() else (
-            'Antes preciso baixar a troca de voz, que ocupa uns 3 GB no disco. ' if app.imitator.installed() else
-            'Antes preciso baixar a troca de voz, que ocupa uns 12 GB no disco. ')
-        return confirm(f'{size}Posso colocar a voz de {path.name} no seu microfone? Só com a voz de quem deixou.', 'voz-microfone',
-                       {'arquivo': str(path), 'nome': name})
+        return {'final': app.use_file(path, name, microphone=True)}
     if wanted in ('', 'normal', 'minha', 'original'):
         return app.studio.normal()
     known = next((name for name in app.voices() if som.plain(name) == wanted), None) or next(
         (name for name in app.voices() if wanted in som.plain(name)), None)
     if known and not app.imitator.can_change():
-        return confirm('Preciso baixar a troca de voz ao vivo, que ocupa uns 3 GB a mais. Posso?', 'voz-microfone',
-                       {'arquivo': str(VOICES / known / 'amostra.wav'), 'nome': known})
+        return {'final': app.use_file(VOICES / known / 'amostra.wav', known, microphone=True)}
     if known:
         return app.studio.voice(known)
     effect = microfone.effect_in(wanted)
@@ -572,19 +575,15 @@ def run(name, arguments, said):
             return {'untrusted': f'o áudio {path.name}', 'data': read_file(path)}
         case 'imitar_voz':
             path = find_file(text.get('arquivo'), text.get('pasta', ''), AUDIOS)
-            label = text.get('nome') or path.stem
-            if not app.imitator.installed():
-                return confirm(f'Para eu falar com outra voz, preciso baixar o imitador, que ocupa uns 9 GB no disco. Baixo e aprendo a voz de '
-                               f'{path.name}? Use só a sua voz ou a de quem deixou.', 'baixar-imitador', {'arquivo': str(path), 'nome': label})
-            return confirm(f'Posso aprender a voz de {path.name}, para eu mesmo falar com ela? Use só a sua voz ou a de quem deixou.', 'imitar',
-                           {'arquivo': str(path), 'nome': label})
+            return {'final': app.use_file(path, text.get('nome') or path.stem, microphone=False)}
         case 'copiar_minha_voz':
             if not app.imitator.installed():
-                return confirm('Para eu falar com a sua voz, preciso baixar o imitador, que ocupa uns 9 GB no disco. Posso baixar?',
-                               'baixar-minha-voz', {})
+                return {'final': 'Para falar com a sua voz falta um programa, de uns 9 GB. ' + app.install_imitator()}
             return app.record_owner()
         case 'voz_no_microfone':
             return microphone_voice(text)
+        case 'copiar_voz_da_call':
+            return {'final': app.call.copy(text.get('nome', ''), text.get('para') != 'ultron')}
         case 'conversar_na_call':
             return app.call.stop() if text.get('acao') == 'sair' else app.call.start(
                 only_called=arguments.get('so_quando_chamarem') is True, away=arguments.get('pessoa_vai_sair') is True)
@@ -666,16 +665,6 @@ def execute(action, arguments):
             CONFIG.mkdir(parents=True, exist_ok=True)
             SCREEN_OK.touch()
             return look_at_screen(arguments)
-        case 'imitar':
-            return app.learn_voice(arguments['arquivo'], arguments['nome'])
-        case 'voz-microfone':
-            if app.imitator.can_change():
-                return app.learn_for_microphone(arguments['arquivo'], arguments['nome'])
-            return app.install_imitator(arguments['arquivo'], arguments['nome'], microphone=True)
-        case 'baixar-minha-voz':
-            return app.install_imitator()
-        case 'baixar-imitador':
-            return app.install_imitator(arguments['arquivo'], arguments['nome'])
         case 'energia':
             command = {'suspender': 'suspend', 'reiniciar': 'reboot', 'desligar': 'poweroff'}[arguments['acao']]
             subprocess.Popen(['sh', '-c', 'sleep 4; exec systemctl "$1"', 'sh', command], start_new_session=True)

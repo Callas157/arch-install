@@ -23,7 +23,8 @@ Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuá
 - A voz da pessoa no microfone: `microfone.py` cria o "Microfone do Ultron" só enquanto é preciso e o desfaz ao fechar. Os efeitos
   (`efeitos.py`) são contas nossas. A voz de um áudio usa o [Seed-VC](https://github.com/Plachtaa/seed-vc) (GPL-3.0, commit
   `51383efd921027683c89e5348211d93ff12ac2a8`), baixado do projeto original quando a pessoa pede; `trocador.py` segue o laço dele e por
-  isso também é GPL-3.0. Precisa de placa NVIDIA. Sempre pede o sim e lembra que é só com a voz de quem deixou.
+  isso também é GPL-3.0. Precisa de placa NVIDIA. O pedido é feito na hora, sem perguntas (decisão do Callas); o menu
+  de vozes lembra que é só com a voz de quem deixou.
 - Na call (`chamada.py`) ele se apresenta como IA e só conversa: quem está lá não alcança ferramenta, arquivo nem dado do computador.
   Não ligar ferramentas ali.
 - Tudo dele fica em `Documentos/Ultron` (pedido do Callas): `Memoria`, `Vozes`, `Programa`, `Reconhecimento-de-voz`, `Troca-de-voz`,
@@ -34,3 +35,5 @@ Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuá
 - `topo.py` e `topo.qml`: a janelinha no topo do monitor principal, com ondas que seguem a voz. O KWin a desenha, como o Relógio nos
   Jogos: fica por cima da tela cheia, sem foco e com o clique passando para o jogo. Fechada, só um pedido fica em espera no D-Bus;
   aberta, desenha a 30 quadros. O custo em FPS em um jogo real ainda não foi medido.
+- `amostra.py` escolhe os melhores quinze segundos de fala de um áudio, de um vídeo ou da call e avisa se há barulho ou mais de uma voz.
+  A cópia pela call (`Call.copy`) ouve só o som do Discord, não fala nada ali e guarda só a amostra: o resto da gravação é apagado.

@@ -13,6 +13,8 @@ Item {
     property real phase: 0
     property real open: 0            // 0 recolhida, 1 aberta
     property int failures: 0
+    property real before: 0
+    readonly property bool moving: mode !== "" ? open < 1 : open > 0
     readonly property var screen: Workspace.screenOrder.length ? Workspace.screenOrder[0] : Workspace.activeScreen
 
     DBusCall {
@@ -40,17 +42,20 @@ Item {
     Timer { id: again; onTriggered: ask.call() }
     Component.onCompleted: ask.call()
 
-    // Um relógio só, a 30 quadros, e apenas enquanto ela está na tela: não segue os 180 Hz do monitor.
+    // Um relógio só, e apenas enquanto ela está na tela: rápido no instante em que desce ou sobe, e depois a 30 quadros,
+    // sem seguir os 180 Hz do monitor.
     Timer {
-        interval: 33
+        interval: root.moving ? 8 : 33
         repeat: true
         running: root.mode !== "" || root.open > 0
         onTriggered: {
-            root.phase += .033
-            root.open = root.mode !== "" ? Math.min(1, root.open + .045) : Math.max(0, root.open - .07)
+            const now = Date.now(), step = Math.min(.05, Math.max(.001, (now - root.before) / 1000)), last = root.phase
+            root.before = now
+            root.phase += step
+            root.open = root.mode !== "" ? Math.min(1, root.open + step / 1.1) : Math.max(0, root.open - step / .6)
             const target = root.mode === "pensando" ? .12 : root.coming.length ? root.coming[0] : 0
-            if (root.coming.length > 1 && Math.floor(root.phase / .06) !== Math.floor((root.phase - .033) / .06)) root.coming = root.coming.slice(1)
-            root.strength += (target - root.strength) * (target > root.strength ? .55 : .3)
+            if (root.coming.length > 1 && Math.floor(root.phase / .06) !== Math.floor(last / .06)) root.coming = root.coming.slice(1)
+            root.strength += (target - root.strength) * (1 - Math.exp(-step * (target > root.strength ? 24 : 11)))
         }
     }
 
@@ -67,7 +72,7 @@ Item {
             color: "transparent"
             title: "Ultron falando"
             width: 116
-            height: 30
+            height: 36  // 30 dela e uma folga para o balanço no fim da descida
             x: Math.round(area.x + (area.width - width) / 2)
             y: area.y
             visible: root.open > 0 && !broken && area.width > 0
@@ -80,11 +85,14 @@ Item {
                 // Colada na borda de cima: a metade que sobra do vidro fica fora da janela, e só os cantos de baixo são redondos.
                 Rectangle {
                     id: glass
-                    readonly property real grown: root.open * root.open * (3 - 2 * root.open)
-                    width: 56 + (view.width - 56) * grown
-                    height: view.height * 2
+                    readonly property int tall: 30
+                    // Desce de fora da tela, passa um pouco do lugar e assenta; no caminho, se alarga.
+                    readonly property real fall: { const t = Math.min(1, root.open / .8) - 1; return 1 + 3 * t * t * t + 2 * t * t }
+                    readonly property real wide: { const t = Math.max(0, Math.min(1, (root.open - .3) / .7)); return t * t * (3 - 2 * t) }
+                    width: 44 + (view.width - 44) * wide
+                    height: tall * 2
                     x: (view.width - width) / 2
-                    y: -view.height - view.height * (1 - grown)
+                    y: -tall * 2 + tall * fall
                     radius: 15
                     color: Qt.rgba(.05, .04, .06, .78)
                     border.color: Qt.rgba(1, .45, .38, .5)
@@ -92,10 +100,10 @@ Item {
                 }
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    y: glass.y + view.height
-                    height: view.height - 2
+                    y: glass.y + glass.tall
+                    height: glass.tall - 2
                     spacing: 4
-                    opacity: Math.max(0, root.open * 2 - 1)
+                    opacity: Math.max(0, root.open * 2.5 - 1.5)
                     Repeater {
                         model: 11
                         Rectangle {

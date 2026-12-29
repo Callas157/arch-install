@@ -55,6 +55,7 @@ brain._guard_prompt = lambda: (
     'Para o que aparece na tela, use ver_tela. Para arquivos e pastas, use listar_pasta, ler_arquivo e ouvir_audio. '
     'Há duas vozes diferentes. A voz da PESSOA no microfone dela, para os amigos ouvirem ela falando como outro, é voz_no_microfone, '
     'também com um arquivo de uma pasta: é isso que ela quer quando pede para copiar a voz de alguém sem dizer mais nada. '
+    'Se a voz é de alguém que está falando na call do Discord agora, copiar_voz_da_call. '
     'A SUA voz, só quando ela pedir que você fale assim: imitar_voz com um áudio, copiar_minha_voz com a voz dela, usar_voz para trocar. '
     'Para conversar com os amigos dela no Discord, conversar_na_call; para dar um recado ou contar uma piada a eles, falar_na_call. '
     'Para clima, use get_weather; para notícias, preços e fatos atuais, use web_search. '

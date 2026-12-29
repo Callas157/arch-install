@@ -254,12 +254,32 @@ _CAME = r'^(ultron )?(ja |to |tou |estou |eu |oi )*(voltei|cheguei|de volta)\b'
 _AWAY = r'\b(enquanto|banheiro|ja volto|vou ali|to indo|ja venho|no meu lugar|por mim|vou sair|vou pegar)\b'
 
 
+_COPY = r'\b(copi|clon|peg|grav|captur)\w*\b.*\bvoz\b'
+
+
+def who(said):
+    """De quem é a voz: "copia essa voz pra mim do Discord, do Seu Neto" é do Seu Neto."""
+    after = re.split(r'\bvoz\b', said, maxsplit=1, flags=re.I)[-1]
+    after = re.sub(r'\b(?:(?:a[íi]|que|est[áa]|t[áa]|falando|agora|l[áa])\s+)*(?:d[oae]|n[oae])\s+(?:(?:minha|nossa)\s+)?(?:discord|call|chamada|conversa)\b', ' , ', after, flags=re.I)
+    after = re.sub(r'\b(?:pra|para|pro)\s+(?:mim|eu|voc[êe]|ti|tu|o meu|a minha)\b.*?(?=,|\bd[oae]\b|$)|\bn[oa]\s+(?:meu|minha)\s+\w+|\bpor favor\b', ' , ', after, flags=re.I)
+    found = re.search(r'\bd(?:o|a|e|esse|essa)\s+((?!meu amigo\b|minha amiga\b|amig|pessoa|cara\b|ele\b|ela\b)[^,.;!?]{2,40})', after, re.I)
+    if not found:
+        found = re.search(r'\b(?:meu amigo|minha amiga)\s+([^,.;!?]{2,40})', after, re.I)
+    name = re.split(r'\s+(?:que|e|pra|para|a[íi]|agora|usando|com)\b', found[1].strip(), flags=re.I)[0].strip() if found else ''
+    return ' '.join(word if word[:1].isupper() else word.capitalize() for word in name.split())
+
+
 def understand(said, app):
     """A resposta depois de fazer, ou None quando a frase não é sobre a voz no microfone nem sobre a call."""
     text = plain(said)
     if len(text.split()) > 45:
         return None
     call = app.call
+    if call.copying and re.search(r'\b(par[ae]|cancel\w+|esquec\w+|deixa)\b.*\b(copi\w+|grav\w+|voz)\b|^(ultron )?(cancela|para)$', text):
+        return call.cancel_copy()
+    if re.search(_COPY, text) and re.search(r'\b(call|discord|chamada)\b', text) and not re.search(
+            r'\b(arquivo|pasta|video|audio|downloads|minha voz|nao)\b', text):
+        return call.copy(who(said), not re.search(r'\b(para|pra) (voce|ti|tu)\b|\b(tu|voce) (fal\w+|us\w+)\b', text))
     if call.mode and (re.search(_CAME, text) or re.search(_LEAVE, text)):
         return call.stop(bool(re.search(_CAME, text)))
     if re.search(r'\b(nao|sem) (conversa|fala)\b', text):

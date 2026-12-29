@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.1.4 — 2026-12-29
+
+- **Copiar a voz de quem está na call**: silencie os outros no Discord e peça "Ultron, copia a voz do Neto no Discord". Ele responde só para você, junta 15 segundos de fala e coloca a voz no seu microfone. Também fica no menu de vozes, para pedir em silêncio.
+- **Voz a partir de um vídeo**: diga em qual pasta está o vídeo, até em outro disco. Ele acha o melhor trecho de fala e avisa se houver barulho, jogo ou mais de uma voz.
+- **Sem perguntas nos pedidos de voz**: pediu, ele faz na hora.
+- **Descida da janelinha**: ao chamar o Ultron, ela desce do topo da tela, balança de leve e se abre.
+
 ## 4.1.3 — 2026-12-29
 
 - **Ultron no topo da tela**: ao ser chamado, ele abre devagar uma janelinha no centro do topo do monitor principal, com ondas que acompanham a voz. Aparece por cima dos jogos, sem tirar o foco nem segurar o clique, e some quando ele termina.

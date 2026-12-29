@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, som
+from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, som
 from . import audio as audio_pc
 
 desktop = cerebro.desktop
@@ -41,6 +41,10 @@ def load_settings():
 def save_settings(settings):
     CONFIG.mkdir(parents=True, exist_ok=True)
     SETTINGS.write_text(json.dumps(settings, ensure_ascii=False, indent=1), encoding='utf-8')
+
+
+def clean_name(label):
+    return ' '.join(re.findall(r'[\w-]+', label))[:40].strip() or 'voz'
 
 
 class Imitator:
@@ -517,8 +521,7 @@ class Engine:
         self.history.append({'role': 'user', 'content': f'{text} [áudio: {audio.name}]'})
         mine = re.search(r'microfone|n[ao] minha|(mud|troc)\w+ (a )?minha voz|eu (come[çc]\w+ a )?fal[ao]r?|quando eu', text, re.I)
         result = cerebro.brain._run_tool('callas', 'voz_no_microfone' if mine else 'imitar_voz', {'arquivo': str(audio)}, text)
-        draft = cerebro.brain._DRAFTS.get('callas')
-        return draft['say'] if draft else str(result).removeprefix('Tool failed: ') if mine else 'Não consegui abrir esse áudio.'
+        return str(cerebro.brain._FINAL.pop('callas', result)).removeprefix('Tool failed: ')
 
     def transcribe(self, path):
         for _ in range(120):
@@ -554,31 +557,31 @@ class Engine:
         return sorted(path.parent.name for path in VOICES.glob('*/amostra.wav'))
 
     def learn_voice(self, path, label):
-        return self.choose_voice(self.keep_voice(path, label))
+        name, warning = self.keep_voice(path, label)
+        return ' '.join(filter(None, (self.choose_voice(name), warning)))
 
     def learn_for_microphone(self, path, label):
-        return self.studio.voice(self.keep_voice(path, label))
+        name, warning = self.keep_voice(path, label)
+        return ' '.join(filter(None, (self.studio.voice(name), warning)))
 
     def keep_voice(self, path, label):
-        """Guarda até 15 segundos de fala, do trecho em que a pessoa mais fala."""
+        """Guarda os melhores quinze segundos de fala de um áudio ou vídeo. Devolve o nome e um aviso, se a amostra não estiver boa."""
         import soundfile
-        rate = 24000
-        audio = beginning(path, rate)
-        level = np.sqrt(np.convolve(audio ** 2, np.ones(rate // 10) / (rate // 10), 'same')) if len(audio) else audio
-        voiced = level > max(.01, float(level.max(initial=0)) * .08)
-        if voiced.sum() < rate * 3:
-            raise RuntimeError('Esse áudio tem pouca fala. Preciso de pelo menos uns cinco segundos, com uma pessoa só.')
-        size = min(len(audio), rate * 15)
-        total = np.concatenate([[0], np.cumsum(voiced)])
-        starts = np.arange(0, len(audio) - size + 1, rate // 2)
-        start = int(starts[np.argmax(total[starts + size] - total[starts])])
-        piece = audio[start:start + size]
-        piece = piece / max(float(np.abs(piece).max()), .01) * .9
-        name = ' '.join(re.findall(r'[\w-]+', label))[:40].strip() or 'voz'
+        piece, warning = amostra.best(amostra.load(path))
+        name = clean_name(label)
         folder = VOICES / name
         folder.mkdir(parents=True, exist_ok=True)
-        soundfile.write(folder / 'amostra.wav', piece, rate, subtype='PCM_16')
-        return name
+        soundfile.write(folder / 'amostra.wav', piece, amostra.RATE, subtype='PCM_16')
+        return name, warning
+
+    def use_file(self, path, label, microphone):
+        """A voz de um áudio ou vídeo, no microfone da pessoa ou na boca do Ultron. O que faltar, ele baixa."""
+        if self.imitator.can_change() if microphone else self.imitator.installed():
+            return self.learn_for_microphone(path, label) if microphone else self.learn_voice(path, label)
+        _, warning = self.keep_voice(path, label)  # a amostra fica guardada já, mesmo se o download demorar
+        size = 'uns 3 GB' if self.imitator.installed() else 'uns 12 GB' if microphone else 'uns 9 GB'
+        started = self.install_imitator(VOICES / clean_name(label) / 'amostra.wav', label, microphone)
+        return f'Guardei a voz. {warning} Falta o programa que fala com ela, de {size}. {started}'.replace('  ', ' ')
 
     def record_owner(self):
         """Grava a pessoa falando no microfone dela, para o Ultron aprender a voz."""
@@ -658,24 +661,6 @@ class Engine:
             shutil.rmtree(VOICES / name)
             if self.s.get('voz') == name:
                 self.choose_voice('normal')
-
-
-def beginning(path, rate, limit=900):
-    """Os primeiros minutos do áudio: uma live inteira não cabe na memória, e a amostra só precisa de segundos."""
-    import av
-    pieces, size = [], 0
-    with av.open(str(path), metadata_errors='ignore') as file:
-        if not file.streams.audio:
-            raise RuntimeError('Esse arquivo não tem som.')
-        change = av.AudioResampler(format='flt', layout='mono', rate=rate)
-        for frame in file.decode(file.streams.audio[0]):
-            frame.pts = None
-            for part in change.resample(frame):
-                pieces.append(part.to_ndarray().reshape(-1))
-                size += len(pieces[-1])
-            if size > limit * rate:
-                break
-    return np.concatenate(pieces) if pieces else np.zeros(0, np.float32)
 
 
 def prepare():

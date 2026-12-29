@@ -500,7 +500,7 @@ class CallTests(unittest.TestCase):
         test = self
 
         class Part:
-            mode, open, name = '', True, ''
+            mode, open, name, copying = '', True, '', None
 
             def __getattr__(self, name):
                 return lambda *values, **more: test.done.append((name, *values, *more.values())) or 'feito'
@@ -526,10 +526,30 @@ class CallTests(unittest.TestCase):
                      'abre o Discord', 'voltei', 'pega o áudio na pasta downloads e aplica no meu microfone'):
             self.check(said)
 
-    def test_copying_a_voice_says_who_will_use_it(self):
-        text = (SOURCE / 'app/callas_ultron/ferramentas.py').read_text(encoding='utf-8')
-        self.assertIn('para eu mesmo falar com ela?', text)
-        self.assertIn('no seu microfone? Só com a voz de quem deixou.', text)
+    def test_copying_a_voice_from_the_call(self):
+        self.check('Ultron, copia essa voz pra mim do Discord, do Seu Neto', ('copy', 'Seu Neto', True))
+        self.check('copia a voz do neto57 da call para você falar com ela', ('copy', 'Neto57', False))
+        self.check('copia a voz desse cara no discord', ('copy', '', True))
+        self.check('copia a voz do vídeo da call que está na pasta clipes')
+        self.check('copia a minha voz')
+        self.app.call.copying = True
+        self.check('para de copiar', ('cancel_copy',))
+
+    def test_copying_from_the_call_says_nothing_there_and_asks_nothing(self):
+        text = (SOURCE / 'app/callas_ultron/chamada.py').read_text(encoding='utf-8')
+        work = text[text.index('    def copy('):text.index('    # --- ouvir ---')]
+        self.assertNotRegex(work, r'self\.tell|_speak|say_once|players|confirm')
+        tools = (SOURCE / 'app/callas_ultron/ferramentas.py').read_text(encoding='utf-8')
+        self.assertNotIn("'voz-microfone'", tools)
+        self.assertIn('Use só a voz de quem deixou', (SOURCE / 'app/callas_ultron/janela.py').read_text(encoding='utf-8'))
+
+    def test_the_noise_behind_the_voice_is_measured(self):
+        import numpy as np
+
+        from callas_ultron import amostra
+        mask = np.tile([True] * 20 + [False] * 10, 10)
+        self.assertGreater(amostra.clean(np.where(mask, .2, .002), mask), 35)
+        self.assertLess(amostra.clean(np.where(mask, .2, .1), mask), amostra.NOISY)
 
     def test_effects_keep_size_and_never_overflow(self):
         import numpy as np

@@ -9,12 +9,14 @@ import os
 import pwd
 import re
 import subprocess
+import tempfile
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 
-from . import CONFIG, cerebro, ias, microfone, som
+from . import CONFIG, amostra, cerebro, ias, microfone, som
 
 log = logging.getLogger('ultron.callas')
 RATE, CHUNK = 16000, 1280
@@ -59,7 +61,21 @@ def think(messages, tokens=160):
     return ias.complete(messages, tokens)
 
 
+def call_sound():
+    """O som da conversa. O Discord abre um para ela e, às vezes, outro para os avisos."""
+    found = microfone.in_calls('sink-inputs')
+    return next((item for item in found if 'webrtc voiceengine' in item['names']), found[0] if found else None)
+
+
+def recorder(stream, rate):
+    return subprocess.Popen(['parec', '--raw', '--format=s16le', '--channels=1', f'--rate={rate}', '--latency-msec=80',
+                             '--client-name=Ultron', '--stream-name=Ouvindo a call', '--monitor-stream=' + stream['id']],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
 class Call:
+    PATIENCE = 90  # segundos esperando a pessoa falar o bastante
+
     def __init__(self, app):
         self.app, self.mode, self.away = app, '', False
         self.history = collections.deque(maxlen=24)
@@ -68,6 +84,7 @@ class Call:
         self.said = collections.deque(maxlen=6)
         self.lock = threading.Lock()
         self.last_answer, self.turns, self.number = 0, 0, 0
+        self.copying = None   # a gravação de uma voz, enquanto ela acontece
         self.players = som.Player(lambda: microfone.SINK), som.Player(app.voice_sink)
 
     # --- entrar e sair ---
@@ -144,19 +161,66 @@ class Call:
         self.tell(text)
         return 'Falei para o pessoal.'
 
+    # --- copiar a voz de quem está falando ---
+
+    def copy(self, name, microphone=True):
+        """Grava quem está falando na call. Tudo o que ele diz sobre isso sai só para a pessoa que pediu; na call, nada."""
+        if self.copying:
+            return 'Já estou copiando uma voz. Quando terminar eu aviso.'
+        stream = call_sound()
+        if not stream:
+            return 'Não achei o som de uma call do Discord. Entre na call e me peça de novo.'
+        name = ' '.join(name.split())[:40] or 'Amigo da call'
+        process = self.copying = recorder(stream, amostra.RATE)
+        threading.Thread(target=self._copy, args=(process, name, microphone), daemon=True, name='ultron-copia-voz').start()
+        return f'Beleza, copiando a voz: {name}. É só a pessoa falar normalmente.'
+
+    def cancel_copy(self):
+        process, self.copying = self.copying, None
+        if process:
+            process.terminate()
+        return 'Parei de copiar.'
+
+    def _copy(self, process, name, microphone):
+        import soundfile
+        guard = threading.Timer(self.PATIENCE, process.terminate)  # um som que acabou deixaria a leitura esperando para sempre
+        guard.start()
+        pieces, talked = [], 0.
+        try:
+            while talked < amostra.SIZE and len(data := process.stdout.read(amostra.RATE * 4)) == amostra.RATE * 4:
+                pieces.append(np.frombuffer(data, np.int16).astype(np.float32) / 32768)
+                talked += float(amostra.speech(pieces[-1]).sum()) * amostra.STEP
+                self.app.emit('andamento', f'Copiando a voz: {min(int(talked), amostra.SIZE)} de {amostra.SIZE} segundos')
+            if self.copying is not process:
+                return
+            if talked < amostra.LEAST:
+                raise RuntimeError('Quase não ouvi fala na call. Confira se a pessoa não está silenciada e me peça de novo.')
+            with tempfile.TemporaryDirectory(prefix='ultron-') as scratch:
+                file = Path(scratch) / 'voz.wav'
+                soundfile.write(file, np.concatenate(pieces), amostra.RATE)
+                text = f'Copiei a voz: {name}. ' + self.app.use_file(file, name, microphone).removeprefix('Guardei a voz. ')
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+            text = str(error) if isinstance(error, RuntimeError) else 'Não consegui copiar a voz. Me peça de novo.'
+            log.warning('Copiar da call: %s', error)
+        finally:
+            guard.cancel()
+            process.terminate()
+            process.wait()
+            self.app.emit('andamento', '')
+            if self.copying is process:
+                self.copying = None
+        self.app.emit('lembrete', text)
+        self.app.mouth.say(text)
+
     # --- ouvir ---
 
     def _listen(self, number):
         while self.number == number:
-            found = microfone.in_calls('sink-inputs')
-            if not found:
+            stream = call_sound()
+            if not stream:
                 time.sleep(2)
                 continue
-            # O Discord abre um som para a conversa e, às vezes, outro para os avisos.
-            stream = next((item for item in found if 'webrtc voiceengine' in item['names']), found[0])
-            process = subprocess.Popen(['parec', '--raw', '--format=s16le', '--channels=1', f'--rate={RATE}', '--latency-msec=80',
-                                        '--client-name=Ultron', '--stream-name=Ouvindo a call', '--monitor-stream=' + stream['id']],
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            process = recorder(stream, RATE)
             threading.Thread(target=self._leave_with, args=(process, number, stream['id']), daemon=True).start()
             try:
                 self._cut(process.stdout, number)
@@ -205,7 +269,7 @@ class Call:
                 self.talking = False
 
     def _write(self, sound):
-        if not self.app.models:
+        if not self.app.models or self.copying:
             return
         with self.app.model_lock:
             parts, _ = self.app.models[1].transcribe(sound, language='pt', beam_size=2, vad_filter=True, hotwords='Ultron')
