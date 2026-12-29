@@ -53,9 +53,9 @@ class CatalogTests(ExtrasCase):
             return [row['name'] for row in self.x.rows(platform)]
 
     def test_each_system_sees_only_what_it_can_use(self):
-        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'cursor-rgb', 'perifericos', 'ultron', 'ventoy'])
+        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'perifericos', 'ultron', 'ventoy'])
         self.assertEqual(self.names(FEDORA, nvidia=True, cooler=True),
-                         ['smart-video', 'relogio-japones', 'cursor-rgb', 'perifericos', 'ultron', 'nvibrant', 'discord', 'epic', 'ventoy', 'risemode'])
+                         ['smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'perifericos', 'ultron', 'nvibrant', 'discord', 'epic', 'ventoy', 'risemode'])
         # On Callas OS the cooler is a choice too; the service of older installers hides the item.
         native = dict(ARCH, native=True)
         self.put('RISE_SYSTEM_UNIT', self.home / 'risemode-driver.service')
@@ -286,6 +286,87 @@ class CursorTests(ExtrasCase):
         self.addCleanup(card.deleteLater)
         names = [b.accessibleName() for b in card.findChildren(gui.QPushButton)]
         self.assertEqual(names, ['Atualizar Cursor RGB', 'Em uso Cursor RGB', 'Desinstalar Cursor RGB'])
+
+
+class CornerClockTests(ExtrasCase):
+    """The drawing itself is checked in a real KWin by tests/probes/relogio_native.py."""
+    def setUp(self):
+        super().setUp()
+        self.asked, self.loaded, self.answer = [], None, "(0,)"
+        screen = lambda name, x, priority: dict(name=name, connected=True, enabled=True, priority=priority, pos=dict(x=x, y=0))
+        self.put('outputs', lambda: [screen('HDMI-A-1', 1920, 2), screen('DP-1', 0, 1)])
+
+        def query(command, **_options):
+            self.asked.append(command)
+            if command[0] == 'gdbus' and command[8].endswith('loadDeclarativeScript'):
+                self.loaded = Path(command[9]).read_text(encoding='utf-8')
+                return self.answer
+            return '(true,)'
+        self.put('query', query)
+
+    def choice(self):
+        return json.loads(self.loaded.split('choice: (', 1)[1].split(')\n', 1)[0])
+
+    def row(self):
+        return next(row for row in self.x.rows(ARCH) if row['name'] == 'relogio-jogos')
+
+    def test_starts_at_the_bottom_right_of_the_main_screen(self):
+        self.assertFalse(self.row()['installed'])
+        self.x.install('relogio-jogos', ARCH)
+        self.assertEqual(self.choice(), {'corner': 'bottom-right', 'monitor': 'principal', 'size': 1})
+        row = self.row()
+        self.assertEqual((row['installed'], row['configure'], row['removable']), (True, True, True))
+        self.assertTrue(self.x.already_current(row, ARCH))
+        self.assertIn(['kwriteconfig6', '--file', 'kwinrc', '--group', 'Plugins', '--key', 'callas-relogio-jogosEnabled',
+                       '--type', 'bool', 'true'], self.asked)
+        # The next login reads the same drawing as the open session.
+        self.assertEqual((self.x.CORNER_PACKAGE / 'contents/ui/main.qml').read_text(encoding='utf-8'), self.loaded)
+
+    def test_choices_are_kept_by_the_update_and_removed_with_it(self):
+        self.x.install_corner()
+        for name, value in (('canto', 'top-left'), ('monitor', 'HDMI-A-1'), ('tamanho', 'grande')): self.x.set_corner(name, value)
+        self.assertEqual(self.choice(), {'corner': 'top-left', 'monitor': 'HDMI-A-1', 'size': 1.35})
+        self.x.install_corner()
+        self.assertEqual(self.choice()['corner'], 'top-left')
+        self.x.set_corner('monitor', 'todos')
+        self.assertEqual(self.choice()['monitor'], 'todos')
+        self.assertEqual(self.x.corner_state()['monitores'], [{'name': 'DP-1', 'main': True}, {'name': 'HDMI-A-1', 'main': False}])
+        self.x.remove('relogio-jogos')
+        self.assertFalse(self.x.CORNER_PACKAGE.exists() or self.x.CORNER_CHOICES.exists())
+        self.assertFalse(self.row()['installed'])
+
+    def test_a_refusal_keeps_the_previous_choice(self):
+        self.x.install_corner()
+        for name, value in (('canto', 'meio'), ('monitor', 'DP-1"})'), ('tamanho', '3'), ('cor', 'azul')):
+            with self.assertRaises(ValueError): self.x.set_corner(name, value)
+        self.answer = '(-1,)'
+        with self.assertRaisesRegex(RuntimeError, 'não carregou'): self.x.set_corner('canto', 'top-left')
+        self.assertEqual(self.x.corner_choices()['canto'], 'bottom-right')
+        self.x.CORNER_CHOICES.write_text('["estragado"]')
+        self.assertEqual(self.x.corner_choices(), self.x.CORNER_DEFAULT)
+
+    def test_page_marks_what_is_in_use_and_asks_for_the_change(self):
+        with patch.object(gui.NativeAppsDialog, 'refresh'): dialog = gui.NativeAppsDialog()
+        self.addCleanup(dialog.deleteLater)
+        state = dict(canto='bottom-right', monitor='principal', tamanho='medio',
+                     monitores=[{'name': 'DP-1', 'main': True}, {'name': 'HDMI-A-1', 'main': False}])
+        with patch.object(dialog, 'run_helper') as run:
+            dialog.show_config(dict(self.row(), installed=True))
+            self.assertEqual(run.call_args.args[0], ['--relogio-jogos'])
+            run.call_args.args[2](0, json.dumps(state), '')
+            page = dialog.config_pages['relogio-jogos']
+            marked = lambda: {key for key, button in page.buttons.items() if button.isChecked()}
+            self.assertEqual(marked(), {('canto', 'bottom-right'), ('monitor', 'principal'), ('tamanho', 'medio')})
+            self.assertEqual({value for name, value in page.buttons if name == 'monitor'}, {'principal', 'todos', 'DP-1', 'HDMI-A-1'})
+            page.buttons['canto', 'top-left'].click()
+            self.assertEqual(run.call_args.args[0], ['--relogio-jogos', 'canto', 'top-left'])
+            self.assertIn(('canto', 'bottom-right'), marked())  # Until the clock really moves.
+            run.call_args.args[2](1, '', 'O KWin não respondeu.')
+            self.assertEqual(page.status.text(), 'O KWin não respondeu.')
+            page.buttons['monitor', 'todos'].click()
+            run.call_args.args[2](0, json.dumps(dict(state, monitor='todos')), '')
+            self.assertIn(('monitor', 'todos'), marked())
+            self.assertNotIn(('monitor', 'principal'), marked())
 
 
 class VibranceTests(ExtrasCase):
@@ -836,7 +917,7 @@ class ExtrasGuiTests(unittest.TestCase):
 
     def test_every_item_has_an_icon(self):
         icons = json.loads((ROOT.parent / 'assets/central-callas-os/default-app-icons.json').read_text())['icons']
-        for name in ('smart-video', 'relogio-japones', 'cursor-rgb', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos', 'callas-ultron', 'ventoy'):
+        for name in ('smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos', 'callas-ultron', 'ventoy'):
             self.assertIn(name, icons)
 
 

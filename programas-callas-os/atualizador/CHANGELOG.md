@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.1.2 — 2026-12-29
+
+- **Relógio nos Jogos**: um relógio pequeno de vidro, com hora e data, na quina da tela e por cima de qualquer jogo ou programa em tela cheia. Na área de trabalho ele some. Fica em Programas.
+- **Escolha onde ele fica**: em Configurar, escolha um dos quatro cantos, o monitor ou todos, e o tamanho. Começa no monitor principal do KDE, no inferior direito.
+- **Ele não atrapalha o mouse**: o clique em cima do relógio passa direto para o jogo.
+
 ## 4.1.1 — 2026-12-29
 
 - **O Ultron não para mais no limite**: além da NVIDIA, ele aceita chaves gratuitas da Groq, do Google Gemini e do OpenRouter. Quando uma chega no limite ou cai, a próxima continua a conversa sozinha. Fica nos três pontinhos, em Inteligências.

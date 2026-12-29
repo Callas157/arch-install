@@ -1405,6 +1405,67 @@ class VibranceConfigPage(ExtraConfigPage):
                  lambda output: self.status.setText((output.strip().splitlines() or ['Aplicado.'])[-1]))
 
 
+class CornerClockPage(ExtraConfigPage):
+    """Where the clock over the games stays."""
+    SIZES = (('pequeno', 'Pequeno'), ('medio', 'Médio'), ('grande', 'Grande'))
+
+    def __init__(self, owner):
+        super().__init__(owner, 'Relógio nos Jogos', 'appointment-soon', 'Canto, monitor e tamanho')
+        self.buttons = {}
+        self.panel.addWidget(QLabel('Monitor', objectName='stage'))
+        self.monitors = QHBoxLayout(); self.monitors.setSpacing(8); self.panel.addLayout(self.monitors)
+        self.panel.addWidget(QLabel('Canto da tela', objectName='stage'))
+        preview = QFrame(objectName='monitorPreview'); preview.setFixedSize(340, 190)
+        preview.setStyleSheet('QFrame#monitorPreview { border: 2px solid palette(mid); border-radius: 8px; background: palette(base); }')
+        corners = QGridLayout(preview); corners.setContentsMargins(12, 12, 12, 12)
+        for corner, (symbol, text) in ClockConfigPage.CORNERS.items():
+            button = self.choice('canto', corner, symbol); button.setFixedSize(52, 48)
+            button.setStyleSheet('font-size: 25px; padding: 0; text-align: center;')
+            button.setToolTip(text); button.setAccessibleName(text)
+            corners.addWidget(button, 0 if corner.startswith('top') else 2, 0 if corner.endswith('left') else 2)
+        corners.setRowStretch(1, 1); corners.setColumnStretch(1, 1)
+        self.panel.addWidget(preview)
+        self.panel.addWidget(QLabel('Tamanho', objectName='stage'))
+        row = QHBoxLayout(); row.setSpacing(8); self.panel.addLayout(row)
+        for key, text in self.SIZES: row.addWidget(self.choice('tamanho', key, text))
+        row.addStretch()
+        note = QLabel('Ele aparece quando um jogo ou programa ocupa a tela inteira e some na área de trabalho.', objectName='subtitle')
+        note.setWordWrap(True); self.panel.addWidget(note)
+
+    def choice(self, name, value, text):
+        button = QPushButton(text, objectName='filter'); button.setCheckable(True)
+        button.clicked.connect(lambda: self.choose(name, value))
+        self.buttons[name, value] = button
+        return button
+
+    def refresh(self): self.run(['--relogio-jogos'], self.show_state, 'Lendo os monitores…')
+
+    def choose(self, name, value):
+        # The mark only moves when the clock did.
+        for (group, key), button in self.buttons.items():
+            if group == name: button.setChecked(key == self.current.get(name))
+        self.run(['--relogio-jogos', name, value], lambda output: self.show_state(output, 'Pronto.'))
+
+    current = {}
+
+    def show_state(self, output, message=''):
+        try: state = json.loads(output); screens = [(str(item['name']), bool(item['main'])) for item in state['monitores']]
+        except (ValueError, KeyError, TypeError): self.status.setText('Não consegui ler a configuração do relógio.'); return
+        self.current = state
+        while self.monitors.count():
+            item = self.monitors.takeAt(0)
+            if item.widget(): item.widget().deleteLater()
+        self.buttons = {key: button for key, button in self.buttons.items() if key[0] != 'monitor'}
+        options = [('principal', 'Principal do KDE'), ('todos', 'Todos')]
+        options += [(name, f'Monitor {number} · {name}') for number, (name, _main) in enumerate(screens, 1)]
+        chosen = state.get('monitor')
+        if chosen not in dict(options): options.append((chosen, f'{chosen} (desligado)'))
+        for value, text in options: self.monitors.addWidget(self.choice('monitor', value, text))
+        self.monitors.addStretch()
+        for (name, value), button in self.buttons.items(): button.setChecked(value == state.get(name))
+        self.status.setText(message)
+
+
 def program_notices(apps):
     """What the person must know before accepting these installations."""
     return ''.join('\n\n' + (f'{app["title"]}: ' if len(apps) > 1 else '') + app['notice'] for app in apps
@@ -2342,7 +2403,7 @@ class NativeAppsDialog(QDialog):
         if self.busy or not app['installed']: return
         page = self.config_pages.get(app['name'])
         if page is None:
-            page = {'smart-video': VideoConfigPage, 'nvibrant': VibranceConfigPage,
+            page = {'smart-video': VideoConfigPage, 'nvibrant': VibranceConfigPage, 'relogio-jogos': CornerClockPage,
                     'relogio-japones': lambda owner: ClockConfigPage(
                         owner, 'Relógio Japonês', ('--clock', 'japones'),
                         (('pequeno', 'Pequeno'), ('medio', 'Médio'), ('grande', 'Grande'))),

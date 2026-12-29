@@ -78,6 +78,10 @@ QUIRKS_START, QUIRKS_END = '# Callas Periféricos: início', '# Callas Periféri
 QUIRKS_BLOCK = '\n'.join((QUIRKS_START, *(
     f'[Callas Attack Shark X6 {name}]\nMatchUdevType=mouse\nMatchBus=usb\nMatchVendor=0x1D57\nMatchProduct=0x{product}\n'
     'ModelBouncingKeys=1\n' for name, product in (('receptor', 'FA60'), ('cabo', 'FA61'))), QUIRKS_END)) + '\n'
+CORNER = 'callas-relogio-jogos'  # the clock over the games, a script of KWin
+CORNER_PACKAGE = DATA / 'kwin/scripts' / CORNER
+CORNER_CHOICES = CONFIG / 'callas-central/relogio-jogos.json'
+CORNER_VERSION = '1.0'
 CURSOR = 'Callas-Cursor-RGB'
 CURSOR_FOLDER = DATA / 'icons' / CURSOR
 CURSOR_LINK = HOME / '.icons' / CURSOR  # Plasma 6.8 does not list the ones of ~/.local/share/icons
@@ -1604,6 +1608,273 @@ def root_callas_os(user):
 
 # --- catalogue -------------------------------------------------------------
 
+# --- Relógio nos Jogos ------------------------------------------------------
+
+CORNER_DEFAULT = {'canto': 'bottom-right', 'monitor': 'principal', 'tamanho': 'medio'}
+CORNER_PLACES = ('top-left', 'top-right', 'bottom-left', 'bottom-right')
+CORNER_SIZES = {'pequeno': .82, 'medio': 1, 'grande': 1.35}
+CORNER_METADATA = {
+    'KPackageStructure': 'KWin/Script', 'X-Plasma-API': 'declarativescript', 'X-Plasma-MainScript': 'ui/main.qml',
+    'KPlugin': {'Id': CORNER, 'Name': 'Relógio nos Jogos (Central Callas OS)', 'License': 'MIT', 'Version': CORNER_VERSION,
+                'Description': 'Hora e data na quina da tela, por cima de jogos e programas em tela cheia.'}}
+# Windows that KWin itself draws stay above full screen programs, which no widget of Plasma can do.
+CORNER_QML = r"""import QtQuick
+import QtQml
+import QtQuick.Window as Desktop
+import org.kde.kwin
+
+Item {
+    id: root
+    readonly property var choice: (__DATA__)
+    readonly property bool atRight: choice.corner.indexOf("right") > 0
+    readonly property bool atBottom: choice.corner.indexOf("bottom") === 0
+    property var places: ({})
+    property string hour: ""
+    property string day: ""
+    readonly property bool wanted: Object.keys(places).length > 0
+
+    function tell() {
+        const now = new Date()
+        hour = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0")
+        day = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][now.getDay()] + ", " + now.getDate() + " "
+            + ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][now.getMonth()]
+    }
+
+    function chosen() {
+        const screens = Workspace.screenOrder, main = screens.slice(0, 1)
+        if (choice.monitor === "todos") return screens
+        if (choice.monitor === "principal") return main
+        const one = screens.filter(o => String(o.name) === choice.monitor)
+        return one.length ? one : main  // The chosen monitor may be turned off.
+    }
+
+    function covers(w, area, part) {
+        const g = w.frameGeometry
+        const width = Math.min(g.x + g.width, area.x + area.width) - Math.max(g.x, area.x)
+        const height = Math.min(g.y + g.height, area.y + area.height) - Math.max(g.y, area.y)
+        return width >= area.width * part && height >= area.height * part
+    }
+
+    // Where the clock goes on this screen, or null while the desktop is in sight.
+    function spot(screen) {
+        const whole = screen.geometry, free = Workspace.clientArea(Workspace.MaximizeArea, screen, Workspace.currentDesktop)
+        const windows = Workspace.stackingOrder
+        for (let i = windows.length - 1; i >= 0; --i) {
+            const w = windows[i]
+            if (!w || w.deleted || w.minimized || w.hidden || !w.normalWindow && !w.fullScreen || w.desktopWindow || w.dock
+                || !String(w.resourceClass) || w.desktops.length && w.desktops.indexOf(Workspace.currentDesktop) < 0
+                || w.activities.length && w.activities.indexOf(Workspace.currentActivity) < 0) continue
+            if (covers(w, whole, .99)) return whole
+            if (covers(w, free, .97)) return free
+        }
+        return null
+    }
+
+    function look() {
+        const next = {}
+        for (const screen of chosen()) {
+            const area = spot(screen)
+            if (area) next[String(screen.name)] = { x: area.x, y: area.y, width: area.width, height: area.height }
+        }
+        if (JSON.stringify(next) !== JSON.stringify(places)) { tell(); places = next }
+    }
+
+    function follow(w) {
+        if (!w || !w.normalWindow && !w.fullScreen) return
+        for (const change of [w.minimizedChanged, w.fullScreenChanged, w.frameGeometryChanged, w.outputChanged, w.desktopsChanged,
+                              w.hiddenChanged, w.activitiesChanged])
+            if (change) change.connect(function () { if (root) soon.start() })
+    }
+
+    // Many changes arrive together, as while a window is dragged: one look for all of them.
+    Timer { id: soon; interval: 150; onTriggered: root.look() }
+    // It only draws again when the text changes, once a minute; the short step is for a computer that slept.
+    Timer { interval: 2000; repeat: true; running: root.wanted; onTriggered: root.tell() }
+
+    Component.onCompleted: { tell(); Workspace.stackingOrder.forEach(follow); look() }
+    Connections {
+        target: Workspace
+        function onWindowAdded(w) { root.follow(w); soon.start() }
+        function onWindowRemoved() { soon.start() }
+        function onWindowActivated() { soon.start() }
+        function onCurrentDesktopChanged() { soon.start() }
+        function onCurrentActivityChanged() { soon.start() }
+        function onScreensChanged() { soon.start() }
+        function onScreenOrderChanged() { soon.start() }
+        function onVirtualScreenGeometryChanged() { soon.start() }
+    }
+
+    Instantiator {
+        model: Workspace.screens
+        delegate: Desktop.Window {
+            id: view
+            required property var modelData
+            readonly property var area: root.places[String(modelData.name)] || null
+            readonly property real unit: root.choice.size
+            property bool broken: false
+            property bool outputOnly: true  // KWin reads this one: the mouse goes through to the game.
+            flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+                   | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
+            color: "transparent"
+            title: "Relógio nos Jogos"
+            width: Math.round(92 * unit)
+            height: Math.round(48 * unit)
+            x: area ? Math.round(root.atRight ? area.x + area.width - width : area.x) : 0
+            y: area ? Math.round(root.atBottom ? area.y + area.height - height : area.y) : 0
+            visible: area !== null && !broken
+            // Without 3D acceleration an error that nobody handles closes KWin.
+            onSceneGraphError: (error, message) => { broken = true; console.warn("Relógio nos Jogos:", message) }
+
+            Item {
+                anchors.fill: parent
+                clip: true
+                // The glass is bigger than the window: only the corner that faces the screen is seen round.
+                Rectangle {
+                    x: root.atRight ? 0 : -width / 2
+                    y: root.atBottom ? 0 : -height / 2
+                    width: view.width * 2
+                    height: view.height * 2
+                    radius: 24 * view.unit
+                    border.color: Qt.rgba(1, 1, 1, .5)
+                    border.width: 1
+                    color: Qt.rgba(.05, .075, .115, .68)
+                }
+                Rectangle {
+                    x: root.atRight ? 1 : -width / 2 - 1
+                    y: root.atBottom ? 1 : -height / 2 - 1
+                    width: view.width * 2 - 2
+                    height: view.height * 2 - 2
+                    radius: 23 * view.unit
+                    readonly property real from: root.atBottom ? 0 : .5
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: root.atBottom ? Qt.rgba(1, 1, 1, .26) : "transparent" }
+                        GradientStop { position: root.atBottom ? .23 : .5; color: Qt.rgba(1, 1, 1, root.atBottom ? .06 : .26) }
+                        GradientStop { position: root.atBottom ? .25 : .73; color: Qt.rgba(1, 1, 1, root.atBottom ? 0 : .06) }
+                        GradientStop { position: root.atBottom ? .5 : .75; color: Qt.rgba(1, 1, 1, root.atBottom ? .1 : 0) }
+                        GradientStop { position: 1; color: Qt.rgba(1, 1, 1, .1) }
+                    }
+                }
+                Column {
+                    anchors.centerIn: parent
+                    anchors.horizontalCenterOffset: (root.atRight ? 2.5 : -2.5) * view.unit
+                    anchors.verticalCenterOffset: -1 * view.unit
+                    spacing: -1 * view.unit
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: root.hour
+                        color: "white"
+                        style: Text.Outline
+                        styleColor: Qt.rgba(0, 0, 0, .35)
+                        font { pixelSize: Math.round(23 * view.unit); weight: Font.Bold }
+                        lineHeight: Math.round(25 * view.unit)
+                        lineHeightMode: Text.FixedHeight
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: root.day
+                        color: "white"
+                        font { pixelSize: Math.round(12 * view.unit); weight: Font.DemiBold }
+                        lineHeight: Math.round(15 * view.unit)
+                        lineHeightMode: Text.FixedHeight
+                    }
+                }
+            }
+        }
+    }
+}
+"""
+
+
+def kwin(method, *arguments):
+    """One request to the scripts of KWin; the answer comes as text."""
+    try:
+        return query(['gdbus', 'call', '--session', '--dest', 'org.kde.KWin', '--object-path', '/Scripting',
+                      '--method', 'org.kde.kwin.Scripting.' + method, *arguments]).strip()
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        raise RuntimeError('O KWin não respondeu. Abra a Central em uma sessão do KDE Plasma.') from None
+
+
+def corner_choices():
+    data = read_json(CORNER_CHOICES, {})
+    data = {**CORNER_DEFAULT, **data} if isinstance(data, dict) else dict(CORNER_DEFAULT)
+    if data['canto'] not in CORNER_PLACES:
+        data['canto'] = CORNER_DEFAULT['canto']
+    if data['tamanho'] not in CORNER_SIZES:
+        data['tamanho'] = CORNER_DEFAULT['tamanho']
+    if not isinstance(data['monitor'], str) or not data['monitor']:
+        data['monitor'] = CORNER_DEFAULT['monitor']
+    return {key: data[key] for key in CORNER_DEFAULT}
+
+
+def corner_version():
+    return str(read_json(CORNER_PACKAGE / 'metadata.json', {}).get('KPlugin', {}).get('Version', ''))
+
+
+def corner_files():
+    choice = corner_choices()
+    data = {'corner': choice['canto'], 'monitor': choice['monitor'], 'size': CORNER_SIZES[choice['tamanho']]}
+    return {'metadata.json': json.dumps(CORNER_METADATA, ensure_ascii=False, indent=1) + '\n',
+            'contents/ui/main.qml': CORNER_QML.replace('__DATA__', json.dumps(data))}
+
+
+def show_corner():
+    """Write the clock with the current choices and show it in the open session."""
+    kwin('isScriptLoaded', CORNER)  # Outside KDE nothing is written.
+    files = corner_files()
+    for name, text in files.items():
+        write(CORNER_PACKAGE / name, text)
+    query(['kwriteconfig6', '--file', 'kwinrc', '--group', 'Plugins', '--key', CORNER + 'Enabled', '--type', 'bool', 'true'])
+    kwin('unloadScript', CORNER)
+    # Qt keeps the files that it has read: each version is opened from a folder of its own.
+    folder = STATE / 'relogio-jogos' / hashlib.sha256(''.join(files.values()).encode()).hexdigest()[:12]
+    shutil.rmtree(folder.parent, ignore_errors=True)
+    write(folder / 'main.qml', files['contents/ui/main.qml'])
+    if '-1' in kwin('loadDeclarativeScript', str(folder / 'main.qml'), CORNER):
+        raise RuntimeError('O KWin não carregou o relógio.')
+    kwin('start')
+
+
+def install_corner():
+    first = not corner_version()
+    show_corner()
+    print('Relógio nos Jogos ligado. Ele aparece quando um jogo ou programa ocupar a tela.' if first else 'Relógio nos Jogos atualizado.')
+
+
+def remove_corner():
+    # Without the session it only stops at the next login, and that is enough.
+    with contextlib.suppress(RuntimeError):
+        kwin('unloadScript', CORNER)
+    query(['kwriteconfig6', '--file', 'kwinrc', '--group', 'Plugins', '--key', CORNER + 'Enabled', '--delete', ''], optional=True)
+    shutil.rmtree(CORNER_PACKAGE, ignore_errors=True)
+    shutil.rmtree(STATE / 'relogio-jogos', ignore_errors=True)
+    CORNER_CHOICES.unlink(missing_ok=True)
+    print('Relógio nos Jogos desinstalado.')
+
+
+def corner_state():
+    try:
+        screens = sorted(outputs(), key=lambda item: (item.get('pos', {}).get('x', 0), item.get('pos', {}).get('y', 0)))
+        screens = [{'name': item['name'], 'main': item.get('priority') == 1} for item in screens]
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+        screens = []
+    return {**corner_choices(), 'monitores': screens}
+
+
+def set_corner(name, value):
+    if not (re.fullmatch(r'[\w.:-]{1,64}', value) if name == 'monitor'
+            else value in {'canto': CORNER_PLACES, 'tamanho': CORNER_SIZES}.get(name, ())):
+        raise ValueError('Opção inválida.')
+    if not corner_version():
+        raise RuntimeError('Instale o Relógio nos Jogos primeiro.')
+    before = corner_choices()
+    write(CORNER_CHOICES, json.dumps({**before, name: value}, ensure_ascii=False) + '\n')
+    try:
+        show_corner()
+    except (OSError, RuntimeError):
+        write(CORNER_CHOICES, json.dumps(before, ensure_ascii=False) + '\n')
+        raise
+
+
 # --- Cursor RGB ------------------------------------------------------------
 
 def cursor_in_use():
@@ -1795,6 +2066,8 @@ NOTICES = {
                    'passa a aparecer na lista de todos. '
                    'Ao atualizar, o painel do Plasma reinicia por alguns segundos.',
     'relogio-japones': 'O relógio entra na área de trabalho. O tamanho e o canto são ajustados em Configurar.',
+    'relogio-jogos': 'A hora e a data ficam na quina da tela, por cima de qualquer jogo ou programa em tela cheia, e somem na área de trabalho. '
+                     'O canto e o monitor são escolhidos em Configurar.',
     'cursor-rgb': '',  # Nothing to warn about: one click installs and applies.
     'perifericos': 'O ícone fica ao lado do relógio e inicia com o sistema. Funciona com Logitech G733, Attack Shark X6, '
                    'FreeWolf F75 e controle Xbox no receptor USB.' + password(' A senha é pedida para liberar o acesso aos aparelhos.'),
@@ -1837,6 +2110,9 @@ def rows(platform):
     package = DATA / 'plasma/plasmoids' / CLOCK
     add('relogio-japones', 'Relógio Japonês', 'relogio-japones', 'Relógio vertical com letras em estilo japonês e tamanho ajustável',
         (package / 'metadata.json').is_file(), origin='Widget do Plasma', configure=True, updatable=False)
+    version = corner_version()
+    add('relogio-jogos', 'Relógio nos Jogos', 'relogio-jogos', 'Hora e data em vidro na quina da tela, por cima de qualquer jogo',
+        bool(version), version, origin='Callas OS', configure=True)
     version = cursor_version()
     add('cursor-rgb', 'Cursor RGB', 'cursor-rgb', 'Ponteiro do mouse animado, que muda de cor o tempo todo',
         bool(version), version, origin='Callas OS', apply=bool(version) and cursor_in_use() != CURSOR)
@@ -1882,6 +2158,7 @@ def rows(platform):
 
 def installers(platform):
     return {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'cursor-rgb': install_cursor,
+            'relogio-jogos': install_corner,
             'ultron': install_ultron, 'discord': install_discord,
             'nvibrant': lambda: install_nvibrant(platform), 'perifericos': lambda: install_peripherals(platform),
             'epic': install_epic, 'risemode': lambda: install_rise(platform),
@@ -1897,6 +2174,8 @@ def already_current(row, platform):
             return bool(row['version']) and published_ventoy()[0] == row['version']
         case 'nvibrant' | 'ventoy':
             return bool(platform.get('native'))  # Callas OS updates it together with the other packages.
+        case 'relogio-jogos':
+            return row['version'] == CORNER_VERSION
         case 'cursor-rgb':
             return row['version'] == packaged_cursor()
         case 'ultron':
@@ -2015,7 +2294,7 @@ def central_updates(platform):
     found, failed = [], []
     for row in rows(platform):
         # The others answer nothing about versions, or are renewed when they open.
-        if row['name'] not in ('ventoy', 'perifericos', 'risemode', 'smart-video', 'epic', 'cursor-rgb', 'ultron') or not (
+        if row['name'] not in ('ventoy', 'perifericos', 'risemode', 'smart-video', 'epic', 'cursor-rgb', 'relogio-jogos', 'ultron') or not (
                 row['installed'] and row['managed']):
             continue
         try:
@@ -2104,6 +2383,7 @@ def install(key, platform):
 
 def remove(key):
     actions = {'smart-video': remove_video, 'relogio-japones': lambda: clock('--uninstall'), 'cursor-rgb': remove_cursor,
+               'relogio-jogos': remove_corner,
                'ultron': remove_ultron, 'discord': remove_discord,
                'nvibrant': remove_nvibrant, 'perifericos': remove_peripherals, 'epic': remove_epic, 'risemode': remove_rise,
                'ventoy': remove_ventoy}
@@ -2504,6 +2784,11 @@ def main(arguments):
             print(json.dumps(available_updates(host()), ensure_ascii=False))
         case ['--update-all']:
             update_all(host())
+        case ['--relogio-jogos']:
+            print(json.dumps(corner_state(), ensure_ascii=False))
+        case ['--relogio-jogos', name, value]:
+            set_corner(name, value)
+            print(json.dumps(corner_state(), ensure_ascii=False))
         case ['--cursor']:
             apply_cursor()
         case ['--remove', key]:

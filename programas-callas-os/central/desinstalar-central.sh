@@ -83,6 +83,10 @@ main() {
     if [[ -f $app/callas-lugares.py && -x $app/venv/bin/python ]]; then
         "$app/venv/bin/python" "$app/callas-lugares.py" --remover || printf 'Aviso: os lugares das janelas não foram removidos.\n' >&2
     fi
+    # O relógio por cima dos jogos é configurado pela Central.
+    if [[ -f $app/callas-extras.py && -d $data_home/kwin/scripts/callas-relogio-jogos ]]; then
+        python3 -I "$app/callas-extras.py" --remove relogio-jogos >/dev/null || printf 'Aviso: o Relógio nos Jogos não foi removido.\n' >&2
+    fi
     # Os ícones dos jogos ficam; só para de observar os atalhos novos.
     if [[ -f $app/callas-icones-steam.py ]]; then
         python3 -I -S "$app/callas-icones-steam.py" --remover || printf 'Aviso: a correção dos ícones da Steam não foi removida.\n' >&2
