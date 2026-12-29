@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.29 — 2026-12-29
+
+- **Voz feminina nova no fone**: o modelo Feminina do Callas Periféricos foi regravado, com um tom mais agudo e claramente de mulher, de 0 a 100%. A voz masculina continua igual.
+
 ## 4.0.28 — 2026-12-29
 
 - **Menus do Dolphin arredondados**: o menu do botão direito, os submenus e as listas de escolha tinham cantos retos. Agora são redondos, com um contorno fino e a mesma cor escura de antes. O item sob o mouse também ficou arredondado, em um tom do tema que deixa o texto e o ícone legíveis.
