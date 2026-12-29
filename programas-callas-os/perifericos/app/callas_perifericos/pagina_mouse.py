@@ -2,12 +2,12 @@
 import time
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLineEdit, QListWidget,
-                               QMessageBox, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+                               QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import mouse, teclas
 from .paginas import Pagina
-from .visual import Cor, Deslizante, Lista, SemRoda, botao, cartao, linha, texto
+from .visual import Chave, Cor, Cores, Deslizante, Fluxo, Lista, SemRoda, botao, cartao, linha, opcoes, texto
 
 MODOS = ((mouse.VEZES, 'Um número de vezes'), (mouse.SEGURANDO, 'Enquanto o botão estiver apertado'),
          (mouse.ATE_TECLA, 'Até apertar qualquer tecla'))
@@ -105,9 +105,10 @@ class EditorMacro(QWidget):
         self.pagina, self.macros = pagina, []
         self.gravando, self.instante, self.carregando = False, 0.0, False
         fora = QVBoxLayout(self)
-        fora.setContentsMargins(0, 12, 0, 0)
+        fora.setContentsMargins(0, 0, 0, 0)
         coluna = cartao(fora, 'Macros', 'Crie a macro aqui e escolha em Botões qual botão a executa.')
         corpo = QHBoxLayout()
+        corpo.setSpacing(14)
         coluna.addLayout(corpo)
         esquerda = QVBoxLayout()
         self.lista = QListWidget()
@@ -121,7 +122,8 @@ class EditorMacro(QWidget):
         corpo.addLayout(esquerda)
         self.direita = QWidget()
         lado = QVBoxLayout(self.direita)
-        lado.setContentsMargins(6, 0, 0, 0)
+        lado.setContentsMargins(0, 0, 0, 0)
+        lado.setSpacing(10)
         self.nome = QLineEdit()
         self.nome.setMaxLength(20)
         self.nome.setAccessibleName('Nome da macro')
@@ -144,6 +146,7 @@ class EditorMacro(QWidget):
         self.tabela.setHorizontalHeaderLabels(['Tecla', 'Ação', 'Espera (ms)'])
         self.tabela.setAccessibleName('Passos da macro')
         self.tabela.verticalHeader().hide()
+        self.tabela.horizontalHeader().setFixedHeight(36)
         self.tabela.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tabela.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.tabela.setMinimumHeight(230)
@@ -327,15 +330,14 @@ class EditorMacro(QWidget):
 class PaginaMouse(Pagina):
     chave, titulo = 'mouse', 'Attack Shark X6'
 
+    partes = (('botoes', 'Botões', 'O que cada um faz'), ('macros', 'Macros', 'Sequências de teclas'),
+              ('dpi', 'DPI e sensor', 'Velocidade e resposta'), ('luz', 'Luz e energia', 'Cor, brilho e descanso'))
+
     def montar(self):
         self.ajustes, self.guardadas, self.lendo, self.montando = None, {}, False, False
-        self.abas = QTabWidget()
-        self.abas.setDocumentMode(True)
-        self.abas.tabBar().setDrawBase(False)
-        self.coluna.addWidget(self.abas)
         self.montar_botoes()
         self.macros = EditorMacro(self)
-        self.abas.addTab(self.macros, 'Macros')
+        self.colunas['macros'].addWidget(self.macros)
         self.montar_dpi()
         self.montar_luz()
         self.rodape.addWidget(botao('Ler do mouse', lambda: self.ler(True)))
@@ -343,67 +345,78 @@ class PaginaMouse(Pagina):
         self.rodape.addWidget(self.aplicar)
         self.liberar(False)
 
-    def aba(self, titulo):
-        area = QWidget()
-        coluna = QVBoxLayout(area)
-        coluna.setContentsMargins(0, 12, 0, 0)
-        self.abas.addTab(area, titulo)
-        return coluna
-
     def montar_botoes(self):
-        fora = self.aba('Botões')
-        coluna = cartao(fora, 'O que cada botão faz')
-        self.escolhas = {}
+        coluna = cartao(self.colunas['botoes'], 'O que cada botão faz')
+        self.escolhas, celulas = {}, []
         for nome, posicao in teclas.BOTOES:
-            self.escolhas[posicao] = EscolhaBotao(self)
-            linha(coluna, nome, self.escolhas[posicao])
-        fora.addStretch()
+            escolha = self.escolhas[posicao] = EscolhaBotao(self)
+            escolha.setAccessibleName(nome)
+            celula = QWidget(objectName='fundo')
+            pilha = QVBoxLayout(celula)
+            pilha.setContentsMargins(0, 0, 0, 0)
+            pilha.setSpacing(5)
+            pilha.addWidget(QLabel(nome, objectName='fraco'))
+            pilha.addWidget(escolha)
+            celulas.append(celula)
+        coluna.addWidget(Fluxo(celulas, 270, 3, 14))
 
     def montar_dpi(self):
-        fora = self.aba('DPI e sensor')
-        coluna = cartao(fora, 'Níveis de DPI', 'O botão de DPI do mouse passa por estes níveis. A cor mostra qual está em uso.')
-        self.quantos, self.em_uso = Numero(), Lista()
+        coluna = cartao(self.colunas['dpi'], 'Níveis de DPI', 'O botão de DPI do mouse passa por estes níveis, e a cor mostra qual está em '
+                        'uso. Clique em Nível para usar um deles.')
+        self.quantos, self.em_uso = Numero(), QButtonGroup(self)
         self.quantos.setRange(1, 8)
         self.quantos.valueChanged.connect(self.ajustar_niveis)
         linha(coluna, 'Quantidade de níveis', self.quantos)
         self.niveis = []
         for numero in range(8):
+            quadro = QFrame(objectName='nivel')
+            pilha = QVBoxLayout(quadro)
+            pilha.setContentsMargins(12, 10, 12, 12)
+            pilha.setSpacing(8)
+            usar = QPushButton(f'Nível {numero + 1}', objectName='opcao')
+            usar.setCheckable(True)
+            usar.setCursor(Qt.PointingHandCursor)
+            usar.setToolTip('Usar este nível')
+            self.em_uso.addButton(usar, numero)
+            pilha.addWidget(usar)
             valor, cor = Numero(), Cor()
+            valor.setAccessibleName(f'DPI do nível {numero + 1}')
+            cor.setAccessibleName(f'Cor do nível {numero + 1}')
             valor.setRange(50, 26000)
             valor.setSingleStep(50)
-            valor.setMinimumWidth(110)
-            rotulo = linha(coluna, f'Nível {numero + 1}', valor, cor)
+            fileira = QHBoxLayout()
+            fileira.setSpacing(8)
+            fileira.addWidget(valor, 1)
+            fileira.addWidget(cor)
+            pilha.addLayout(fileira)
             valor.valueChanged.connect(self.mudou)
             cor.mudou.connect(self.mudou)
-            self.niveis.append((valor, cor, rotulo))
-        self.em_uso.activated.connect(self.mudou)
-        linha(coluna, 'Nível em uso', self.em_uso)
-        coluna = cartao(fora, 'Sensor')
-        self.taxa = Lista()
-        for codigo, hertz in mouse.TAXAS:
-            self.taxa.addItem(f'{hertz} Hz', codigo)
-        self.taxa.activated.connect(self.mudou)
+            self.niveis.append((valor, cor, quadro))
+        self.em_uso.idClicked.connect(lambda _: (self.marcar_nivel(), self.mudou()))
+        coluna.addWidget(Fluxo([quadro for _, _, quadro in self.niveis], 200, 4))
+        coluna = cartao(self.colunas['dpi'], 'Sensor')
+        self.taxa = opcoes({codigo: f'{hertz} Hz' for codigo, hertz in mouse.TAXAS})
+        self.taxa.mudou.connect(self.mudou)
         linha(coluna, 'Taxa de resposta', self.taxa)
-        self.sensor = {'sincronia': QCheckBox('Sincronizar o movimento (Motion Sync)'),
-                       'ondulacao': QCheckBox('Reduzir tremido em DPI alto (Ripple Control)'),
-                       'linha': QCheckBox('Endireitar linhas (Angle Snap)')}
+        self.sensor = {'sincronia': Chave('Sincronizar o movimento (Motion Sync)'),
+                       'ondulacao': Chave('Reduzir tremido em DPI alto (Ripple Control)'),
+                       'linha': Chave('Endireitar linhas (Angle Snap)')}
         for caixa in self.sensor.values():
             caixa.clicked.connect(self.mudou)
             coluna.addWidget(caixa)
-        fora.addStretch()
 
     def montar_luz(self):
-        fora = self.aba('Luz e energia')
-        coluna = cartao(fora, 'Luz')
-        self.modo, self.cor = Lista(), Cor()
+        coluna = cartao(self.colunas['luz'], 'Luz')
+        self.modo, self.cor = Lista(), Cores()
         for codigo, nome in mouse.LUZES:
             self.modo.addItem(nome, codigo)
         self.brilho, self.velocidade = Deslizante(1, 8, lambda v: f'{v} de 8'), Deslizante(4, 8, lambda v: f'{v - 3} de 5')
-        linha(coluna, 'Efeito', self.modo, self.cor)
+        linha(coluna, 'Efeito', self.modo)
+        self.rotulo_cor = linha(coluna, 'Cor', self.cor)
         self.rotulo_brilho = linha(coluna, 'Brilho', self.brilho)
         self.rotulo_velocidade = linha(coluna, 'Velocidade', self.velocidade)
         self.modo.activated.connect(lambda _: (self.ajustar_luz(), self.mudou()))
-        coluna = cartao(fora, 'Energia e botões')
+        coluna = cartao(self.colunas['luz'], 'Energia e clique')
         self.dormir = Deslizante(1, 60, lambda v: f'{v / 2:g} min'.replace('.', ','))
         self.fundo = Deslizante(1, 60, lambda v: f'{v} min')
         self.resposta = Deslizante(4, 50, lambda v: f'{v} ms', 2)
@@ -412,12 +425,11 @@ class PaginaMouse(Pagina):
         linha(coluna, 'Tempo de resposta do clique', self.resposta)
         for peca in (self.cor, self.brilho, self.velocidade, self.dormir, self.fundo, self.resposta):
             peca.mudou.connect(self.mudou)
-        fora.addStretch()
 
     # --- estado da página ---
 
     def liberar(self, ligado):
-        self.abas.setEnabled(ligado)
+        self.pilha.setEnabled(ligado)
         self.aplicar.setEnabled(ligado and self.tem_mudanca())
 
     def mostrar(self, leitura):
@@ -483,10 +495,11 @@ class PaginaMouse(Pagina):
             cor.por(tom)
         self.quantos.setValue(len(dpis))
         self.ajustar_niveis()
-        self.em_uso.setCurrentIndex(min(a.dpi_atual, len(dpis) - 1))
+        self.em_uso.button(min(a.dpi_atual, len(dpis) - 1)).setChecked(True)
+        self.marcar_nivel()
         for nome, ligado in a.sensor().items():
             self.sensor[nome].setChecked(ligado)
-        self.taxa.setCurrentIndex(self.taxa.findData(a.taxa))
+        self.taxa.por(a.taxa)
         luz = a.luz()
         if self.modo.findData(luz['modo']) < 0:
             self.modo.addItem('Efeito do programa original', luz['modo'])
@@ -500,21 +513,39 @@ class PaginaMouse(Pagina):
         self.ajustar_luz()
         self.montando = False
         self.guardar_macros()
+        self.contar()
         self.liberar(True)
 
     def ajustar_niveis(self, *_):
-        total, atual = self.quantos.value(), max(0, self.em_uso.currentIndex())
-        for numero, (valor, cor, rotulo) in enumerate(self.niveis):
-            for peca in (valor, cor, rotulo):
-                peca.setVisible(numero < total)
-        self.em_uso.clear()
-        self.em_uso.addItems([f'Nível {numero + 1}' for numero in range(total)])
-        self.em_uso.setCurrentIndex(min(atual, total - 1))
+        total, atual = self.quantos.value(), max(0, self.em_uso.checkedId())
+        for numero, (_, _, quadro) in enumerate(self.niveis):
+            quadro.setVisible(numero < total)
+        self.em_uso.button(min(atual, total - 1)).setChecked(True)
+        self.marcar_nivel()
         self.mudou()
+
+    def marcar_nivel(self):
+        for numero, (_, _, quadro) in enumerate(self.niveis):
+            quadro.setProperty('usado', numero == self.em_uso.checkedId())
+            quadro.style().unpolish(quadro)
+            quadro.style().polish(quadro)
+
+    def contar(self):
+        """O que está valendo aparece nos quadros, sem precisar abrir cada um."""
+        quantas, nivel = len(self.macros.macros), max(0, self.em_uso.checkedId())
+        self.quadros['macros'].contar('Nenhuma ainda' if not quantas else '1 macro' if quantas == 1 else f'{quantas} macros')
+        taxa = dict(mouse.TAXAS).get(self.taxa.ler())
+        self.quadros['dpi'].contar(f'{self.niveis[nivel][0].value()} DPI' + (f', {taxa} Hz' if taxa else ''))
+        self.quadros['luz'].contar(self.modo.currentText())
+        # O desenho mostra a cor escolhida; nos efeitos sem cor própria, a do nível de DPI ou uma do arco-íris.
+        modo = self.modo.currentData()
+        self.central.guardar_luz('mouse', '' if modo == 0 else self.cor.ler() if modo in (1, 2) else
+                                 self.niveis[nivel][1].ler() if modo in (5, 6) else 'b98cff')
 
     def ajustar_luz(self):
         modo = self.modo.currentData()
-        self.cor.setVisible(modo in (1, 2))
+        for peca in (self.cor, self.rotulo_cor):
+            peca.setVisible(modo in (1, 2))
         for peca in (self.brilho, self.rotulo_brilho):
             peca.setVisible(modo == 1)
         for peca in (self.velocidade, self.rotulo_velocidade):
@@ -531,6 +562,7 @@ class PaginaMouse(Pagina):
 
     def mudou(self, *_):
         if not self.montando and self.ajustes is not None and not self.lendo:
+            self.contar()
             self.aplicar.setEnabled(self.tem_mudanca())
             self.aviso.setText('Há mudanças que ainda não foram gravadas no mouse.' if self.aplicar.isEnabled() else '')
 
@@ -549,9 +581,9 @@ class PaginaMouse(Pagina):
                 a.definir_botao(posicao, (0x12, 0, posicao + 1))
         total = self.quantos.value()
         a.definir_dpis([valor.value() for valor, _, _ in self.niveis[:total]], [cor.ler() for _, cor, _ in self.niveis[:total]],
-                       self.em_uso.currentIndex())
+                       max(0, self.em_uso.checkedId()))
         a.definir_sensor(**{nome: caixa.isChecked() for nome, caixa in self.sensor.items()})
-        a.taxa = self.taxa.currentData()
+        a.taxa = self.taxa.ler() or self.ajustes.taxa
         a.definir_luz(self.modo.currentData(), self.velocidade.ler(), self.brilho.ler(), self.cor.ler(), self.dormir.ler() / 2,
                       self.fundo.ler(), self.resposta.ler())
         return a, enviar

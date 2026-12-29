@@ -6,7 +6,7 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
 ## O que ele faz
 
 - Um ícone na bandeja, iniciado com a sessão, sem janela nem pop-up. Aos 10%, uma notificação do
-  sistema com som, uma vez por descarga; os dois podem ser desligados em Geral.
+  sistema com som, uma vez por descarga; os dois podem ser desligados em Avisos e início.
 - O ícone da bandeja é branco e chapado, uma bateria com botões de controle (`icones/bandeja.svg`). O colorido fica no
   menu e na janela.
 - No KDE, o ícone fica à esquerda do de internet. O Plasma ordena por categoria e nome, sem arrastar, e o Qt só publica como
@@ -35,6 +35,20 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
 - O brilho foi confirmado pelo Callas no F75 em 2026-12-25; o nível mais baixo apaga. A troca por Fn não é vista pelo app: ao
   reacender, volta a última luz escolhida nele. Falta confirmar no aparelho o comando `0c` e os tempos.
 
+## Interface (2.0.0, redesenhada do zero a pedido do Callas em 2026-12-29)
+
+- Combina com a Central: mesmas cores, janela sem moldura do sistema, barra de título própria e cantos redondos. Sem barra lateral.
+- Tela inicial "Mesa", escolhida por ele entre três modelos: só os aparelhos conhecidos, desenhados e do maior tamanho que couber,
+  com nome e carga. Clicar em um abre a página dele; Voltar, Esc ou o botão lateral do mouse voltam para a mesa.
+- Página do aparelho: faixa com o desenho e a carga, uma fileira de quadros com as partes (no fone: Luzes, Equalizador, Microfone e
+  Voz da bateria) e, embaixo, só a parte aberta. Avisos e início e Sobre ficam na barra de título.
+- Os desenhos são SVG feitos em `desenhos.py`, e a luz deles segue a última lida do aparelho ou escolhida no app (`luzes`, na
+  configuração). Desligado, o desenho apaga. Nada é enviado ou lido a mais por causa do desenho.
+- `janela.py` tem a janela e a mesa; `visual.py`, as cores e as peças; `paginas.py`, `pagina_mouse.py` e `pagina_teclado.py`, as páginas.
+- `icones/callas-perifericos.svg` é o ícone da dock, do menu e da janela. `icones/bandeja.svg` foi aprovado por ele e não muda.
+- No KDE, quem desenha a moldura do menu da bandeja é o Plasma: o app só escolhe textos e ícones (azul ligado, verde carregando,
+  vermelho com pouca carga). Fora do KDE, o menu inteiro é do app.
+
 ## Regras
 
 - O mouse é sempre lido antes de ser alterado; só os blocos mudados são gravados. Nunca se usa o relatório `0x10`,
@@ -46,7 +60,7 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
   o rádio só é lido se ainda não há cópia ou quando a pessoa pede. No cabo, tudo é relido depois de gravar.
 - A regra udev libera só a interface do fabricante de cada aparelho, nunca a de teclas.
 - No Callas OS, o app substitui o Callas Baterias e o Solaar na instalação limpa e no Update (`baterias/INTEGRACAO.md`).
-  Nas outras distribuições, eles só deixam de iniciar quando a pessoa pede, em Geral, e podem voltar pelo mesmo botão. O
+  Nas outras distribuições, eles só deixam de iniciar quando a pessoa pede, em Avisos e início, e podem voltar pelo mesmo botão. O
   cartão só aparece quando um deles ainda abre com a sessão.
 
 ## Alternativas descartadas

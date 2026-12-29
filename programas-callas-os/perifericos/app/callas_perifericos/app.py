@@ -1,4 +1,4 @@
-"""Ícone da bandeja, janela e ligação com os monitores."""
+"""Ícone da bandeja, menu e ligação com os monitores."""
 import getpass
 import hashlib
 from pathlib import Path
@@ -6,22 +6,19 @@ import signal
 import sys
 import time
 
-from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QButtonGroup, QHBoxLayout, QMainWindow, QMenu, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import NOME, alerta, estado, item, sistema
+from . import NOME, alerta, desenhos, estado, item, sistema
 from .controle import Controle
-from .fone import Fone
+from .fone import CICLO, DESLIGADA, Fone
+from .janela import Janela
 from .mouse import Mouse
-from .pagina_mouse import PaginaMouse
-from .pagina_teclado import PaginaTeclado
-from .paginas import PaginaBaterias, PaginaControle, PaginaFone, PaginaGeral, PaginaSobre
 from .teclado import Teclado
-from .visual import AZUL, CINZA, ESTILO, bandeja, icone, logo, texto
+from .visual import ALERTA, AZUL, CARGA, CINZA, MENU, bandeja, icone, logo
 from .voz import Voz
 
-PAGINAS = (PaginaBaterias, PaginaFone, PaginaMouse, PaginaTeclado, PaginaControle, PaginaGeral, PaginaSobre)
 PARADO = 60  # segundos sem sinal até o aparelho sair da lista da bandeja
 
 
@@ -44,6 +41,9 @@ class Central(QObject):
         self.avisados, self.janela = set(), None
         self.bandeja = item.criar(bandeja())
         self.menu = QMenu()
+        self.menu.setWindowFlag(Qt.FramelessWindowHint)
+        self.menu.setAttribute(Qt.WA_TranslucentBackground)
+        self.menu.setStyleSheet(MENU)
         self.linhas, self.esperas = {}, {}
         for chave in self.aparelhos:
             self.linhas[chave] = self.menu.addAction('', lambda c=chave: self.abrir(c))
@@ -51,9 +51,9 @@ class Central(QObject):
             self.esperas[chave] = QTimer(self, singleShot=True, interval=PARADO * 1000)
             self.esperas[chave].timeout.connect(lambda c=chave: self.ocultar(c))
         self.menu.addSeparator()
-        self.menu.addAction('Abrir configurações', lambda: self.abrir('baterias'))
-        self.menu.addAction('Sobre', lambda: self.abrir('sobre'))
-        self.menu.addAction('Sair', QApplication.quit)
+        self.menu.addAction(icone('geral', CINZA), 'Abrir configurações', lambda: self.abrir('baterias'))
+        self.menu.addAction(icone('sobre', CINZA), 'Sobre', lambda: self.abrir('sobre'))
+        self.menu.addAction(icone('sair', CINZA), 'Sair', QApplication.quit)
         self.bandeja.setContextMenu(self.menu)
         self.bandeja.activated.connect(self.clicou)
         for chave, aparelho in self.aparelhos.items():
@@ -65,6 +65,38 @@ class Central(QObject):
     def visivel(self, chave):
         leitura = self.aparelhos[chave].leitura
         return leitura.receptor or leitura.conhecida
+
+    # --- desenho dos aparelhos ---
+
+    def guardar_luz(self, chave, luz):
+        """Só para o desenho: a última luz lida do aparelho ou escolhida nele."""
+        luzes = self.config.ler('luzes', {})
+        if luzes.get(chave) != luz:
+            self.config.por('luzes', {**luzes, chave: luz})
+            self.redesenhar(chave)
+
+    def redesenhar(self, chave):
+        if self.janela:
+            self.janela.redesenhar(chave)
+
+    def desenho(self, chave):
+        """SVG do aparelho com a luz que ele está usando; apagado quando está desligado."""
+        ligado, luz = self.aparelhos[chave].leitura.ligado, self.config.ler('luzes', {}).get(chave)
+        try:
+            match chave:
+                case 'fone' if luz:
+                    cores = [desenhos.APAGADO if fita['efeito'] == DESLIGADA else desenhos.arco(.55 + .3 * numero)
+                             if fita['efeito'] == CICLO else '#' + fita['cor'] for numero, fita in enumerate(luz)]
+                    return desenhos.fone(cores, ligado)
+                case 'mouse' if luz is not None:
+                    return desenhos.mouse('#' + luz if luz else desenhos.APAGADO, ligado)
+                case 'controle' if luz is not None:
+                    return desenhos.controle(luz / 100, ligado)
+                case 'teclado':
+                    return desenhos.teclado(desenhos.luz_das_teclas(self.aparelhos[chave].luz()), ligado)
+        except (IndexError, KeyError, TypeError, ValueError):
+            pass  # preferência estragada: vale o desenho padrão
+        return desenhos.DESENHOS[chave](ligado=ligado)
 
     def clicou(self, motivo):
         if motivo == QSystemTrayIcon.Trigger:
@@ -84,7 +116,7 @@ class Central(QObject):
     def recebeu(self, chave, leitura):
         acao = self.linhas[chave]
         acao.setText(f'{self.aparelhos[chave].nome}: {leitura.curta}')
-        acao.setIcon(icone(chave, AZUL if leitura.ligado else CINZA))
+        acao.setIcon(icone(chave, CARGA if leitura.cabo else ALERTA if leitura.baixa and leitura.ligado else AZUL if leitura.ligado else CINZA))
         if leitura.ligado:
             self.esperas[chave].stop()
             acao.setVisible(True)
@@ -116,69 +148,6 @@ class Central(QObject):
         for aparelho in self.aparelhos.values():
             if aparelho.is_alive():
                 aparelho.join(4)
-
-
-class Janela(QMainWindow):
-    def __init__(self, central):
-        super().__init__()
-        self.central = central
-        self.setWindowTitle(NOME)
-        self.setWindowIcon(logo())
-        self.setStyleSheet(ESTILO)
-        self.resize(940, 700)
-        self.setMinimumSize(720, 480)
-        corpo = QWidget()
-        fileira = QHBoxLayout(corpo)
-        fileira.setContentsMargins(0, 0, 0, 0)
-        fileira.setSpacing(0)
-        lateral = QWidget(objectName='lateral')
-        lateral.setFixedWidth(220)
-        coluna = QVBoxLayout(lateral)
-        coluna.setContentsMargins(12, 20, 12, 16)
-        coluna.setSpacing(5)
-        coluna.addWidget(texto(NOME, 'secao'))
-        coluna.addSpacing(12)
-        self.paginas, self.botoes, self.pilha = {}, {}, QStackedWidget()
-        grupo = QButtonGroup(self)
-        for classe in PAGINAS:
-            pagina = classe(central)
-            item = QPushButton(icone(classe.chave), '  ' + {'fone': 'Fone', 'mouse': 'Mouse', 'teclado': 'Teclado',
-                                                             'controle': 'Controle'}.get(classe.chave, classe.titulo), objectName='menu')
-            item.setCheckable(True)
-            item.clicked.connect(lambda _, chave=classe.chave: self.ir(chave))
-            grupo.addButton(item)
-            if classe.chave == 'geral':
-                coluna.addStretch()
-            coluna.addWidget(item)
-            self.pilha.addWidget(pagina)
-            self.paginas[classe.chave], self.botoes[classe.chave] = pagina, item
-        fileira.addWidget(lateral)
-        fileira.addWidget(self.pilha, 1)
-        self.setCentralWidget(corpo)
-        for chave, aparelho in central.aparelhos.items():
-            self.recebeu(chave, aparelho.leitura)
-        self.botoes['baterias'].setChecked(True)
-
-    def ir(self, chave=None):
-        if chave in self.paginas:
-            self.botoes[chave].setChecked(True)
-            self.pilha.setCurrentWidget(self.paginas[chave])
-        self.show()
-        if self.isMinimized():
-            self.showNormal()
-        self.raise_()
-        self.activateWindow()
-        self.pilha.currentWidget().abrir()
-
-    def recebeu(self, chave, leitura):
-        self.botoes[chave].setVisible(self.central.visivel(chave))
-        self.paginas[chave].mostrar(leitura)
-        self.paginas['baterias'].atualizar(chave, leitura)
-
-    def closeEvent(self, evento):
-        # Fechar só esconde: as leituras continuam na bandeja. Sair fica no menu do ícone.
-        evento.ignore()
-        self.hide()
 
 
 def canal():

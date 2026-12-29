@@ -1,4 +1,4 @@
 """Callas Periféricos: baterias e ajustes do fone, mouse, teclado e controle."""
-__version__ = '1.6.1'
+__version__ = '2.0.0'
 NOME = 'Callas Periféricos'
 REPOSITORIO = 'https://github.com/Callas157/arch-install'

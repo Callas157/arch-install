@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 4.0.30 — 2026-12-29
+
+- **Callas Periféricos redesenhado do zero**: a barra lateral saiu, e a janela agora tem as cores e os cantos redondos da Central.
+- **Seus aparelhos na tela inicial**: fone, teclado, mouse e controle aparecem desenhados, com a bateria embaixo de cada um. Clique em um para abrir os ajustes dele.
+- **As luzes do desenho são as suas**: a cor que você escolhe para o aparelho aparece também no desenho. Desligado, ele apaga.
+- **Ajustes separados por quadros**: no fone, por exemplo, são Luzes, Equalizador, Microfone e Voz da bateria. Só o quadro escolhido fica aberto. Nenhum ajuste foi retirado.
+- **Ícone novo na dock**: um fone com um mouse no meio. O ícone de bateria ao lado do relógio continua o mesmo.
+- **Menu do botão direito**: cada aparelho tem um ícone colorido: azul ligado, verde carregando e vermelho com pouca bateria.
+
 ## 4.0.29 — 2026-12-29
 
 - **Voz feminina nova no fone**: o modelo Feminina do Callas Periféricos foi regravado, com um tom mais agudo e claramente de mulher, de 0 a 100%. A voz masculina continua igual.

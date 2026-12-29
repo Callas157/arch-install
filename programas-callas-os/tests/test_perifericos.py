@@ -668,13 +668,13 @@ class InterfaceTests(unittest.TestCase):
         self.central.abrir('teclado')
         janela, pagina = self.central.janela, self.central.janela.paginas['teclado']
         grade, corpo = pagina.cartoes[6].parentWidget(), pagina.coluna.parentWidget()
-        for largura, colunas in ((720, 2), (940, 4), (2560, 5), (720, 2)):
+        for largura, colunas in ((800, 4), (1100, 5), (2560, 5), (800, 4)):
             with self.subTest(largura=largura):
                 janela.resize(largura, 700)
                 for _ in range(4):
                     self.qt.processEvents()
                 self.assertEqual(grade.colunas, colunas)
-                self.assertLessEqual(corpo.width(), pagina_teclado.LARGURA)
+                self.assertLessEqual(corpo.width(), janela.width())
                 self.assertEqual(pagina.findChild(QScrollArea).horizontalScrollBar().maximum(), 0)
         janela.close()
 
@@ -761,14 +761,65 @@ class InterfaceTests(unittest.TestCase):
             pagina.ouvir.click()  # ouvir na hora vale mesmo com a voz automática desligada
             self.assertEqual(len(pedidos), 2)
             pedidos.clear()
-            pagina.modelo.setCurrentIndex(pagina.modelo.findData('feminina'))
-            pagina.modelo.activated.emit(pagina.modelo.currentIndex())  # escolher já fala com a voz nova
+            pagina.modelo.botoes[list(voz.MODELOS).index('feminina')].click()  # escolher já fala com a voz nova
             self.assertEqual(pedidos[1][-1], str(voz.FRASES / 'feminina/80.ogg'))
             self.central.config.por('voz_modelo', 'apagada')
             self.assertEqual(self.central.voz.modelo, 'masculina')
         with patch.object(voz.shutil, 'which', return_value=None):
             self.central.voz.procurar(80)  # sem tocador, nada acontece
         self.central.janela.close()
+
+    def test_mesa_mostra_so_os_aparelhos_conhecidos_e_cabe_na_janela(self):
+        self.central.abrir()
+        janela = self.central.janela
+        inicio = janela.paginas['baterias']
+        self.qt.processEvents()
+        self.assertTrue(inicio.vazio.isVisible())
+        for chave, dados in (('fone', {'nivel': 80}), ('teclado', {'nivel': 62}), ('mouse', {'nivel': 45}), ('controle', {'faixa': 'cheia'})):
+            self.leitura(chave, **dados)
+        self.assertFalse(inicio.vazio.isVisible())
+        for tamanho in ((800, 500), (960, 1040), (1100, 780), (2560, 1400)):
+            with self.subTest(tamanho=tamanho):
+                janela.resize(*tamanho)
+                for _ in range(4):
+                    self.qt.processEvents()
+                areas = [peca.geometry() for peca in inicio.aparelhos.values()]
+                for i, area in enumerate(areas):
+                    self.assertTrue(inicio.rect().contains(area))
+                    self.assertFalse(any(area.intersects(outra) for outra in areas[i + 1:]))
+        inicio.aparelhos['mouse'].click()
+        self.assertIs(janela.pilha.currentWidget(), janela.paginas['mouse'])
+        janela.paginas['mouse'].voltar.click()
+        self.assertIs(janela.pilha.currentWidget(), inicio)
+        janela.close()
+
+    def test_partes_de_cada_aparelho_abrem_uma_por_vez(self):
+        for chave in ('fone', 'teclado', 'mouse'):
+            self.central.abrir(chave)
+            pagina = self.central.janela.paginas[chave]
+            for parte, *_ in pagina.partes:
+                with self.subTest(chave=chave, parte=parte):
+                    pagina.quadros[parte].click()
+                    self.assertEqual([nome for nome, peca in pagina.colunas.items() if peca.parentWidget().isVisible()], [parte])
+                    self.assertTrue(pagina.quadros[parte].isChecked())
+        self.central.janela.close()
+
+    def test_desenhos_acompanham_a_luz_e_apagam_com_o_aparelho(self):
+        from PySide6.QtCore import QByteArray
+        from PySide6.QtSvg import QSvgRenderer
+        from callas_perifericos import desenhos
+        for chave in desenhos.TAMANHOS:
+            aparelho = self.central.aparelhos[chave]
+            aceso, apagado = [], []
+            for ligado, lista in ((True, aceso), (False, apagado)):
+                self.leitura(chave, nivel=50, faixa='normal', ligado=ligado)
+                lista.append(self.central.desenho(chave))
+                self.assertTrue(QSvgRenderer(QByteArray(lista[0])).isValid(), aparelho.nome)
+            self.assertNotEqual(aceso, apagado)
+        self.leitura('mouse', nivel=50)
+        antes = self.central.desenho('mouse')
+        self.central.guardar_luz('mouse', 'ff0000')
+        self.assertNotEqual(self.central.desenho('mouse'), antes)
 
     def test_sobre_leva_ao_repositorio(self):
         from callas_perifericos import paginas

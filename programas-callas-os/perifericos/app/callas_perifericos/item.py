@@ -35,7 +35,7 @@ def imagens(icone):
 def png(icone):
     buffer = QBuffer()
     buffer.open(QIODevice.WriteOnly)
-    icone.pixmap(22, 22).save(buffer, 'PNG')
+    icone.pixmap(44, 44).save(buffer, 'PNG')
     return bytes(buffer.data())
 
 
