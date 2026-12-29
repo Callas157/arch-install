@@ -56,6 +56,10 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
   antigas, que ia repetida às escondidas, aparece agora com os passos que estão no mouse.
 - O quadro Teste aqui conta os cliques que chegam e avisa se o botão ainda faz Voltar ou Avançar. Ele só escuta a janela.
 - Na parte Macros, Aplicar no mouse fica ligado mesmo sem mudança, para gravar de novo se o mouse não ficou com a macro.
+- "Só dá um clique" era a libinput, não o mouse: abaixo de 25 ms ela toma o clique por defeito do botão e entrega um só, segurado até a
+  macro parar (`libinput-plugin-button-debounce.c`). O kernel recebia centenas. A Central grava `ModelBouncingKeys=1`, só para o X6,
+  em `/etc/libinput/local-overrides.quirks`; vale a partir do próximo início da sessão, e `sessao.py` avisa enquanto isso não ocorreu.
+  Medida feita no kernel ou no hidraw não mostra o que os programas recebem.
 - Medido no X6 dele em 2026-12-29, sem fio, só escutando: o modo `01` repete e para, com volta curta ou longa. A cópia guardada e o
   mouse não tinham a mesma macro.
 - Os desenhos são SVG feitos em `desenhos.py`, e a luz deles segue a última lida do aparelho ou escolhida no app (`luzes`, na

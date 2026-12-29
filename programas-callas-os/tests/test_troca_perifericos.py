@@ -110,6 +110,7 @@ class ProfileTests(ExtrasCase):
         self.assertTrue((self.x.AUTOSTART / 'solaar.desktop').is_file())
         # Removido pela Central: o Update não traz de volta, e instalar de novo desfaz essa escolha.
         self.x.PERIPHERALS_RULE = self.home / 'regra'
+        self.put('QUIRKS', self.home / 'quirks')
         self.x.remove_peripherals()
         self.x.provision_peripherals(False)
         self.assertFalse(self.x.PERIPHERALS.exists())
@@ -147,6 +148,7 @@ class SystemTests(ExtrasCase):
             self.put(name, tuple(root / path.relative_to('/') for path in getattr(self.x, name)))
         self.put('SOLAAR_RULE', root / 'solaar.rules')
         self.put('PERIPHERALS_RULE', root / 'perifericos.rules')
+        self.put('QUIRKS', root / 'local-overrides.quirks')
         for path in (*self.x.BATTERIES_SYSTEM[2:], *self.x.SOLAAR_SYSTEM, self.x.SOLAAR_RULE,
                      self.x.BATTERIES_SYSTEM[0] / 'a', self.x.BATTERIES_SYSTEM[1] / 'b'):
             self.x.write(path, 'x')
@@ -181,6 +183,7 @@ class SystemTests(ExtrasCase):
         self.x.root_callas_os('fulano')
         self.assertEqual([path for path in self.everything() if path.exists()], [])
         self.assertEqual(self.x.PERIPHERALS_RULE.read_text(), self.x.PERIPHERALS_RULES)
+        self.assertEqual(self.x.QUIRKS.read_text(), self.x.QUIRKS_BLOCK)
         self.assertEqual([argv[2] for argv in self.calls if argv[0] == 'runuser'], ['fulano', 'outra'])
         self.assertTrue(all(argv[-2:] == ['--callas-os', 'sem-solaar'] for argv in self.calls if argv[0] == 'runuser'))
         self.calls.clear()

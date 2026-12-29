@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import mouse, teclas
+from . import mouse, sessao, teclas
 from .desenhos import TAMANHOS, mouse as desenho_do_mouse
 from .paginas import Pagina
 from .visual import Chave, Cor, Cores, Desenho, Deslizante, Fluxo, Lista, SemRoda, botao, cartao, linha, opcoes, texto
@@ -427,6 +427,11 @@ class EditorMacro(QWidget):
             recado = 'Gravada no mouse. Se o botão não responder, clique em Aplicar no mouse para gravar de novo.'
         if macro and iguais:
             recado += f' O botão {" e o ".join(map(str, sorted(iguais)))} usa a mesma macro: mudar aqui muda lá também.'
+        if macro and any(codigo in teclas.CLIQUES and espera < sessao.MINIMO for codigo, _, espera in macro.passos) \
+                and (estado := sessao.cliques_rapidos()) != 'sim':
+            recado += ' Falta um passo: ' + (
+                'saia da sessão do computador e entre de novo, senão o sistema junta estes cliques rápidos em um só.' if estado == 'entrar'
+                else f'o sistema junta cliques com espera abaixo de {sessao.MINIMO} ms em um só. Atualize pela Central ou aumente a espera.')
         self.situacao.setText(recado)
 
     def passos(self, linhas=()):

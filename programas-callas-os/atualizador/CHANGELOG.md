@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.39 — 2026-12-29
+
+- **Clique automático do mouse**: o Linux tomava os cliques muito rápidos da macro por defeito do botão e juntava todos em um só. Agora o Attack Shark X6 fica fora desse filtro. Saia da sessão e entre de novo, ou reinicie o computador, uma vez para valer.
+- **Aviso na tela de macros**: enquanto falta entrar de novo na sessão, o Callas Periféricos avisa.
+
 ## 4.0.38 — 2026-12-29
 
 - **Tela de login e de bloqueio com visual novo, o Horizonte**: saiu a caixa que cobria o dragão. Agora a sua foto aparece sobre a linha de luz do lago, com o nome e a senha embaixo. Hora e data continuam no canto superior direito.

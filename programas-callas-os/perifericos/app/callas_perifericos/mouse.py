@@ -310,6 +310,8 @@ class Mouse(Aparelho):
         trocou = any(self.historico.get(chave) != antes.get(chave) for chave in ('confiavel', 'ritmo')) or \
             self.historico.get('cabo', [None])[0] != antes.get('cabo', [None])[0] or \
             bool(self.historico.get('uso')) != bool(antes.get('uso'))
+        if self.no_cabo and self.historico.get('relato') != dados[:5].hex():
+            self.historico['relato'], trocou = dados[:5].hex(), True  # para conferir depois o que o mouse informou no cabo
         if trocou or agora - self.salvo > 300:
             self.salvo = agora
             self.memoria.por('mouse_carga', self.historico)

@@ -241,6 +241,7 @@ class PeripheralsTests(ExtrasCase):
         super().setUp()
         self.put('PERIPHERALS_PACKAGE', ROOT / 'perifericos/callas-perifericos.tar.gz')
         self.put('PERIPHERALS_RULE', self.home / '71-callas-perifericos.rules')
+        self.put('QUIRKS', self.home / 'libinput/local-overrides.quirks')
         self.commands, self.elevated = [], []
         self.put('query', lambda argv, **options: self.commands.append([str(item) for item in argv]) or '')
         self.put('root', lambda *arguments: self.elevated.append(arguments))
@@ -258,7 +259,7 @@ class PeripheralsTests(ExtrasCase):
         self.assertEqual(self.elevated, [('--root-perifericos', 'on')])
         self.assertTrue(self.x.peripherals_version())
         # An update keeps the autostart choice, closes the old copy and asks no password again.
-        self.x.PERIPHERALS_RULE.write_text(self.x.PERIPHERALS_RULES)
+        self.x.root_peripherals('on')
         self.commands.clear(), self.elevated.clear()
         with patch.object(self.x, 'has_qt', return_value=True):
             self.x.install_peripherals(FEDORA)
@@ -279,6 +280,25 @@ class PeripheralsTests(ExtrasCase):
         with patch.object(self.x, 'has_qt', side_effect=[False, False, True]), patch.object(self.x, 'run') as run:
             self.assertEqual(self.x.peripherals_python(FEDORA), str(self.x.PERIPHERALS / 'venv/bin/python'))
             self.assertEqual(run.call_args.args[0][-1], 'PySide6-Essentials')
+
+    def test_fast_clicks_are_allowed_without_touching_the_entries_of_the_person(self):
+        own = '[Meu mouse]\nMatchName=Outro\nModelBouncingKeys=1\n'
+        self.x.write(self.x.QUIRKS, own)
+        self.assertFalse(self.x.peripherals_allowed())
+        self.x.root_peripherals('on')
+        self.assertTrue(self.x.peripherals_allowed())
+        text, date = self.x.QUIRKS.read_text(), self.x.QUIRKS.stat().st_mtime_ns
+        self.assertTrue(text.startswith(own))
+        self.assertEqual(text.count('ModelBouncingKeys=1'), 3)
+        self.x.root_peripherals('on')  # repeating does not change the date the app compares with the session
+        self.assertEqual((self.x.QUIRKS.read_text(), self.x.QUIRKS.stat().st_mtime_ns), (text, date))
+        self.x.root_peripherals('off')
+        self.assertEqual(self.x.QUIRKS.read_text(), own)
+        self.x.QUIRKS.unlink()
+        self.x.root_peripherals('on')
+        self.assertEqual(self.x.QUIRKS.read_text(), self.x.QUIRKS_BLOCK)
+        self.x.root_peripherals('off')
+        self.assertFalse(self.x.QUIRKS.exists())
 
     def test_rules_cover_only_the_known_interfaces(self):
         lines = self.x.PERIPHERALS_RULES.splitlines()

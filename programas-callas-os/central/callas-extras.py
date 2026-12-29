@@ -71,6 +71,13 @@ PERIPHERALS_RULES = ''.join(
     f'SUBSYSTEM=="hidraw", SUBSYSTEMS=="usb", ATTRS{{modalias}}=="usb:v{vendor}p{product}d*in{interface}", TAG+="uaccess"\n'
     for vendor, product, interface in (('1A2C', '8FFF', '00'), ('1A2C', 'A073', '00'), ('1D57', 'FA60', '02'),
                                        ('1D57', 'FA61', '02'), ('046D', '0AB5', '03')))
+# libinput takes the 10 ms clicks of a mouse macro for a worn button and delivers a single one. This is its own switch for
+# that, only for the X6 (receiver and cable). It is read when the session starts.
+QUIRKS = Path('/etc/libinput/local-overrides.quirks')
+QUIRKS_START, QUIRKS_END = '# Callas Periféricos: início', '# Callas Periféricos: fim'
+QUIRKS_BLOCK = '\n'.join((QUIRKS_START, *(
+    f'[Callas Attack Shark X6 {name}]\nMatchUdevType=mouse\nMatchBus=usb\nMatchVendor=0x1D57\nMatchProduct=0x{product}\n'
+    'ModelBouncingKeys=1\n' for name, product in (('receptor', 'FA60'), ('cabo', 'FA61'))), QUIRKS_END)) + '\n'
 PERIPHERALS_REFUSED = STATE / 'perifericos-removido'  # taken out by the person: Callas OS Update does not bring it back
 # Callas OS had Callas Baterias and Solaar where this app is now.
 BATTERIES_APPLET = 'br.com.callas.ordem-baterias'
@@ -1302,7 +1309,7 @@ def install_peripherals(platform):
     launcher, first = PERIPHERALS / 'callas-perifericos', not peripherals_version()
     deploy_peripherals(peripherals_python(platform))
     PERIPHERALS_REFUSED.unlink(missing_ok=True)
-    if not PERIPHERALS_RULE.is_file() or PERIPHERALS_RULE.read_text(encoding='utf-8') != PERIPHERALS_RULES:
+    if not peripherals_allowed():
         print('==> Liberando o acesso aos aparelhos' + password(' (pede a senha)'), flush=True)
         root('--root-perifericos', 'on')
     if first:
@@ -1318,7 +1325,7 @@ def remove_peripherals():
         query([str(launcher), '--sair'], optional=True)
         # Autostart off, and Callas Baterias and Solaar start again if the app had turned them off.
         query([str(launcher), '--desfazer'])
-    if PERIPHERALS_RULE.is_file():
+    if PERIPHERALS_RULE.is_file() or QUIRKS_START in quirks_text():
         root('--root-perifericos', 'off')
     for path in (PERIPHERALS_ENTRY, PERIPHERALS_ICON):
         path.unlink(missing_ok=True)
@@ -1328,7 +1335,38 @@ def remove_peripherals():
     print('Callas Periféricos removido. Suas macros continuam guardadas para uma nova instalação.')
 
 
+def quirks_text():
+    try:
+        return QUIRKS.read_text(encoding='utf-8')
+    except OSError:
+        return ''
+
+
+def peripherals_allowed():
+    return (PERIPHERALS_RULE.is_file() and PERIPHERALS_RULE.read_text(encoding='utf-8') == PERIPHERALS_RULES
+            and QUIRKS_BLOCK in quirks_text())
+
+
+def set_quirks(on):
+    """Only our block: the file is the one place libinput has for the person's own entries."""
+    before = quirks_text()
+    others = re.sub(f'{QUIRKS_START}.*?{QUIRKS_END}\n?', '', before, flags=re.S)
+    if on:
+        after = QUIRKS_BLOCK if not others.strip() else others.rstrip('\n') + '\n\n' + QUIRKS_BLOCK
+    else:
+        after = others.rstrip('\n') + '\n' if others.strip() else ''
+    if after == before or (on and QUIRKS_BLOCK in before):
+        return  # the date of the file tells the app whether the session already read it
+    if after:
+        write(QUIRKS, after)
+        if shutil.which('restorecon'):
+            query(['restorecon', str(QUIRKS)], optional=True)
+    else:
+        QUIRKS.unlink(missing_ok=True)
+
+
 def root_peripherals(action):
+    set_quirks(action == 'on')
     if action == 'on':
         write(PERIPHERALS_RULE, PERIPHERALS_RULES)
         if shutil.which('restorecon'):
@@ -1495,6 +1533,7 @@ def root_callas_os(user):
     homes = [Path(account.pw_dir) for account in profiles]
     if any((home / '.local/share/callas-perifericos/app').is_dir() for home in homes):
         write(PERIPHERALS_RULE, PERIPHERALS_RULES)
+        set_quirks(True)
     old = list(BATTERIES_SYSTEM)
     if leaving or not Path('/usr/bin/solaar').exists():
         old += SOLAAR_SYSTEM

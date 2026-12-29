@@ -993,6 +993,31 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(editor.atual.passos, [[4, True, 50], [4, False, 200], [5, True, 10], [5, False, 10]])
         editor.atual.verificar()
 
+    def test_aviso_quando_o_sistema_ainda_junta_os_cliques_rapidos(self):
+        from callas_perifericos import sessao
+        pasta = Path(self.central.config.arquivo).parent if hasattr(self.central.config, 'arquivo') else Path(tempfile.mkdtemp())
+        proc, quirks = pasta / 'proc', pasta / 'local-overrides.quirks'
+        (proc / '7').mkdir(parents=True)
+        (proc / 'stat').write_text('cpu 1\nbtime 1000\n')
+        (proc / '7/comm').write_text('kwin_wayland\n')
+        (proc / '7/stat').write_text('7 (kwin_wayland) S ' + '0 ' * 18 + str(50 * os.sysconf('SC_CLK_TCK')) + ' 0\n')
+        with patch.object(sessao, 'PROC', proc), patch.object(sessao, 'QUIRKS', quirks):
+            pagina, editor = self.abrir_macro()
+            editor.automatico()
+            self.assertIn('Atualize pela Central', editor.situacao.text())
+            quirks.write_text('[Callas Attack Shark X6 receptor]\n')
+            os.utime(quirks, (1060, 1060))  # gravado depois de a sessão começar
+            editor.situar()
+            self.assertIn('entre de novo', editor.situacao.text())
+            os.utime(quirks, (1040, 1040))
+            editor.situar()
+            self.assertNotIn('Falta um passo', editor.situacao.text())
+            quirks.unlink()
+            editor.espera.setValue(30)
+            editor.igualar()  # com 30 ms o sistema não junta os cliques
+            self.assertNotIn('Falta um passo', editor.situacao.text())
+        self.central.janela.close()
+
     def abrir_macro(self):
         self.central.abrir('mouse')
         pagina = self.central.janela.paginas['mouse']
