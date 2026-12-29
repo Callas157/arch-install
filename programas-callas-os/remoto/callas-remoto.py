@@ -51,7 +51,7 @@ WHEELS = {
     'aarch64': ('https://files.pythonhosted.org/packages/87/ce/f8bfcbffdda7a7d5d2aaf19839fcbeac5414b934b82c627add3875b22a96/iroh-2.0.0-py3-none-manylinux_2_28_aarch64.whl', '42489fbe94793e2b68cc941338a87504a682435ab0602882503e340fcf3aeb20'),
 }
 ALPN = b'callas-os/remoto/1'
-APP_VERSION = 1  # versionCode of callas-os.apk in this same folder of the repository
+APP_VERSION = 2  # versionCode of callas-os.apk in this same folder of the repository
 APP_URL = 'https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk'
 PAIRING_TIME = 10 * 60
 LARGEST = 64 * 1024  # of one message of the phone
@@ -901,8 +901,18 @@ class Visit:
                     await self.tell(t='pong')
                 case 'energia':
                     await self.power(order.get('a'))
-                case 'entrar':  # the program of 4.1.6 still has this button
-                    await self.tell(t='erro', texto='O computador está na tela de login. Digite a senha nele para entrar.')
+                case 'entrar':
+                    await self.login(order.get('senha'))
+
+    async def login(self, password):
+        """The password goes to the login screen, which checks it. It is never kept, shown or written anywhere."""
+        if self.environment or await asyncio.to_thread(session):
+            await self.introduce()
+        elif not isinstance(password, str):  # the program of 4.1.6 did not ask for it
+            await self.tell(t='erro', texto='Atualize o aplicativo para digitar a senha do Linux.')
+        else:
+            error = await asyncio.to_thread(administrator, 'senha', password)
+            await self.tell(t='senha', certa=not error, texto=error)
 
     async def power(self, action):
         if action not in ('desligar', 'reiniciar', 'suspender'):
@@ -924,17 +934,17 @@ class Visit:
                     self.hands.kill()
 
 
-def administrator(action):
+def administrator(action, typed=''):
     """Part of Callas OS that may do it without a password. '' when it worked."""
     try:
         done = subprocess.run(['sudo', '-n', '--', '/usr/bin/python3', '-I', str(EXTRAS.resolve()), '--root-remoto', action],
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
+                              input=typed, capture_output=True, text=True, timeout=18)
     except (OSError, subprocess.SubprocessError):
         return 'O computador não respondeu a tempo.'
     if done.returncode == 0:
         return ''
-    if (HERE / 'portable.json').is_file() or 'password' in done.stderr or 'senha' in done.stderr:
-        return 'Neste sistema isso pede a senha no próprio computador. No Callas OS funciona direto pelo celular.'
+    if (HERE / 'portable.json').is_file() or done.stderr.startswith('sudo:'):
+        return 'Neste sistema isso só pode ser feito no próprio computador. No Callas OS funciona pelo celular.'
     return (done.stderr.strip().splitlines() or ['Não foi possível.'])[-1]
 
 

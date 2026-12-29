@@ -7,10 +7,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -19,7 +22,7 @@ import android.widget.Space
 import android.widget.TextView
 import org.json.JSONObject
 
-/** A primeira tela: o computador está ligado? Então entrar nele. Está desligado? Então ligar. */
+/** A primeira tela: o computador está ligado? Então entrar nele, com a senha do Linux se ele parou no login. Está desligado? Então ligar. */
 class Principal : Activity(), Ligacao.Ouvinte {
     private lateinit var nome: TextView
     private lateinit var situacao: TextView
@@ -31,6 +34,8 @@ class Principal : Activity(), Ligacao.Ouvinte {
     private val relogio = Handler(Looper.getMainLooper())
     private var espera = ""          // "Ligando…", "Desligando…" ou "Entrando…"
     private var limite = 0L
+    private var senha: AlertDialog? = null
+    private var perguntou = false    // uma vez por conexão; depois disso, só pelo botão
 
     override fun onCreate(antes: Bundle?) {
         super.onCreate(antes)
@@ -85,17 +90,22 @@ class Principal : Activity(), Ligacao.Ouvinte {
     }
 
     override fun onStart() { super.onStart(); Ligacao.ouvintes += this; Ligacao.visivel(true); mudou() }
-    override fun onStop() { super.onStop(); Ligacao.ouvintes -= this; Ligacao.visivel(false) }
+    override fun onStop() {
+        super.onStop(); Ligacao.ouvintes -= this; Ligacao.visivel(false)
+        fecharSenha(); perguntou = false  // a senha pela metade não espera ninguém
+    }
 
     override fun mudou() {
         val estado = Ligacao.estado; val pc = Ligacao.pc
         val ligado = estado == Estado.LIGADO
+        val entrou = espera == ENTRANDO && ligado && pc.sessao
         if (espera == LIGANDO && ligado || espera == DESLIGANDO && estado == Estado.DESLIGADO ||
             espera == ENTRANDO && ligado && pc.sessao || espera.isNotEmpty() && System.currentTimeMillis() > limite) {
             if (espera == LIGANDO && !ligado) detalhe.text = "O computador não respondeu em três minutos. Confira se ele está na tomada e no cabo de rede."
             else detalhe.text = ""
             espera = ""
         }
+        if (!ligado || pc.sessao) { fecharSenha(); perguntou = false }
         nome.text = if (estado == Estado.SEM_PC) "Callas OS" else pc.nome
         val (frase, cor) = when {
             espera.isNotEmpty() -> espera to AZUL
@@ -103,13 +113,13 @@ class Principal : Activity(), Ligacao.Ouvinte {
             estado == Estado.PROCURANDO -> "Procurando…" to CINZA
             estado == Estado.DESLIGADO -> "●  Desligado ou sem internet" to CINZA
             pc.sessao -> "●  Ligado" to VERDE
-            else -> "●  Ligado, na tela de entrada" to VERDE
+            else -> "●  Ligado, na tela de login" to VERDE
         }
         situacao.text = frase; situacao.setTextColor(cor)
         grande.text = when {
             estado == Estado.SEM_PC -> "Ler o código do computador"
             ligado && pc.sessao -> "Ver a tela"
-            ligado -> "Entrar no sistema"
+            ligado -> "Digitar a senha do Linux"
             else -> "Ligar o computador"
         }
         val livre = espera.isEmpty() && estado != Estado.PROCURANDO
@@ -127,10 +137,14 @@ class Principal : Activity(), Ligacao.Ouvinte {
                 perguntar("Trocar de computador?", "Este celular deixa de controlar ${pc.nome}. Para voltar, leia o código dele de novo.", "Trocar") { Ligacao.esquecer(); detalhe.text = "" }
             }
         }
+        if (entrou) startActivity(Intent(this, Tela::class.java))
+        else if (ligado && !pc.sessao && espera.isEmpty() && !perguntou) pedirSenha()
     }
 
     override fun chegou(mensagem: JSONObject) {
         when (mensagem.optString("t")) {
+            "senha" -> if (mensagem.optBoolean("certa")) { esperar(ENTRANDO, 60); perguntarSessao() }
+                else { espera = ""; mudou(); pedirSenha(mensagem.optString("texto")) }
             "recusado", "erro" -> { espera = ""; mudou(); mostrar("Não deu certo", mensagem.optString("texto")) }
         }
     }
@@ -139,10 +153,45 @@ class Principal : Activity(), Ligacao.Ouvinte {
         when {
             Ligacao.estado == Estado.SEM_PC -> startActivityForResult(Intent(this, Leitor::class.java), LER)
             Ligacao.estado == Estado.LIGADO && Ligacao.pc.sessao -> startActivity(Intent(this, Tela::class.java))
-            Ligacao.estado == Estado.LIGADO -> { esperar(ENTRANDO, 60); Ligacao.dizer("entrar"); perguntarSessao() }
+            Ligacao.estado == Estado.LIGADO -> pedirSenha()
             else -> ligar()
         }
     }
+
+    /** A senha vai direto para a tela de login do computador, que confere. O aplicativo não a guarda. */
+    private fun pedirSenha(erro: String = "") {
+        if (isFinishing || senha != null) return
+        perguntou = true
+        val campo = EditText(this).apply {
+            hint = "Senha do Linux"; setTextColor(CLARO); setHintTextColor(CINZA); textSize = 17f; isSaveEnabled = false; maxLines = 1
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            typeface = android.graphics.Typeface.DEFAULT  // o tipo senha troca a letra
+            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                (if (android.os.Build.VERSION.SDK_INT >= 26) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0)
+            if (android.os.Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val moldura = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0)
+            if (erro.isNotEmpty()) addView(texto(erro, 14, VERMELHO, true).apply { setPadding(dp(4), 0, 0, dp(6)) })
+            addView(campo)
+        }
+        fun enviar() {
+            val digitada = campo.text.toString(); campo.text.clear(); fecharSenha()
+            if (digitada.isEmpty()) return
+            esperar(CONFERINDO, 25)
+            Ligacao.dizer("entrar", "senha" to digitada)
+        }
+        senha = AlertDialog.Builder(this).setTitle(Ligacao.pc.nome).setMessage("O computador está na tela de login. Digite a senha do Linux para entrar.")
+            .setView(moldura).setNegativeButton("Agora não", null).setPositiveButton("Entrar") { _, _ -> enviar() }
+            .setOnDismissListener { if (senha === it) senha = null }.create().apply {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)  // fica fora de capturas e dos aplicativos recentes
+                window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+            }
+        campo.setOnEditorActionListener { _, acao, _ -> if (acao == EditorInfo.IME_ACTION_GO) enviar(); true }
+        senha?.show(); campo.requestFocus()
+    }
+
+    private fun fecharSenha() { senha?.dismiss(); senha = null }
 
     private fun perguntarSessao() {
         relogio.postDelayed({ if (espera == ENTRANDO) { Ligacao.dizer("atualizar"); perguntarSessao() } }, 3000)
@@ -218,6 +267,7 @@ class Principal : Activity(), Ligacao.Ouvinte {
         const val LIGANDO = "Ligando…"
         const val DESLIGANDO = "Desligando…"
         const val REINICIANDO = "Reiniciando…"
+        const val CONFERINDO = "Conferindo a senha…"
         const val ENTRANDO = "Entrando…"
     }
 }

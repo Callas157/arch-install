@@ -2778,7 +2778,6 @@ def root_risemode(action):
 
 # --- Callas OS on the phone (remoto/callas-remoto.py) --------------------------
 
-
 def wake_on_lan(card, on):
     """The network card keeps listening with the computer off, now and after each start."""
     if not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', card) or not Path('/sys/class/net', card, 'device').exists():
@@ -2798,6 +2797,77 @@ def wake_on_lan(card, on):
         except OSError:
             if on:
                 raise RuntimeError('Esta placa de rede não liga o computador pelo cabo.') from None
+
+
+class WrongPassword(ValueError):
+    pass
+
+
+def login_screen():
+    """The door through which the login screen hands SDDM what was typed. /tmp belongs to everybody, so what counts is
+    who answers: only the SDDM of the system receives a password."""
+    import socket, struct
+    service = query(['systemctl', 'show', 'sddm', '-p', 'MainPID', '--value'], optional=True).strip()
+    if service in ('', '0'):
+        raise RuntimeError('A tela de login deste sistema não recebe a senha pelo celular. Digite no computador.')
+    for path in Path('/tmp').glob('sddm-*'):
+        if path.name.startswith('sddm-auth-'):
+            continue  # SDDM talking to its own helper
+        door = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        door.settimeout(14)
+        try:
+            door.connect(str(path))
+            pid, uid, _group = struct.unpack('3i', door.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if uid == 0 and pid == int(service):
+                return door
+        except OSError:
+            pass  # left by a login screen that ended
+        door.close()
+    raise RuntimeError('A tela de login ainda não abriu. Tente de novo em alguns segundos.')
+
+
+def login(user, password):
+    """Same as typing in the login screen: SDDM checks the password and opens the session. Without it, nothing opens."""
+    import struct
+    if not password or len(password) > 512 or not password.isprintable():
+        raise WrongPassword('Senha errada.')
+    plasma = [path for path in sorted(Path('/usr/share/wayland-sessions').glob('plasma*.desktop'))]
+    if not plasma:
+        raise RuntimeError('Não encontrei a sessão do Plasma.')
+    session = next((path for path in plasma if path.stem == 'plasma'), plasma[0])
+
+    def text(value):
+        data = value.encode('utf-16-be')
+        return struct.pack('>I', len(data)) + data
+    locked = False
+    with login_screen() as door, door.makefile('rb') as answers:
+        # src/common/Messages.h of SDDM: 1 is Login; in the session, 2 is Wayland.
+        door.sendall(struct.pack('>I', 1) + text(user) + text(password) + struct.pack('>I', 2) + text(str(session)))
+        try:
+            while len(head := answers.read(4)) == 4:
+                match int.from_bytes(head, 'big'):
+                    case 2:
+                        return
+                    case 3 if locked:
+                        raise RuntimeError('Muitas senhas erradas. O Linux bloqueou novas tentativas por alguns minutos.')
+                    case 3:
+                        raise WrongPassword('Senha errada.')
+                    case 4:
+                        size = int.from_bytes(answers.read(4), 'big')
+                        said = answers.read(size).decode('utf-16-be', 'replace') if size < 1 << 16 else ''
+                        locked = locked or bool(re.search(r'lock|bloque', said, re.I))
+                    case _:
+                        break
+        except TimeoutError:
+            pass
+    raise RuntimeError('A tela de login não respondeu. Tente de novo.')
+
+
+def root_login_session():
+    user = pwd.getpwuid(int(os.environ['SUDO_UID']))
+    if user.pw_uid < 1000:
+        raise ValueError('Usuário inválido.')
+    login(user.pw_name, sys.stdin.buffer.read(4096).decode())
 
 
 def root_remote(action, card=''):
@@ -2838,6 +2908,8 @@ def main(arguments):
                 root_peripherals(action)
             case ['--root-remoto', ('acordar' | 'padrao') as action, card]:
                 root_remote(action, card)
+            case ['--root-remoto', 'senha']:
+                root_login_session()
             case ['--root-remoto', ('desligar' | 'reiniciar' | 'suspender') as action]:
                 root_remote(action)
             case ['--root-callas-os', user]:

@@ -209,7 +209,7 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
             }
             "erro" -> { aviso.text = mensagem.optString("texto"); aviso.visibility = View.VISIBLE }
             "parou" -> { aviso.text = "A imagem parou. Tentando de novo…"; aviso.visibility = View.VISIBLE; toque.postDelayed({ if (ligado) ver() }, 2500) }
-            "sem-sessao" -> { aviso.text = "O computador está na tela de entrada."; aviso.visibility = View.VISIBLE }
+            "sem-sessao" -> { aviso.text = "O computador está na tela de login. Volte e digite a senha do Linux."; aviso.visibility = View.VISIBLE }
             "recusado" -> finish()
         }
     }

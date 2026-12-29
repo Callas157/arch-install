@@ -21,5 +21,11 @@ número dela (4 bytes) e, para cada quadro, tamanho, tipo (1 H.264, 2 JPEG) e se
 Mouse e teclado passam pela interface `org_kde_kwin_fake_input` do KWin, liberada só para uma cópia própria do Python.
 KWin 6.8 fecha a sessão quando alguém pede uma foto da tela sem placa de vídeo ativa: não tirar a checagem de `/dev/dri`.
 
+## Tela de login
+O serviço sobe antes do login, como usuário comum. **Nada abre a sessão sem a senha do Linux**: nunca usar a entrada automática
+do SDDM. O aplicativo pede a senha, `callas-extras.py --root-remoto senha` a recebe pela entrada padrão e entrega ao SDDM pelo
+mesmo caminho da tela de login (`src/common/Messages.h`, conferido na 0.21.0). Quem confere é o SDDM. A senha não vai para
+argumento, arquivo nem registro, e só é entregue depois de conferir que quem atende é o SDDM do sistema.
+
 ## Licenças
 iroh e iroh-ffi (MIT ou Apache 2.0), JNA (Apache 2.0 ou LGPL 2.1), Kotlin e kotlinx.coroutines (Apache 2.0), ZXing (Apache 2.0).

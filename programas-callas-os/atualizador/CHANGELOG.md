@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.2.2 — 2026-12-29
+
+- **Senha do Linux no celular**: com o computador parado na tela de login, o aplicativo Callas OS pede a senha do Linux. Quem confere é a própria tela de login: com a senha certa o KDE abre e o celular já mostra a tela. Com a errada, nada abre.
+- **Senha protegida**: ela não fica guardada no celular nem no computador e não aparece em nenhum registro. Muitas tentativas erradas bloqueiam novas tentativas por alguns minutos, como no próprio computador.
+- **Aplicativo novo**: abra o Callas OS no celular e toque em Atualizar este aplicativo.
+
 ## 4.2.1 — 2026-12-29
 
 - **Senha do login sempre obrigatória**: retirada a entrada pelo celular sem senha, que veio na 4.1.6. O computador liga e para na tela de login do KDE, também quando é ligado pelo celular. Ao atualizar, a permissão que permitia isso é removida de quem já tinha ativado.

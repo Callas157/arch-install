@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import struct
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -103,9 +105,9 @@ class AdministratorTests(unittest.TestCase):
         line = next(line for line in rules.splitlines() if '--root-remoto' in line)
         rule = re.compile(line.strip().removesuffix(', \\').partition(' ')[2])
         start = '-I /usr/local/lib/callas-update/callas-extras.py --root-remoto '
-        for good in ('desligar', 'reiniciar', 'suspender', 'acordar enp5s0', 'padrao enp5s0'):
+        for good in ('senha', 'desligar', 'reiniciar', 'suspender', 'acordar enp5s0', 'padrao enp5s0'):
             self.assertTrue(rule.search(start + good), good)
-        for bad in ('entrar', 'entrar root', 'acordar', 'acordar a b', 'acordar ../x', 'desligar; id', 'acordar ' + 'a' * 16):
+        for bad in ('entrar', 'senha x', 'acordar', 'acordar a b', 'acordar ../x', 'desligar; id', 'acordar ' + 'a' * 16):
             self.assertFalse(rule.search(start + bad), bad)
 
     def test_a_strange_card_is_refused_before_anything(self):
@@ -120,6 +122,58 @@ class AdministratorTests(unittest.TestCase):
             self.x.main(['--root-remoto', 'entrar'])
         for path in (ROOT / 'central/callas-extras.py', HELPER):
             self.assertNotIn('[Autologin]', path.read_text())
+
+
+    def sddm(self, *answers, real=True):
+        """A login screen that keeps what it receives and answers like SDDM; returns the outcome and what arrived."""
+        with tempfile.TemporaryDirectory() as folder:
+            path, got = Path(folder) / 'sddm-:0-abcdef', []
+            server = socket.socket(socket.AF_UNIX); self.addCleanup(server.close)
+            server.bind(str(path)); server.listen(1)
+
+            def serve():
+                door = server.accept()[0]
+                with door:
+                    got.append(door.recv(4096))
+                    if got[0]: door.sendall(b''.join(answers))
+            worker = threading.Thread(target=serve, daemon=True); worker.start()
+            pid = str(os.getpid()) if real else '1'
+            peer = struct.pack('3i', os.getpid(), 0, 0)
+            with patch.object(self.x, 'query', return_value=pid + '\n'), patch.object(Path, 'glob', lambda place, pattern: [
+                    path] if pattern == 'sddm-*' else [Path('/usr/share/wayland-sessions/plasma.desktop')]), \
+                    patch('socket.socket.getsockopt', lambda *_: peer, create=True):
+                try:
+                    self.x.login('ana', 'Senha-çá1')
+                    outcome = ''
+                except Exception as error:
+                    outcome = str(error)
+            worker.join(3)
+            return outcome, got[0]
+
+    @staticmethod
+    def said(text):
+        data = text.encode('utf-16-be')
+        return struct.pack('>II', 4, len(data)) + data
+
+    def test_sddm_checks_the_password(self):
+        right, wrong = struct.pack('>I', 2), struct.pack('>I', 3)
+        outcome, sent = self.sddm(right)
+        self.assertEqual(outcome, '')
+        self.assertEqual(sent[:4], struct.pack('>I', 1))
+        for piece in ('ana', 'Senha-çá1', '/usr/share/wayland-sessions/plasma.desktop'):
+            self.assertIn(piece.encode('utf-16-be'), sent)
+        self.assertEqual(self.sddm(wrong)[0], 'Senha errada.')
+        self.assertIn('bloqueou', self.sddm(self.said('The account is locked due to 3 failed logins.'), wrong)[0])
+        self.assertIn('não respondeu', self.sddm()[0])
+
+    def test_only_the_real_login_screen_receives_the_password(self):
+        outcome, sent = self.sddm(struct.pack('>I', 2), real=False)
+        self.assertIn('ainda não abriu', outcome); self.assertEqual(sent, b'')
+        with patch.object(self.x, 'login_screen') as screen:
+            for bad in ('', 'x' * 513, 'a\nb'):
+                with self.assertRaises(self.x.WrongPassword):
+                    self.x.login('ana', bad)
+        screen.assert_not_called()
 
 
 gui = load('remoto_gui', ROOT / 'atualizador/callas-update-gui.py')
