@@ -4356,7 +4356,7 @@ class ThemePreview(QWidget):
         room = area.adjusted(self.lean, 0, -self.lean, 0)
         if room.width() > 150:
             if self.login:
-                self.paint_lock(painter, area)
+                (self.paint_lock if PORTABLE else self.paint_horizon)(painter, area)
             else:
                 self.paint_window(painter, room, area)
                 self.paint_panel(painter, room, area)
@@ -4375,6 +4375,34 @@ class ThemePreview(QWidget):
         painter.restore()
         painter.setPen(QPen(QColor(255, 255, 255, 42), 1)); painter.setBrush(Qt.NoBrush)
         painter.drawPath(shape)
+
+    def paint_horizon(self, painter, area):
+        """The login of Callas OS: the same drawing as temas/sddm/Main.qml, reduced."""
+        light = QColor(self.accent)
+        clear = QColor(light); clear.setAlpha(0)
+        right = area.right() - self.lean - 18
+        room = QRectF(area.left(), area.top(), right - area.left(), area.height())
+        self.write(painter, QRectF(room.left(), area.top() + 14, room.width(), 34), '14:27', 28, Qt.AlignRight)
+        self.write(painter, QRectF(room.left(), area.top() + 46, room.width(), 16), 'terça-feira, 29 de dezembro', 11, Qt.AlignRight)
+        middle = area.center().x()
+        photo = min(26, area.height() * .065)
+        place = min(area.center().y() + .1965 * max(area.height(), area.width() * 941 / 1671), area.bottom() - photo - 62)
+        wide = min(area.width() - 2 * self.lean, 460) / 2
+        line = QLinearGradient(middle - wide, 0, middle + wide, 0)
+        for stop, color in ((0, clear), (.35, light), (.5, light.lighter(150)), (.65, light), (1, clear)):
+            line.setColorAt(stop, color)
+        painter.fillRect(QRectF(middle - wide, place - 1, wide * 2, 2), line)
+        painter.setPen(QPen(QColor('#e6f4fc'), 2)); painter.setBrush(self.tinted(1))
+        painter.drawEllipse(QPointF(middle, place), photo, photo)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor('#e6edf5'))
+        painter.drawEllipse(QPointF(middle, place - photo * .25), photo * .3, photo * .3)
+        painter.drawChord(QRectF(middle - photo * .55, place + photo * .15, photo * 1.1, photo * 1.1), 0, 180 * 16)
+        field = QRectF(middle - 62, place + photo + 22, 124, 24)
+        painter.fillRect(QRectF(field.left(), field.bottom(), field.width(), 1.5), light)
+        for dot in range(6):
+            painter.drawEllipse(QPointF(field.left() + 8 + dot * 9, field.center().y()), 2.2, 2.2)
+        painter.setBrush(light)
+        painter.drawEllipse(QPointF(field.right() - 10, field.center().y()), 8, 8)
 
     def paint_lock(self, painter, area):
         font = QFont(self.font())

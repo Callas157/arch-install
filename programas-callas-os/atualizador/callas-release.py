@@ -32,6 +32,7 @@ FILES = (
     "assets/logo/bazzite-kde-menu.svg",
     "programas-callas-os/temas/sddm/Main.qml",
     "programas-callas-os/temas/sddm/metadata.desktop",
+    "programas-callas-os/temas/sddm/montserrat.ttc",
     "programas-callas-os/atualizador/callas-appearance.py",
     "assets/login/background.png",
     "assets/login/callas-login-black.jpg",

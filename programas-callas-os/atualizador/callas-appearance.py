@@ -148,16 +148,34 @@ LOCK_MONITOR_EDITS = (
     ('                lockScreenUiVisible: lockScreenRoot.uiVisible\n',
      '                lockScreenUiVisible: lockScreenRoot.uiVisible || lockScreenRoot.callasOther\n'),
 )
-GLASS_LOCK_STYLE = """        // Callas Glass: decoration only; the native MainBlock handles unlocking.
+GLASS_LOCK_STYLE = """        // Callas Horizonte: decoration only; the native MainBlock handles unlocking.
+        CallasHorizonte {
+            id: callasHorizonte
+            anchors.fill: parent
+            shown: lockScreenRoot.uiVisible
+            own: mainStack.currentItem === mainBlock
+            block: mainBlock
+            session: sessionManagement
+            account: users.count ? users.get(0) : null
+            bottomRoom: footer.height
+        }
+
+        Binding {
+            target: mainStack
+            property: "y"
+            value: callasHorizonte.promptTop - mainStack.height / 2
+        }
+
         Column {
             id: clock
             property Item shadow: clockShadow
             property date now: new Date()
+            readonly property real unit: callasHorizonte.unit
             visible: config.alwaysShowClock && (lockScreenRoot.uiVisible || !config.hideClockWhenIdle)
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.margins: Kirigami.Units.gridUnit
-            spacing: Kirigami.Units.smallSpacing
+            anchors.topMargin: 34 * unit
+            anchors.rightMargin: 64 * unit
 
             Timer {
                 interval: 1000
@@ -170,46 +188,324 @@ GLASS_LOCK_STYLE = """        // Callas Glass: decoration only; the native MainB
                 anchors.right: parent.right
                 text: Qt.formatTime(clock.now, Qt.locale(), Locale.ShortFormat)
                 color: "#f5f5f5"
-                style: Text.Outline
-                styleColor: "#42000000"
-                font.pixelSize: Kirigami.Units.gridUnit * 2.65
+                font.family: callasHorizonte.face
+                font.pixelSize: 92 * clock.unit
+                font.weight: Font.Light
             }
 
             Text {
                 anchors.right: parent.right
-                text: clock.now.toLocaleDateString(Qt.locale(), Locale.LongFormat)
-                color: "#f5f5f5"
-                style: Text.Outline
-                styleColor: "#42000000"
-                font.pixelSize: Kirigami.Units.gridUnit * 0.9
+                text: clock.now.toLocaleDateString(Qt.locale("pt_BR"), "dddd, d 'de' MMMM")
+                color: "#cfd5db"
+                font.family: callasHorizonte.face
+                font.pixelSize: 22 * clock.unit
+                font.weight: Font.Medium
             }
         }
+        // Callas Horizonte: end.
+"""
+# What earlier versions wrote in the same place.
+OLD_LOCK_STYLE = re.compile(r'        // Callas Glass: decoration only.*?\n        Rectangle \{\n            id: callasUnlockCard\n'
+                            r'.*?\n        \}\n|        // Callas Horizonte: decoration only.*?// Callas Horizonte: end\.\n', re.S)
+LOCK_HORIZON = LOCKER_UI.with_name('CallasHorizonte.qml')
+# The same drawing as temas/sddm/Main.qml. The password field and its button stay the ones from KDE, only dressed.
+LOCK_HORIZON_QML = r"""import QtQuick
+import QtQuick.Controls as QQC2
+import QtQuick.Effects
+import QtQuick.Layouts
+import QtQuick.Shapes
+import org.kde.kirigami as Kirigami
+
+Item {
+    id: root
+
+    property bool shown: false
+    property bool own: true
+    property Item block
+    property var session
+    property var account
+    property real bottomRoom: 0
+
+    readonly property real unit: Math.min(width / 1920, height / 1080)
+    // The light of the lake in the Callas OS wallpapers; the photo rises from it.
+    readonly property real horizon: Math.min(
+        height / 2 + 0.1965 * Math.max(height, width * 941 / 1671), height - 250 * unit)
+    readonly property real promptTop: horizon + 108 * unit
+    readonly property color accent: Kirigami.Theme.highlightColor
+    readonly property color ink: "#f5f5f5"
+    readonly property string face: montserrat.status === FontLoader.Ready ? montserrat.name : Kirigami.Theme.defaultFont.family
+    readonly property bool graphicsEffects: GraphicsInfo.api !== GraphicsInfo.Software
+
+    FontLoader { id: montserrat; source: "file:///usr/share/sddm/themes/callas-glass/montserrat.ttc" }
+
+    function tint(strength) { return Qt.rgba(accent.r, accent.g, accent.b, strength) }
+
+    // If a KDE update changes these pieces, they keep the look of KDE and still work.
+    function dress() {
+        const box = block ? block.mainPasswordBox : null
+        if (!box) return
+        try {
+            box.background = fieldBackground.createObject(box)
+            box.color = Qt.binding(() => root.ink)
+            box.placeholderTextColor = "#bbbbc1"
+            box.font.family = Qt.binding(() => root.face)
+            box.font.weight = Font.Medium
+            box.font.pointSize = Qt.binding(() => Math.max(1, 21 * root.unit * 0.75))
+            // The eye follows the colours of the field.
+            box.Kirigami.Theme.inherit = false
+            box.Kirigami.Theme.textColor = "#f5f5f5"
+            box.leftPadding = Qt.binding(() => 46 * root.unit)
+            const row = box.parent, button = row.children[1], column = row.parent.parent
+            row.spacing = 0
+            column.Layout.maximumWidth = Qt.binding(() => 420 * root.unit)
+            button.background = buttonBackground.createObject(button, { control: button })
+            button.contentItem = buttonArrow.createObject(button)
+        } catch (error) { console.warn("Callas Horizonte:", error) }
+        // The photo, the name and these buttons are drawn here.
+        try { block.userList.opacity = 0; block.actionItemsVisible = false } catch (error) { }
+    }
+    Component.onCompleted: dress()
+
+    component Glyph: Item {
+        id: glyph
+        property color color: root.ink
+        required property string path
+        Shape {
+            width: 24
+            height: 24
+            transform: Scale { xScale: glyph.width / 24; yScale: glyph.height / 24 }
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: glyph.color
+                strokeWidth: 1.8
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathSvg { path: glyph.path }
+            }
+        }
+    }
+
+    Component {
+        id: fieldBackground
+        Rectangle {
+            id: field
+            implicitHeight: 60 * root.unit
+            radius: 12 * root.unit
+            gradient: Gradient {
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 1; color: "#73000000" }
+            }
+            Rectangle {
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
+                // Under the button too, as one line.
+                width: parent.width + parent.height
+                height: Math.max(1, 2 * root.unit)
+                color: root.accent
+            }
+            Glyph {
+                anchors.left: parent.left
+                anchors.leftMargin: 4 * root.unit
+                anchors.verticalCenter: parent.verticalCenter
+                width: 26 * root.unit
+                height: width
+                path: "M5 10 H19 V21 H5 Z M8 10 V7 A4 4 0 0 1 16 7 V10 M12 14 V17"
+            }
+        }
+    }
+    Component {
+        id: buttonBackground
+        Item {
+            id: disc
+            property Item control
+            Rectangle {
+                anchors.centerIn: parent
+                width: 42 * root.unit
+                height: width
+                radius: width / 2
+                color: !disc.control ? root.accent : disc.control.down ? Qt.darker(root.accent, 1.25)
+                       : disc.control.hovered ? Qt.lighter(root.accent, 1.2) : root.accent
+                border.width: disc.control && disc.control.visualFocus ? 2 : 0
+                border.color: root.ink
+            }
+        }
+    }
+    Component {
+        id: buttonArrow
+        Item {
+            Glyph {
+                anchors.centerIn: parent
+                width: 26 * root.unit
+                height: width
+                path: "M5 12 H19 M13 6 L19 12 L13 18"
+                color: "#06121a"
+            }
+        }
+    }
+
+    component Beam: Rectangle {
+        required property real strength
+        anchors.centerIn: beams
+        width: 1200 * root.unit
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: "transparent" }
+            GradientStop { position: 0.35; color: root.tint(strength) }
+            GradientStop { position: 0.5; color: Qt.lighter(root.tint(strength), 1.5) }
+            GradientStop { position: 0.65; color: root.tint(strength) }
+            GradientStop { position: 1; color: "transparent" }
+        }
+    }
+
+    Item {
+        anchors.fill: parent
+        opacity: root.shown ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Kirigami.Units.longDuration } }
 
         Rectangle {
-            id: callasUnlockCard
-            readonly property real unit: Kirigami.Units.gridUnit
-            readonly property color surface: Kirigami.Theme.backgroundColor
-            readonly property real avatarTop: mainStack.y + mainBlock.y + mainBlock.userList.y
-            readonly property real promptBottom: mainStack.y + mainBlock.y + mainBlock.height / 2 + unit * 8
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: Math.max(unit, avatarTop - unit)
-            width: Math.max(0, Math.min(parent.width - unit * 2, unit * 22))
-            height: Math.max(0, Math.min(parent.height - y - unit, promptBottom - y))
-            visible: lockScreenRoot.uiVisible && height > unit && mainStack.currentItem === mainBlock
-                && mainBlock.userList.visible && mainBlock.mainPasswordBox.visible
-            radius: unit * 1.4
-            border.width: 1
-            border.color: Kirigami.Theme.highlightColor
+            anchors.fill: parent
             gradient: Gradient {
-                GradientStop {
-                    position: 0
-                    color: Qt.rgba(callasUnlockCard.surface.r, callasUnlockCard.surface.g,
-                                   callasUnlockCard.surface.b, 0.94)
-                }
-                GradientStop { position: 1; color: "#ef0c0d13" }
+                GradientStop { position: 0.66; color: "transparent" }
+                GradientStop { position: 0.86; color: "#b0000000" }
+                GradientStop { position: 1; color: "#d8000000" }
             }
-
         }
+
+        Item {
+            id: beams
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: root.horizon
+            Beam { height: 22 * root.unit; strength: 0.07 }
+            Beam { height: 10 * root.unit; strength: 0.14 }
+            Beam { height: Math.max(1, 2 * root.unit); strength: 1 }
+        }
+
+        Item {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: root.horizon
+            visible: root.own
+
+            Shape {
+                id: halo
+                width: 300 * root.unit
+                height: width
+                anchors.centerIn: parent
+                ShapePath {
+                    strokeColor: "transparent"
+                    fillGradient: RadialGradient {
+                        centerX: halo.width / 2; centerY: centerX
+                        focalX: centerX; focalY: centerX
+                        centerRadius: halo.width / 2
+                        GradientStop { position: 0.42; color: root.tint(0.24) }
+                        GradientStop { position: 1; color: root.tint(0) }
+                    }
+                    PathRectangle { width: halo.width; height: halo.height }
+                }
+            }
+            Rectangle {
+                id: frame
+                anchors.centerIn: parent
+                width: 134 * root.unit
+                height: width
+                radius: width / 2
+                color: Qt.darker(Kirigami.Theme.backgroundColor, 1.25)
+                border.width: Math.max(2, 3 * root.unit)
+                border.color: Qt.tint(root.accent, "#d9ffffff")
+                Glyph {
+                    anchors.centerIn: parent
+                    width: 62 * root.unit
+                    height: width
+                    visible: photo.status !== Image.Ready
+                    path: "M8 7 A4 4 0 1 0 16 7 A4 4 0 1 0 8 7 M4 21 V18 Q4 13 12 13 Q20 13 20 18 V21 Z"
+                }
+                Image {
+                    id: photo
+                    anchors.fill: parent
+                    anchors.margins: Math.max(2, 3 * root.unit)
+                    source: root.account ? root.account.icon : ""
+                    mipmap: true
+                    fillMode: Image.PreserveAspectCrop
+                    visible: status === Image.Ready
+                    layer.enabled: visible && root.graphicsEffects
+                    layer.effect: MultiEffect { maskEnabled: true; maskSource: photoMask }
+                    Rectangle {
+                        id: photoMask
+                        anchors.fill: parent
+                        visible: false
+                        layer.enabled: root.graphicsEffects
+                        radius: width / 2
+                    }
+                }
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: frame.bottom
+                anchors.topMargin: 14 * root.unit
+                text: root.account ? root.account.realName : ""
+                textFormat: Text.PlainText
+                color: root.ink
+                font.family: root.face
+                font.pixelSize: 32 * root.unit
+                font.weight: Font.DemiBold
+                font.italic: true
+            }
+        }
+
+        component PowerButton: QQC2.AbstractButton {
+            id: control
+            required property string symbol
+            height: 48 * root.unit
+            leftPadding: 14 * root.unit
+            rightPadding: leftPadding
+            hoverEnabled: true
+            focusPolicy: Qt.TabFocus
+            background: Rectangle {
+                radius: 12 * root.unit
+                color: control.down || control.hovered ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                border.width: control.visualFocus ? 1 : 0
+                border.color: root.accent
+            }
+            contentItem: Row {
+                spacing: 12 * root.unit
+                Glyph {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 26 * root.unit
+                    height: width
+                    path: control.symbol
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: control.text
+                    color: root.ink
+                    font.family: root.face
+                    font.pixelSize: 18 * root.unit
+                    font.weight: Font.Medium
+                }
+            }
+        }
+        Row {
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.rightMargin: 50 * root.unit
+            anchors.bottomMargin: Math.max(42 * root.unit, root.bottomRoom + 6)
+            spacing: 12 * root.unit
+            visible: root.own
+            PowerButton {
+                visible: root.session && root.session.canSwitchUser
+                text: "Trocar usuário"
+                symbol: "M5 8 A4 4 0 1 0 13 8 A4 4 0 1 0 5 8 M2 21 Q2 14 9 14 Q16 14 16 21 M16 4 A4 4 0 0 1 16 12 M19 15 Q22 17 22 21"
+                onClicked: root.session.switchUser()
+            }
+            PowerButton {
+                visible: root.session && (root.session.canSuspend || root.session.canHibernate)
+                text: root.session && !root.session.canSuspend && root.session.canHibernate ? "Hibernar" : "Suspender"
+                symbol: "M15 3 A9 9 0 1 0 21 16 Q9 18 15 3 Z"
+                onClicked: root.session.canSuspend ? root.session.suspend() : root.session.hibernate()
+            }
+        }
+    }
+}
 """
 ICON_NOTICE_DELAY = .3
 DOLPHIN_LAUNCHER = Path('/usr/local/libexec/callas-dolphin')
@@ -392,14 +688,21 @@ def refresh_lock_style(root=Path('/')):
     if not path.is_file() or path.is_symlink():
         return False
     source = path.read_text(encoding='utf-8')
-    if GLASS_LOCK_STYLE in source and GLASS_LOCK_VISIBILITY in source:
+    horizon = root / LOCK_HORIZON.relative_to('/')
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if GLASS_LOCK_VISIBILITY in source and (GLASS_LOCK_STYLE in source or len(OLD_LOCK_STYLE.findall(source)) == 1):
+        # First the drawing: the page does not open without it.
+        atomic(horizon, LOCK_HORIZON_QML.encode())
+        if GLASS_LOCK_STYLE not in source:
+            atomic(path, OLD_LOCK_STYLE.sub(lambda _: GLASS_LOCK_STYLE, source).encode(), mode)
         return True
     if (source.count(NATIVE_LOCK_CLOCK) != 1 or source.count(NATIVE_WALLPAPER_FADER) != 1
             or source.count('            id: mainStack\n') != 1):
         return False
     themed = source.replace(NATIVE_LOCK_CLOCK, GLASS_LOCK_STYLE, 1)
     themed = themed.replace(NATIVE_WALLPAPER_FADER, GLASS_LOCK_VISIBILITY, 1)
-    atomic(path, themed.encode(), stat.S_IMODE(path.stat().st_mode))
+    atomic(horizon, LOCK_HORIZON_QML.encode())
+    atomic(path, themed.encode(), mode)
     return True
 
 
@@ -501,7 +804,7 @@ def provision_resources(stage, root):
     write_catalog(resources)
     provision_dolphin(stage, root)
     greeter = root / GREETER.relative_to('/')
-    for name in ('Main.qml', 'metadata.desktop'):
+    for name in ('Main.qml', 'metadata.desktop', 'montserrat.ttc'):
         atomic(greeter / name, (stage / name).read_bytes())
     name, accent, base, _ = THEMES['blue']
     original = (ASSETS / DARK_GREETER).as_uri()

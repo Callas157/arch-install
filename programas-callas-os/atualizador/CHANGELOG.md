@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.38 — 2026-12-29
+
+- **Tela de login e de bloqueio com visual novo, o Horizonte**: saiu a caixa que cobria o dragão. Agora a sua foto aparece sobre a linha de luz do lago, com o nome e a senha embaixo. Hora e data continuam no canto superior direito.
+- **Botões com nome**: no login, Suspender, Reiniciar e Desligar ficam no canto inferior direito. No bloqueio, ficam Trocar usuário e Suspender.
+- **A cor acompanha o tema** escolhido em Aparência, e a prévia da Central mostra o desenho novo.
+
 ## 4.0.37 — 2026-12-29
 
 - **Macros do mouse refeitas**: em Callas Periféricos, você monta a macro livremente, com apertar e soltar quantas vezes quiser. Dá para duplicar, mudar a ordem e trocar a espera de todos os passos de uma vez.

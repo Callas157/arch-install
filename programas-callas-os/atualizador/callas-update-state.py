@@ -16,7 +16,7 @@ STATE=Path('/var/lib/callas-os')
 DEPENDENCIES={
     'appearance': ('callas-appearance.py', 'callas-security.sh', 'callas-update-gui.py',
                    'callas-update-gui-install.py',
-                   'Main.qml', 'metadata.desktop', 'glass-art.py', 'callas-dolphin.py',
+                   'Main.qml', 'metadata.desktop', 'montserrat.ttc', 'glass-art.py', 'callas-dolphin.py',
                    'callas-dolphin-style.cpp', 'callas-dolphin-corners.cpp', 'callas-plasma-icon.png', 'callas-kde-menu.png',
                    'callas-kde-menu-black.png', 'bazzite-kde-menu.svg'),
     'storage':('callas-automount.py','callas-steam-libraries.py','callas-steam-libraries.desktop','callas-autostart.py'),

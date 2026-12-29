@@ -46,7 +46,9 @@ class AppearanceTests(unittest.TestCase):
         qml.write_text(native)
         self.assertTrue(appearance.refresh_lock_style(root))
         themed = qml.read_text()
-        self.assertIn('id: callasUnlockCard', themed)
+        self.assertIn('CallasHorizonte {', themed)
+        drawing = root / appearance.LOCK_HORIZON.relative_to('/')
+        self.assertEqual(drawing.read_text(), appearance.LOCK_HORIZON_QML)
         self.assertNotIn('WallpaperFader {', themed)
         self.assertNotIn('id: idleAccount', themed)
         self.assertIn('target: mainStack', themed)
@@ -54,6 +56,16 @@ class AppearanceTests(unittest.TestCase):
         self.assertIn('onExample: authenticator.respond(password)', themed)
         self.assertTrue(appearance.refresh_lock_style(root))
         self.assertEqual(qml.read_text(), themed)
+
+        # The card of earlier versions gives way to the new drawing, and what comes after it stays.
+        card = ('        // Callas Glass: decoration only; the native MainBlock handles unlocking.\n        Column {\n'
+                '            id: clock\n        }\n\n        Rectangle {\n            id: callasUnlockCard\n'
+                '            gradient: Gradient {\n            }\n\n        }\n')
+        drawing.unlink()
+        qml.write_text(themed.replace(appearance.GLASS_LOCK_STYLE, card))
+        self.assertTrue(appearance.refresh_lock_style(root))
+        self.assertEqual(qml.read_text(), themed)
+        self.assertTrue(drawing.is_file())
 
         qml.write_text('Plasma layout changed\n')
         self.assertFalse(appearance.refresh_lock_style(root))
@@ -404,7 +416,7 @@ class AppearanceTests(unittest.TestCase):
         for name in (appearance.BLUE_GREETER, appearance.LEGACY_BLACK_GREETER):
             legacy_login = ROOT / 'assets' / name
             shutil.copyfile(legacy_login, stage / legacy_login.name)
-        for name in ('Main.qml', 'metadata.desktop'):
+        for name in ('Main.qml', 'metadata.desktop', 'montserrat.ttc'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas/sddm' / name, stage / name)
         for name in ('glass-art.py', 'callas-dolphin.py', 'callas-dolphin-style.cpp', 'callas-dolphin-corners.cpp'):
             shutil.copyfile(ROOT / 'programas-callas-os/temas' / name, stage / name)
