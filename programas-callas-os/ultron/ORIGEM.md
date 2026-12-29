@@ -19,3 +19,6 @@ Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuá
   isso também é GPL-3.0. Precisa de placa NVIDIA. Sempre pede o sim e lembra que é só com a voz de quem deixou.
 - Na call (`chamada.py`) ele se apresenta como IA e só conversa: quem está lá não alcança ferramenta, arquivo nem dado do computador.
   Não ligar ferramentas ali.
+- Tudo dele fica em `Documentos/Ultron` (pedido do Callas): `Memoria`, `Vozes`, `Programa`, `Reconhecimento-de-voz`, `Troca-de-voz` e
+  `Registros`. Fora dela só a chave e o endereço da pasta, em `~/.config/callas-ultron`, para a chave não ir junto numa cópia. Remover
+  o Ultron pela Central mantém `Memoria` e `Vozes`.

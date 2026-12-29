@@ -7,9 +7,9 @@ import subprocess
 import sys
 from datetime import datetime
 
-from . import CONFIG, read_key
+from . import read_key, settle
 
-CONFIG.mkdir(parents=True, exist_ok=True)
+settle()
 
 from ultron import languages  # noqa: E402
 

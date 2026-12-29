@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import CONFIG, VOICES, audio, efeitos, som
+from . import LOGS, VOICES, audio, efeitos, som
 from .som import plain
 
 log = logging.getLogger('ultron.callas')
@@ -73,10 +73,16 @@ class Studio:
 
     def attach(self):
         """Discord e parecidos passam a gravar do microfone do Ultron. Devolve quantos estão nele."""
-        found = in_calls('source-outputs')
-        for item in found:
-            app_quietly(lambda item=item: som.pactl('move-source-output', item['id'], SOURCE))
-        return len(found)
+        ours = next((item['index'] for item in som.pactl('list', 'sources', data=True) if item['name'] == SOURCE), None)
+        for turn in range(6):  # com o PC ocupado, o sistema às vezes desfaz a troca: confere e insiste
+            found = in_calls('source-outputs')
+            away = [item for item in found if item['source'] != ours]
+            if not away:
+                break
+            for item in away:
+                app_quietly(lambda item=item: som.pactl('move-source-output', item['id'], SOURCE))
+            time.sleep(.3)
+        return len(found) - len(away)
 
     def close(self):
         with self.lock:
@@ -139,7 +145,7 @@ class Studio:
             self._stop()
             self._through(True)
             self.kind, self.name = kind, name
-            with open(CONFIG / 'microfone.log', 'w') as errors:
+            with open(LOGS / 'microfone.log', 'w') as errors:
                 process = self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True,
                                                           env=environment)
         watch = threading.Timer(limit, process.kill)

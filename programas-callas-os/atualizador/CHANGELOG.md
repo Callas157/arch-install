@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.49 — 2026-12-29
+
+- **Tudo do Ultron em uma pasta só**: programa, downloads, vozes e memória ficam em Documentos, na pasta Ultron, separados por nome. Ao atualizar, o que já existia vai para lá sozinho. Só a chave da NVIDIA fica fora, por segurança.
+- **Remover o Ultron não apaga quem ele é**: a memória e as vozes ficam guardadas na pasta para quando você instalar de novo.
+- **Voz trocada chega ao Discord com mais firmeza**: o Ultron confere se o Discord passou para a voz nova e tenta de novo se não passou.
+
 ## 4.0.48 — 2026-12-29
 
 - **Ultron copia a sua voz**: diga "copia a minha voz" e fale por 15 segundos. Ele passa a responder com ela. "Volta pra sua voz normal" desfaz.

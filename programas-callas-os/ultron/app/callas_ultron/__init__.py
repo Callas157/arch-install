@@ -6,14 +6,23 @@ do inglês. Tudo roda em um processo só, sem abrir porta na rede.
 """
 
 import os
+import shutil
 from pathlib import Path
 
-VERSION = '1.3.1'
+VERSION = '1.4.0'
 
-CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'callas-ultron'
-DATA = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share') / 'callas-ultron'
-KEYS = CONFIG / 'cloud-keys.env'
-VOICES = CONFIG / 'vozes'
+_SETTINGS = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'callas-ultron'
+# Tudo mora em uma pasta só, que a Central escolhe: Documentos/Ultron. O que tem milhares de arquivos fica em pastas
+# ocultas dentro dela, para a busca do Plasma não perder tempo ali.
+FOLDER = Path(os.environ.get('ULTRON_PASTA') or
+              Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share') / 'callas-ultron')
+PROGRAM = FOLDER / 'Programa'
+MODELS = FOLDER / 'Reconhecimento-de-voz'
+CHANGER = FOLDER / 'Troca-de-voz'
+VOICES = FOLDER / 'Vozes'
+LOGS = FOLDER / 'Registros'
+CONFIG = FOLDER / 'Memoria'  # o que ele lembra, o jeito dele e as escolhas da pessoa
+KEYS = _SETTINGS / 'cloud-keys.env'  # a chave fica fora: quem copiar a pasta para outro lugar não leva a senha junto
 
 # O OpenUltron lê estas escolhas ao ser importado.
 os.environ['OPENJARVIS_HOME'] = str(CONFIG)
@@ -22,9 +31,33 @@ for name, value in {
     'ULTRON_BRIEF_TIME': '',  # o resumo da manhã dele traz notícias da Índia
     'ULTRON_VOICE': 'pt-BR-AntonioNeural',
     'HF_HUB_DISABLE_TELEMETRY': '1',
-    'HF_HOME': str(DATA / 'modelos'),  # tudo na mesma pasta: desinstalar libera o disco
+    'HF_HOME': str(MODELS),
 }.items():
     os.environ.setdefault(name, value)
+
+
+def settle():
+    """Cria as pastas e traz o que uma versão antiga guardava em outro lugar."""
+    for folder in (CONFIG, VOICES, LOGS):
+        folder.mkdir(parents=True, exist_ok=True)
+    CONFIG.chmod(0o700)
+    if _SETTINGS.is_dir():
+        for item in list(_SETTINGS.iterdir()):
+            if item.name in ('cloud-keys.env', 'cloud-keys.novo', 'pasta'):
+                continue
+            if item.name == 'vozes':
+                for voice in item.iterdir():
+                    if not (VOICES / voice.name).exists():
+                        shutil.move(voice, VOICES / voice.name)
+                shutil.rmtree(item, ignore_errors=True)
+            elif item.suffix in ('.log', '.1'):
+                item.unlink()
+            elif not (CONFIG / item.name).exists():
+                shutil.move(item, CONFIG / item.name)
+    link = CONFIG / KEYS.name  # o OpenUltron procura a chave ao lado da memória
+    if not link.is_symlink():
+        link.unlink(missing_ok=True)
+        link.symlink_to(KEYS)
 
 
 def read_key():
@@ -40,7 +73,7 @@ def read_key():
 
 def save_key(value):
     """Só este usuário lê o arquivo, desde o primeiro instante."""
-    CONFIG.mkdir(parents=True, exist_ok=True)
+    KEYS.parent.mkdir(parents=True, exist_ok=True)
     others = []
     if KEYS.is_file():
         others = [line for line in KEYS.read_text(encoding='utf-8').splitlines()
@@ -53,5 +86,5 @@ def save_key(value):
 
 
 # Os programas que ele abre e os comandos que roda não herdam nem a chave nem as bibliotecas dele.
-for name in ('NVIDIA_API_KEY', 'PYTHONPATH'):
+for name in ('NVIDIA_API_KEY', 'PYTHONPATH', 'ULTRON_PASTA'):
     os.environ.pop(name, None)

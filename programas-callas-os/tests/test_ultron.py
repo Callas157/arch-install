@@ -210,25 +210,41 @@ class InstallTests(unittest.TestCase):
         self.x.install_ultron()
         self.assertEqual(self.x.ultron_version(), self.x.packaged_ultron())
         self.assertFalse([command for command in self.commands if 'sudo' in command[0]])
-        self.assertIn('callas-ultron/ultron"', self.x.ULTRON_ENTRY.read_text())
-        self.assertTrue(os.access(self.x.ULTRON / 'ultron', os.X_OK))
+        self.assertIn('Documentos/Ultron/Programa/ultron"', self.x.ULTRON_ENTRY.read_text())
+        self.assertTrue(os.access(self.x.ULTRON_PROGRAM / 'ultron', os.X_OK))
         self.assertTrue(self.x.ULTRON_ICON.is_file())
 
         # Atualizar com as mesmas bibliotecas não baixa tudo de novo, e guarda a voz imitada.
-        (self.x.ULTRON / 'imitador').mkdir()
+        for name in ('Troca-de-voz', 'Memoria', 'Vozes'):
+            (self.x.ULTRON / name).mkdir()
         self.commands.clear()
         with patch.object(self.x, 'query', return_value=''):
             self.x.install_ultron()
         self.assertEqual([command[-1] for command in self.commands], ['--preparar'])
-        self.assertTrue((self.x.ULTRON / 'imitador').is_dir())
+        self.assertTrue((self.x.ULTRON / 'Troca-de-voz').is_dir())
 
         key = self.home / 'config/callas-ultron/cloud-keys.env'
-        key.parent.mkdir(parents=True)
+        key.parent.mkdir(parents=True, exist_ok=True)
         key.write_text('')
         with patch.object(self.x, 'query', return_value=''):
             self.x.remove_ultron()
-        self.assertFalse(self.x.ULTRON.exists() or self.x.ULTRON_ENTRY.exists() or self.x.ULTRON_ICON.exists())
+        self.assertEqual({'Memoria', 'Vozes', 'LEIA-ME.txt'}, {item.name for item in self.x.ULTRON.iterdir()})
+        self.assertFalse( self.x.ULTRON_ENTRY.exists() or self.x.ULTRON_ICON.exists())
         self.assertTrue(key.is_file())
+
+    def test_the_folder_follows_the_documents_of_the_person(self):
+        (self.home / 'config').mkdir(exist_ok=True)
+        (self.home / 'config/user-dirs.dirs').write_text('XDG_DOCUMENTS_DIR="$HOME/Meus Documentos"\n')
+        self.assertEqual(self.home / 'Meus Documentos/Ultron', self.x.ultron_folder())
+        (self.home / 'config/user-dirs.dirs').write_text('XDG_DOCUMENTS_DIR="$HOME/"\n')
+        self.assertEqual(self.home / 'Documentos/Ultron', self.x.ultron_folder())
+
+    def test_what_an_older_version_left_moves_to_the_folder(self):
+        old = self.x.ULTRON_OLD
+        (old / 'modelos').mkdir(parents=True)
+        self.x.install_ultron()
+        self.assertTrue((self.x.ULTRON / 'Reconhecimento-de-voz').is_dir())
+        self.assertFalse(old.exists())
 
     def test_a_failed_download_leaves_no_half_installed_program(self):
         with patch.object(self.x, 'run', side_effect=RuntimeError('sem internet')), self.assertRaises(RuntimeError):

@@ -83,7 +83,43 @@ CURSOR_FOLDER = DATA / 'icons' / CURSOR
 CURSOR_LINK = HOME / '.icons' / CURSOR  # Plasma 6.8 does not list the ones of ~/.local/share/icons
 CURSOR_PACKAGE = HERE / 'callas-cursor-rgb.tar.gz'
 CURSOR_BEFORE = STATE / 'cursor-anterior.json'  # the pointer the person had, to give back on removal
-ULTRON = DATA / 'callas-ultron'  # a voz imitada e o reconhecimento de fala também moram aqui
+ULTRON_POINTER = CONFIG / 'callas-ultron/pasta'
+ULTRON_OLD = DATA / 'callas-ultron'  # until 4.0.48
+
+
+def ultron_folder():
+    """Everything of Ultron is in one folder the person can find: Documentos/Ultron."""
+    try:
+        chosen = Path(ULTRON_POINTER.read_text(encoding='utf-8').strip())
+        if chosen.is_absolute() and (chosen / 'Programa').is_dir():
+            return chosen
+    except OSError:
+        pass
+    try:
+        found = re.search(r'^XDG_DOCUMENTS_DIR="(.+)"', (CONFIG / 'user-dirs.dirs').read_text(encoding='utf-8'), re.M)
+        documents = Path(found[1].replace('$HOME', str(HOME))) if found else HOME
+    except OSError:
+        documents = HOME
+    if documents == HOME or not documents.is_absolute():
+        documents = HOME / ('Documents' if (HOME / 'Documents').is_dir() else 'Documentos')
+    return documents / 'Ultron'
+
+
+ULTRON = ultron_folder()
+ULTRON_PROGRAM = ULTRON / 'Programa'
+ULTRON_READ_ME = '''Esta é a pasta do Ultron. Tudo dele está aqui.
+
+Memoria                 O que ele lembra, o jeito dele com você e com a turma, e as suas escolhas. É o que faz ele ser ele.
+Vozes                   As amostras das vozes que você ensinou.
+Programa                O aplicativo.
+Reconhecimento-de-voz   O que ele usa para entender o que você fala.
+Troca-de-voz            O download grande das vozes copiadas. Só aparece quando você usa uma pela primeira vez.
+Registros               Anotações de erros, para descobrir problemas.
+
+Memoria e Vozes não dá para baixar de novo: são as duas que vale guardar em outro lugar.
+O resto volta sozinho ao instalar o Ultron pela Central.
+Não mude o nome nem o lugar destas pastas. A chave da NVIDIA não fica aqui, por segurança.
+'''
 ULTRON_PACKAGE = HERE / 'callas-ultron.tar.gz'
 ULTRON_ENTRY = APPLICATIONS / 'callas-ultron.desktop'
 ULTRON_ICON = DATA / 'icons/hicolor/scalable/apps/callas-ultron.svg'
@@ -1650,10 +1686,12 @@ def ultron_text(version):
 
 
 def ultron_version():
-    try:
-        return ultron_text((ULTRON / 'app/callas_ultron/__init__.py').read_text(encoding='utf-8'))
-    except OSError:
-        return ''
+    for folder in (ULTRON_PROGRAM, ULTRON_OLD):
+        try:
+            return ultron_text((folder / 'app/callas_ultron/__init__.py').read_text(encoding='utf-8'))
+        except OSError:
+            continue
+    return ''
 
 
 def packaged_ultron():
@@ -1663,14 +1701,14 @@ def packaged_ultron():
 
 def ultron_python(requirements):
     """Its own Python 3.12: a system update never leaves the voice libraries without a matching version."""
-    venv, mark = ULTRON / 'venv', ULTRON / 'venv/callas-pronto'
+    venv, mark = ULTRON_PROGRAM / '.venv', ULTRON_PROGRAM / '.venv/callas-pronto'
     digest = hashlib.sha256(requirements.read_bytes()).hexdigest()
     if mark.is_file() and mark.read_text(encoding='utf-8') == digest and (venv / 'bin/python').exists():
         return
     environment = {key: value for key, value in os.environ.items() if key not in ('PYTHONHOME', 'PYTHONPATH', 'VIRTUAL_ENV')}
     print('==> Baixando o Ultron (cerca de 400 MB)', flush=True)
-    with tempfile.TemporaryDirectory(prefix='.baixando-', dir=ULTRON) as scratch:
-        environment |= {'UV_CACHE_DIR': scratch + '/baixados', 'UV_PYTHON_INSTALL_DIR': str(ULTRON / 'python'),
+    with tempfile.TemporaryDirectory(prefix='.baixando-', dir=ULTRON_PROGRAM) as scratch:
+        environment |= {'UV_CACHE_DIR': scratch + '/baixados', 'UV_PYTHON_INSTALL_DIR': str(ULTRON_PROGRAM / '.python'),
                         'UV_PYTHON_PREFERENCE': 'only-managed', 'UV_NO_CONFIG': '1', 'UV_NO_PROGRESS': '1'}
         try:
             run([system_python(), '-m', 'venv', scratch + '/uv'], env=environment)
@@ -1691,39 +1729,53 @@ def ultron_python(requirements):
 def install_ultron():
     if not ULTRON_PACKAGE.is_file():
         raise RuntimeError('Atualize a Central para instalar o Ultron.')
-    first, launcher = not ultron_version(), ULTRON / 'ultron'
-    ULTRON.mkdir(parents=True, exist_ok=True)
+    first, launcher = not ultron_version(), ULTRON_PROGRAM / 'ultron'
+    ULTRON_PROGRAM.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(ULTRON).free < 4 * 1024 ** 3:
         raise RuntimeError('O Ultron precisa de 4 GB livres no disco para instalar.')
     with tempfile.TemporaryDirectory(prefix='callas-ultron-') as scratch:
         extract(ULTRON_PACKAGE, Path(scratch))
-        if launcher.is_file():
-            query([str(launcher), '--sair'], optional=True)
+        close_ultron()
+        models = ULTRON / 'Reconhecimento-de-voz'
+        if (ULTRON_OLD / 'modelos').is_dir() and not models.exists():
+            shutil.move(ULTRON_OLD / 'modelos', models)
         ultron_python(Path(scratch) / 'app/requirements.txt')
         new = Path(scratch) / 'app'
         print('==> Preparando o reconhecimento de voz (cerca de 540 MB na primeira vez)', flush=True)
-        run([str(ULTRON / 'venv/bin/python'), '-m', 'callas_ultron', '--preparar'],
-            env={**os.environ, 'PYTHONPATH': f'{new}:{new}/openultron', 'PYTHONDONTWRITEBYTECODE': '1'})
-        replace_folder(new, ULTRON / 'app')
-    write(launcher, f'#!/bin/sh\nexport PYTHONPATH="{ULTRON}/app:{ULTRON}/app/openultron"\n'
-                    f'exec "{ULTRON}/venv/bin/python" -m callas_ultron "$@"\n', 0o755)
+        run([str(ULTRON_PROGRAM / '.venv/bin/python'), '-m', 'callas_ultron', '--preparar'],
+            env={**os.environ, 'ULTRON_PASTA': str(ULTRON), 'PYTHONPATH': f'{new}:{new}/openultron', 'PYTHONDONTWRITEBYTECODE': '1'})
+        replace_folder(new, ULTRON_PROGRAM / 'app')
+    write(launcher, f'#!/bin/sh\nexport ULTRON_PASTA="{ULTRON}"\nexport PYTHONPATH="{ULTRON_PROGRAM}/app:{ULTRON_PROGRAM}/app/openultron"\n'
+                    f'exec "{ULTRON_PROGRAM}/.venv/bin/python" -m callas_ultron "$@"\n', 0o755)
     write(ULTRON_ENTRY, '[Desktop Entry]\nType=Application\nName=Ultron\nComment=Assistente de voz que ouve, responde e mexe no '
                         f'computador\nExec="{launcher}"\nIcon=callas-ultron\nTerminal=false\nCategories=Utility;\n'
                         'Keywords=assistente;voz;ia;microfone;\nStartupWMClass=callas-ultron\n')
-    write(ULTRON_ICON, (ULTRON / 'app/callas_ultron/callas-ultron.svg').read_bytes())
+    write(ULTRON_ICON, (ULTRON_PROGRAM / 'app/callas_ultron/callas-ultron.svg').read_bytes())
+    write(ULTRON / 'LEIA-ME.txt', ULTRON_READ_ME)
+    write(ULTRON_POINTER, str(ULTRON) + '\n')
+    if ULTRON_AUTOSTART.is_file():
+        text = ULTRON_AUTOSTART.read_text(encoding='utf-8')
+        write(ULTRON_AUTOSTART, re.sub(r'^Exec="[^"]+"', lambda _: f'Exec="{launcher}"', text, flags=re.M))
+    shutil.rmtree(ULTRON_OLD, ignore_errors=True)
     refresh_menu()
     print('Ultron instalado. Abra e cole a sua chave gratuita da NVIDIA para começar.' if first else 'Ultron atualizado. Abra de novo para usar.')
 
 
+def close_ultron():
+    for launcher in (ULTRON_PROGRAM / 'ultron', ULTRON_OLD / 'ultron'):
+        if launcher.is_file():
+            query([str(launcher), '--sair'], optional=True)
+
+
 def remove_ultron():
-    launcher = ULTRON / 'ultron'
-    if launcher.is_file():
-        query([str(launcher), '--sair'], optional=True)
-    for path in (ULTRON_ENTRY, ULTRON_ICON, ULTRON_AUTOSTART):
+    close_ultron()
+    for path in (ULTRON_ENTRY, ULTRON_ICON, ULTRON_AUTOSTART, ULTRON_POINTER):
         path.unlink(missing_ok=True)
-    shutil.rmtree(ULTRON, ignore_errors=True)
+    # The memory and the voices cannot be downloaded again: they stay for a new installation.
+    for folder in (ULTRON_PROGRAM, ULTRON / 'Reconhecimento-de-voz', ULTRON / 'Troca-de-voz', ULTRON / 'Registros', ULTRON_OLD):
+        shutil.rmtree(folder, ignore_errors=True)
     refresh_menu()
-    print('Ultron removido. A sua chave e as vozes continuam guardadas para uma nova instalação.')
+    print('Ultron removido. A memória e as vozes dele continuam em Documentos, na pasta Ultron, para uma nova instalação.')
 
 
 def clock(*arguments):
@@ -1744,7 +1796,7 @@ NOTICES = {
     'cursor-rgb': '',  # Nothing to warn about: one click installs and applies.
     'perifericos': 'O ícone fica ao lado do relógio e inicia com o sistema. Funciona com Logitech G733, Attack Shark X6, '
                    'FreeWolf F75 e controle Xbox no receptor USB.' + password(' A senha é pedida para liberar o acesso aos aparelhos.'),
-    'ultron': 'Ocupa cerca de 2 GB. Ao abrir, ele pede uma chave gratuita da NVIDIA, que é a IA que responde. '
+    'ultron': 'Ocupa cerca de 2 GB, tudo em Documentos, na pasta Ultron. Ao abrir, ele pede uma chave gratuita da NVIDIA, que é a IA que responde. '
               'O que você fala vira texto neste computador; o texto, os arquivos e registros que ele ler e a foto da tela, quando você pedir, '
               'vão para a NVIDIA. A voz dele usa o serviço da Microsoft.',
     'nvibrant': 'As cores ficam mais vivas na hora e a cada início do sistema. A intensidade é ajustada em Configurar.',

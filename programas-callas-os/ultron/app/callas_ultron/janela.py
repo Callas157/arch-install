@@ -14,7 +14,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
-from . import DATA, read_key, save_key
+from . import LOGS, PROGRAM, read_key, save_key, settle
 
 SOCKET = f'callas-ultron-{os.getuid()}'
 KEY_PAGE = 'https://build.nvidia.com/settings/api-keys'
@@ -727,7 +727,7 @@ def set_autostart(on):
     if on:
         AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
         AUTOSTART.write_text('[Desktop Entry]\nType=Application\nName=Ultron\nIcon=callas-ultron\n'
-                             f'Exec="{DATA / "ultron"}" --bandeja\nX-KDE-autostart-after=panel\n', encoding='utf-8')
+                             f'Exec="{PROGRAM / "ultron"}" --bandeja\nX-KDE-autostart-after=panel\n', encoding='utf-8')
     else:
         AUTOSTART.unlink(missing_ok=True)
 
@@ -746,10 +746,9 @@ def main():
     import logging
     from logging.handlers import RotatingFileHandler
 
-    from . import CONFIG
-    CONFIG.mkdir(parents=True, exist_ok=True)
+    settle()
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s',
-                        handlers=[RotatingFileHandler(CONFIG / 'ultron.log', maxBytes=500_000, backupCount=1, encoding='utf-8')])
+                        handlers=[RotatingFileHandler(LOGS / 'ultron.log', maxBytes=500_000, backupCount=1, encoding='utf-8')])
     for noisy in ('httpx', 'httpcore', 'faster_whisper'):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     app = QApplication(sys.argv)

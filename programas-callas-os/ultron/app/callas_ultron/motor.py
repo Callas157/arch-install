@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import CONFIG, DATA, VOICES, cerebro, chamada, fala, ferramentas, microfone, som
+from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, cerebro, chamada, fala, ferramentas, microfone, som
 from . import audio as audio_pc
 
 desktop = cerebro.desktop
@@ -45,7 +45,7 @@ def save_settings(settings):
 class Imitator:
     """O processo que fala com a voz imitada. Sai da placa de vídeo depois de um tempo parado."""
 
-    FOLDER = DATA / 'imitador'
+    FOLDER = CHANGER
     IDLE = 600
     CHANGER = '51383efd921027683c89e5348211d93ff12ac2a8'  # a versão do Seed-VC que troca a voz ao vivo
 
@@ -60,7 +60,7 @@ class Imitator:
         threading.Thread(target=self._rest, daemon=True, name='ultron-imitador').start()
 
     def python(self):
-        return self.FOLDER / 'venv/bin/python'
+        return self.FOLDER / '.venv/bin/python'
 
     def installed(self):
         return (self.FOLDER / 'pronto').is_file() and self.python().is_file()
@@ -74,8 +74,8 @@ class Imitator:
     def environment(self):
         # Sem o PYTHONPATH do aplicativo: aqui o Python e as bibliotecas são outros.
         keep = {name: value for name, value in os.environ.items() if name not in ('PYTHONPATH', 'PYTHONHOME', 'NVIDIA_API_KEY')}
-        return {**keep, 'HF_HOME': str(self.FOLDER / 'modelo'), 'PYTHONNOUSERSITE': '1',
-                'UV_CACHE_DIR': str(self.FOLDER / 'baixados'), 'UV_PYTHON_INSTALL_DIR': str(DATA / 'python')}
+        return {**keep, 'HF_HOME': str(self.FOLDER / 'Modelos'), 'PYTHONNOUSERSITE': '1',
+                'UV_CACHE_DIR': str(self.FOLDER / '.baixados'), 'UV_PYTHON_INSTALL_DIR': str(PROGRAM / '.python')}
 
     def install(self):
         """Uma parte por vez; a pessoa pode continuar conversando."""
@@ -92,7 +92,7 @@ class Imitator:
                 raise RuntimeError('Reinstale o Ultron pela Central.')
             script = str(Path(__file__).with_name('imitador.py'))
             for text, command in (
-                    ('Baixando o imitador de voz (parte 1 de 2)', [uv, 'venv', '--quiet', '--clear', '--python', '3.11', str(self.FOLDER / 'venv')]),
+                    ('Baixando o imitador de voz (parte 1 de 2)', [uv, 'venv', '--quiet', '--clear', '--python', '3.11', str(self.FOLDER / '.venv')]),
                     ('Baixando o imitador de voz (parte 1 de 2)', [uv, 'pip', 'install', '--quiet', '--python', str(self.python()),
                                                                    'chatterbox-tts==0.1.7', 'setuptools<81']),
                     ('Baixando o imitador de voz (parte 2 de 2)', [str(self.python()), script, '--baixar'])):
@@ -134,7 +134,7 @@ class Imitator:
             self._done()
 
     def _done(self):
-        shutil.rmtree(self.FOLDER / 'baixados', ignore_errors=True)
+        shutil.rmtree(self.FOLDER / '.baixados', ignore_errors=True)
         self.busy = False
         self.notify('')
 
@@ -143,7 +143,7 @@ class Imitator:
         if self.process and self.process.poll() is None or not self.installed():
             return
         self.ready, self.used = False, time.time()
-        errors = open(CONFIG / 'imitador.log', 'w')  # noqa: SIM115 -- vive com o processo
+        errors = open(LOGS / 'imitador.log', 'w')  # noqa: SIM115 -- vive com o processo
         self.process = subprocess.Popen(
             [str(self.python()), '-u', str(Path(__file__).with_name('imitador.py'))], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=errors, text=True, bufsize=1, env=self.environment())

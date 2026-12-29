@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ultron.server import assistant_tools, pc_control
 
-from . import CONFIG, VOICES, audio, sistema, som
+from . import CONFIG, FOLDER, VOICES, audio, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
@@ -277,7 +277,8 @@ def find_file(name, folder='', kinds=None):
         found = []
         for base, folders, files in os.walk(place):
             depth = len(Path(base).relative_to(place).parts)
-            folders[:] = [] if depth >= 2 else [item for item in folders if not item.startswith('.') and item not in assistant_tools._SKIP_DIRS]
+            folders[:] = [] if depth >= 2 else [item for item in folders if not item.startswith('.')
+                                                and item not in assistant_tools._SKIP_DIRS and Path(base) / item != FOLDER]
             found += [Path(base) / item for item in files if not item.startswith('.')
                       and (not kinds or Path(item).suffix.lower() in kinds)
                       and all(word in som.plain(item) for word in words)]

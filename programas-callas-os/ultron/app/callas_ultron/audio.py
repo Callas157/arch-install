@@ -121,7 +121,7 @@ def streams(which='sink-inputs'):
         label = title if title and set(plain(title).split()) - _DULL else binary or title
         volume = [int(channel['value_percent'].rstrip('%')) for channel in (stream.get('volume') or {}).values()]
         found.append(dict(id=str(stream['index']), label=re.sub(r'\.exe$', '', label[:1].upper() + label[1:]), names=[plain(name) for name in names if name],
-                          keys=keys, pid=pid, volume=volume[0] if volume else 100, mute=bool(stream.get('mute')), sink=stream.get('sink')))
+                          keys=keys, pid=pid, volume=volume[0] if volume else 100, mute=bool(stream.get('mute')), sink=stream.get('sink'), source=stream.get('source')))
     return found
 
 
