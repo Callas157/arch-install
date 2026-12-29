@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.1.6 — 2026-12-29
+
+- **Callas OS no celular**: aplicativo Android com o escudo da Central. Mostra a tela do computador, move o mouse, clica, digita, desliga, reinicia e suspende, no Wi-Fi ou no 4G. Fica em Monitores e janelas, na aba nova Celular, com o código para baixar e o código para parear.
+- **Ligar à distância**: no Wi-Fi de casa o aplicativo liga o computador direto pelo cabo de rede. Na rua, pela Alexa: a aba mostra o endereço MAC pronto para copiar e o passo a passo.
+- **Desligado até você ativar**: nenhum celular alcança o computador antes disso. O código de parear vale uma vez, por 10 minutos, e cada celular pode ser removido na mesma aba.
+- **Entrar pelo celular**: se o computador acabou de ligar e está na tela de senha, o celular pareado abre o sistema. No Callas OS, sem pedir senha.
+
 ## 4.1.5 — 2026-12-29
 
 - **Barra de download nova**: porcentagem, velocidade em MB/s, quanto já baixou, quanto falta e um gráfico do último minuto. Aparece no Histórico, e a aba Programas mostra os mesmos números.

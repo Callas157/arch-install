@@ -1,0 +1,437 @@
+package io.github.callas157.remoto
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.hypot
+
+/** A tela do computador. O dedo é o mouse, como no touchpad de um notebook. */
+class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
+    private lateinit var imagem: TextureView
+    private lateinit var toque: Toque
+    private lateinit var barra: LinearLayout
+    private lateinit var teclas: HorizontalScrollView
+    private lateinit var aviso: TextView
+    private lateinit var voltar: View
+    private lateinit var botaoMonitor: View
+    private val presas = LinkedHashMap<String, TextView>()   // Ctrl, Alt… esperando a próxima tecla
+    private var video: Video? = null
+    private var superficie: Surface? = null
+    private var monitor = ""
+    private var nivel = -1                                    // -1 é automática
+    private var larguraPc = 1920
+    private var alturaPc = 1080
+
+    override fun onCreate(antes: Bundle?) {
+        super.onCreate(antes)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val area = FrameLayout(this)
+        imagem = TextureView(this).apply { surfaceTextureListener = this@Tela; pivotX = 0f; pivotY = 0f }
+        toque = Toque(this, imagem)
+        area.addView(imagem, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        area.addView(toque, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        aviso = texto("Abrindo a tela…", 16, CLARO).apply { gravity = Gravity.CENTER; setPadding(dp(40), 0, dp(40), 0) }
+        area.addView(aviso, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+
+        teclas = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; visibility = View.GONE; addView(fazerTeclas()) }
+        // Ao lado, na sobra entre a tela do PC (16:9) e a do celular (20:9): não cobre a barra de tarefas.
+        barra = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = fundo(0xE60E141B.toInt(), BORDA, 14); setPadding(dp(2), dp(3), dp(2), dp(3)) }
+        fun opcao(traco: Traco, nome: String, acao: () -> Unit) = Icone(this, traco).apply {
+            setPadding(dp(10), dp(10), dp(10), dp(10)); contentDescription = nome; background = fundo(0, 0, 10); isClickable = true
+            if (Build.VERSION.SDK_INT >= 26) tooltipText = nome
+            setOnClickListener { acao() }
+        }.also { barra.addView(it, LinearLayout.LayoutParams(dp(46), dp(45))) }
+        opcao(Traco.VOLTAR, "Sair da tela") { finish() }
+        opcao(Traco.TECLADO, "Teclado") { toque.teclado() }
+        opcao(Traco.TECLAS, "Teclas do computador") { teclas.visibility = if (teclas.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
+        opcao(Traco.DIREITO, "Botão direito") { toque.clicar(2) }
+        botaoMonitor = opcao(Traco.MONITOR, "Trocar de monitor") { trocarMonitor() }
+        opcao(Traco.QUALIDADE, "Qualidade da imagem") { escolherQualidade() }
+        opcao(Traco.MENOS, "Esconder a barra") { mostrarBarra(false) }
+        voltar = Icone(this, Traco.MOSTRAR).apply {
+            setPadding(dp(6), dp(12), dp(6), dp(12)); background = fundo(0xB30E141B.toInt(), BORDA, 12); contentDescription = "Mostrar a barra"
+            visibility = View.GONE; setOnClickListener { mostrarBarra(true) }
+        }
+        val lado = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(barra) }
+        area.addView(lado, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(8) })
+        area.addView(voltar, FrameLayout.LayoutParams(dp(30), dp(56), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(4) })
+        area.addView(teclas, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = dp(6); rightMargin = dp(66); leftMargin = dp(8) })
+        raiz.addView(area, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        margens(raiz, true) { aberto -> toque.escrevendo = aberto; toque.arrumar() }
+        setContentView(raiz)
+    }
+
+    private fun mostrarBarra(sim: Boolean) {
+        barra.visibility = if (sim) View.VISIBLE else View.GONE
+        voltar.visibility = if (sim) View.GONE else View.VISIBLE
+        if (!sim) teclas.visibility = View.GONE
+    }
+
+    private fun fazerTeclas() = LinearLayout(this).apply {
+        val nomes = listOf("Esc" to "esc", "Tab" to "tab", "Ctrl" to "ctrl", "Alt" to "alt", "Shift" to "shift", "Super" to "super",
+            "←" to "esquerda", "↑" to "cima", "↓" to "baixo", "→" to "direita", "Enter" to "enter", "Del" to "delete", "Home" to "home", "End" to "end",
+            "PgUp" to "pgup", "PgDn" to "pgdn", "Print" to "print") + (1..12).map { "F$it" to "f$it" }
+        for ((titulo, tecla) in nomes) {
+            val chave = texto(titulo, 14, CLARO, true).apply {
+                gravity = Gravity.CENTER; background = fundo(0xE60E141B.toInt(), BORDA, 9); setPadding(dp(13), dp(9), dp(13), dp(9)); minWidth = dp(44)
+                setOnClickListener { if (tecla in setOf("ctrl", "alt", "shift", "super")) prender(tecla, this) else teclar(tecla) }
+            }
+            addView(chave, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { leftMargin = dp(3); rightMargin = dp(3) })
+        }
+    }
+
+    /** Ctrl, Alt, Shift e Super valem para a próxima tecla. Tocada de novo, vai sozinha: Super abre o menu. */
+    private fun prender(tecla: String, chave: TextView) {
+        if (presas.remove(tecla) != null) { chave.background = fundo(0xE60E141B.toInt(), BORDA, 9); chave.setTextColor(CLARO); teclar(tecla) }
+        else { presas[tecla] = chave; chave.background = fundo(AZUL, 0, 9); chave.setTextColor(0xFF031419.toInt()) }
+    }
+
+    fun teclar(tecla: String) {
+        Ligacao.dizer("tecla", "k" to tecla, "com" to JSONArray(presas.keys.toList()))
+        soltar()
+    }
+
+    private fun soltar() {
+        presas.values.forEach { it.background = fundo(0xE60E141B.toInt(), BORDA, 9); it.setTextColor(CLARO) }
+        presas.clear()
+    }
+
+    fun escrever(texto: String) {
+        val letra = texto.lowercase()
+        if (presas.isNotEmpty() && Regex("[a-z0-9]").matches(letra)) teclar(letra)
+        else if (texto.isNotEmpty()) { soltar(); Ligacao.dizer("texto", "s" to texto) }
+    }
+
+    private fun trocarMonitor() {
+        val lista = Ligacao.pc.monitores
+        if (lista.size < 2) return
+        monitor = lista[(lista.indexOfFirst { it.nome == monitor } + 1) % lista.size].nome
+        ver()
+    }
+
+    private fun escolherQualidade() {
+        val nomes = arrayOf("Automática", "Alta (1080p)", "Média (720p)", "Econômica (540p)", "Mínima, para sinal fraco")
+        AlertDialog.Builder(this).setTitle("Qualidade da imagem").setSingleChoiceItems(nomes, nivel + 1) { janela, qual ->
+            nivel = qual - 1; janela.dismiss(); ver()
+        }.show()
+    }
+
+    private fun ver() {
+        aviso.text = "Abrindo a tela…"; aviso.visibility = View.VISIBLE
+        Ligacao.dizer(JSONObject().put("t", "ver").put("tela", monitor).apply { if (nivel >= 0) put("nivel", nivel) })
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Ligacao.ouvintes += this; Ligacao.visivel(true)
+        Ligacao.imagens = ::chegouImagem
+        if (superficie != null) mudou()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Ligacao.dizer("parar")
+        Ligacao.imagens = null
+        Ligacao.ouvintes -= this; Ligacao.visivel(false)
+        ligado = false
+        video?.parar(); video = null
+    }
+
+    override fun onWindowFocusChanged(foco: Boolean) {
+        super.onWindowFocusChanged(foco)
+        if (!foco) return
+        if (Build.VERSION.SDK_INT >= 30) window.insetsController?.run {
+            systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; hide(WindowInsets.Type.systemBars())
+        } else @Suppress("DEPRECATION") {
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+    }
+
+    private var ligado = false
+
+    override fun mudou() {
+        if (Ligacao.estado == Estado.LIGADO) {
+            botaoMonitor.visibility = if (Ligacao.pc.monitores.size > 1) View.VISIBLE else View.GONE
+            // Depois de uma queda da rede, a imagem volta sozinha.
+            if (!ligado) { ligado = true; ver() }
+        } else {
+            ligado = false
+            aviso.text = "Sem conexão. Tentando de novo…"; aviso.visibility = View.VISIBLE
+        }
+    }
+
+    override fun chegou(mensagem: JSONObject) {
+        when (mensagem.optString("t")) {
+            "tela" -> {
+                monitor = mensagem.optString("nome")
+                larguraPc = mensagem.optInt("largura", 1920); alturaPc = mensagem.optInt("altura", 1080)
+                toque.medir(larguraPc, alturaPc)
+            }
+            "erro" -> { aviso.text = mensagem.optString("texto"); aviso.visibility = View.VISIBLE }
+            "parou" -> { aviso.text = "A imagem parou. Tentando de novo…"; aviso.visibility = View.VISIBLE; toque.postDelayed({ if (ligado) ver() }, 2500) }
+            "sem-sessao" -> { aviso.text = "O computador está na tela de entrada."; aviso.visibility = View.VISIBLE }
+            "recusado" -> finish()
+        }
+    }
+
+    /** Chamado pela conexão, fora da linha principal. */
+    private fun chegouImagem(tipo: Int, inteira: Boolean, dados: ByteArray) {
+        if (tipo == VIDEO) {
+            val pronto = superficie ?: return
+            val atual = video?.takeIf { it.isAlive } ?: if (inteira) Video(pronto, larguraPc, alturaPc) { apareceu() }.also { video = it; it.start(); toque.foto(null) } else return
+            atual.receber(inteira, dados)
+        } else {
+            val figura = BitmapFactory.decodeByteArray(dados, 0, dados.size) ?: return
+            toque.foto(figura); apareceu()
+        }
+    }
+
+    private fun apareceu() { if (aviso.visibility == View.VISIBLE) aviso.post { aviso.visibility = View.GONE } }
+
+    override fun onSurfaceTextureAvailable(textura: SurfaceTexture, largura: Int, altura: Int) { superficie = Surface(textura); mudou() }
+    override fun onSurfaceTextureSizeChanged(textura: SurfaceTexture, largura: Int, altura: Int) {}
+    override fun onSurfaceTextureUpdated(textura: SurfaceTexture) {}
+    override fun onSurfaceTextureDestroyed(textura: SurfaceTexture): Boolean { video?.parar(); video = null; superficie = null; return true }
+
+    companion object { const val VIDEO = 1 }
+}
+
+/** Gestos, ponteiro e teclado, por cima da imagem. */
+class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona) {
+    private val relogio = Handler(Looper.getMainLooper())
+    private val pequeno = dona.dp(9).toFloat()
+    private var larguraPc = 1920f
+    private var alturaPc = 1080f
+    private var escala = 1f
+    private var zoom = 1f
+    private var origemX = 0f
+    private var origemY = 0f
+    private var x = .5f                      // o ponteiro, de 0 a 1
+    private var y = .5f
+    private var figura: Bitmap? = null
+    var escrevendo = false
+
+    init { isFocusable = true; isFocusableInTouchMode = true }
+
+    fun medir(largura: Int, altura: Int) {
+        larguraPc = largura.toFloat(); alturaPc = altura.toFloat(); x = .5f; y = .5f; zoom = 1f
+        arrumar(); mandar()
+    }
+
+    fun foto(nova: Bitmap?) { if (nova != null || figura != null) { figura = nova; postInvalidate() } }
+
+    override fun onSizeChanged(l: Int, a: Int, la: Int, aa: Int) = arrumar()
+
+    /** Encaixa a tela do PC no celular. Com zoom ou com o teclado aberto, a imagem segue o ponteiro. */
+    fun arrumar() {
+        if (width == 0 || height == 0) return
+        val cabe = minOf(width / larguraPc, height / alturaPc)
+        escala = (if (escrevendo) maxOf(cabe, width / larguraPc * .8f) else cabe) * zoom
+        val l = larguraPc * escala; val a = alturaPc * escala
+        origemX = if (l <= width) (width - l) / 2 else (width / 2f - x * l).coerceIn(width - l, 0f)
+        origemY = if (a <= height) (height - a) / 2 else (height / 2f - y * a).coerceIn(height - a, 0f)
+        // A imagem ocupa a área toda; a escala a leva ao tamanho certo.
+        imagem.scaleX = l / imagem.width.coerceAtLeast(1); imagem.scaleY = a / imagem.height.coerceAtLeast(1)
+        imagem.translationX = origemX; imagem.translationY = origemY
+        invalidate()
+    }
+
+    private val seta = Path().apply { moveTo(0f, 0f); lineTo(0f, 17f); lineTo(4.4f, 13.2f); lineTo(7.3f, 19.6f); lineTo(10.2f, 18.3f); lineTo(7.4f, 12.1f); lineTo(13f, 11.8f); close() }
+    private val dentro = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val borda = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF10151B.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.6f; strokeJoin = Paint.Join.ROUND }
+    private val filtro = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    override fun onDraw(tela: Canvas) {
+        val l = larguraPc * escala; val a = alturaPc * escala
+        figura?.let { tela.drawBitmap(it, null, RectF(origemX, origemY, origemX + l, origemY + a), filtro) }
+        tela.save()
+        tela.translate(origemX + x * l, origemY + y * a)
+        val tamanho = resources.displayMetrics.density * .95f
+        tela.scale(tamanho, tamanho)
+        tela.drawPath(seta, dentro); tela.drawPath(seta, borda)
+        tela.restore()
+    }
+
+    // --- O que vai para o computador ---
+
+    private var marcado = false
+    private val envio = Runnable { marcado = false; mandarJa() }
+
+    private fun mandar() { if (!marcado) { marcado = true; relogio.postDelayed(envio, 12) } }
+
+    private fun mandarJa() {
+        relogio.removeCallbacks(envio); marcado = false
+        Ligacao.dizer("mouse", "x" to x.toDouble(), "y" to y.toDouble())
+    }
+
+    private fun apertar(botao: Int, sim: Boolean) { mandarJa(); Ligacao.dizer("botao", "b" to botao, "d" to sim) }
+
+    fun clicar(botao: Int) { apertar(botao, true); apertar(botao, false); performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
+
+    // --- Dedos ---
+
+    private var inicioX = 0f; private var inicioY = 0f; private var antesX = 0f; private var antesY = 0f
+    private var abertura = 0f; private var instante = 0L; private var ultimoToque = 0L
+    private var dedos = 0; private var andou = false; private var arrastando = false; private var segurou = false
+    private var modo = 0                     // com dois dedos: 1 rola, 2 aproxima
+    private val segurar = Runnable { if (!andou && dedos == 1) { segurou = true; clicar(2) } }
+
+    private fun meioX(e: MotionEvent) = (0 until e.pointerCount).sumOf { e.getX(it).toDouble() }.toFloat() / e.pointerCount
+    private fun meioY(e: MotionEvent) = (0 until e.pointerCount).sumOf { e.getY(it).toDouble() }.toFloat() / e.pointerCount
+    private fun distancia(e: MotionEvent) = if (e.pointerCount < 2) 0f else hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                dedos = 1; andou = false; segurou = false; arrastando = false; modo = 0; instante = e.eventTime
+                inicioX = e.x; inicioY = e.y; antesX = e.x; antesY = e.y
+                relogio.postDelayed(segurar, 480)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                relogio.removeCallbacks(segurar)
+                dedos = maxOf(dedos, e.pointerCount)
+                inicioX = meioX(e); inicioY = meioY(e); antesX = inicioX; antesY = inicioY; abertura = distancia(e)
+            }
+            MotionEvent.ACTION_MOVE -> if (e.pointerCount >= 2) doisDedos(e) else if (dedos == 1 && !segurou) umDedo(e)
+            MotionEvent.ACTION_POINTER_UP -> { antesX = meioX(e); antesY = meioY(e) }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                relogio.removeCallbacks(segurar)
+                val rapido = e.eventTime - instante < 300 && !andou && !segurou && e.actionMasked == MotionEvent.ACTION_UP
+                if (arrastando) apertar(1, false)
+                else if (rapido && dedos == 1) { clicar(1); ultimoToque = e.eventTime }
+                else if (rapido && dedos == 2 && modo == 0) clicar(2)
+                arrastando = false; dedos = 0
+            }
+        }
+        return true
+    }
+
+    private fun umDedo(e: MotionEvent) {
+        if (!andou) {
+            if (hypot(e.x - inicioX, e.y - inicioY) < pequeno) return
+            andou = true
+            relogio.removeCallbacks(segurar)
+            // Toque e, em seguida, deslize: arrasta, como no touchpad.
+            if (instante - ultimoToque < 260) { arrastando = true; apertar(1, true) }
+            antesX = e.x; antesY = e.y
+            return
+        }
+        val dx = e.x - antesX; val dy = e.y - antesY
+        antesX = e.x; antesY = e.y
+        val passo = hypot(dx, dy) / resources.displayMetrics.density
+        val pressa = 1f + (passo / 14f).coerceAtMost(1.6f)   // devagar é preciso, rápido atravessa a tela
+        x = (x + dx * pressa / (larguraPc * escala)).coerceIn(0f, 1f)
+        y = (y + dy * pressa / (alturaPc * escala)).coerceIn(0f, 1f)
+        mandar(); arrumar()
+    }
+
+    private fun doisDedos(e: MotionEvent) {
+        val cx = meioX(e); val cy = meioY(e); val agora = distancia(e)
+        if (modo == 0) {
+            if (abs(agora - abertura) > pequeno * 2.4f) modo = 2
+            else if (hypot(cx - inicioX, cy - inicioY) > pequeno) modo = 1
+            else return
+            andou = true; antesX = cx; antesY = cy; abertura = agora
+        }
+        if (modo == 1) {
+            val densidade = resources.displayMetrics.density
+            Ligacao.dizer("roda", "x" to (antesX - cx) / densidade * .9, "y" to (antesY - cy) / densidade * .9)
+        } else {
+            zoom = (zoom * agora / abertura.coerceAtLeast(1f)).coerceIn(1f, 6f); abertura = agora
+            arrumar()
+        }
+        antesX = cx; antesY = cy
+    }
+
+    // --- Mouse e teclado ligados no celular ---
+
+    override fun onKeyDown(codigo: Int, e: KeyEvent): Boolean {
+        val tecla = TECLAS[codigo]
+        if (tecla != null) { dona.teclar(tecla); return true }
+        val letra = e.unicodeChar
+        if (letra > 0 && !e.isSystem) { dona.escrever(String(Character.toChars(letra))); return true }
+        return super.onKeyDown(codigo, e)
+    }
+
+    // --- Teclado da tela ---
+
+    fun teclado() {
+        val janela = dona.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        if (escrevendo) janela.hideSoftInputFromWindow(windowToken, 0)
+        else { requestFocus(); janela.showSoftInput(this, 0) }
+    }
+
+    override fun onCheckIsTextEditor() = true
+
+    override fun onCreateInputConnection(info: EditorInfo): InputConnection {
+        info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
+        return object : BaseInputConnection(this, false) {
+            private var compondo = ""
+
+            /** O teclado troca a palavra enquanto a pessoa escreve: no PC vai só a diferença. */
+            private fun trocar(novo: String) {
+                val igual = compondo.commonPrefixWith(novo)
+                repeat(compondo.codePointCount(igual.length, compondo.length)) { dona.teclar("apagar") }
+                dona.escrever(novo.substring(igual.length))
+                compondo = novo
+            }
+
+            override fun setComposingText(texto: CharSequence, lugar: Int): Boolean { trocar(texto.toString()); return true }
+            override fun commitText(texto: CharSequence, lugar: Int): Boolean { trocar(texto.toString()); compondo = ""; return true }
+            override fun finishComposingText(): Boolean { compondo = ""; return true }
+            override fun deleteSurroundingText(antes: Int, depois: Int): Boolean {
+                repeat(antes.coerceAtMost(200)) { dona.teclar("apagar") }; repeat(depois.coerceAtMost(200)) { dona.teclar("delete") }; return true
+            }
+            override fun performEditorAction(acao: Int): Boolean { dona.teclar("enter"); return true }
+            override fun sendKeyEvent(e: KeyEvent): Boolean { if (e.action == KeyEvent.ACTION_DOWN) onKeyDown(e.keyCode, e); return true }
+        }
+    }
+
+    companion object {
+        val TECLAS = mapOf(KeyEvent.KEYCODE_DEL to "apagar", KeyEvent.KEYCODE_ENTER to "enter", KeyEvent.KEYCODE_NUMPAD_ENTER to "enter", KeyEvent.KEYCODE_TAB to "tab",
+            KeyEvent.KEYCODE_FORWARD_DEL to "delete", KeyEvent.KEYCODE_ESCAPE to "esc", KeyEvent.KEYCODE_DPAD_LEFT to "esquerda", KeyEvent.KEYCODE_DPAD_RIGHT to "direita",
+            KeyEvent.KEYCODE_DPAD_UP to "cima", KeyEvent.KEYCODE_DPAD_DOWN to "baixo", KeyEvent.KEYCODE_MOVE_HOME to "home", KeyEvent.KEYCODE_MOVE_END to "end",
+            KeyEvent.KEYCODE_PAGE_UP to "pgup", KeyEvent.KEYCODE_PAGE_DOWN to "pgdn")
+    }
+}

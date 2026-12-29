@@ -2776,6 +2776,82 @@ def root_risemode(action):
     query(['udevadm', 'trigger', '--subsystem-match=hidraw'])
 
 
+# --- Callas OS on the phone (remoto/callas-remoto.py) --------------------------
+
+SDDM_ONCE = Path('/run/callas-remoto-entrada.conf')
+SDDM_LINK = Path('/etc/sddm.conf.d/zzz-callas-remoto.conf')
+
+
+def wake_on_lan(card, on):
+    """The network card keeps listening with the computer off, now and after each start."""
+    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', card) or not Path('/sys/class/net', card, 'device').exists():
+        raise ValueError('Placa de rede inválida.')
+    if Path('/sys/class/net', card, 'wireless').exists():
+        raise ValueError('O computador está no Wi-Fi. Para ligar à distância ele precisa estar no cabo de rede.')
+    connection = query(['nmcli', '-g', 'GENERAL.CON-UUID', 'device', 'show', card], optional=True).strip()
+    if not connection:
+        raise RuntimeError('Esta conexão não é controlada pelo NetworkManager.')
+    query(['nmcli', 'connection', 'modify', connection, '802-3-ethernet.wake-on-lan', 'magic' if on else 'default'])
+    # The connection receives it at the next start; the card, now.
+    import array, fcntl, socket, struct
+    order = array.array('B', struct.pack('III6s2x', 6, 0, 32 if on else 0, b''))  # ETHTOOL_SWOL, WAKE_MAGIC
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            fcntl.ioctl(probe, 0x8946, struct.pack('16sP', card.encode(), order.buffer_info()[0]))
+        except OSError:
+            if on:
+                raise RuntimeError('Esta placa de rede não liga o computador pelo cabo.') from None
+
+
+def open_session(user):
+    sessions = json.loads(query(['loginctl', 'list-sessions', '--output=json'], optional=True) or '[]')
+    for session in sessions:
+        kind = query(['loginctl', 'show-session', str(session['session']), '-p', 'Type', '-p', 'Class', '-p', 'Name'], optional=True)
+        facts = dict(line.partition('=')[::2] for line in kind.splitlines())
+        if facts.get('Class') == 'user' and facts.get('Type') in ('wayland', 'x11') and user in ('', facts.get('Name')):
+            return True
+    return False
+
+
+def enter_session(user):
+    """Enters once, as the owner of the paired phone. The login screen goes back to asking the password right after:
+    the choice lives in /run, so not even a power cut leaves it behind."""
+    if open_session(''):
+        raise RuntimeError('Já existe alguém usando este computador.')
+    if query(['systemctl', 'is-active', 'sddm'], optional=True).strip() != 'active':
+        raise RuntimeError('A tela de entrada deste sistema não aceita entrar pelo celular.')
+    names = [path.stem for path in sorted(Path('/usr/share/wayland-sessions').glob('plasma*.desktop'))]
+    if not names:
+        raise RuntimeError('Não encontrei a sessão do Plasma.')
+    write(SDDM_ONCE, f'[Autologin]\nUser={user}\nSession={"plasma" if "plasma" in names else names[0]}\nRelogin=false\n')
+    try:
+        SDDM_LINK.parent.mkdir(parents=True, exist_ok=True)
+        SDDM_LINK.unlink(missing_ok=True)
+        SDDM_LINK.symlink_to(SDDM_ONCE)
+        query(['systemctl', 'restart', 'sddm'])
+        for _ in range(45):
+            if open_session(user):
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError('O sistema não abriu a tempo.')
+    finally:
+        SDDM_LINK.unlink(missing_ok=True)
+        SDDM_ONCE.unlink(missing_ok=True)
+
+
+def root_remote(action, card=''):
+    if action in ('acordar', 'padrao'):
+        wake_on_lan(card, action == 'acordar')
+    elif action == 'entrar':
+        user = pwd.getpwuid(int(os.environ['SUDO_UID']))
+        if user.pw_uid < 1000:
+            raise ValueError('Usuário inválido.')
+        enter_session(user.pw_name)
+    else:
+        query(['systemctl', {'desligar': 'poweroff', 'reiniciar': 'reboot', 'suspender': 'suspend'}[action], '--ignore-inhibitors'])
+
+
 def host():
     """Platform for command-line use; the interface passes the one it already knows."""
     if not (HERE / 'portable.json').is_file():
@@ -2805,6 +2881,10 @@ def main(arguments):
                 root_package(action, name)
             case ['--root-perifericos', ('on' | 'off') as action]:
                 root_peripherals(action)
+            case ['--root-remoto', ('acordar' | 'padrao') as action, card]:
+                root_remote(action, card)
+            case ['--root-remoto', ('entrar' | 'desligar' | 'reiniciar' | 'suspender') as action]:
+                root_remote(action)
             case ['--root-callas-os', user]:
                 root_callas_os(user)
             case _:
@@ -2865,6 +2945,8 @@ def main(arguments):
             print(json.dumps(disks(), ensure_ascii=False))
         case ['--mount', uuid, name]:
             root('--root-mount', uuid, name, str(os.getuid()))
+        case ['--ligar-pela-rede', card, ('sim' | 'nao') as state]:
+            root('--root-remoto', 'acordar' if state == 'sim' else 'padrao', card)
         case ['--unmount', uuid]:
             root('--root-unmount', uuid)
         case _:

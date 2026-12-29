@@ -72,7 +72,7 @@ REQUIRED['security'] += tuple('/usr/local/libexec/' + name for name in (
     'callas-hd500-reparar',
     'put-update', 'callas-storage', 'callas-maintenance'))
 REQUIRED['security'] += ('/usr/local/share/callas-os/default-app-icons.json', '/etc/pacman.d/hooks/95-callas-browser-defaults.hook')
-DEPENDENCIES['security'] += ('callas-widget.py', 'relogio-moderno.plasmoid', 'relogio-japones.plasmoid', 'instalar-claude.sh', 'callas-extras.py', 'callas-lugares.py', 'callas-bandeja.py', 'callas-icones-steam.py', 'callas-epic.py', 'smart-video-pt_BR.po', 'callas-perifericos.tar.gz', 'callas-cursor-rgb.tar.gz', 'callas-ultron.tar.gz')
+DEPENDENCIES['security'] += ('callas-widget.py', 'relogio-moderno.plasmoid', 'relogio-japones.plasmoid', 'instalar-claude.sh', 'callas-extras.py', 'callas-lugares.py', 'callas-bandeja.py', 'callas-icones-steam.py', 'callas-epic.py', 'callas-remoto.py', 'smart-video-pt_BR.po', 'callas-perifericos.tar.gz', 'callas-cursor-rgb.tar.gz', 'callas-ultron.tar.gz')
 DEPENDENCIES['security'] += ('callas-cachyos-packages.py', 'callas-secure-boot.py', 'callas-secure-boot.service', 'callas-secure-boot.initcpio')
 REQUIRED['security'] += (
     '/usr/local/libexec/callas-cachyos-packages.py', '/usr/local/libexec/callas-secure-boot',
@@ -80,7 +80,7 @@ REQUIRED['security'] += (
     '/etc/systemd/system/callas-secure-boot.service',
     '/etc/systemd/system/multi-user.target.wants/callas-secure-boot.service',
 )
-REQUIRED['security'] += ('/usr/local/lib/callas-update/instalar-claude.sh', '/usr/local/lib/callas-update/callas-extras.py', '/usr/local/lib/callas-update/callas-lugares.py', '/usr/local/lib/callas-update/callas-bandeja.py', '/usr/local/lib/callas-update/callas-icones-steam.py', '/usr/local/lib/callas-update/callas-epic.py', '/etc/xdg/autostart/callas-icones-steam.desktop', '/usr/local/lib/callas-update/smart-video-pt_BR.po', '/usr/local/lib/callas-update/callas-perifericos.tar.gz', '/usr/local/lib/callas-update/callas-cursor-rgb.tar.gz', '/usr/local/lib/callas-update/callas-ultron.tar.gz', '/usr/local/share/callas-os/relogio-japones.plasmoid', '/usr/local/libexec/callas-widget', '/usr/local/share/callas-os/relogio-moderno.plasmoid')
+REQUIRED['security'] += ('/usr/local/lib/callas-update/instalar-claude.sh', '/usr/local/lib/callas-update/callas-extras.py', '/usr/local/lib/callas-update/callas-lugares.py', '/usr/local/lib/callas-update/callas-bandeja.py', '/usr/local/lib/callas-update/callas-icones-steam.py', '/usr/local/lib/callas-update/callas-epic.py', '/usr/local/lib/callas-update/callas-remoto.py', '/etc/xdg/autostart/callas-icones-steam.desktop', '/usr/local/lib/callas-update/smart-video-pt_BR.po', '/usr/local/lib/callas-update/callas-perifericos.tar.gz', '/usr/local/lib/callas-update/callas-cursor-rgb.tar.gz', '/usr/local/lib/callas-update/callas-ultron.tar.gz', '/usr/local/share/callas-os/relogio-japones.plasmoid', '/usr/local/libexec/callas-widget', '/usr/local/share/callas-os/relogio-moderno.plasmoid')
 REQUIRED['tools'] += tuple('/usr/local/libexec/' + name for name in (
     'callas-monitores', 'callas-janelas', 'callas-inicio-kde', 'callas-kde-desligamento-login'))
 DEPENDENCIES['security'] += ('callas-discord.py', 'callas-kde-defaults.py')

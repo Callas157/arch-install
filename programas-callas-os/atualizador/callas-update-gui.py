@@ -233,6 +233,7 @@ WINDOWS_HELPER = Path(__file__).resolve().with_name('callas-lugares.py')
 TRAY_HELPER = Path(__file__).resolve().with_name('callas-bandeja.py')
 GAME_ICONS_HELPER = Path(__file__).resolve().with_name('callas-icones-steam.py')
 EPIC_HELPER = Path(__file__).resolve().with_name('callas-epic.py')
+REMOTE_HELPER = Path(__file__).resolve().with_name('callas-remoto.py')
 BROWSER_HELPER = Path('/usr/local/libexec/callas-browser')
 
 
@@ -927,6 +928,7 @@ def option_icon(name, color='#88caff'):
         'edit-find': '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
         'window-close': '<path d="m6 6 12 12M18 6 6 18"/>',
         'configure': '<circle cx="12" cy="12" r="3"/><path d="M19.400 15a1.700 1.700 0 0 0 .34 1.870l.06.06a2 2 0 1 1-2.830 2.830l-.06-.06a1.700 1.700 0 0 0-2.880 1.200V21a2 2 0 0 1-4 0v-.1a1.700 1.700 0 0 0-2.900-1.200l-.06.06a2 2 0 1 1-2.830-2.830l.06-.06A1.700 1.700 0 0 0 3.100 14H3a2 2 0 0 1 0-4h.1a1.700 1.700 0 0 0 1.200-2.900l-.06-.06a2 2 0 1 1 2.830-2.830l.06.06A1.700 1.700 0 0 0 10 3.100V3a2 2 0 0 1 4 0v.1a1.700 1.700 0 0 0 2.900 1.200l.06-.06a2 2 0 1 1 2.830 2.830l-.06.06a1.700 1.700 0 0 0 1.170 2.870H21a2 2 0 0 1 0 4h-.1a1.700 1.700 0 0 0-1.500 1z"/>',
+        'phone': '<rect x="6" y="2" width="12" height="20" rx="2.500"/><path d="M10.500 18.500h3"/>',
         'go-next': '<path d="M3 12h18m-7-7 7 7-7 7"/>',
     }
     if name not in paths: return QIcon.fromTheme(name)
@@ -1006,9 +1008,9 @@ def monitor_model(name, root=Path('/sys/class/drm')):
 
 
 def desk_tabs(page, current):
-    """Monitores and Janelas are two sides of one tool of the workstation."""
+    """Monitores, Janelas and Celular are sides of one tool of the workstation."""
     row = QHBoxLayout(); row.setSpacing(8)
-    for title in ('Monitores', 'Janelas'):
+    for title in ('Monitores', 'Janelas', *(('Celular',) if REMOTE_HELPER.is_file() else ())):
         button = QPushButton(title, objectName='filter')
         button.setCheckable(True); button.setChecked(title == current)
 
@@ -1017,7 +1019,8 @@ def desk_tabs(page, current):
             controller = getattr(page, 'controller', None)
             if title != current and controller is not None and page.worker is None:
                 # After this click ends, because the page of this button is closed.
-                QTimer.singleShot(0, controller, controller.monitors if title == 'Monitores' else lambda: controller.open_page(WindowsPage))
+                QTimer.singleShot(0, controller, controller.monitors if title == 'Monitores' else
+                                  lambda: controller.open_page(WindowsPage if title == 'Janelas' else RemotePage))
         button.clicked.connect(change)
         row.addWidget(button)
     row.addStretch()
@@ -7250,6 +7253,197 @@ class SettingsPage(HelperPage):
         self.show_choices()
 
 
+class QrCode(QWidget):
+    """The drawing that the camera of the phone reads: rows of 0 and 1."""
+    def __init__(self, rows, name):
+        super().__init__()
+        self.rows = rows
+        self.setAccessibleName(name)
+        self.setFixedSize(186, 186)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor('#ffffff'))
+        painter.drawRoundedRect(self.rect(), 8, 8)
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        ratio = self.devicePixelRatioF()
+        # Whole pixels of the screen, with the white margin that the camera needs.
+        dot = max(1, int(self.width() * ratio / (len(self.rows) + 6))) / ratio
+        start = (self.width() - dot * len(self.rows)) / 2
+        painter.setBrush(QColor('#05080d'))
+        for y, row in enumerate(self.rows):
+            for x, value in enumerate(row):
+                if value == '1': painter.drawRect(QRectF(start + x * dot, start + y * dot, dot, dot))
+
+
+class RemotePage(HelperPage):
+    """Callas OS on the phone: see the screen, use the mouse, and turn the computer on and off from anywhere."""
+    def __init__(self, parent=None):
+        super().__init__('Celular', parent, icon='phone', description='Veja e controle este computador pelo celular, de qualquer rede.')
+        self.content.insertLayout(1, desk_tabs(self, 'Celular'))
+        self.state, self.code, self.watcher = {}, None, None
+        card = panel_layout(self.content)
+        self.power = SettingsPage.option(card, 'Controlar pelo celular',
+                                         'Tela, mouse, teclado, desligar e reiniciar, no Wi-Fi ou no 4G. '
+                                         'Só entra o celular que você parear, e a conexão é criptografada de ponta a ponta.')
+        self.power.clicked.connect(self.turn)
+        self.status = words(); card.addWidget(self.status)
+
+        self.active = QWidget(); outer = QVBoxLayout(self.active); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(12)
+        self.content.addWidget(self.active)
+        pair = QHBoxLayout(); pair.setSpacing(12); outer.addLayout(pair)
+        def step(title, text):
+            box = panel_layout(pair)
+            pair.setStretch(pair.count() - 1, 1)
+            box.addWidget(QLabel(title, objectName='stage')); box.addWidget(words(text))
+            place = QVBoxLayout(); place.setSpacing(9); box.addLayout(place); box.addStretch()
+            return place
+        self.download = step('1. Baixe o aplicativo', 'Aponte a câmera do celular. O Android vai pedir para permitir a instalação: é uma vez só.')
+        self.pairing = step('2. Pareie o celular', 'Abra o Callas OS no celular e toque em Ler o código do computador.')
+        self.pair_button = QPushButton('Parear celular', objectName='install'); self.pair_button.clicked.connect(self.show_code)
+        self.code_place = QVBoxLayout(); self.pairing.addLayout(self.code_place)
+        self.pairing.addWidget(self.pair_button, alignment=Qt.AlignLeft)
+
+        phones = panel_layout(outer)
+        phones.addWidget(QLabel('Celulares pareados', objectName='stage'))
+        self.phones = QVBoxLayout(); self.phones.setSpacing(8); phones.addLayout(self.phones)
+
+        card = panel_layout(outer)
+        self.wake = SettingsPage.option(card, 'Ligar pelo cabo de rede',
+                                        'Com o computador desligado, a placa de rede continua esperando o sinal de ligar. '
+                                        'Na BIOS, deixe Wake on LAN ligado e ErP desligado.')
+        self.wake.clicked.connect(lambda on: self.run((EXTRAS_HELPER, '--ligar-pela-rede', self.state['placa'], 'sim' if on else 'nao'),
+                                                      lambda _output: self.refresh(), failed=lambda: self.wake.setChecked(not on)))
+        line = QFrame(objectName='updateDivider'); line.setFixedHeight(1); card.addWidget(line)
+        card.addWidget(QLabel('Ligar de longe, com a Alexa', objectName='programTitle'))
+        card.addWidget(words('No Wi-Fi de casa o aplicativo liga o computador sozinho. Na rua, quem manda o sinal é o seu Echo:'))
+        for number, text in enumerate((
+                'No aplicativo da Alexa, ative a skill Wake on Lan.',
+                'Em wolskill.com, entre com a conta da Amazon e cadastre o computador com o nome PC e o endereço MAC abaixo.',
+                'Diga “Alexa, descobrir dispositivos”. Depois disso, “Alexa, ligar PC” já funciona.',
+                'Para ligar com um toque no aplicativo Callas OS: ative a skill URL Routine Trigger, crie um gatilho no site dela e, '
+                'na Alexa, uma rotina em que esse gatilho liga o PC. Cole aqui o endereço do gatilho.'), 1):
+            card.addWidget(words(f'{number}. {text}'))
+        row = QHBoxLayout(); row.setSpacing(8); card.addLayout(row)
+        row.addWidget(QLabel('Endereço MAC', objectName='factName'))
+        self.mac = QLabel(objectName='programTitle'); self.mac.setTextInteractionFlags(Qt.TextSelectableByMouse); row.addWidget(self.mac)
+        self.copy = QPushButton('Copiar', objectName='link'); self.copy.clicked.connect(lambda: self.to_clipboard(self.state['mac'], 'Endereço copiado.'))
+        row.addWidget(self.copy); row.addStretch()
+        row = QHBoxLayout(); row.setSpacing(8); card.addLayout(row)
+        self.alexa = QLineEdit(); self.alexa.setAccessibleName('Endereço do gatilho da Alexa')
+        self.alexa.setPlaceholderText('https://…  (endereço do gatilho, opcional)')
+        self.alexa.returnPressed.connect(self.save_alexa)
+        self.save = QPushButton('Salvar', objectName='open'); self.save.clicked.connect(self.save_alexa)
+        row.addWidget(self.alexa, 1); row.addWidget(self.save)
+        self.content.addStretch()
+        self.active.hide()
+        self.controls = self.fixed = [self.power, self.pair_button, self.wake, self.save]
+        self.clock = QTimer(self); self.clock.setInterval(2000); self.clock.timeout.connect(self.look)
+        QTimer.singleShot(0, self, self.refresh)
+
+    def refresh(self, message=''):
+        def loaded(output):
+            self.show_state(json.loads(output)); self.feedback.setText(message)
+        self.run((REMOTE_HELPER, '--estado'), loaded)
+
+    def turn(self, on):
+        def done(output):
+            if on and not PORTABLE and self.state.get('cabo') and not self.state.get('liga'):
+                # On Callas OS nothing asks for a password; a card that refuses does not undo the rest.
+                self.run((EXTRAS_HELPER, '--ligar-pela-rede', self.state['placa'], 'sim'), lambda _output: self.refresh(output.strip()),
+                         failed=lambda: QTimer.singleShot(0, self, lambda: self.refresh(output.strip())))
+            else:
+                self.refresh(output.strip())
+        self.run((REMOTE_HELPER, '--ativar' if on else '--desativar'), done, failed=lambda: self.power.setChecked(not on))
+        if self.worker is not None and on: self.feedback.setText('Baixando a conexão segura, cerca de 7 MB…')
+
+    def show_state(self, state):
+        known = [phone['id'] for phone in self.state.get('celulares', ())]
+        self.state = state
+        self.power.setChecked(state['ativo']); self.active.setVisible(state['ativo'])
+        self.status.setVisible(state['ativo'])
+        self.status.setText('Pronto. Funciona também na tela de entrada, antes de alguém digitar a senha.' if state['rede'] else
+                            'Conectando à internet…' if state['funcionando'] else 'O controle está parado. Desligue e ligue a opção de novo.')
+        if state['ativo'] and not self.download.count(): self.show_download()
+        if self.code is not None and [phone['id'] for phone in state['celulares']] != known:
+            self.close_code(); self.feedback.setText('Celular pareado.')
+        clear_layout(self.phones)
+        removers = []
+        for phone in state['celulares']:
+            row = QHBoxLayout(); row.setSpacing(10); self.phones.addLayout(row)
+            text = QVBoxLayout(); text.setSpacing(1); row.addLayout(text, 1)
+            text.addWidget(words(phone['nome'], 'programTitle'))
+            text.addWidget(words('Conectado agora' if phone['conectado'] else
+                                 'Pareado em ' + QDateTime.fromSecsSinceEpoch(phone['desde']).toString('dd/MM/yyyy')))
+            remove = QPushButton('Remover', objectName='link')
+            remove.setToolTip('Este celular deixa de alcançar o computador')
+            remove.clicked.connect(lambda _checked=False, phone=phone: self.controller.confirm_action(
+                'Remover celular', f'{phone["nome"]} deixa de alcançar este computador. Para voltar, é só parear de novo.',
+                lambda: self.run((REMOTE_HELPER, '--esquecer', phone['id']), lambda _output: self.refresh()), 'Remover'))
+            row.addWidget(remove); removers.append(remove)
+        if not state['celulares']: self.phones.addWidget(words('Nenhum ainda.'))
+        self.controls = [*self.fixed, *removers]
+        self.wake.setChecked(state['liga']); self.wake.setEnabled(state['cabo'])
+        self.mac.setText(state['mac'] or 'não encontrado'); self.copy.setEnabled(bool(state['mac']))
+        if not self.alexa.hasFocus(): self.alexa.setText(state['alexa'])
+        if state['ativo'] and (self.code is not None or not state['rede']): self.clock.start()
+        else: self.clock.stop()
+
+    def show_download(self):
+        def loaded(output):
+            facts = json.loads(output)
+            self.download.addWidget(QrCode(facts['desenho'], 'Código para baixar o aplicativo'))
+            link = QPushButton('Copiar o link', objectName='link')
+            link.clicked.connect(lambda: self.to_clipboard(facts['endereco'], 'Link copiado.'))
+            self.download.addWidget(link, alignment=Qt.AlignLeft)
+        QTimer.singleShot(0, self, lambda: self.run((REMOTE_HELPER, '--aplicativo'), loaded))
+
+    def show_code(self):
+        def loaded(output):
+            facts = json.loads(output)
+            self.close_code()
+            self.code = facts['codigo']
+            self.code_place.addWidget(QrCode(facts['desenho'], 'Código para parear o celular'))
+            row = QHBoxLayout(); self.code_place.addLayout(row)
+            copy = QPushButton('Copiar o código', objectName='link')
+            copy.clicked.connect(lambda: self.to_clipboard(self.code, 'Código copiado. Não mande para ninguém: ele dá acesso ao computador.'))
+            row.addWidget(copy); row.addWidget(words('Vale 10 minutos e um celular.'), 1)
+            self.pair_button.hide(); self.clock.start()
+        self.run((REMOTE_HELPER, '--parear'), loaded)
+
+    def close_code(self):
+        self.code = None
+        clear_layout(self.code_place); self.pair_button.show()
+
+    def look(self):
+        """While the code is on the screen, sees the phone arrive without the page blinking."""
+        if self.worker is not None or self.watcher is not None or not self.isVisible(): return
+        watcher = self.watcher = QProcess(self)
+        def finish(*_facts):
+            if self.watcher is not watcher: return
+            self.watcher = None; watcher.deleteLater()
+            try:
+                state = json.loads(bytes(watcher.readAllStandardOutput()))
+            except ValueError:
+                return
+            if self.code is not None and not state['pareando'] and len(state['celulares']) <= len(self.state['celulares']):
+                self.close_code()  # Ten minutes passed.
+            if self.worker is None and state != self.state or self.code is None: self.show_state(state)
+        watcher.finished.connect(finish)
+        watcher.errorOccurred.connect(lambda error: finish() if error == QProcess.FailedToStart else None)
+        command = helper_command(REMOTE_HELPER, '--estado')
+        watcher.start(command[0], command[1:])
+
+    def save_alexa(self):
+        address = self.alexa.text().strip()
+        self.run((REMOTE_HELPER, '--alexa', address),
+                 lambda _output: self.refresh('Salvo. O celular recebe na próxima vez que abrir o aplicativo.' if address else ''))
+
+    def to_clipboard(self, text, message):
+        QApplication.clipboard().setText(text); self.feedback.setText(message)
+
+
 # How the first screen can look. Aleatório is not a look: it chooses one of the others at each opening.
 LOOKS = {'asas': ('Asas', 'As áreas abrem como asas em volta do emblema.'),
          'colunas': ('Colunas', 'Emblema no topo e as áreas em duas colunas.')}
@@ -8051,6 +8245,9 @@ class Window(QWidget):
                     lambda: self.open_page(WindowsPage), 'lugar posicao guardar salvar lembrar memoria reiniciar discord monitor'),
             Finding('Quem organiza as janelas', 'Monitores e janelas · Janelas', 'windows',
                     lambda: self.open_page(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe formatos layout snap empilhar metade dividir barra trocar desativar livre livres windows'),
+            *([Finding('Callas OS no celular', 'Monitores e janelas · Celular', 'phone', lambda: self.open_page(RemotePage),
+                       'android aplicativo app apk remoto distancia controlar controle acesso tela mouse ligar desligar wake on lan alexa parear qr')]
+              if REMOTE_HELPER.is_file() else []),
             Finding('Ícones dos jogos da Steam', 'Corrige os atalhos na área de trabalho e no menu', 'input-gaming',
                     lambda: self.show_panel(GamesPage), 'icone atalho jogo steam area de trabalho desktop simbolo'),
             *([Finding('Pausar o sistema', 'Atualizar · Atualizar sistema', 'media-playback-pause',
@@ -8837,7 +9034,7 @@ class Window(QWidget):
             if self.open_page(SettingsPage) is not None and place.get('origin') in ('home', 'apps', 'appearance'):
                 self.settings_from = place['origin']
         elif name:
-            page_type = next((kind for kind in (WindowsPage, UninstallDialog) if kind.__name__ == name), None)
+            page_type = next((kind for kind in (WindowsPage, RemotePage, UninstallDialog) if kind.__name__ == name), None)
             if page_type is None: return
             self.open_page(page_type)
         elif place.get('area') in self.areas:
