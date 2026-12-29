@@ -132,6 +132,25 @@ class MouseTests(Pasta):
         self.assertEqual(carga(0x10, 100, False, h, 900 * 3600)[0], 1)
         self.assertEqual(carga(0xE5, 63, False, h, 2)[:2], (63, False))  # outros lotes informam a carga real
 
+    def test_carregando_em_100_nao_e_carga_completa(self):
+        # O X6 do Callas disse 03 10 40 03 0a por 51 minutos e só então 02 (cheia).
+        aparelho = self.criar(mouse.Mouse)
+        aparelho.no_cabo = True
+        aparelho.receber(bytes.fromhex('031040030a'))
+        self.assertEqual((aparelho.leitura.curta, aparelho.leitura.situacao()), ('— carregando', 'No cabo, carregando'))
+        self.assertNotIn('cabo', aparelho.historico)
+        aparelho.receber(bytes.fromhex('031040020a'))
+        self.assertEqual((aparelho.leitura.nivel, aparelho.leitura.situacao()), (100, 'No cabo, carga completa'))
+        carga = mouse.carga_confiavel
+        _, _, h = carga(0x10, 100, False, aparelho.historico, 60 * 3600)
+        self.assertEqual(carga(0x10, 100, True, h, 0, cheia=False)[:2], (40, True))  # ligar o cabo não pula para 100%
+        nivel, _, h = carga(0x10, 100, True, h, 3600, cheia=False)
+        self.assertEqual(nivel, 80)
+        nivel, _, h = carga(0x10, 100, True, h, 3600, cheia=False)
+        self.assertEqual(nivel, 95)                       # sem o aviso de cheia, não passa daqui
+        self.assertEqual(carga(0x10, 100, False, h, 5 * 3600)[0], 90)
+        self.assertEqual(carga(0x10, 100, True, h, 2)[:2], (100, False))
+
     def test_cabo_e_receptor_juntos_trocam_sozinhos(self):
         aparelho = self.criar(mouse.Mouse)
         portas = {mouse.CABO: '/dev/cabo', mouse.RECEPTOR: '/dev/receptor'}

@@ -25,6 +25,8 @@ LUZES = ((0, 'Desligada'), (1, 'Cor fixa'), (5, 'Cor de cada DPI'), (2, 'Respira
          (6, 'Respirar com a cor do DPI'), (3, 'Neon'), (7, 'Arco-íris'))
 TAXAS = ((8, 125), (4, 250), (2, 500), (1, 1000))
 VEZES, ATE_TECLA, SEGURANDO = 0, 1, 2
+RITMO_CARGA = 40.0  # % por hora no cabo: a fabricante fala em 2 a 3 horas para encher
+QUASE_CHEIA = 95  # até onde a estimativa sobe no cabo sem o mouse dizer que encheu
 CLIQUES_DA_VOLTA = 23  # a macro de clique sem parar que o programa original gravou no X6 do Callas
 RITMO = 1.0  # o programa oficial espera um segundo depois de cada parte da macro
 
@@ -221,16 +223,25 @@ class Ajustes:
             raise ValueError('Deixe pelo menos um botão como clique esquerdo.')
 
 
-def carga_confiavel(tag, nivel, cabo, historico, passou=0.0, estavel=True, agora=None):
+def carga_confiavel(tag, nivel, cabo, historico, passou=0.0, estavel=True, agora=None, cheia=True):
     """Decide a carga a mostrar: (nível, se é estimada, histórico atualizado).
 
-    Os X6 de identificação 0x10 informam 100% sempre que estão fora do cabo; só a leitura no cabo é real. Sem fio,
-    a carga parte da última medida no cabo e desce conforme o tempo de uso, no ritmo aprendido entre duas recargas. Antes da
+    Os X6 de identificação 0x10 informam 100% fora do cabo e também enquanto carregam. O do Callas disse 100% por 51 minutos antes
+    de avisar que estava cheio, então só esse aviso (`cheia`) vale como 100%. Sem fio, a carga parte da última medida e desce conforme o tempo de uso, no ritmo aprendido entre duas recargas. Antes da
     primeira medida no cabo não há o que mostrar: devolve None no lugar do 100% que o mouse inventa.
     Se o mouse mostrar menos de 100% sem fio uma vez, ele informa a carga de verdade e a estimativa deixa de valer.
     """
     h = dict(historico)
-    medida, uso = h.get('cabo'), h.get('uso', 0.0)
+    medida, uso, ritmo_atual = h.get('cabo'), h.get('uso', 0.0), h.get('ritmo') or RITMO_INICIAL
+
+    def estimada():
+        return max(1, round(medida[0] - ritmo_atual * h['uso'] / 3600))
+    if cabo and tag == 0x10 and nivel == 100 and not cheia and not h.get('confiavel'):
+        if not medida:
+            return None, False, h
+        minimo = min(uso, max(0.0, (medida[0] - QUASE_CHEIA) / ritmo_atual * 3600))
+        h['uso'] = max(minimo, uso - passou * RITMO_CARGA / ritmo_atual)
+        return estimada(), True, h
     if cabo:
         if uso and not estavel:
             return nivel, False, h  # logo após conectar, a primeira medida pode vir errada
@@ -246,7 +257,7 @@ def carga_confiavel(tag, nivel, cabo, historico, passou=0.0, estavel=True, agora
     h['uso'] = uso + passou
     if not medida:
         return None, False, h
-    return max(1, round(medida[0] - (h.get('ritmo') or RITMO_INICIAL) * h['uso'] / 3600)), True, h
+    return estimada(), True, h
 
 
 class Mouse(Aparelho):
@@ -302,11 +313,12 @@ class Mouse(Aparelho):
         if nivel > 100:
             return
         agora = time.monotonic()
-        cabo = self.no_cabo or dados[3] == 3
+        cabo = self.no_cabo or dados[3] in (2, 3)  # a base de carga fala pelo receptor
         passou = agora - self.ultimo if self.ultimo and agora - self.ultimo < 10 else 0.0
         self.ultimo = agora
         antes = self.historico
-        nivel, estimada, self.historico = carga_confiavel(dados[1], nivel, cabo, antes, passou, agora - self.desde > 10)
+        nivel, estimada, self.historico = carga_confiavel(dados[1], nivel, cabo, antes, passou, agora - self.desde > 10,
+                                                          cheia=dados[3] == 2)
         trocou = any(self.historico.get(chave) != antes.get(chave) for chave in ('confiavel', 'ritmo')) or \
             self.historico.get('cabo', [None])[0] != antes.get('cabo', [None])[0] or \
             bool(self.historico.get('uso')) != bool(antes.get('uso'))
@@ -317,11 +329,11 @@ class Mouse(Aparelho):
             self.memoria.por('mouse_carga', self.historico)
         nota = ''
         if nivel is None:
-            nota = 'Conecte o cabo por um minuto para medir a carga'
+            nota = 'A carga aparece quando o mouse avisar que encheu' if cabo else 'Deixe no cabo até encher para medir a carga'
+        elif estimada and cabo:
+            nota = 'Valor estimado. Ele vira 100% quando o mouse avisar que encheu.'
         elif estimada:
-            nota = 'Sem fio, este mouse informa sempre 100%. O valor é estimado pela última carga no cabo e pelo tempo de uso.'
-            if not self.historico.get('ritmo'):
-                nota += ' Fica mais preciso depois da próxima recarga.'
+            nota = 'Sem fio, este mouse informa sempre 100%. O valor é estimado pelo tempo de uso desde a última carga completa.'
         self.atualizar(nivel=nivel, ligado=True, cabo=cabo, receptor=True, estimada=estimada, quando=self.agora(), nota=nota)
 
     # --- ajustes; tudo roda na linha do mouse, uma operação por vez ---

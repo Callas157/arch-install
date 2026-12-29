@@ -74,7 +74,9 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
 - O mouse é sempre lido antes de ser alterado; só os blocos mudados são gravados. Nunca se usa o relatório `0x10`,
   que põe o mouse em modo de gravação de firmware.
 - Os X6 de identificação `0x10` informam 100% sempre que estão fora do cabo. Sem fio, a carga é estimada (`~80%`) pela
-  última leitura no cabo e pelo tempo de uso; o ritmo é aprendido a cada recarga. Nada é enviado ao mouse para isso.
+  última carga completa e pelo tempo de uso, 1% por hora (só um X6 que informe menos de 100% no cabo ensina outro ritmo). Nada é enviado ao mouse para isso.
+  No cabo o 100% também não vale enquanto ele carrega: o do Callas disse `03 10 40 03 0a` por 51 minutos até virar `02` (cheia), em
+  2026-12-29. Só o `02` marca 100%; carregando, a estimativa sobe 40% por hora, uma suposição, e para em 95%.
   Sem nenhuma leitura no cabo, o app mostra "—" e pede o cabo, nunca o 100%. Até a primeira recarga, a descarga vale 1% por hora de
   uso, uma suposição. O programa oficial só mostra o que o mouse informa, então também fica em 100% nesses X6.
 - Gravação igual à do programa oficial, lida no `X6.exe` sem executá-lo: DPI, luz, taxa, botões e só então as macros; o bloco dos botões

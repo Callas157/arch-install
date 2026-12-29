@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.41 — 2026-12-29
+
+- **Bateria do Attack Shark X6 no cabo**: o mouse diz 100% enquanto ainda está carregando. Agora o Callas Periféricos só mostra carga completa quando o mouse avisa que encheu. Antes disso, e sem fio, o valor é estimado e aparece com um til, como ~80%.
+
 ## 4.0.40 — 2026-12-29
 
 - **Dolphin sem a separação por data**: em Downloads e em Recentes, os arquivos agora ficam todos lado a lado, sem Hoje, Ontem e os meses. Os mais novos continuam primeiro, e a data segue em Propriedades. Feche e abra o Dolphin uma vez para valer.
