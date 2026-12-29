@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.43 — 2026-12-29
+
+- **Cursor RGB com a seta clássica**: o ponteiro agora tem a forma da seta do Windows, com o arco-íris correndo pelo contorno. As setas de mudar o tamanho das janelas acompanham o desenho novo. Quem já usa o Cursor RGB vê o botão Atualizar em Programas.
+
 ## 4.0.42 — 2026-12-29
 
 - **Cursor RGB em Programas**: um ponteiro do mouse que muda de cor o tempo todo, com desenho próprio do Callas OS. Um clique em Instalar já aplica, sem perguntas. Ele muda também a mão dos links, o ponteiro de texto, o de espera e os de mudar o tamanho das janelas.

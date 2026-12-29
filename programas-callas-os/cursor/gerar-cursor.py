@@ -16,12 +16,13 @@ import numpy
 from PIL import Image, ImageDraw, ImageFilter
 
 BASE = Path(__file__).resolve().parent
-VERSAO = '1.0'
+VERSAO = '1.1'
 # Tamanho escolhido no KDE -> lado da imagem. O desenho ocupa uma grade de 32 por 32, como o tamanho 24 do Breeze.
 TAMANHOS = {24: 32, 36: 48, 48: 64}
 QUADROS, DURACAO = 30, 66  # Uma volta completa das cores em cerca de dois segundos.
 DETALHE = 6  # Desenha maior e reduz, para as bordas saírem lisas.
 FUNDO = (12, 14, 22)
+CONTORNO = 1.5  # Espessura do arco-íris, na grade de 32.
 
 
 # --- traços: cada um cresce "g" pontos para todos os lados, e é assim que nascem os contornos ---
@@ -48,6 +49,30 @@ def forma(*pontos):
     return pintar
 
 
+def canto(*pontos):
+    """Forma de cantos vivos: o contorno fica por dentro do desenho, em vez de arredondar para fora."""
+    contorno = linha(*pontos, pontos[0], largura=0)
+
+    def pintar(desenho, e, g):
+        desenho.polygon([(x * e, y * e) for x, y in pontos], fill=255)
+        if g > CONTORNO:
+            contorno(desenho, e, g - CONTORNO)
+        elif g < CONTORNO:
+            contorno(Apagar(desenho), e, CONTORNO - g)
+    return pintar
+
+
+class Apagar:
+    def __init__(self, desenho):
+        self.desenho = desenho
+
+    def ellipse(self, area, fill):
+        self.desenho.ellipse(area, fill=0)
+
+    def polygon(self, pontos, fill):
+        self.desenho.polygon(pontos, fill=0)
+
+
 def arco(x, y, raio, inicio=0, fim=360, largura=1.6):
     passos = max(8, int(abs(fim - inicio) / 6))
     angulos = [math.radians(inicio + (fim - inicio) * i / passos) for i in range(passos + 1)]
@@ -60,7 +85,7 @@ def girar(pontos, graus, centro=(16, 16)):
              centro[1] + (x - centro[0]) * s + (y - centro[1]) * c) for x, y in pontos]
 
 
-SETA = forma((3, 3), (9.2, 24), (13, 15.2), (21.8, 11.4))
+SETA = canto((2, 1.5), (2, 22.8), (6.9, 18.2), (10.2, 25.8), (13.9, 24.2), (10.6, 16.8), (17.2, 16.8))
 DUPLA = [(4, 16), (10, 10), (10, 14.2), (22, 14.2), (22, 10), (28, 16), (22, 22), (22, 17.8), (10, 17.8), (10, 22)]
 QUATRO = [ponto for lado in range(4) for ponto in girar(
     [(14.4, 14.4), (14.4, 8.6), (11.4, 8.6), (16, 3.8), (20.6, 8.6), (17.6, 8.6)], 90 * lado)]
@@ -80,11 +105,11 @@ ABERTA, RISCOS_ABERTA = mao((8, 6, 6.6, 9), ((9.8, 21.6), (5.4, 17)))
 FECHADA, RISCOS_FECHADA = mao((13.4, 12.6, 12.8, 13.8), ((10, 20), (8.4, 17.4)))
 LUPA = [arco(14, 14, 8), linha((20, 20), (27, 27), largura=2.6)]
 DESENHOS = {
-    'left_ptr': ([SETA], [], (2, 2), 'rgb'),
+    'left_ptr': ([SETA], [], (2, 1), 'rgb'),
     'help': ([SETA], [arco(24.5, 19, 3, -180, 60), linha((26, 21.6), (24.5, 23), (24.5, 24.6)),
-                       linha((24.5, 28), (24.5, 28.1), largura=2)], (2, 2), 'rgb'),
-    'copy': ([SETA], [linha((24, 19), (24, 28)), linha((19.5, 23.5), (28.5, 23.5))], (2, 2), 'rgb'),
-    'progress': ([SETA], [lambda q: arco(24, 24, 4.2, 360 * q, 360 * q + 260, largura=2)], (2, 2), 'rgb'),
+                       linha((24.5, 28), (24.5, 28.1), largura=2)], (2, 1), 'rgb'),
+    'copy': ([SETA], [linha((24, 19), (24, 28)), linha((19.5, 23.5), (28.5, 23.5))], (2, 1), 'rgb'),
+    'progress': ([SETA], [lambda q: arco(24, 24, 4.2, 360 * q, 360 * q + 260, largura=2)], (2, 1), 'rgb'),
     'wait': ([], [lambda q: arco(16, 16, 9.5, 360 * q, 360 * q + 280, largura=3.2)], (16, 16), 'rgb'),
     'crosshair': ([], [*(linha(*girar([(16, 3.5), (16, 11.5)], 90 * i), largura=1.4) for i in range(4)),
                        linha((16, 16), (16, 16.1), largura=2)], (16, 16), 'rgb'),
@@ -95,12 +120,12 @@ DESENHOS = {
                            linha(*girar([(16, 25), (17.4, 26.6), (20, 27)], 90))], (16, 16), 'rgb'),
     'pencil': ([forma((4, 28), (6, 21), (22, 5), (27, 10), (11, 26))], [linha((19, 8), (24, 13), largura=.9)], (3, 29), 'rgb'),
     'not-allowed': ([], [arco(16, 16, 9.5, largura=2.8), linha((9.4, 9.4), (22.6, 22.6), largura=2.8)], (16, 16), 'alerta'),
-    'size_hor': ([forma(*DUPLA)], [], (16, 16), 'rgb'),
-    'size_ver': ([forma(*girar(DUPLA, 90))], [], (16, 16), 'rgb'),
-    'size_fdiag': ([forma(*girar(DUPLA, 45))], [], (16, 16), 'rgb'),
-    'size_bdiag': ([forma(*girar(DUPLA, -45))], [], (16, 16), 'rgb'),
-    'size_all': ([forma(*QUATRO)], [], (16, 16), 'rgb'),
-    'up_arrow': ([forma((16, 4), (24, 13), (18.6, 13), (18.6, 27), (13.4, 27), (13.4, 13), (8, 13))], [], (16, 3), 'rgb'),
+    'size_hor': ([canto(*DUPLA)], [], (16, 16), 'rgb'),
+    'size_ver': ([canto(*girar(DUPLA, 90))], [], (16, 16), 'rgb'),
+    'size_fdiag': ([canto(*girar(DUPLA, 45))], [], (16, 16), 'rgb'),
+    'size_bdiag': ([canto(*girar(DUPLA, -45))], [], (16, 16), 'rgb'),
+    'size_all': ([canto(*QUATRO)], [], (16, 16), 'rgb'),
+    'up_arrow': ([canto((16, 4), (24, 13), (18.6, 13), (18.6, 27), (13.4, 27), (13.4, 13), (8, 13))], [], (16, 3), 'rgb'),
     'pointer': (APONTAR, RISCOS, (10, 3), 'rgb'),
     'openhand': (ABERTA, RISCOS_ABERTA, (16, 16), 'rgb'),
     'closedhand': (FECHADA, RISCOS_FECHADA, (16, 16), 'rgb'),
@@ -164,12 +189,12 @@ def mascara(partes, lado, cresce):
 def figura(nome, lado, quadro):
     miolo, luz, _, tipo = DESENHOS[nome]
     luz = [parte(quadro) if parte.__code__.co_argcount == 1 else parte for parte in luz]
-    contorno = mascara([*miolo], lado, 1.5) if miolo else Image.new('L', (lado, lado))
+    contorno = mascara([*miolo], lado, CONTORNO) if miolo else Image.new('L', (lado, lado))
     traco = mascara(luz, lado, 0)
     # De baixo para cima: brilho, borda escura (separa de fundos claros), contorno colorido, miolo escuro, traços.
     aceso = numpy.maximum(numpy.asarray(contorno), numpy.asarray(traco))
     brilho = numpy.asarray(Image.fromarray(aceso).filter(ImageFilter.GaussianBlur(lado / 32 * 1.5))) * .55
-    borda = numpy.maximum(numpy.asarray(mascara([*miolo], lado, 2.1)) if miolo else 0, numpy.asarray(mascara(luz, lado, .9)))
+    borda = numpy.maximum(numpy.asarray(mascara([*miolo], lado, CONTORNO + .6)) if miolo else 0, numpy.asarray(mascara(luz, lado, .9)))
     colorido, escuro = cores(lado, quadro, tipo), numpy.array(FUNDO, float)
     cor, alfa = numpy.zeros((lado, lado, 3)), numpy.zeros((lado, lado, 1))  # Já multiplicadas, como o Xcursor pede.
     for tinta, camada in ((colorido, brilho), (escuro, borda * .8), (colorido, contorno),
