@@ -22,3 +22,5 @@ Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuá
 - Tudo dele fica em `Documentos/Ultron` (pedido do Callas): `Memoria`, `Vozes`, `Programa`, `Reconhecimento-de-voz`, `Troca-de-voz` e
   `Registros`. Fora dela só a chave e o endereço da pasta, em `~/.config/callas-ultron`, para a chave não ir junto numa cópia. Remover
   o Ultron pela Central mantém `Memoria` e `Vozes`.
+- `copia.py`: todo dia copia `Memoria` e `Vozes` para outro disco, achado pelo UUID e só se estiver montado; a chave não vai. Cada
+  instalação tem um número, e uma instalação nova nunca apaga as cópias da anterior. A volta acontece ao abrir, em `settle()`.

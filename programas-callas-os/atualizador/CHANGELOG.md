@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.1.0 — 2026-12-29
+
+- **Cópia de segurança do Ultron**: todo dia ele guarda a memória e as vozes em outro disco do computador. Se houver mais de um, você escolhe qual nos três pontinhos, em Cópia de segurança. A chave da NVIDIA não vai junto.
+- **Trazer o Ultron de volta**: em uma instalação nova, ele acha a cópia no disco e volta com a memória e as vozes que tinha.
+- **Sem o disco, ele avisa**: se o disco da cópia não estiver ligado, nada é gravado em outro lugar e ele tenta de novo depois.
+
 ## 4.0.49 — 2026-12-29
 
 - **Tudo do Ultron em uma pasta só**: programa, downloads, vozes e memória ficam em Documentos, na pasta Ultron, separados por nome. Ao atualizar, o que já existia vai para lá sozinho. Só a chave da NVIDIA fica fora, por segurança.

@@ -116,7 +116,8 @@ Reconhecimento-de-voz   O que ele usa para entender o que você fala.
 Troca-de-voz            O download grande das vozes copiadas. Só aparece quando você usa uma pela primeira vez.
 Registros               Anotações de erros, para descobrir problemas.
 
-Memoria e Vozes não dá para baixar de novo: são as duas que vale guardar em outro lugar.
+Memoria e Vozes não dá para baixar de novo. O Ultron copia as duas todo dia para outro disco, na pasta "Copia do Ultron".
+Para escolher o disco ou trazer ele de volta: três pontinhos, Cópia de segurança.
 O resto volta sozinho ao instalar o Ultron pela Central.
 Não mude o nome nem o lugar destas pastas. A chave da NVIDIA não fica aqui, por segurança.
 '''

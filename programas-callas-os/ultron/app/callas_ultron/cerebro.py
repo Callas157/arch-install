@@ -149,6 +149,9 @@ INSTANT = [
     rule(r'(?:abre|abrir|abra) ' + _THE + r'(.{2,40})', lambda m: ('abrir_programa', {'nome': m[1]}) if ferramentas.known_program(m[1]) else None),
     rule(r'(?:quero que (?:voc[êe]|tu) )?(?:copi|imit|clon|aprend|grav)\w+ (?:a )?minha (?:pr[óo]pria )?voz(?: .{0,20})?',
          lambda m: None if re.search(r'microfone|arquivo|[áa]udio|pasta', m[0], re.I) else ('copiar_minha_voz', {})),
+    rule(r'(?:guard|salv|fa[zç])\w* (?:(?:um|uma|a|o) )?(?:(?:sua|tua) (?:c[óo]pia|mem[óo]ria)|backup|c[óo]pia (?:de seguran[çc]a|sua|tua|de voc[êe]|de ti|do ultron))'
+         r'(?: de seguran[çc]a| seu| teu| sua| tua| de voc[êe]| de ti| do ultron)?(?: (?:n[oa]|em|para o|pro) (?:meu |outro )?(.{2,40}))?',
+         lambda m: ('copia_de_seguranca', {'acao': 'guardar', 'disco': m[1] or ''})),
     rule(r'(?:fal|us)\w+ (?:com )?(?:a )?minha (?:pr[óo]pria )?voz', lambda m: own_voice()),
     rule(r'(?:volta|usa|volte|use)(?: (?:para|pra|com))? (?:a )?(?:sua |tua )?voz (?:normal|original|de antes)|volta a falar normal',
          lambda m: ('usar_voz', {'nome': 'normal'})),

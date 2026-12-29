@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, cerebro, chamada, fala, ferramentas, microfone, som
+from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, cerebro, chamada, copia, fala, ferramentas, microfone, som
 from . import audio as audio_pc
 
 desktop = cerebro.desktop
@@ -334,16 +334,19 @@ class Engine:
         self.studio = microfone.Studio(self)
         self.call = chamada.Call(self)
         self.ears = Ears(self)
+        self.closing = threading.Event()
 
     def start(self):
         cerebro.start()
         self.watch_microphone()
         threading.Thread(target=self.ears.run, daemon=True, name='ultron-ouvidos').start()
         threading.Thread(target=self._events, daemon=True, name='ultron-avisos').start()
+        threading.Thread(target=copia.watch, args=(lambda text: self.emit('lembrete', text), self.closing), daemon=True, name='ultron-copia').start()
         if self.s.get('voz'):
             self.imitator.start()
 
     def close(self):
+        self.closing.set()
         if (self.s.get('mic_mudo') or {}).get('volta'):  # sem ele aberto, ninguém ligaria o microfone de volta
             self.quietly(audio_pc.unmute_microphone)
         self.call.stop()

@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -122,6 +123,125 @@ class SoundRequestTests(unittest.TestCase):
     def test_what_is_not_about_sound_is_left_to_the_ai(self):
         for said in ('que horas são', 'desliga o Discord', 'qual saída de som está em uso?', 'conta uma piada sobre fone', 'aumenta o volume'):
             self.check(said)
+
+
+class CopyTests(unittest.TestCase):
+    """A cópia do Ultron: só no disco escolhido, sem a chave, e capaz de trazer ele de volta."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        from callas_ultron import copia
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.copy, self.told, root = copia, [], Path(scratch.name)
+        self.folder, self.disk, self.keys = root / 'Ultron', root / 'hd', root / 'config'
+        self.memory, self.voices = self.folder / 'Memoria', self.folder / 'Vozes'
+        for path in (self.memory, self.voices / 'Vila', self.disk, self.keys):
+            path.mkdir(parents=True)
+        (self.keys / 'cloud-keys.env').write_text('NVIDIA_API_KEY=segredo')
+        (self.memory / 'cloud-keys.env').symlink_to(self.keys / 'cloud-keys.env')
+        (self.voices / 'Vila/amostra.wav').write_bytes(b'voz')
+        self.learn('gosta de RPG')
+        self.options = [dict(uuid='u1', mount=self.disk, name='500GB', size=500107862016, model='WDC', loose=False)]
+        self.other_device = True
+        stat = os.stat
+
+        def fake(path, *more, **options):  # o HD de mentira é outro aparelho
+            found = stat(path, *more, **options)
+            if self.other_device and str(path).startswith(str(self.disk)):
+                return os.stat_result((*found[:2], found.st_dev + 1, *found[3:]))
+            return found
+        for item in (patch.object(copia, 'CONFIG', self.memory), patch.object(copia, 'VOICES', self.voices), patch.object(copia, 'FOLDER', self.folder),
+                     patch.object(copia, 'STATE', self.memory / 'copia.json'), patch.object(copia, 'WANTED', self.keys / 'voltar'),
+                     patch.object(copia, 'PARTS', {'Memoria': self.memory, 'Vozes': self.voices}), patch.object(copia, 'disks', lambda: self.options),
+                     patch.object(copia.os, 'stat', fake), patch.object(copia.os.path, 'ismount', lambda path: Path(path) == self.disk)):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def learn(self, text):
+        base = sqlite3.connect(self.memory / 'ultron.db')
+        base.execute('create table if not exists sabe (texto)')
+        base.execute('insert into sabe values (?)', (text,))
+        base.commit()
+        base.close()
+
+    def knows(self):
+        base = sqlite3.connect(self.memory / 'ultron.db')
+        found = [row[0] for row in base.execute('select texto from sabe')]
+        base.close()
+        return found
+
+    def saved(self):
+        return sorted(path.name for path in (self.disk / 'Copia do Ultron').iterdir() if path.is_dir())
+
+    def test_the_only_disk_is_used_every_day_and_the_key_never_goes(self):
+        self.copy.daily(self.told.append)
+        self.assertIn('500GB', self.told[0])
+        self.assertEqual(1, len(self.saved()))
+        names = {path.name for path in self.disk.rglob('*')}
+        self.assertTrue({'ultron.db', 'amostra.wav'} <= names)
+        self.assertNotIn('cloud-keys.env', names)
+        self.assertFalse(any(b'segredo' in path.read_bytes() for path in self.disk.rglob('*') if path.is_file()))
+        self.copy.daily(self.told.append)
+        self.copy.save()  # nada mudou: não repete
+        self.assertEqual((1, 1), (len(self.saved()), len(self.told)))
+
+    def test_without_the_disk_nothing_is_written_anywhere(self):
+        self.copy.choose(self.options[0])
+        options, self.options = self.options, []
+        self.copy.daily(self.told.append)
+        self.copy.daily(self.told.append)
+        self.assertEqual(1, len(self.told))
+        self.assertIn('não está ligado', self.told[0])
+        self.options, self.other_device = options, False  # a pasta do HD existe, mas está vazia no disco do sistema
+        with self.assertRaisesRegex(RuntimeError, 'não está ligado'):
+            self.copy.save()
+        self.assertEqual([], list(self.disk.iterdir()))
+
+    def test_with_two_disks_he_asks(self):
+        self.options.append({**self.options[0], 'uuid': 'u2', 'name': 'Jogos de 2 TB', 'size': 2000398934016})
+        self.copy.daily(self.told.append)
+        self.copy.daily(self.told.append)
+        self.assertEqual(1, len(self.told))
+        self.assertEqual([], list(self.disk.iterdir()))
+        for said, number in (('HD de 500 GB', 'u1'), ('500', 'u1'), ('o de 2 tera', 'u2'), ('jogos', 'u2')):
+            self.assertEqual([number], [disk['uuid'] for disk in self.copy.find_disk(said)], said)
+        self.assertEqual(2, len(self.copy.find_disk('outro HD')))
+
+    def test_a_new_installation_brings_him_back_and_never_erases_him(self):
+        self.copy.choose(self.options[0])
+        self.copy.save()
+        old = self.copy.load()['id']
+        for path in (*self.memory.iterdir(), self.voices / 'Vila/amostra.wav'):
+            path.unlink()
+        self.learn('acabou de nascer')
+        self.copy.daily(self.told.append)
+        self.assertIn('Achei uma cópia', self.told[0])
+        with patch.object(self.copy, 'KEEP', 2):
+            for number in range(4):
+                self.learn(str(number))
+                with patch.object(self.copy.time, 'time', lambda number=number: 2e9 + number):
+                    self.copy.save()
+        self.assertEqual(1, sum(old in name for name in self.saved()))
+        self.assertEqual(3, len(self.saved()))
+        self.copy.want_back(next(item['path'] for item in self.copy.copies() if item['id'] == old))
+        self.assertIn('Voltei', self.copy.bring_back())
+        self.assertEqual(['gosta de RPG'], self.knows())
+        self.assertEqual(b'voz', (self.voices / 'Vila/amostra.wav').read_bytes())
+        self.assertEqual((old, 'u1'), (self.copy.load()['id'], self.copy.load()['disco']))
+        self.assertTrue(list((self.folder / 'Antes-de-trazer-de-volta').rglob('ultron.db')))
+        self.assertEqual('', self.copy.bring_back())
+
+    def test_a_damaged_copy_changes_nothing(self):
+        self.copy.choose(self.options[0])
+        self.copy.save()
+        copy = self.copy.copies()[0]['path']
+        (copy / 'Vozes/Vila/amostra.wav').write_bytes(b'ruim')
+        self.copy.want_back(copy)
+        self.assertIn('estragada', self.copy.bring_back())
+        self.assertEqual(['gosta de RPG'], self.knows())
+        self.assertFalse((self.folder / '.voltando').exists())
 
 
 class CallTests(unittest.TestCase):

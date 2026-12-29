@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ultron.server import assistant_tools, pc_control
 
-from . import CONFIG, FOLDER, VOICES, audio, sistema, som
+from . import CONFIG, FOLDER, VOICES, audio, copia, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
@@ -80,6 +80,9 @@ TOOLS = [
          {'texto': 'string'}, ['texto']),
     tool('esquecer_turma', 'Apaga o que o Ultron lembra das conversas com os amigos na call.'),
     tool('usar_voz', 'Troca a voz com que o Ultron fala: "normal" ou o nome de uma voz já aprendida.', {'nome': 'string'}, ['nome']),
+    tool('copia_de_seguranca', 'A cópia da memória e das vozes do ULTRON em outro disco, para ele voltar se o sistema quebrar. "guardar" faz uma agora; '
+         '"situacao" diz quando foi a última. disco: só quando a pessoa diz em qual guardar, como "HD de 500" ou o nome dele.',
+         {'acao': choice('guardar', 'situacao'), 'disco': 'string'}, ['acao']),
     tool('estado_do_pc', 'Uso de processador, memória e disco, e os programas mais pesados.'),
     tool('area_de_transferencia', 'Lê o texto que a pessoa copiou, só quando ela pergunta sobre ele.'),
     tool('investigar', 'Roda um comando que só consulta, sem perguntar: journalctl, systemctl status, coredumpctl, pacman -Q, ps, df, '
@@ -586,6 +589,8 @@ def run(name, arguments, said):
             return app.call.forget()
         case 'usar_voz':
             return app.choose_voice(text.get('nome', ''))
+        case 'copia_de_seguranca':
+            return backup(text)
         case 'estado_do_pc':
             return status()
         case 'area_de_transferencia':
@@ -611,6 +616,18 @@ def run(name, arguments, said):
                 return 'Posso suspender, reiniciar ou desligar.'
             return confirm(f'Vou {action} o computador. O que não foi salvo pode se perder. Posso?', 'energia', {'acao': action})
     return f'Ferramenta desconhecida: {name}'
+
+
+def backup(text):
+    if text.get('acao') == 'situacao':
+        return copia.situation() + (f" no disco {copia.load().get('nome')}." if copia.load().get('disco') else '. Pergunte em qual disco guardar.')
+    if text.get('disco') or not copia.load().get('disco'):
+        found = copia.find_disk(text.get('disco', ''))
+        if len(found) != 1:
+            names = ', '.join(disk['name'] for disk in (found or copia.disks()))
+            return f'Pergunte em qual disco guardar. Os que estão ligados: {names}.' if names else 'Não achei outro disco ligado, só o do sistema.'
+        copia.choose(found[0])
+    return {'final': copia.save() + ' Repito isso todo dia.'}
 
 
 def find_name(name):

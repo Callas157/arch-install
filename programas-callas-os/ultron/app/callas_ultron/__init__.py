@@ -9,7 +9,7 @@ import os
 import shutil
 from pathlib import Path
 
-VERSION = '1.4.0'
+VERSION = '1.5.0'
 
 _SETTINGS = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'callas-ultron'
 # Tudo mora em uma pasta só, que a Central escolhe: Documentos/Ultron. O que tem milhares de arquivos fica em pastas
@@ -37,13 +37,15 @@ for name, value in {
 
 
 def settle():
-    """Cria as pastas e traz o que uma versão antiga guardava em outro lugar."""
+    """Cria as pastas e traz o que uma versão antiga guardava em outro lugar. Devolve o que contar à pessoa."""
+    from . import copia
+    text = copia.bring_back()  # antes de alguém abrir a memória
     for folder in (CONFIG, VOICES, LOGS):
         folder.mkdir(parents=True, exist_ok=True)
     CONFIG.chmod(0o700)
     if _SETTINGS.is_dir():
         for item in list(_SETTINGS.iterdir()):
-            if item.name in ('cloud-keys.env', 'cloud-keys.novo', 'pasta'):
+            if item.name in ('cloud-keys.env', 'cloud-keys.novo', 'pasta', 'voltar'):
                 continue
             if item.name == 'vozes':
                 for voice in item.iterdir():
@@ -58,6 +60,7 @@ def settle():
     if not link.is_symlink():
         link.unlink(missing_ok=True)
         link.symlink_to(KEYS)
+    return text
 
 
 def read_key():

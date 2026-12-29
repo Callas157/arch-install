@@ -11,10 +11,10 @@ from PySide6.QtDBus import QDBusConnection
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen,
                            QPixmap, QRadialGradient)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
-from . import LOGS, PROGRAM, read_key, save_key, settle
+from . import LOGS, PROGRAM, copia, read_key, save_key, settle
 
 SOCKET = f'callas-ultron-{os.getuid()}'
 KEY_PAGE = 'https://build.nvidia.com/settings/api-keys'
@@ -251,6 +251,7 @@ class Window(QWidget):
         self.setMinimumSize(380, 520)
         self.engine, self.factory = None, engine_factory
         self.files, self.answer, self.quitting, self.busy = [], None, False, False
+        self.saved, self.disks, self.restarting = [], [], False
         self.event_in.connect(self.receive)
         self.pages = QStackedWidget()
         layout = QVBoxLayout(self)
@@ -259,6 +260,7 @@ class Window(QWidget):
         self.pages.addWidget(self.key_page())
         self.pages.addWidget(self.chat_page())
         self.tray = self.make_tray()
+        self.look_for_copies()
         if read_key():
             self.begin()
         else:
@@ -295,6 +297,9 @@ class Window(QWidget):
         self.key_text = QLabel('Ela fica guardada só neste computador.', objectName='pequeno', wordWrap=True,
                                alignment=Qt.AlignmentFlag.AlignCenter)
         box.addWidget(self.key_text)
+        self.back_button = QPushButton('Trazer o Ultron de volta', objectName='comum', visible=False)
+        self.back_button.clicked.connect(lambda: self.saved and self.bring_back(self.saved[0]))
+        box.addWidget(self.back_button)
         self.key_back = QPushButton('Voltar', objectName='comum', visible=False)
         self.key_back.clicked.connect(lambda: self.pages.setCurrentIndex(1))
         box.addWidget(self.key_back)
@@ -354,6 +359,8 @@ class Window(QWidget):
         self.start_action = QAction('Iniciar com o sistema', self, checkable=True, checked=AUTOSTART.is_file())
         self.start_action.toggled.connect(set_autostart)
         menu.addAction(self.start_action)
+        self.copy_menu = menu.addMenu('Cópia de segurança')
+        self.copy_menu.aboutToShow.connect(self.fill_copies)
         menu.addAction('Limpar a conversa', self.clear)
         menu.addSeparator()
         menu.addAction('Fechar o Ultron', self.leave)
@@ -431,6 +438,11 @@ class Window(QWidget):
                 if self.messages.count() == 1:
                     self.add('Ultron online. Pode me chamar pelo nome, escrever ou soltar um arquivo aqui.', False)
                 self.engine.start()
+            case 'copias':
+                self.disks, self.saved = value
+                self.back_button.setVisible(bool(self.saved))
+                if self.saved:
+                    self.back_button.setToolTip(f"Cópia de {copia.when_text(self.saved[0]['when'])}, no disco {self.saved[0]['disk']}")
             case 'chave':
                 self.key_checked(*value)
             case 'estado':
@@ -638,6 +650,67 @@ class Window(QWidget):
         mine.addSeparator()
         mine.addAction('Usar a voz de um áudio...', lambda: self.new_voice('Aplica essa voz no meu microfone'))
 
+    # --- cópia de segurança ---
+
+    def look_for_copies(self):
+        """Fora da janela: um HD parado leva segundos para acordar."""
+        def look():
+            disks = copia.disks()
+            self.event_in.emit('copias', (disks, copia.copies(disks)))
+        threading.Thread(target=look, daemon=True).start()
+
+    def fill_copies(self):
+        self.look_for_copies()
+        menu, state = self.copy_menu, copia.load()
+        menu.clear()
+        menu.addAction(copia.situation()).setEnabled(False)
+        now = menu.addAction('Guardar agora', lambda: self.change_copy(copia.save))
+        now.setEnabled(bool(state.get('disco')))
+        menu.addSeparator()
+        group = QActionGroup(menu)
+        options = [(disk['uuid'], disk['name'], disk) for disk in self.disks]
+        if state.get('disco') and state['disco'] not in [item[0] for item in options]:
+            options.append((state['disco'], state.get('nome', 'Disco') + ' (não está ligado)', None))
+        for number, title, disk in (*options, ('', 'Não guardar', None)):
+            action = menu.addAction(title.replace('&', '&&'))
+            action.setCheckable(True)
+            action.setChecked(number == state.get('disco'))
+            group.addAction(action)
+            action.triggered.connect(lambda _=False, number=number, disk=disk: self.pick_disk(number, disk))
+        menu.addSeparator()
+        back = menu.addMenu('Trazer o Ultron de volta')
+        back.setEnabled(bool(self.saved))
+        for item in self.saved[:12]:
+            back.addAction(f"{copia.when_text(item['when'])}, {item['disk']}".replace('&', '&&'), lambda item=item: self.bring_back(item))
+
+    def pick_disk(self, number, disk):
+        if disk:
+            self.change_copy(lambda: copia.choose(disk) or copia.save() + ' Vou fazer isso todo dia.')
+        elif not number:
+            copia.store(disco='')
+
+    def change_copy(self, work):
+        def run():
+            try:
+                text = work()
+            except (RuntimeError, OSError) as error:
+                text = str(error)
+            self.event_in.emit('lembrete', text)
+            self.look_for_copies()
+        threading.Thread(target=run, daemon=True).start()
+
+    def bring_back(self, item):
+        box = QMessageBox(QMessageBox.Icon.NoIcon, 'Trazer o Ultron de volta',
+                          f"Trazer de volta o Ultron de {copia.when_text(item['when'])}? O que ele lembra agora fica guardado na pasta do Ultron.",
+                          parent=self)
+        yes = box.addButton('Trazer de volta', QMessageBox.ButtonRole.AcceptRole)
+        box.addButton('Cancelar', QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is yes:
+            copia.want_back(item['path'])
+            self.restarting = True
+            self.leave()
+
     def change_mine(self, work):
         def run():
             text = self.engine.quietly(work) or 'Não consegui mudar a voz do microfone.'
@@ -746,7 +819,8 @@ def main():
     import logging
     from logging.handlers import RotatingFileHandler
 
-    settle()
+    told = settle() if '--sair' not in sys.argv else ''
+    LOGS.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s',
                         handlers=[RotatingFileHandler(LOGS / 'ultron.log', maxBytes=500_000, backupCount=1, encoding='utf-8')])
     for noisy in ('httpx', 'httpcore', 'faster_whisper'):
@@ -776,7 +850,13 @@ def main():
     server.listen(SOCKET)
     if '--bandeja' not in sys.argv or not read_key():
         window.show()
+    if told:
+        window.add(told, False)
     code = app.exec()
+    if window.restarting:
+        import subprocess
+        server.close()
+        subprocess.Popen([str(PROGRAM / 'ultron')], start_new_session=True)
     logging.shutdown()
     sys.stdout.flush()
     os._exit(code)  # as threads de som e de IA ainda seguram bibliotecas nativas
