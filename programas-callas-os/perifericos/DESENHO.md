@@ -47,6 +47,8 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
   em uma captura do programa do R1, da mesma fabricante, e no rust-shark): 1 esquerdo, 2 direito, 3 roda, 4 lateral da frente,
   5 lateral de trás, 6 e 7 atrás da roda. O Callas lembrava do 4 como o de trás, mas a macro que ele gravou no programa original
   estava na posição 6 da memória, a do lateral da frente.
+- Repetição da macro, feita pelo próprio mouse (byte 3): `01` repete sem parar até o próximo clique, e é o que o Callas usa em jogos, no
+  botão 5; `02`, enquanto o botão estiver apertado; `00`, de 1 a 255 vezes. "Criar clique automático" já monta o clique esquerdo com 10 ms.
 - Os desenhos são SVG feitos em `desenhos.py`, e a luz deles segue a última lida do aparelho ou escolhida no app (`luzes`, na
   configuração). Desligado, o desenho apaga. Nada é enviado ou lido a mais por causa do desenho.
 - `janela.py` tem a janela e a mesa; `visual.py`, as cores e as peças; `paginas.py`, `pagina_mouse.py` e `pagina_teclado.py`, as páginas.

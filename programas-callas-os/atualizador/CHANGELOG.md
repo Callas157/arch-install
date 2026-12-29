@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.32 — 2026-12-29
+
+- **Macro que liga e desliga**: em Macros do Attack Shark X6, Repetir agora começa por Sem parar. Um clique no botão liga e outro desliga, sem limite de vezes. A opção já existia lá embaixo, com um nome que não explicava isso.
+- **Clique automático pronto**: escolha o botão no desenho e clique em Criar clique automático. Ele já vem com o clique esquerdo, a menor espera do mouse e a repetição sem parar.
+
 ## 4.0.31 — 2026-12-29
 
 - **Macro do mouse ficou mais fácil**: o Attack Shark X6 aparece desenhado, com um número em cada botão. Clique no número e monte a macro dele ao lado. Os números são os do programa original: 4 é o lateral da frente e 5 é o de trás.

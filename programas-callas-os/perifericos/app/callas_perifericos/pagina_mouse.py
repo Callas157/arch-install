@@ -11,8 +11,11 @@ from .desenhos import TAMANHOS, mouse as desenho_do_mouse
 from .paginas import Pagina
 from .visual import Chave, Cor, Cores, Desenho, Deslizante, Fluxo, Lista, SemRoda, botao, cartao, linha, opcoes, texto
 
-MODOS = ((mouse.VEZES, 'Um número de vezes'), (mouse.SEGURANDO, 'Enquanto o botão estiver apertado'),
-         (mouse.ATE_TECLA, 'Até apertar qualquer tecla'))
+MODOS = ((mouse.ATE_TECLA, 'Sem parar (liga e desliga)'), (mouse.SEGURANDO, 'Enquanto eu segurar o botão'),
+         (mouse.VEZES, 'Um número de vezes'))
+EXPLICA = {mouse.ATE_TECLA: 'Um clique no botão {0} começa e outro clique nele para. Apertar outro botão do mouse também pode parar.',
+           mouse.SEGURANDO: 'Repete enquanto o botão {0} estiver apertado e para quando você soltar.',
+           mouse.VEZES: 'Cada clique no botão {0} repete a sequência esse número de vezes e para sozinho. O mouse aceita até 255.'}
 
 
 class Numero(SemRoda, QSpinBox):
@@ -155,7 +158,7 @@ class MouseNumerado(QWidget):
 
 class EditorMacro(QWidget):
     """Primeiro o botão, no desenho; ao lado, a macro dele."""
-    NENHUMA, NOVA = -1, -2
+    NENHUMA, NOVA, AUTOMATICO = -1, -2, -3
 
     def __init__(self, pagina):
         super().__init__()
@@ -183,9 +186,12 @@ class EditorMacro(QWidget):
         self.titulo, self.situacao = texto('', 'secao'), texto('', 'fraco')
         lado.addWidget(self.titulo)
         lado.addWidget(self.situacao)
-        self.criar = botao('', self.nova, True)
+        self.criar = botao('', lambda: self.nova(), True)
         fileira = QHBoxLayout()
         fileira.addWidget(self.criar)
+        self.criar_automatico = botao('Criar clique automático', self.automatico)
+        self.criar_automatico.setToolTip('Clique esquerdo sem parar: um toque no botão liga, outro desliga.')
+        fileira.addWidget(self.criar_automatico)
         fileira.addStretch()
         lado.addLayout(fileira)
         self.qual = Lista()
@@ -205,6 +211,16 @@ class EditorMacro(QWidget):
         self.nome.setPlaceholderText('Nome da macro')
         self.nome.textEdited.connect(self.renomear)
         rotulos = [self.rotulo_qual, linha(lado, 'Nome', self.nome)]
+        self.modo, self.vezes = Lista(), Numero()
+        for codigo, nome in MODOS:
+            self.modo.addItem(nome, codigo)
+        self.vezes.setRange(1, 255)
+        self.modo.activated.connect(self.repeticao)
+        self.vezes.valueChanged.connect(self.repeticao)
+        for rotulo in (*rotulos, linha(lado, 'Repetir', self.modo, self.vezes)):
+            rotulo.setMinimumWidth(130)
+        self.explica = texto('', 'fraco')
+        lado.addWidget(self.explica)
         fileira = QHBoxLayout()
         self.gravar = botao('Gravar teclas', self.alternar, True)
         self.gravar.setFocusPolicy(Qt.NoFocus)
@@ -234,14 +250,6 @@ class EditorMacro(QWidget):
                            ('Remover passo', self.tirar), ('Limpar', self.limpar)):
             fileira.addWidget(botao(nome, acao))
         lado.addLayout(fileira)
-        self.modo, self.vezes = Lista(), Numero()
-        for codigo, nome in MODOS:
-            self.modo.addItem(nome, codigo)
-        self.vezes.setRange(1, 255)
-        self.modo.activated.connect(self.repeticao)
-        self.vezes.valueChanged.connect(self.repeticao)
-        for rotulo in (*rotulos, linha(lado, 'Repetir', self.modo, self.vezes)):
-            rotulo.setMinimumWidth(130)
 
     @property
     def escolha(self):
@@ -264,8 +272,8 @@ class EditorMacro(QWidget):
 
     def escolher_macro(self, _):
         numero = self.qual.currentData()
-        if numero == self.NOVA:
-            self.nova()
+        if numero in (self.NOVA, self.AUTOMATICO):
+            self.nova() if numero == self.NOVA else self.automatico()
             return
         self.parar()
         self.escolha.por(('macro', numero) if numero >= 0 else ('codigo', self.pagina.sem_macro(self.posicao)))
@@ -287,12 +295,14 @@ class EditorMacro(QWidget):
                               f'O botão {" e o ".join(map(str, outros))} usa a mesma macro: mudar aqui muda lá também.' if outros else '')
         self.situacao.setVisible(bool(self.situacao.text()))
         self.criar.setText(f'Criar macro para o botão {numero}')
-        self.criar.setVisible(macro is None)
+        for peca in (self.criar, self.criar_automatico):
+            peca.setVisible(macro is None)
         self.qual.clear()
         self.qual.addItem(f'Nenhuma ({funcao})', self.NENHUMA)
         for indice, outra in enumerate(self.macros):
             self.qual.addItem(outra.nome, indice)
         self.qual.addItem('Criar outra macro…', self.NOVA)
+        self.qual.addItem('Criar clique automático…', self.AUTOMATICO)
         self.qual.setCurrentIndex(self.qual.findData(self.escolha.valor[1] if macro else self.NENHUMA))
         for peca in (self.qual, self.rotulo_qual):
             peca.setVisible(bool(self.macros))
@@ -301,7 +311,7 @@ class EditorMacro(QWidget):
         self.nome.setText(macro.nome if macro else '')
         self.modo.setCurrentIndex(self.modo.findData(macro.modo if macro else mouse.VEZES))
         self.vezes.setValue(macro.vezes if macro else 1)
-        self.vezes.setVisible(self.modo.currentData() == mouse.VEZES)
+        self.explicar()
         self.carregando = False
         self.passos()
 
@@ -320,10 +330,19 @@ class EditorMacro(QWidget):
                               f'{len(macro.pares())} de {mouse.MAX_PASSOS} passos. Dê dois cliques na espera para mudar o tempo.')
         self.carregando = False
 
-    def nova(self):
+    def explicar(self):
+        self.vezes.setVisible(self.modo.currentData() == mouse.VEZES)
+        self.explica.setText(EXPLICA[self.modo.currentData()].format(teclas.NUMEROS[self.posicao]))
+
+    def automatico(self):
+        """Clique esquerdo no menor intervalo que o mouse aceita, ligado e desligado pelo mesmo botão."""
+        self.nova('Clique automático', [[0xF1, True, 10], [0xF1, False, 10]], mouse.ATE_TECLA)
+
+    def nova(self, nome='', passos=(), modo=mouse.VEZES):
         usados = {macro.nome for macro in self.macros}
         self.parar()
-        self.macros.append(mouse.Macro(next(nome for nome in (f'Macro {n}' for n in range(1, 999)) if nome not in usados)))
+        nomes = [nome] if nome and nome not in usados else (f'{nome or "Macro"} {n}' for n in range(1 if not nome else 2, 999))
+        self.macros.append(mouse.Macro(next(n for n in nomes if n not in usados), list(passos), modo))
         self.escolha.valor = ('macro', len(self.macros) - 1)
         self.mostrar()
         self.pagina.macros_mudaram()
@@ -350,7 +369,7 @@ class EditorMacro(QWidget):
     def repeticao(self, *_):
         if self.atual and not self.carregando:
             self.atual.modo, self.atual.vezes = self.modo.currentData(), self.vezes.value()
-            self.vezes.setVisible(self.atual.modo == mouse.VEZES)
+            self.explicar()
             self.pagina.macros_mudaram()
 
     def editou(self, item):

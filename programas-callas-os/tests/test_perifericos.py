@@ -890,6 +890,29 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual((pagina.escolhas[2].valor, len(editor.macros)), (('macro', 0), 1))
         self.central.janela.close()
 
+    def test_clique_automatico_liga_e_desliga_no_mesmo_botao(self):
+        self.central.abrir('mouse')
+        pagina = self.central.janela.paginas['mouse']
+        pagina.recebeu((ajustes(), {}), '')
+        editor = pagina.macros
+        editor.mapa.numeros[7].click()
+        editor.criar_automatico.click()
+        self.assertEqual((editor.atual.modo, editor.atual.passos), (self.m.ATE_TECLA, [[0xF1, True, 10], [0xF1, False, 10]]))
+        self.assertIn('botão 5', editor.explica.text())
+        self.assertFalse(editor.vezes.isVisible())
+        [(posicao, macro)] = pagina.recolher()[1]
+        pacote = macro.pacotes(posicao + 1)[0]
+        self.assertEqual((pacote[2], pacote[4]), (8, self.m.ATE_TECLA))  # posição do botão 5 e repetição sem parar
+        macro.verificar()
+        editor.modo.setCurrentIndex(editor.modo.findData(self.m.VEZES))
+        editor.modo.activated.emit(editor.modo.currentIndex())
+        self.assertTrue(editor.vezes.isVisibleTo(editor))
+        self.assertEqual(editor.atual.modo, self.m.VEZES)
+        editor.mapa.numeros[6].click()
+        editor.criar_automatico.click()
+        self.assertEqual([m.nome for m in editor.macros], ['Clique automático', 'Clique automático 2'])
+        self.central.janela.close()
+
     def test_gravador_mede_as_esperas_e_solta_as_teclas(self):
         self.central.abrir('mouse')
         editor = self.central.janela.paginas['mouse'].macros
