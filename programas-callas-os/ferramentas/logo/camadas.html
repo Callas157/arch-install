@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf8><script>
+// Compõe as camadas do Plymouth a partir dos renders de dragao.js; tudo em coordenadas de 1080p.
+const I={},F=[1,2].map(i=>new FontFace('M'+i,`url(m${i}.ttf)`)),K=['corpo','luz',...Array.from({length:11},(_,i)=>'seg'+i)];
+window.pronto=Promise.all([...F.map(f=>f.load().then(x=>document.fonts.add(x))),...K.map(k=>{const i=new Image();i.src='raw/letra_'+k+'.png';I[k]=i;return i.decode()})]);
+const A=620,L=700,S=600,cv=(w,h,s)=>{const c=document.createElement('canvas');c.width=Math.round(w*s);c.height=Math.round(h*s);const g=c.getContext('2d');g.imageSmoothingQuality='high';g.scale(s,s);g.fillStyle='#000';g.fillRect(0,0,w,h);return[c,g]};
+window.camada=(k,s)=>{let c,g; // origem (610,60)
+ if(k=='corpo'){[c,g]=cv(L,A,s);g.drawImage(I.corpo,58,20,S,S)}
+ else if(k=='nome'){[c,g]=cv(360,70,s);const z=64,y=54;g.font=z+'px M2';const P='Callas ',Q='OS',a=g.measureText(P).width,b=g.measureText(Q).width,x=180-(a+b)/2;
+  for(const[t,u,p,q]of[[P,x,'#fff','#b9bec4'],[Q,x+a,'#8d9298','#5d6167']]){const l=g.createLinearGradient(0,y-z*.7,0,y);l.addColorStop(0,p);l.addColorStop(1,q);g.fillStyle=l;g.fillText(t,u,y)}}
+ else if(k=='glifos'){[c,g]=cv(400,32,s);g.font='23px M1';g.fillStyle='#8f979f';window.pos=[];let x=2;for(const t of['Versão ',...'0123456789.']){const w=g.measureText(t).width;g.fillText(t,x,24);pos.push([Math.round(x*s),Math.round(w*s)]);x+=Math.ceil(w)+4}}
+ else{[c,g]=cv(L,A,s);g.globalCompositeOperation='lighter';for(const[b,a]of k=='luz'?[[0,1],[9,1],[24,1]]:[[0,.62],[14,.5]]){g.globalAlpha=a;g.filter=b?`blur(${b*s}px)`:'none';g.drawImage(I[k],58,20,S,S)}}
+ return c.toDataURL()};
+</script>

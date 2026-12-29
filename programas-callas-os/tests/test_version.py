@@ -33,6 +33,20 @@ class VersionTests(unittest.TestCase):
         version.transition('--fail', self.file, REF)
         self.assertIsNone(version.read_state()['version'])
         self.assertEqual(version.read_state()['status'], 'incomplete')
+    def test_splash_shows_the_completed_version(self):
+        from PySide6.QtGui import QImage
+        with tempfile.TemporaryDirectory() as temp:
+            theme = Path(temp)
+            source = Path(__file__).resolve().parents[2] / 'assets/plymouth/callas/splash.png'
+            (theme / 'splash.png').write_bytes(source.read_bytes())
+            sizes = []
+            for number in ('4.2.0', '4.12.10'):
+                version.splash_version(number, theme)
+                image = QImage(str(theme / 'versao.png'))
+                self.assertTrue(image.hasAlphaChannel())
+                sizes.append(image.width())
+            self.assertGreater(sizes[0], 100)
+            self.assertGreater(sizes[1], sizes[0])
     def test_complete_then_failed_upgrade_keeps_last_completed_version(self):
         version.transition('--begin', self.file, REF); version.transition('--complete', self.file, REF)
         self.assertEqual(version.label(), 'Callas OS v3.2.0 (Arch Linux)')

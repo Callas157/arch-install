@@ -12,7 +12,8 @@ This branch contains the visual layout for the Callas OS installer.
 
 The generated JPG/PNG artwork is added separately from the text theme files.
 
-Para regenerar o Plymouth a partir do MP4 em `plymouth/callas/`, execute
-`python programas-callas-os/ferramentas/gerar-plymouth.py` com FFmpeg e Pillow
-disponíveis. O instalador e o atualizador distribuem o `splash.png` gerado
-e o script do tema. O MP4 é o arquivo-fonte da arte.
+A tela de início é o dragão em C, desenhado em `programas-callas-os/ferramentas/logo/`.
+O `LEIA.md` dessa pasta mostra como refazer as camadas. Depois,
+`python programas-callas-os/ferramentas/gerar-plymouth.py PASTA_DAS_CAMADAS` (requer Pillow)
+junta tudo no `splash.png` e atualiza as posições no `callas.script`. O instalador e o
+atualizador distribuem esses dois arquivos. O MP4 e o `background.jpg` são da tela antiga.

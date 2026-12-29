@@ -1,56 +1,113 @@
 #!/usr/bin/env python3
-"""Converte o MP4 de referência em splash.png usando FFmpeg e Pillow."""
+"""Junta as camadas da inicialização em splash.png e grava as posições em callas.script.
+
+Uso: gerar-plymouth.py PASTA_DAS_CAMADAS (a saída de logo/camadas.js). Requer Pillow.
+"""
 import io
+import json
 from pathlib import Path
-import subprocess
+import re
+import sys
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL.PngImagePlugin import PngInfo
 
-THEME = Path(__file__).resolve().parents[2] / "assets/plymouth/callas"
-SOURCE = THEME / "Callas-OS-Alinhado-05-Sombra-profunda-Sem-Texto.mp4"
-WIDTH, HEIGHT = 960, 720
-FPS, FRAMES = 10, 50
-PATCH_X, PATCH_WIDTH, COLUMNS = 560, 384, 5
+THEME = Path(__file__).resolve().parents[2] / 'assets/plymouth/callas'
+SIZES = (1080, 1440, 2160)
+LAYERS = ('corpo', 'nome', *(f'seg{index}' for index in range(11)), 'luz', 'trilho', 'barra', 'ponta')
+BAR = (780, 862, 360, 7)  # posição e tamanho da barra em 1080p
+ORIGIN = {'corpo': (610, 60), 'nome': (780, 698)}  # posição em 1080p; as luzes seguem o corpo
+WIDTH = 2048
 MAX_BYTES = 4 * 1024 * 1024
 
 
-def generate():
-    raw = subprocess.check_output([
-        "ffmpeg", "-v", "error", "-i", str(SOURCE), "-map", "0:v:0",
-        "-vf", f"fps={FPS},scale={WIDTH}:{HEIGHT}:flags=lanczos",
-        "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
-    ])
-    frame_bytes = WIDTH * HEIGHT * 3
-    if len(raw) != FRAMES * frame_bytes:
-        raise ValueError(f"O vídeo deve gerar {FRAMES} quadros a {FPS} fps.")
+def light(image):
+    """Luz somada sobre preto vira cor com transparência."""
+    red, green, blue = image.split()
+    alpha = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    pixels = [(r * 255 // a, g * 255 // a, b * 255 // a, a) if a > 2 else (0, 0, 0, 0)
+              for r, g, b, a in zip(*(band.tobytes() for band in (red, green, blue, alpha)))]
+    result = Image.new('RGBA', image.size)
+    result.putdata(pixels)
+    return result
 
-    # A câmera não se move. Reutilize o primeiro quadro e sobreponha só
-    # as mudanças da luz, do reflexo e da sinalização na faixa direita.
-    region = (PATCH_X, 0, PATCH_X + PATCH_WIDTH, HEIGHT)
-    base = Image.frombytes("RGB", (WIDTH, HEIGHT), raw[:frame_bytes])
-    base_patch = base.crop(region)
-    atlas = Image.new("RGBA", (PATCH_WIDTH * COLUMNS, HEIGHT * (1 + FRAMES // COLUMNS)))
-    atlas.paste(base, (0, 0))
-    transparent = Image.new("RGB", base_patch.size)
-    opacity = [min(255, max(0, (delta - 3) * 64)) for delta in range(256)]
-    mask = [0] + [255] * 255
-    for index in range(FRAMES):
-        offset = index * frame_bytes
-        frame = Image.frombytes("RGB", base.size, raw[offset:offset + frame_bytes])
-        patch = frame.crop(region)
-        red, green, blue = ImageChops.difference(base_patch, patch).split()
-        alpha = ImageChops.lighter(ImageChops.lighter(red, green), blue).point(opacity)
-        patch = Image.composite(patch, transparent, alpha.point(mask))
-        patch.putalpha(alpha)
-        atlas.paste(patch, (index % COLUMNS * PATCH_WIDTH, (1 + index // COLUMNS) * HEIGHT))
 
+def bar(size):
+    """Barra inclinada como o nome: trilho grafite, luz em degradê e o brilho da ponta."""
+    left, top, width, height = (round(value * size / 1080) for value in BAR)
+    zoom, slant = 4, height // 2
+    mask = Image.new('L', (width * zoom, height * zoom))
+    ImageDraw.Draw(mask).polygon([(slant * zoom, 0), (width * zoom, 0),
+                                  ((width - slant) * zoom, height * zoom), (0, height * zoom)], fill=255)
+    mask = mask.resize((width, height), Image.LANCZOS)
+    track = Image.new('RGBA', mask.size, (0x25, 0x2a, 0x30, 0))
+    track.putalpha(mask)
+    ramp = Image.new('RGBA', mask.size)
+    draw = ImageDraw.Draw(ramp)
+    for x in range(width):
+        share = x / (width - 1)
+        draw.line([(x, 0), (x, height)], fill=(
+            round(0x1f + 0x6f * share), round(0x7f + 0x58 * share), round(0xc4 + 0x3b * share), 255))
+    ramp.putalpha(mask)
+    around = height * 3
+    glow = Image.new('L', (around * 2, around * 2))
+    ImageDraw.Draw(glow).ellipse([around - height, around - height, around + height, around + height], fill=255)
+    glow = glow.filter(ImageFilter.GaussianBlur(height * 0.75))
+    tip = Image.new('RGBA', glow.size, (0xb8, 0xe6, 0xff, 0))
+    tip.putalpha(glow)
+    return (('trilho', track, left, top), ('barra', ramp, left, top),
+            ('ponta', tip, left - around, top + height // 2 - around))
+
+
+def generate(source):
+    pieces = []
+    for size in SIZES:
+        pieces.extend((image, size, name, left, top) for name, image, left, top in bar(size))
+        for name in LAYERS[:-3]:
+            image = Image.open(source / f'{name}-{size}.png').convert('RGB')
+            opaque = name in ORIGIN
+            image = image.convert('RGBA') if opaque else light(image)
+            box = (image.convert('RGB') if opaque else image.getchannel('A')).getbbox()
+            left, top = ORIGIN[name if opaque else 'corpo']
+            pieces.append((image.crop(box), size, name, round(left * size / 1080) + box[0], round(top * size / 1080) + box[1]))
+    glyphs = Image.open(source / 'glifos-2160.png').convert('RGB')
+    alpha = glyphs.convert('L').point(lambda value: min(255, value * 255 // 151))
+    ink = Image.new('RGBA', glyphs.size, (0x8f, 0x97, 0x9f, 0))
+    ink.putalpha(alpha)
+    pieces.append((ink, 0, 'glifos', 0, 0))
+
+    x = y = shelf = 0
+    lines, placed, strip = [], [], None
+    for image, size, name, left, top in sorted(pieces, key=lambda piece: -piece[0].height):
+        width, height = image.size
+        if x + width > WIDTH:
+            x, y, shelf = 0, y + shelf + 2, 0
+        placed.append((image, (x, y)))
+        if name == 'glifos':
+            strip = {'y': y, 'height': height, 'glyphs': [[x + start, advance] for start, advance in
+                                                          json.loads((source / 'glifos.json').read_text())]}
+        else:
+            lines.append((size, LAYERS.index(name), f'peca({size}, "{name}", {x}, {y}, {width}, {height}, {left}, {top});'))
+        x, shelf = x + width + 2, max(shelf, height)
+    atlas = Image.new('RGBA', (WIDTH, y + shelf))
+    for image, position in placed:
+        atlas.paste(image, position)
+    info = PngInfo()
+    info.add_text('callas-glifos', json.dumps(strip, separators=(',', ':')))
     output = io.BytesIO()
-    atlas.save(output, format="PNG", optimize=True)
-    data = output.getvalue()
-    if len(data) > MAX_BYTES:
-        raise ValueError(f"splash.png excede o limite de download ({len(data)} bytes).")
-    (THEME / "splash.png").write_bytes(data)
+    atlas.save(output, format='PNG', optimize=True, pnginfo=info)
+    if output.tell() > MAX_BYTES:
+        raise ValueError(f'splash.png excede o limite de download ({output.tell()} bytes).')
+    (THEME / 'splash.png').write_bytes(output.getvalue())
+    script = THEME / 'callas.script'
+    table = '\n'.join(line for *_, line in sorted(lines))
+    text, count = re.subn(r'(# INÍCIO DAS PEÇAS[^\n]*\n).*?(# FIM DAS PEÇAS)', lambda m: m[1] + table + '\n' + m[2],
+                          script.read_text(), flags=re.S)
+    if count != 1:
+        raise ValueError('Marcadores das peças ausentes em callas.script.')
+    script.write_text(text)
+    print(atlas.size, output.tell())
 
 
-if __name__ == "__main__":
-    generate()
+if __name__ == '__main__':
+    generate(Path(sys.argv[1]))

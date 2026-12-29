@@ -493,6 +493,9 @@ asset plymouth/callas/splash.png "$plymouth_dir/splash.png"
 (( asset_changed == 0 )) || initramfs_changed=1
 copy_changed "$CALLAS_RELEASE_DIR/callas.plymouth" "$plymouth_dir/callas.plymouth"
 copy_changed "$CALLAS_RELEASE_DIR/callas.script" "$plymouth_dir/callas.script"
+transition_result=$("${boot_theme[@]}" --transition /etc/) ||
+  erro 'Não consegui instalar a passagem da inicialização até o login.'
+[[ $transition_result != changed ]] || initramfs_changed=1
 
 for kernel in linux linux-lts; do
   [[ -s /boot/initramfs-$kernel.img ]] || initramfs_changed=1

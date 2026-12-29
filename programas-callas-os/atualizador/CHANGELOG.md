@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 4.2.0 — 2026-12-29
+
+- **Tela de início nova**: depois do menu de kernel aparece o dragão em C, a logo nova do Callas OS, com o nome, a versão instalada e uma barra de carregamento, tudo em fundo preto.
+- **Luz que acompanha o carregamento**: ela sobe da cauda até a cabeça junto com a barra, e o olho acende no fim.
+- **Início em sincronia**: o login espera a barra terminar, e a animação fica na tela até ele assumir o vídeo. Antes ela era apagada cedo e sobrava uma tela preta. Ainda pode haver um instante preto na troca.
+- **Aparece mais cedo**: a tela de início não espera mais o driver da placa de vídeo para ser desenhada.
+- **Ao desligar ou reiniciar**, a luz faz o caminho de volta.
+- O menu de seleção de kernel continua igual.
+
 ## 4.1.5 — 2026-12-29
 
 - **Barra de download nova**: porcentagem, velocidade em MB/s, quanto já baixou, quanto falta e um gráfico do último minuto. Aparece no Histórico, e a aba Programas mostra os mesmos números.

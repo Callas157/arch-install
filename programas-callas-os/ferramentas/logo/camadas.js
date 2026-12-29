@@ -1,0 +1,3 @@
+const {chromium}=require('playwright'),fs=require('fs');(async()=>{const b=await chromium.launch(),p=await b.newPage();await p.goto('http://localhost:8124/tool/camadas.html');await p.evaluate('pronto');const o=process.argv[2];fs.mkdirSync(o,{recursive:true});
+for(const[n,s]of[[1080,1],[1440,4/3],[2160,2]])for(const k of['corpo','nome','luz',...Array.from({length:11},(_,i)=>'seg'+i),...(n==2160?['glifos']:[])]){const d=await p.evaluate(([k,s])=>camada(k,s),[k,s]);fs.writeFileSync(`${o}/${k}-${n}.png`,Buffer.from(d.split(',')[1],'base64'));if(k=='glifos')fs.writeFileSync(o+'/glifos.json',JSON.stringify(await p.evaluate('pos')))}
+await b.close()})()

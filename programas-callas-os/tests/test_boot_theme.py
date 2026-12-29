@@ -1,5 +1,6 @@
 """Boot entry migration is tested only on temporary copies, never /boot."""
 import importlib.util
+import re
 import ctypes
 import subprocess
 import tempfile
@@ -168,6 +169,51 @@ class BootThemeTests(unittest.TestCase):
         parsed = library.script_parse_file(str(script).encode())
         self.assertTrue(parsed, 'Native Plymouth parser rejected theme')
         library.script_parse_op_free(parsed)
+
+    def test_transition_keeps_the_splash_until_the_login(self):
+        helper = self.helper()
+        with tempfile.TemporaryDirectory() as temp:
+            etc = Path(temp)
+            (etc/'plymouth').mkdir()
+            conf = etc/'plymouth/plymouthd.conf'
+            conf.write_text(helper.PLYMOUTH_OLD)
+            command = [sys.executable, str(HELPER), '--transition', str(etc)]
+            outputs = [subprocess.run(command, check=True, capture_output=True, text=True).stdout for _ in range(2)]
+            self.assertEqual(outputs, ['changed\n', 'unchanged\n'])
+            self.assertIn('\nUseSimpledrm=1\n', conf.read_text())
+            dropin = (etc/'systemd/system/sddm.service.d/10-callas-inicio.conf').read_text()
+            end = (etc/'systemd/system/callas-inicio-fim.service').read_text()
+            self.assertIn('Conflicts=plymouth-quit.service', dropin)
+            self.assertIn('OnFailure=plymouth-quit.service', dropin)
+            self.assertLess(dropin.index('callas-pronto'), dropin.index('plymouth deactivate'))
+            self.assertIn('ExecStopPost=-/usr/bin/plymouth quit --retain-splash', end)
+            # O systemd troca $ e % sozinhos; dobrados, chegam certos ao shell.
+            for text in (dropin, end):
+                self.assertNotRegex(text.replace('$$', ''), r'\$')
+                self.assertNotRegex(text.replace('%%', ''), '%')
+                for line in re.findall(r"/bin/sh -c '(.*)'", text):
+                    subprocess.run(['sh', '-n', '-c', line.replace('$$', '$').replace('%%', '%')], check=True)
+
+    def test_transition_preserves_personal_plymouth_conf(self):
+        helper = self.helper()
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp)/'plymouth').mkdir()
+            conf = Path(temp)/'plymouth/plymouthd.conf'
+            conf.write_text('[Daemon]\nTheme=personal\n')
+            self.assertFalse(helper.install_transition(Path(temp)))
+            self.assertEqual(conf.read_text(), '[Daemon]\nTheme=personal\n')
+
+    def test_splash_pieces_match_the_atlas(self):
+        script = (ROOT/'assets/plymouth/callas/callas.script').read_text()
+        image = (ROOT/'assets/plymouth/callas/splash.png').read_bytes()
+        width, height = int.from_bytes(image[16:20], 'big'), int.from_bytes(image[20:24], 'big')
+        pieces = re.findall(r'^peca\((\d+), "(\w+)", (\d+), (\d+), (\d+), (\d+),', script, re.M)
+        names = set(re.findall(r'^nomes\[\d+\] = "(\w+)";', script, re.M)) | {f'seg{index}' for index in range(11)}
+        for size in ('1080', '1440', '2160'):
+            self.assertEqual({name for base, name, *_ in pieces if base == size}, names)
+        for _, name, x, y, w, h in pieces:
+            self.assertLessEqual(int(x) + int(w), width, name)
+            self.assertLessEqual(int(y) + int(h), height, name)
 
     def test_custom_entries_remain_unchanged(self):
         helper = self.helper()

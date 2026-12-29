@@ -500,6 +500,18 @@ Item {
         }
     }
 
+    // A tela de início termina em preto; o login surge dela sem clarão.
+    Rectangle {
+        id: curtain
+        property bool open: wallpaper.status !== Image.Loading
+        anchors.fill: parent
+        z: 10
+        color: "black"
+        visible: opacity > 0
+        opacity: open ? 0 : 1
+        Behavior on opacity { NumberAnimation { duration: 700; easing.type: Easing.OutCubic } }
+    }
+
     Connections {
         target: sddm
         function onLoginFailed() {

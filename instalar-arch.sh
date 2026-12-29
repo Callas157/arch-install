@@ -2660,6 +2660,8 @@ ShowDelay=0
 UseFirmwareBackground=false
 PLYMOUTH_CONF
 plymouth-set-default-theme callas
+# Mantém a tela de início no vídeo até o login aparecer, sem apagar os monitores no meio.
+python /usr/local/share/callas-os/security-stage/callas-boot-theme.py --transition /etc
 # O hook microcode incorpora o microcódigo Intel ou AMD no initramfs.
 sed -i 's/^HOOKS=.*/HOOKS=(base systemd autodetect microcode modconf kms plymouth keyboard sd-vconsole block filesystems fsck)/' /etc/mkinitcpio.conf
 nvidia_args=

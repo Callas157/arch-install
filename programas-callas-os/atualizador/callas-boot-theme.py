@@ -8,6 +8,34 @@ import shlex
 import tempfile
 
 TRANSITION = '    if [ -f $prefix/themes/callas/loading.cfg ]; then source $prefix/themes/callas/loading.cfg; fi'
+# O login começa com a inicialização ainda na tela, como faz o GDM. O fim fica para
+# depois do greeter, sem apagar o vídeo entre um e outro. O login também espera a tela
+# ficar pelo menos 4 s no vídeo da GPU: antes disso os monitores ainda estão acordando.
+HANDOFF = {
+    'systemd/system/sddm.service.d/10-callas-inicio.conf': """[Unit]
+Conflicts=plymouth-quit.service
+After=plymouth-start.service
+OnFailure=plymouth-quit.service
+Wants=callas-inicio-fim.service
+
+[Service]
+ExecStartPre=-/bin/sh -c 'plymouth --ping || exit 0; ligado=$$(stat -c %%Y /dev/dri/card* | sort -n | tail -n 1); falta=$$((4 - $$(date +%%s) + $${ligado:-0})); [ $$falta -le 4 ] || falta=4; [ $$falta -le 0 ] || sleep $$falta; plymouth display-message --text=callas-pronto; sleep 1; plymouth deactivate'
+""",
+    'systemd/system/callas-inicio-fim.service': """[Unit]
+Description=Callas OS: encerrar a tela de início depois do login aparecer
+After=sddm.service
+ConditionPathExists=/run/plymouth/pid
+
+[Service]
+Type=oneshot
+TimeoutStartSec=45
+ExecStart=/bin/sh -c 'n=0; until pgrep -u sddm -f ^/usr/bin/sddm-greeter >/dev/null || [ $$n -ge 60 ]; do sleep 0.5; n=$$((n+1)); done; sleep 2'
+ExecStopPost=-/usr/bin/plymouth quit --retain-splash
+""",
+}
+PLYMOUTH_OLD = '[Daemon]\nTheme=callas\nShowDelay=0\nUseFirmwareBackground=false\n'
+# UseSimpledrm mostra a tela no vídeo do firmware, antes de o driver da GPU carregar.
+PLYMOUTH_CONF = PLYMOUTH_OLD + 'UseSimpledrm=1\n'
 TITLES = ('Callas OS Linux', 'Callas OS (kernel LTS - recuperação)',
           'Callas OS (diagnóstico sem splash)')
 
@@ -103,16 +131,37 @@ def migrate(source, *, preserve_order=False):
     return ''.join(parts)
 
 
+def install_transition(etc):
+    """Grava a passagem até o login. Um plymouthd.conf pessoal fica como está."""
+    changed = False
+    for name, content in HANDOFF.items():
+        path = etc / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.is_file() or path.read_text() != content:
+            path.write_text(content)
+            path.chmod(0o644)
+    conf = etc / 'plymouth/plymouthd.conf'
+    if conf.is_file() and conf.read_text() == PLYMOUTH_OLD:
+        conf.write_text(PLYMOUTH_CONF)
+        changed = True
+    return changed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--entries', type=Path)
     mode.add_argument('--verify-config', type=Path)
+    mode.add_argument('--transition', type=Path, metavar='ETC', help='Instalar a passagem da inicialização até o login')
     parser.add_argument('--check', action='store_true', help='Validar sem gravar alterações')
     parser.add_argument('--preserve-order', action='store_true', help='Manter os índices das entradas existentes')
     parser.add_argument('--boot-uuid')
     parser.add_argument('--boot-dir', type=Path, default=Path('/boot'))
     args = parser.parse_args()
+    if args.transition:
+        # "changed" pede um initramfs novo; os serviços valem sozinhos no próximo boot.
+        print('changed' if install_transition(args.transition) else 'unchanged')
+        return
     if args.verify_config:
         if not args.boot_uuid:
             parser.error('--verify-config requer o UUID da ESP em --boot-uuid')

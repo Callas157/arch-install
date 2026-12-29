@@ -69,6 +69,27 @@ def context():
     state = read_state()
     return label(state) + ' | estado: ' + state['status'] + (' | destino: v' + state['target'] if state.get('target') else '')
 
+def splash_version(version, theme=Path('/usr/share/plymouth/themes/callas')):
+    """Escreve "Versão X.Y.Z" com as letras guardadas no atlas da tela de início."""
+    from PySide6.QtCore import QRect, Qt
+    from PySide6.QtGui import QImage, QPainter
+    atlas = QImage(str(theme / 'splash.png'))
+    strip = json.loads(atlas.text('callas-glifos'))
+    glyphs = dict(zip(('Versão ', *'0123456789', '.'), strip['glyphs']))
+    pieces = [glyphs['Versão '], *(glyphs[letter] for letter in version)]
+    image = QImage(sum(width for _, width in pieces), strip['height'], QImage.Format_ARGB32)
+    image.fill(Qt.transparent)
+    painter = QPainter(image)
+    left = 0
+    for start, width in pieces:
+        painter.drawImage(left, 0, atlas.copy(QRect(start, strip['y'], width, strip['height'])))
+        left += width
+    painter.end()
+    temporary = theme / '.versao.png'
+    if not image.save(str(temporary), 'PNG'): raise OSError('Imagem da versão não gravada')
+    temporary.chmod(0o644)
+    os.replace(temporary, theme / 'versao.png')
+
 def configure_hardware_rows(modules):
     vram = next((row for row in modules if isinstance(row, dict)
                  and row.get('type') == 'gpu' and 'VRAM' in row.get('key', '').split()), None)
@@ -143,7 +164,10 @@ def main():
         path = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config'))) / 'nekofetch/layout.jsonc'
         if not configure_neko(path): print('Layout do Nekofetch ausente; será preparado na instalação/configuração do utilitário.')
     elif len(args) == 3 and args[0] in ('--begin', '--complete', '--fail', '--blocked') and os.geteuid() == 0:
-        transition(*args)
+        state = transition(*args)
+        if args[0] == '--complete':
+            try: splash_version(state['version'])
+            except Exception as error: print('Versão na tela de início não atualizada: ' + str(error), file=sys.stderr)
         print(context())
     else: raise ValueError('Uso interno do Callas OS')
 
