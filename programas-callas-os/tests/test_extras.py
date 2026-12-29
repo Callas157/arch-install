@@ -53,9 +53,9 @@ class CatalogTests(ExtrasCase):
             return [row['name'] for row in self.x.rows(platform)]
 
     def test_each_system_sees_only_what_it_can_use(self):
-        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'perifericos', 'ventoy'])
+        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'cursor-rgb', 'perifericos', 'ventoy'])
         self.assertEqual(self.names(FEDORA, nvidia=True, cooler=True),
-                         ['smart-video', 'relogio-japones', 'perifericos', 'nvibrant', 'discord', 'epic', 'ventoy', 'risemode'])
+                         ['smart-video', 'relogio-japones', 'cursor-rgb', 'perifericos', 'nvibrant', 'discord', 'epic', 'ventoy', 'risemode'])
         # On Callas OS the cooler is a choice too; the service of older installers hides the item.
         native = dict(ARCH, native=True)
         self.put('RISE_SYSTEM_UNIT', self.home / 'risemode-driver.service')
@@ -194,6 +194,98 @@ class DiscordTests(ExtrasCase):
         self.x.discord_launcher(folder)
         self.assertIn('/opt/meu', (self.x.STATE / 'discord-anterior.desktop').read_text())
         self.assertIn('StartupWMClass=discord', (self.x.APPLICATIONS / 'discord.desktop').read_text())
+
+
+class CursorTests(ExtrasCase):
+    def setUp(self):
+        super().setUp()
+        self.put('CURSOR_PACKAGE', ROOT / 'cursor/callas-cursor-rgb.tar.gz')
+        self.using, self.asked, self.available = 'Oxygen_Blue', [], {'Oxygen_Blue', 'breeze_cursors', self.x.CURSOR}
+
+        def query(command, **_options):
+            if command[0] == 'plasma-apply-cursortheme':
+                self.asked.append(command[1])
+                if command[1] in self.available: self.using = command[1]
+                return ''
+            return self.using + '\n' if command[0] == 'kreadconfig6' else ''
+        self.put('query', query)
+        which = patch.object(self.x.shutil, 'which', side_effect=lambda name, **_: '/usr/bin/' + name)
+        which.start(); self.addCleanup(which.stop)
+
+    def row(self):
+        return next(row for row in self.x.rows(ARCH) if row['name'] == 'cursor-rgb')
+
+    def test_installs_applies_and_gives_back_the_previous_one(self):
+        self.assertFalse(self.row()['installed'])
+        self.x.install_cursor()
+        self.assertEqual(self.using, self.x.CURSOR)
+        row = self.row()
+        self.assertEqual((row['installed'], row['apply'], row['removable'], row['notice']), (True, False, True, ''))
+        self.assertTrue(self.x.already_current(row, ARCH))
+        cursors = self.x.CURSOR_FOLDER / 'cursors'
+        self.assertTrue((cursors / 'default').is_symlink())  # Copies would take more than 100 MB.
+        for path in cursors.iterdir(): self.assertEqual(path.read_bytes()[:4], b'Xcur', path.name)
+        self.assertEqual(self.x.CURSOR_LINK.resolve(), self.x.CURSOR_FOLDER.resolve())
+        self.x.remove_cursor()
+        self.assertEqual(self.using, 'Oxygen_Blue')
+        self.assertFalse(self.x.CURSOR_FOLDER.exists() or os.path.lexists(self.x.CURSOR_LINK))
+
+    def test_another_choice_of_the_person_is_kept_by_the_update(self):
+        self.x.install_cursor()
+        self.using = 'breeze_cursors'
+        self.assertTrue(self.row()['apply'])
+        data = self.x.CURSOR_FOLDER / 'callas.json'
+        data.write_text(json.dumps(dict(json.loads(data.read_text()), versao='0.9')))
+        self.assertFalse(self.x.already_current(self.row(), ARCH))
+        self.x.install_cursor()
+        self.assertEqual(self.using, 'breeze_cursors')
+        self.assertTrue(self.x.already_current(self.row(), ARCH))
+        self.x.apply_cursor()
+        self.assertEqual(self.using, self.x.CURSOR)
+        self.x.install_cursor()  # In use: leaves and comes back, to load the new files.
+        self.assertEqual(self.asked[-2:], ['breeze_cursors', self.x.CURSOR])
+
+    def test_a_previous_one_that_is_gone_becomes_breeze(self):
+        self.x.install_cursor()
+        self.available.discard('Oxygen_Blue')
+        self.x.remove_cursor()
+        self.assertEqual(self.using, 'breeze_cursors')
+
+    def test_nothing_is_removed_while_it_is_in_use(self):
+        self.x.install_cursor()
+        self.available = {self.x.CURSOR}
+        with self.assertRaisesRegex(RuntimeError, 'Escolha outro cursor'): self.x.remove_cursor()
+        self.assertTrue(self.x.CURSOR_FOLDER.is_dir())
+
+    def test_a_refusal_of_plasma_is_not_success(self):
+        self.available.discard(self.x.CURSOR)
+        with self.assertRaisesRegex(RuntimeError, 'não trocou o cursor'): self.x.install_cursor()
+
+    def test_icons_folder_that_leads_to_the_same_place(self):
+        (self.x.DATA / 'icons').mkdir(parents=True)
+        (self.home / '.icons').symlink_to(self.x.DATA / 'icons')
+        self.x.install_cursor()
+        self.assertFalse(self.x.CURSOR_FOLDER.is_symlink())
+        self.x.remove_cursor()
+        self.assertFalse(self.x.CURSOR_FOLDER.exists())
+
+    def test_card_installs_in_one_click_and_applies_again(self):
+        with patch.object(gui.NativeAppsDialog, 'refresh'): dialog = gui.NativeAppsDialog()
+        self.addCleanup(dialog.deleteLater)
+        app = dict(self.row(), managed=True)
+        for installed, text, arguments in ((False, 'Instalar', ['--install', 'cursor-rgb']), (True, 'Aplicar', ['--cursor'])):
+            item = dict(app, installed=installed, apply=installed, removable=installed)
+            card = dialog.program_card(item, set())
+            self.addCleanup(card.deleteLater)
+            button = next(b for b in card.findChildren(gui.QPushButton) if b.accessibleName() == text + ' Cursor RGB')
+            dialog.set_busy(False); dialog.cards.setEnabled(True)
+            with patch.object(dialog, 'run_helper') as run, patch.object(dialog, 'ask') as ask:
+                button.click()
+            self.assertEqual(run.call_args.args[0], arguments); ask.assert_not_called()
+        card = dialog.program_card(dict(app, installed=True, apply=False, removable=True), set())
+        self.addCleanup(card.deleteLater)
+        names = [b.accessibleName() for b in card.findChildren(gui.QPushButton)]
+        self.assertEqual(names, ['Atualizar Cursor RGB', 'Em uso Cursor RGB', 'Desinstalar Cursor RGB'])
 
 
 class VibranceTests(ExtrasCase):
@@ -744,7 +836,7 @@ class ExtrasGuiTests(unittest.TestCase):
 
     def test_every_item_has_an_icon(self):
         icons = json.loads((ROOT.parent / 'assets/central-callas-os/default-app-icons.json').read_text())['icons']
-        for name in ('smart-video', 'relogio-japones', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos', 'ventoy'):
+        for name in ('smart-video', 'relogio-japones', 'cursor-rgb', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos', 'ventoy'):
             self.assertIn(name, icons)
 
 

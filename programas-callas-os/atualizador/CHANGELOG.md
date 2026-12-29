@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.42 — 2026-12-29
+
+- **Cursor RGB em Programas**: um ponteiro do mouse que muda de cor o tempo todo, com desenho próprio do Callas OS. Um clique em Instalar já aplica, sem perguntas. Ele muda também a mão dos links, o ponteiro de texto, o de espera e os de mudar o tamanho das janelas.
+- **Desinstalar devolve o cursor de antes**. Se você escolher outro cursor nas Configurações do Sistema, o botão vira Aplicar, e Atualizar aparece quando houver uma versão nova.
+
 ## 4.0.41 — 2026-12-29
 
 - **Bateria do Attack Shark X6 no cabo**: o mouse diz 100% enquanto ainda está carregando. Agora o Callas Periféricos só mostra carga completa quando o mouse avisa que encheu. Antes disso, e sem fio, o valor é estimado e aparece com um til, como ~80%.

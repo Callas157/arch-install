@@ -78,6 +78,11 @@ QUIRKS_START, QUIRKS_END = '# Callas Periféricos: início', '# Callas Periféri
 QUIRKS_BLOCK = '\n'.join((QUIRKS_START, *(
     f'[Callas Attack Shark X6 {name}]\nMatchUdevType=mouse\nMatchBus=usb\nMatchVendor=0x1D57\nMatchProduct=0x{product}\n'
     'ModelBouncingKeys=1\n' for name, product in (('receptor', 'FA60'), ('cabo', 'FA61'))), QUIRKS_END)) + '\n'
+CURSOR = 'Callas-Cursor-RGB'
+CURSOR_FOLDER = DATA / 'icons' / CURSOR
+CURSOR_LINK = HOME / '.icons' / CURSOR  # Plasma 6.8 does not list the ones of ~/.local/share/icons
+CURSOR_PACKAGE = HERE / 'callas-cursor-rgb.tar.gz'
+CURSOR_BEFORE = STATE / 'cursor-anterior.json'  # the pointer the person had, to give back on removal
 PERIPHERALS_REFUSED = STATE / 'perifericos-removido'  # taken out by the person: Callas OS Update does not bring it back
 # Callas OS had Callas Baterias and Solaar where this app is now.
 BATTERIES_APPLET = 'br.com.callas.ordem-baterias'
@@ -1552,6 +1557,82 @@ def root_callas_os(user):
 
 # --- catalogue -------------------------------------------------------------
 
+# --- Cursor RGB ------------------------------------------------------------
+
+def cursor_in_use():
+    return query(['kreadconfig6', '--file', 'kcminputrc', '--group', 'Mouse', '--key', 'cursorTheme',
+                  '--default', 'breeze_cursors'], optional=True).strip()
+
+
+def cursor_version():
+    """Version in the profile; empty when it is not installed."""
+    return str(read_json(CURSOR_FOLDER / 'callas.json', {}).get('versao', ''))
+
+
+def packaged_cursor():
+    with tarfile.open(CURSOR_PACKAGE, 'r:gz') as package:
+        return str(json.load(package.extractfile('callas.json'))['versao'])
+
+
+def set_cursor(name):
+    if not shutil.which('plasma-apply-cursortheme'):
+        raise RuntimeError('O Plasma deste sistema não tem o programa que troca o cursor (plasma-apply-cursortheme).')
+    # It answers with success even when it could not change, so what counts is the configuration.
+    output = query(['plasma-apply-cursortheme', name], optional=True)
+    if cursor_in_use() != name:
+        raise RuntimeError('O Plasma não trocou o cursor. ' + output.strip()[-300:])
+
+
+def apply_cursor():
+    if not cursor_version():
+        raise RuntimeError('Instale o Cursor RGB primeiro.')
+    before = cursor_in_use()
+    if before != CURSOR:
+        set_cursor(CURSOR)
+        write(CURSOR_BEFORE, json.dumps(before) + '\n')
+    print('Cursor RGB aplicado. Um programa que já estava aberto pode mostrar o cursor antigo até ser aberto de novo.')
+
+
+def install_cursor():
+    if not CURSOR_PACKAGE.is_file():
+        raise RuntimeError('Atualize a Central para usar o Cursor RGB.')
+    first, using = not cursor_version(), cursor_in_use() == CURSOR
+    with tempfile.TemporaryDirectory(prefix='callas-cursor-') as scratch:
+        folder = Path(scratch) / 'tema'
+        extract(CURSOR_PACKAGE, folder)
+        replace_folder(folder, CURSOR_FOLDER)
+        # Links come after: the copy above would turn each one into a whole file.
+        for other, name in json.loads((folder / 'callas.json').read_text(encoding='utf-8'))['apelidos'].items():
+            (CURSOR_FOLDER / 'cursors' / other).symlink_to(name)
+    if not os.path.lexists(CURSOR_LINK):  # ~/.icons may itself lead to the folder above.
+        CURSOR_LINK.parent.mkdir(exist_ok=True)
+        CURSOR_LINK.symlink_to(CURSOR_FOLDER)
+    if using:  # Plasma ignores a request for the pointer already in use: leaving and coming back loads the new files.
+        query(['plasma-apply-cursortheme', 'breeze_cursors'], optional=True)
+        set_cursor(CURSOR)
+    elif first:
+        apply_cursor()
+        return
+    print('Cursor RGB atualizado.')
+
+
+def remove_cursor():
+    if cursor_in_use() == CURSOR:
+        before = read_json(CURSOR_BEFORE, '')
+        for name in dict.fromkeys((before if isinstance(before, str) else '', 'breeze_cursors')):
+            if name and name != CURSOR:
+                with contextlib.suppress(RuntimeError):
+                    set_cursor(name)
+                    break
+        else:
+            raise RuntimeError('Escolha outro cursor nas Configurações do Sistema antes de desinstalar.')
+    if CURSOR_LINK.is_symlink():
+        CURSOR_LINK.unlink()
+    shutil.rmtree(CURSOR_FOLDER)
+    CURSOR_BEFORE.unlink(missing_ok=True)
+    print('Cursor RGB desinstalado. O cursor que você usava antes voltou.')
+
+
 def clock(*arguments):
     helper = next((path for path in (HERE / 'callas-widget.py', Path('/usr/local/libexec/callas-widget'))
                    if path.is_file()), None)
@@ -1567,6 +1648,7 @@ NOTICES = {
                    'passa a aparecer na lista de todos. '
                    'Ao atualizar, o painel do Plasma reinicia por alguns segundos.',
     'relogio-japones': 'O relógio entra na área de trabalho. O tamanho e o canto são ajustados em Configurar.',
+    'cursor-rgb': '',  # Nothing to warn about: one click installs and applies.
     'perifericos': 'O ícone fica ao lado do relógio e inicia com o sistema. Funciona com Logitech G733, Attack Shark X6, '
                    'FreeWolf F75 e controle Xbox no receptor USB.' + password(' A senha é pedida para liberar o acesso aos aparelhos.'),
     'nvibrant': 'As cores ficam mais vivas na hora e a cada início do sistema. A intensidade é ajustada em Configurar.',
@@ -1589,11 +1671,11 @@ def rows(platform):
     result = []
 
     def add(key, title, icon, description, installed, version='', *, origin='', configure=False, desktop='',
-            updatable=True, removable=True, needs=()):
+            updatable=True, removable=True, needs=(), apply=False):
         result.append(dict(id='extra:' + key, name=key, title=title, icon=icon, description=description, source='extra',
                            installed=installed, version=version, origin=origin, configure=configure, desktop=desktop,
                            managed=updatable, removable=installed and removable, notice=NOTICES[key],
-                           missing=missing(platform, *needs)))
+                           missing=missing(platform, *needs), apply=apply))
 
     folder = video_folder()
     metadata = read_json(folder / 'metadata.json', {}) if folder else {}
@@ -1604,6 +1686,9 @@ def rows(platform):
     package = DATA / 'plasma/plasmoids' / CLOCK
     add('relogio-japones', 'Relógio Japonês', 'relogio-japones', 'Relógio vertical com letras em estilo japonês e tamanho ajustável',
         (package / 'metadata.json').is_file(), origin='Widget do Plasma', configure=True, updatable=False)
+    version = cursor_version()
+    add('cursor-rgb', 'Cursor RGB', 'cursor-rgb', 'Ponteiro do mouse animado, que muda de cor o tempo todo',
+        bool(version), version, origin='Callas OS', apply=bool(version) and cursor_in_use() != CURSOR)
     version = peripherals_version()
     add('perifericos', 'Callas Periféricos', 'callas-perifericos',
         'Baterias, luzes, macros e ajustes do fone, mouse, teclado e controle', bool(version), version, origin='Callas OS',
@@ -1641,7 +1726,8 @@ def rows(platform):
 
 
 def installers(platform):
-    return {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'discord': install_discord,
+    return {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'cursor-rgb': install_cursor,
+            'discord': install_discord,
             'nvibrant': lambda: install_nvibrant(platform), 'perifericos': lambda: install_peripherals(platform),
             'epic': install_epic, 'risemode': lambda: install_rise(platform),
             'ventoy': lambda: install_ventoy(platform)}
@@ -1656,6 +1742,8 @@ def already_current(row, platform):
             return bool(row['version']) and published_ventoy()[0] == row['version']
         case 'nvibrant' | 'ventoy':
             return bool(platform.get('native'))  # Callas OS updates it together with the other packages.
+        case 'cursor-rgb':
+            return row['version'] == packaged_cursor()
         case 'perifericos':
             return peripherals_current()
         case 'risemode':
@@ -1770,7 +1858,7 @@ def central_updates(platform):
     found, failed = [], []
     for row in rows(platform):
         # The others answer nothing about versions, or are renewed when they open.
-        if row['name'] not in ('ventoy', 'perifericos', 'risemode', 'smart-video', 'epic') or not (
+        if row['name'] not in ('ventoy', 'perifericos', 'risemode', 'smart-video', 'epic', 'cursor-rgb') or not (
                 row['installed'] and row['managed']):
             continue
         try:
@@ -1858,7 +1946,8 @@ def install(key, platform):
 
 
 def remove(key):
-    actions = {'smart-video': remove_video, 'relogio-japones': lambda: clock('--uninstall'), 'discord': remove_discord,
+    actions = {'smart-video': remove_video, 'relogio-japones': lambda: clock('--uninstall'), 'cursor-rgb': remove_cursor,
+               'discord': remove_discord,
                'nvibrant': remove_nvibrant, 'perifericos': remove_peripherals, 'epic': remove_epic, 'risemode': remove_rise,
                'ventoy': remove_ventoy}
     if key not in actions:
@@ -2258,6 +2347,8 @@ def main(arguments):
             print(json.dumps(available_updates(host()), ensure_ascii=False))
         case ['--update-all']:
             update_all(host())
+        case ['--cursor']:
+            apply_cursor()
         case ['--remove', key]:
             remove(key)
         case ['--callas-os', ('com-solaar' | 'sem-solaar') as solaar]:

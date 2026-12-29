@@ -1954,8 +1954,9 @@ class NativeAppsDialog(QDialog):
             check.toggled.connect(self.selection_changed)
             line.addWidget(check)
         configure = app['source'] == 'plasmoid' or app.get('configure', False)
-        background = app['source'] == 'extra' and not configure and not app['desktop']
-        primary = QPushButton(('Configurar' if configure else 'Em uso' if background else 'Abrir')
+        apply = app.get('apply', False)  # Installed, but the person chose another one in the system.
+        background = app['source'] == 'extra' and not configure and not app['desktop'] and not apply
+        primary = QPushButton(('Configurar' if configure else 'Aplicar' if apply else 'Em uso' if background else 'Abrir')
                               if app['installed'] else 'Instalar', objectName='open' if app['installed'] else 'install')
         if pending: primary.setText('Reiniciar')
         primary.setAccessibleName(primary.text() + ' ' + app['title'])
@@ -2059,6 +2060,9 @@ class NativeAppsDialog(QDialog):
                 self.change_program(app, 'Instalar', confirmed=False)
             else:
                 self.install_ids([app['id']])
+            return
+        if app.get('apply'):
+            self.change_program(app, 'Aplicar', confirmed=True)
             return
         if app['source'] == 'plasmoid' or app.get('configure'):
             self.show_config(app)
@@ -2272,7 +2276,8 @@ class NativeAppsDialog(QDialog):
         title = f'{action} {app["title"]}'
         if not confirmed and self.ask_missing([app], lambda: self.change_program(app, action, confirmed=True)):
             return
-        if not confirmed:
+        # An item without a notice is small, free of questions and undone by Desinstalar: one click is enough.
+        if not confirmed and (app['source'] != 'extra' or app['notice']):
             text = (app['notice']
                     if app['source'] == 'extra' else
                     'Se o Claude estiver aberto, a Central o fecha, instala a atualização e abre de novo. '
@@ -2294,7 +2299,7 @@ class NativeAppsDialog(QDialog):
                 return
             self.ask(title + '?', text, action, lambda: self.change_program(app, action, confirmed=True))
             return
-        self.begin(('Atualizando ' if action == 'Atualizar' else 'Instalando ') + app['title'] + '…')
+        self.begin({'Atualizar': 'Atualizando ', 'Aplicar': 'Aplicando '}.get(action, 'Instalando ') + app['title'] + '…')
 
         def finished(code, output, error):
             summary = (error or output).strip().splitlines()
@@ -2316,7 +2321,8 @@ class NativeAppsDialog(QDialog):
                 finished(1, '', 'Atualize a Central para habilitar o Claude Code.'); return
             self.run_helper([str(CLAUDE_SCRIPT)], False, finished, helper=shutil.which('bash') or '/bin/bash', stream=True)
         elif app['source'] == 'extra':
-            self.run_helper(['--install', app['name']], False, finished, helper=EXTRAS_HELPER, stream=True)
+            self.run_helper(['--cursor'] if action == 'Aplicar' else ['--install', app['name']], False, finished,
+                            helper=EXTRAS_HELPER, stream=True)
         else:
             user = pwd.getpwuid(os.getuid()).pw_name
             self.run_helper(['--update', user, app['id']], True, finished)
