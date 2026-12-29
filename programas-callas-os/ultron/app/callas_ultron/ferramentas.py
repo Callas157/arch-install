@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ultron.server import assistant_tools, pc_control
 
-from . import CONFIG, sistema, som
+from . import CONFIG, audio, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
@@ -40,16 +40,19 @@ _BORROWED = {item['function']['name']: item for item in assistant_tools.TOOLS if
     'remember', 'forget', 'recall', 'set_reminder', 'list_reminders', 'cancel_reminder')}
 TOOLS = [
     tool('trocar_saida_de_som', 'Troca por onde o som do computador sai. destino é o que a pessoa disse: home theater, saída P2, '
-         'fone, monitor, TV ou o nome do aparelho.', {'destino': 'string'}, ['destino']),
-    tool('mover_som_de_programa', 'Joga só o som de um programa (Spotify, Brave, um jogo) em outra saída; o resto, e a voz do Ultron, '
-         'continuam onde estão. Use sempre que a pessoa citar o programa.', {'programa': 'string', 'destino': 'string'}, ['programa', 'destino']),
+         'alto-falante, fone, monitor, outra ou o nome do aparelho.', {'destino': 'string'}, ['destino']),
+    tool('mover_som_de_programa', 'Joga o som de um programa, qualquer que seja, em outra saída; o resto continua onde está. '
+         'programa "este" é o que a pessoa está usando.', {'programa': 'string', 'destino': 'string'}, ['programa', 'destino']),
     tool('saida_da_voz', 'Escolhe por onde o próprio Ultron fala, por exemplo sempre no fone. "sistema" volta a seguir a saída do sistema.',
          {'destino': 'string'}, ['destino']),
     tool('listar_saidas_de_som', 'Lista as saídas de som ligadas e qual está em uso.'),
     tool('nomear_saida_de_som', 'Guarda um apelido para uma saída de som, quando a pessoa ensina qual é qual.',
          {'apelido': 'string', 'saida': 'string'}, ['apelido', 'saida']),
-    tool('volume', 'Muda o volume do computador.', {'acao': choice('aumentar', 'diminuir', 'definir', 'mudo', 'com som'),
-                                                    'nivel': 'integer'}, ['acao']),
+    tool('volume', 'Muda o volume. alvo: "pc" para tudo, "ultron" para a sua própria voz, ou o nome de um programa; "este" é o programa '
+         'que a pessoa está usando.', {'acao': choice('aumentar', 'diminuir', 'definir', 'mudo', 'com som'), 'alvo': 'string',
+                                       'nivel': 'integer'}, ['acao', 'alvo']),
+    tool('microfone', 'Muta ou desmuta o microfone da pessoa. minutos: volta sozinho depois desse tempo. programa: só aquele programa deixa '
+         'de ouvir, como o Discord.', {'acao': choice('mutar', 'desmutar'), 'minutos': 'number', 'programa': 'string'}, ['acao']),
     tool('midia', 'Controla a música ou o vídeo que está tocando.',
          {'acao': choice('pausar ou continuar', 'próxima', 'anterior', 'parar')}, ['acao']),
     tool('abrir_programa', 'Abre um programa instalado, como Brave, Steam, Discord, Spotify ou Dolphin. "navegador" abre o padrão.',
@@ -134,6 +137,25 @@ def find_program(name):
         if candidate and near:
             return apps[near[0]]
     return None
+
+
+_COMMON = {'terminal', 'central', 'discover', 'ajuda', 'help', 'fonts', 'menu', 'calculator', 'settings', 'system settings', 'information',
+           'monitor', 'audio', 'volume', 'music player', 'video', 'videos', 'loja', 'arquivos', 'files', 'emoji', 'about', 'home', 'ultron'}
+
+
+def cited_program(text):
+    """O programa instalado que a frase cita pelo nome."""
+    apps = programs()
+    for title in sorted(apps, key=len, reverse=True):
+        short_name = title.split()[0]
+        for name in dict.fromkeys((title, short_name)):
+            if len(name) > 3 and name not in _COMMON and name not in audio._DULL and re.search(rf'\b{re.escape(name)}\b', text):
+                if name == title or som.plain(title_of(apps[title])).split()[:1] == [name] and name not in ('plasma', 'callas', 'java', 'color'):
+                    return title_of(apps[title]) if name == title else title_of(apps[title]).split()[0]
+    return ''
+
+
+audio.known = cited_program
 
 
 def known_program(name):
@@ -357,40 +379,59 @@ def confirm(text, action, arguments):
     return {'confirm': text, 'action': action, 'args': arguments}
 
 
-def change_output(wanted):
-    found = som.find_output(wanted)
-    if len(found) == 1:
-        som.use_output(found[0])
-        return f"Pronto, o som agora sai em {short(found[0]['title'])}."
-    names = '; '.join(short(item['title']) for item in found or [item for item in som.outputs() if item['connected']])
-    return (f'Mais de uma saída combina com isso: {names}. Qual delas?' if found else
-            f'Não reconheci {wanted}. As saídas ligadas são: {names}. Qual delas é?')
+def place(wanted):
+    """(saída, '') ou (None, a pergunta a fazer)."""
+    found = audio.where(som.plain(wanted))
+    if not found:
+        close = som.find_output(wanted)
+        found = close[0] if len(close) == 1 else None
+    if found:
+        return found, ''
+    names = '; '.join(audio.called(item) for item in som.outputs() if item['connected'])
+    return None, f'Não reconheci {wanted}. As saídas ligadas são: {names}. Qual delas é?'
+
+
+def program_target(name):
+    items = audio.streams()
+    if som.plain(name) in ('', 'este', 'esse', 'atual', 'aqui', 'esse aqui'):
+        return audio.target('esse programa', items)
+    label, found = audio.target(som.plain(name), items)
+    return label or name, found
+
+
+def change_volume(text, arguments):
+    action, wanted, level = text.get('acao', ''), som.plain(text.get('alvo', '')), arguments.get('nivel')
+    level = int(level) if str(level or '').strip().lstrip('-').isdigit() else None
+    mute = {'mudo': True, 'com som': False}.get(action)
+    step = (level or 20) * (-1 if action == 'diminuir' else 1)
+    if wanted in ('ultron', 'voz', 'sua voz', 'minha voz'):
+        return audio.voice_volume(level=level or 0) if action == 'definir' else audio.voice_volume(step)
+    if wanted not in ('', 'pc', 'sistema', 'computador', 'tudo', 'geral'):
+        name, found = program_target(wanted)
+        return audio.program_volume(name, found, step, level if action == 'definir' else None, mute)
+    if mute is not None:
+        som.volume(mute=mute)
+        return 'Som desligado.' if mute else 'Som ligado.'
+    now = som.volume(level=level or 0) if action == 'definir' else som.volume(change=step // 2 if level is None else step)
+    return f'Volume em {now}%.'
+
+
+def microphone(text, arguments):
+    off = 'des' not in text.get('acao', '')[:3]
+    if text.get('programa'):
+        items = audio.streams('source-outputs')
+        return audio.program_microphone(text['programa'], audio.mentioned(som.plain(text['programa']), items), off)
+    if not off:
+        return audio.unmute_microphone()
+    try:
+        minutes = float(arguments.get('minutos') or 0)
+    except (TypeError, ValueError):
+        minutes = 0
+    return audio.mute_microphone(int(max(0, min(minutes, 720)) * 60))
 
 
 def short(title):
     return re.sub(r'\s+', ' ', title.replace('(plugged in)', '')).strip()
-
-
-def move_program(program, wanted):
-    found = som.find_output(wanted)
-    if len(found) != 1:
-        names = '; '.join(short(item['title']) for item in found or [item for item in som.outputs() if item['connected']])
-        return f'Não ficou claro qual saída é {wanted}. As opções são: {names}. Qual delas?'
-    if not som.move_program(program, found[0]):
-        return f'{program} não está com som aberto agora. Dê play nele e me peça de novo.'
-    return f"Pronto, {program} agora toca em {short(found[0]['title'])}."
-
-
-def voice_output(wanted):
-    if re.search(r'sistema|padr[ãa]o|normal|mesma', wanted, re.I):
-        app.set_voice_output('')
-        return 'Certo, volto a falar pela saída do sistema.'
-    found = som.find_output(wanted)
-    if len(found) != 1:
-        names = '; '.join(short(item['title']) for item in found or [item for item in som.outputs() if item['connected']])
-        return f'Não ficou claro qual saída é {wanted}. As opções são: {names}. Qual delas?'
-    app.set_voice_output(found[0]['id'])
-    return f"Certo, agora eu falo sempre em {short(found[0]['title'])}."
 
 
 def media(action):
@@ -429,29 +470,31 @@ def run(name, arguments, said):
         return assistant_tools.run(name, arguments, said)
     text = {key: str(value).strip() for key, value in arguments.items()}
     match name:
-        case 'trocar_saida_de_som':
-            return change_output(text.get('destino', ''))
+        case 'trocar_saida_de_som' | 'mover_som_de_programa' | 'saida_da_voz':
+            wanted = text.get('destino', '')
+            if name == 'saida_da_voz' and re.search(r'sistema|padr[ãa]o|normal', wanted, re.I):
+                app.set_voice_output('')
+                return 'Certo, volto a falar pela saída do sistema.'
+            item, question = place(wanted)
+            if question:
+                return question
+            if name == 'trocar_saida_de_som':
+                return audio.move_all(item)
+            if name == 'saida_da_voz':
+                return audio.voice_to(item)
+            program, found = program_target(text.get('programa', ''))
+            return 'Não sei de qual programa. Pergunte o nome.' if program == '?' else audio.move(program, found, item)
         case 'listar_saidas_de_som':
             return json.dumps([{'saida': short(item['title']), 'em_uso': item['current']} for item in som.outputs() if item['connected']],
                               ensure_ascii=False)
-        case 'mover_som_de_programa':
-            return move_program(text.get('programa', ''), text.get('destino', ''))
-        case 'saida_da_voz':
-            return voice_output(text.get('destino', ''))
         case 'nomear_saida_de_som':
             found = som.name_output(text.get('apelido', ''), text.get('saida', ''))
             return (f"Guardado: {text.get('apelido')} é {short(found[0]['title'])}." if len(found) == 1 else
                     'Não deu para saber qual saída é. Pergunte à pessoa e use o nome completo.')
         case 'volume':
-            action = text.get('acao', '')
-            if action in ('mudo', 'com som'):
-                som.volume(mute=action == 'mudo')
-                return 'Som desligado.' if action == 'mudo' else 'Som ligado.'
-            if action == 'definir':
-                level = som.volume(level=int(arguments.get('nivel') or 0))
-            else:
-                level = som.volume(change=(int(arguments.get('nivel') or 0) or 10) * (-1 if action == 'diminuir' else 1))
-            return f'Volume em {level}%.'
+            return change_volume(text, arguments)
+        case 'microfone':
+            return microphone(text, arguments)
         case 'midia':
             return media(text.get('acao', '').casefold())
         case 'abrir_programa':

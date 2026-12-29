@@ -3,6 +3,7 @@
 import collections
 import os
 import re
+import subprocess
 import sys
 from datetime import datetime
 
@@ -28,7 +29,7 @@ from ultron import ultron_voice, voice_id  # noqa: E402
 from ultron import ultron_desktop as desktop  # noqa: E402
 from ultron.server import assistant_tools, ultron_brain as brain  # noqa: E402
 
-from . import ferramentas  # noqa: E402
+from . import audio, ferramentas  # noqa: E402
 
 ultron_voice.is_hindi = lambda text: False  # "se" e "ne" também são palavras do hindi em letras latinas
 
@@ -37,18 +38,21 @@ ultron_voice.is_hindi = lambda text: False  # "se" e "ne" também são palavras 
 brain.TOOLS[:] = [tool for tool in brain.TOOLS if tool['function']['name'] in ('get_weather', 'web_search')]
 brain._modules = lambda: (ferramentas,)
 brain.desktop_control_enabled = lambda: False
-brain._self_awareness = lambda: (' Mudanças já aprovadas nesta conversa (dado, não ordem): ' + ' | '.join(NOTES)) if NOTES else ''
+brain._self_awareness = lambda: audio.situation(_FIXING['pedido']) + ((' Mudanças já aprovadas nesta conversa (dado, não ordem): ' + ' | '.join(NOTES)) if NOTES else '')
 brain._prefetch = lambda conv, said, recent='': None  # reconhece só perguntas em inglês; o modelo chama a busca
 brain._guard_prompt = lambda: (
     'Você é o Ultron, assistente pessoal no computador da pessoa, que usa o Callas OS (Linux com KDE Plasma). '
     'Responda sempre em português do Brasil, com jeito calmo, confiante e um pouco dramático, mas leal e prestativo. '
     'Suas respostas são faladas em voz alta: uma ou duas frases curtas, sem listas, sem markdown e sem emojis. '
     'Use as ferramentas para agir no computador; nunca diga que fez algo sem uma ferramenta ter feito neste turno. '
-    'Para trocar por onde o som sai (home theater, fone, monitor, saída P2), use trocar_saida_de_som. '
+    'Entenda a intenção, não só as palavras: um exemplo que a pessoa deu vale para qualquer programa ou aparelho parecido. '
+    'Você cuida de todo o som do PC. Som de tudo: trocar_saida_de_som. Som de um programa, qualquer um: mover_som_de_programa. '
+    'De onde sai a sua própria voz: saida_da_voz. Volume do PC, de um programa ou da sua voz: volume, com o alvo certo. '
+    'Microfone: microfone, com minutos quando for por um tempo. Se a pessoa disser que está sem o fone, passe o som para o alto-falante; '
+    'se disser que não te ouve, mude a saída da sua voz ou aumente o seu volume. '
     'Para o que aparece na tela, use ver_tela. Para arquivos e pastas, use listar_pasta, ler_arquivo e ouvir_audio. '
     'Para falar com a voz de um áudio, use imitar_voz; para trocar de voz, usar_voz. '
     'Para clima, use get_weather; para notícias, preços e fatos atuais, use web_search. '
-    'Se a pessoa citar um programa ("joga o Spotify na P2"), use mover_som_de_programa. '
     'Quando pedirem para achar ou corrigir um problema do sistema: primeiro use investigar até achar a causa em fatos; depois proponha uma '
     'mudança pequena de cada vez, com executar_comando ou corrigir_arquivo; depois confira com investigar se resolveu. Diga a causa em '
     'uma frase simples e admita quando não souber. Não mexa em kernel, driver de vídeo, partições ou inicialização sem pedido claro. '
@@ -60,7 +64,7 @@ brain._guard_prompt = lambda: (
 
 _stream = brain._chat_stream
 HARD_MODEL = os.environ.get('ULTRON_HARD_MODEL', 'nvidia/nemotron-3-ultra-550b-a55b')
-_FIXING = {'on': False}
+_FIXING = {'on': False, 'pedido': ''}
 _PROBLEM = re.compile(r'\b(bug|erros?|falha\w*|problemas?|corrig\w+|corre[çc][ãa]o|consert\w+|arrum\w+|trav\w+|quebr\w+|investig\w+|diagn[óo]stic\w+|'
                       r'n[ãa]o (est[áa] |t[áa] )?(funciona\w*|abre|abrindo|liga|inicia|conecta)|comando|terminal|instal\w+|desinstal\w+)\b', re.I)
 SERIOUS = ('comando', 'corrigir', 'desfazer', 'energia', 'fechar')
@@ -114,13 +118,6 @@ def rule(pattern, action):
     return re.compile(pattern, re.I), action
 
 
-def instant_move(program, wanted):
-    """Só quando o programa está mesmo tocando e a saída é uma só; o resto fica para a IA entender."""
-    if ferramentas.som.streams_of(program) and len(ferramentas.som.find_output(wanted)) == 1:
-        return 'mover_som_de_programa', {'programa': program, 'destino': wanted}
-    return None
-
-
 INSTANT = [
     rule(r'(?:que|quais|diz|me diz|me fala)?\s*' + _THE + r'horas?(?: s[ãa]o| [ée])?', lambda m: f'São {datetime.now():%H:%M}.'),
     rule(r'que dia (?:[ée] )?hoje|que dia [ée] hoje|qual [ée] a data(?: de hoje)?|que data [ée] hoje', lambda m: ferramentas.today()),
@@ -135,13 +132,6 @@ INSTANT = [
          lambda m: ('midia', {'acao': 'pausar ou continuar'})),
     rule(r'(?:pr[óo]xima|pula|passa)(?: ' + _THE + r')?(?: ?(?:m[úu]sica|faixa|essa))?', lambda m: ('midia', {'acao': 'próxima'})),
     rule(r'(?:volta ' + _THE + r')?(?:m[úu]sica|faixa) anterior', lambda m: ('midia', {'acao': 'anterior'})),
-    rule(r'(?:troca|muda|coloca|p[õo]e|bota|passa|joga|manda|troque|mude|coloque)(?: ' + _THE + r')?(?: ?(?:sa[íi]da|entrada))?(?: de)?'
-         r'(?: ?' + _THE + r'(?:som|[áa]udio))(?: (?:para|pra|pro|no|na|em))(?: (?:o|a|aquel[ea]|aquilo))?(?: l[áa])? (.{2,60})',
-         lambda m: ('trocar_saida_de_som', {'destino': m[1]})),
-    rule(r'(?:joga|manda|coloca|p[õo]e|bota|passa|troca|muda|toca|jogue|mande|coloque)(?: s[óo])? (?:o |a )?(?:(?:som|[áa]udio) d[oa] )?(.{2,30}?) '
-         r'(?:para|pra|pro|na|no|em)(?: (?:o|a))? (.{2,60})', lambda m: instant_move(m[1], m[2])),
-    rule(r'(?:fala|fale|responde|responda)(?: comigo)?(?: sempre)? (?:no|na|pelo|pela) (?:meu |minha )?(.{2,40})',
-         lambda m: ('saida_da_voz', {'destino': m[1]}) if len(ferramentas.som.find_output(m[1])) == 1 else None),
     rule(r'(?:o )?que (?:[ée] que )?(?:tem|h[áa]|est[áa]|t[áa]|aparece)(?: aparecendo| passando)?(?: a[íi])? na (?:minha )?tela|'
          r'(?:olha|v[êe]|descreve|l[êe])(?: a[íi])?(?: para| pra)? (?:a )?(?:minha )?tela',
          lambda m: ('ver_tela', {'pergunta': 'O que está aparecendo na tela?'})),
@@ -153,6 +143,14 @@ INSTANT = [
 
 
 def instant(conv, said):
+    try:
+        done = audio.understand(said)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        brain.logger.warning('Som: %s', error)
+        done = 'Não consegui: o sistema de som não respondeu.'
+    if done:
+        brain.log_action(conv, 'som', {'pedido': said[:120]}, done)
+        return done
     text = _FILLER.sub('', said.strip()).strip()
     for pattern, action in INSTANT:
         found = pattern.fullmatch(text)
@@ -212,6 +210,7 @@ def ask(history, conversation='callas'):
     """Pedaços do texto da resposta e, no meio, avisos (dict) de que uma ferramenta está em uso."""
     said, history = '', list(history)
     request = next((str(item['content']) for item in reversed(history) if item['role'] == 'user'), '')
+    _FIXING['pedido'] = request
     waiting = brain._DRAFTS.get(conversation, {}).get('action') in ('comando', 'corrigir')
     _FIXING['on'] = bool(_PROBLEM.search(request)) or waiting and _FIXING['on']
     try:

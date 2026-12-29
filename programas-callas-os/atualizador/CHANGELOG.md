@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.46 — 2026-12-29
+
+- **Ultron cuida do áudio do PC**: fale do seu jeito e cite qualquer programa. "Joga o Brave na P2", "joga de volta pro meu fone", "esse aplicativo aqui tá muito alto". Se o programa ainda não estiver tocando, ele muda assim que o som começar.
+- **Ultron percebe quando você está sem o fone**: diga "tô sem o fone" e o som vai para o alto-falante. Se disser "não tô te ouvindo", ele passa a falar pela outra saída. A voz dele agora tem volume próprio.
+- **Ultron muta o microfone**: para tudo, só para um programa ou por um tempo, como "desabilita meu microfone por 2 minutos". No fim do tempo ele liga de volta sozinho.
+
 ## 4.0.45 — 2026-12-29
 
 - **Ultron muda o som de um programa só**: diga "joga o Spotify na P2" e só ele muda de saída. O resto do som e a voz do Ultron continuam onde estavam. Para ele falar sempre no fone, peça "responde no fone".

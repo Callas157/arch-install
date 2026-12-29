@@ -6,7 +6,8 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import ClassInfo, QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtDBus import QDBusConnection
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen,
                            QPixmap, QRadialGradient)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -26,6 +27,7 @@ STATES = {  # texto, cor da esfera, agitação
     'hearing': ('Ouvindo você', '#ff8a4c', 1.3),
     'thinking': ('Pensando', '#ffb03a', 1.0),
     'speaking': ('Falando', '#ff2d2d', 1.6),
+    'mudo': ('Microfone mudo. Clique no microfone para voltar', '#7d8394', .15),
     'paused': ('Microfone desligado', '#7d8394', .15),
     'error': ('Não encontrei o microfone', '#b45cff', .2),
     'sem modelo': ('Baixando o reconhecimento de voz', '#8a8fa3', .5),
@@ -216,6 +218,22 @@ class Bubble(QLabel):
         limit = getattr(self, 'limit', 380)
         wide = max(self.fontMetrics().horizontalAdvance(line) for line in (self.text() or ' ').split('\n')) + 36
         self.setFixedWidth(min(limit, max(46, wide)))
+
+
+@ClassInfo({'D-Bus Interface': 'br.com.callas.ultron'})
+class Answers(QObject):
+    """Por onde o KWin responde quais janelas estão abertas."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        from . import audio
+        self.windows = audio.windows = audio.Windows()
+        bus = QDBusConnection.sessionBus()
+        self.working = bus.registerObject('/Ultron', self, QDBusConnection.RegisterOption.ExportAllSlots) and bus.registerService('br.com.callas.ultron')
+
+    @Slot(str)
+    def janelas(self, text):
+        self.windows.receive(text)
 
 
 class Window(QWidget):
@@ -445,8 +463,8 @@ class Window(QWidget):
             case 'andamento':
                 self.progress.setText(value + '...' if value else '')
                 self.progress.setVisible(bool(value))
-            case 'voz':
-                pass
+            case 'microfone':
+                self.show_mic()
 
     def set_state(self, state):
         text, color, energy = STATES.get(state, STATES['idle'])
@@ -563,12 +581,15 @@ class Window(QWidget):
     # --- microfone e vozes ---
 
     def toggle_mic(self):
-        if self.engine:
+        if self.engine and self.engine.s.get('mic_mudo'):
+            from . import audio
+            threading.Thread(target=self.engine.quietly, args=(audio.unmute_microphone,), daemon=True).start()
+        elif self.engine:
             self.engine.listen(not self.engine.s['listening'])
             self.show_mic()
 
     def show_mic(self):
-        on = self.engine.s['listening']
+        on = self.engine.s['listening'] and not self.engine.s.get('mic_mudo')
         self.mic.setIcon(glyph('microfone' if on else 'microfone-desligado', '#c9cddb' if on else '#ff6b62'))
         self.mic.setToolTip('Desligar o microfone' if on else 'Ligar o microfone')
         self.mic_action.setText(self.mic.toolTip())
@@ -711,6 +732,7 @@ def main():
     app.setWindowIcon(orb_icon())
     app.setStyleSheet(STYLE)
     window = Window()
+    window.answers = Answers(window)
     QLocalServer.removeServer(SOCKET)
     server = QLocalServer(app)
     server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)

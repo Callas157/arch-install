@@ -17,11 +17,12 @@ from pathlib import Path
 import numpy as np
 
 from . import CONFIG, DATA, VOICES, cerebro, fala, ferramentas, som
+from . import audio as audio_pc
 
 desktop = cerebro.desktop
 log = logging.getLogger('ultron.callas')
 SETTINGS = CONFIG / 'app.json'
-DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.1}
+DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.1}
 PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
@@ -148,6 +149,12 @@ class Imitator:
                 self.stop()
 
 
+def louder(sound, percent):
+    """O volume só da voz dele. Acima de 100, os picos são arredondados em vez de estourar."""
+    gain = percent / 100
+    return sound * gain if gain <= 1 else np.tanh(sound * gain) / np.tanh(gain) * .98
+
+
 class Mouth:
     """Fala as frases em ordem; stop() cala na hora. Mesma forma da boca do OpenUltron, que os ouvidos consultam."""
 
@@ -222,7 +229,8 @@ class Mouth:
             self.busy = True
             self.said.append((time.time(), text))
             try:
-                self.player.play(*audio)
+                sound, rate = audio
+                self.player.play(louder(sound, self.app.s.get('voz_volume', 100)), rate)
             except Exception:  # noqa: BLE001
                 log.warning('O som falhou', exc_info=True)
             finally:
@@ -281,23 +289,28 @@ class Engine:
         self.imitator = Imitator(lambda text: emit('andamento', text))
         self.mouth = Mouth(self)
         self.brain = self  # os ouvidos chamam app.brain.ask(texto)
-        ferramentas.app = self
+        ferramentas.app = audio_pc.app = self
         self.ears = Ears(self)
 
     def start(self):
         cerebro.start()
+        self.watch_microphone()
         threading.Thread(target=self.ears.run, daemon=True, name='ultron-ouvidos').start()
         threading.Thread(target=self._events, daemon=True, name='ultron-avisos').start()
         if self.s.get('voz'):
             self.imitator.start()
 
     def close(self):
+        if (self.s.get('mic_mudo') or {}).get('volta'):  # sem ele aberto, ninguém ligaria o microfone de volta
+            self.quietly(audio_pc.unmute_microphone)
         self.mouth.stop()
         self.imitator.stop()
 
     def set_state(self, state):
         if state in ('idle', 'follow') and self.turn.locked():
             state = 'speaking' if self.mouth.speaking else 'thinking'  # os ouvidos já voltaram, mas a resposta ainda vem
+        if state in ('idle', 'follow') and self.s.get('mic_mudo'):
+            state = 'mudo'
         if state != self.state:
             self.state = state
             self.emit('estado', state)
@@ -310,9 +323,54 @@ class Engine:
         save_settings(self.s)
         self.ears.restart.set()
 
+    # --- microfone ---
+
+    def set_muted(self, value):
+        self.s['mic_mudo'] = value
+        save_settings(self.s)
+        self.emit('microfone', bool(value))
+        if not value and self.state == 'mudo':
+            self.set_state('idle')
+
+    def set_voice_volume(self, percent):
+        self.s['voz_volume'] = percent
+        save_settings(self.s)
+
+    @staticmethod
+    def quietly(work):
+        try:
+            return work()
+        except (RuntimeError, OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+            log.warning('Som: %s', error)
+            return None
+
+    def watch_microphone(self):
+        """Liga de volta na hora marcada, e percebe quando a pessoa mexe no botão do próprio microfone."""
+        record = self.s.get('mic_mudo')
+        if record and record.get('volta') and time.time() >= record['volta']:
+            if self.quietly(audio_pc.unmute_microphone):
+                self.emit('lembrete', 'Seu microfone voltou.')
+                self.mouth.say('Seu microfone voltou.')
+            return
+        now = self.quietly(lambda: {item['name']: bool(item.get('mute')) for item in audio_pc.microphones()})
+        if not now:
+            return
+        if record and not any(now.get(name) for name in record['fontes']):
+            self.set_muted(None)
+        elif not record:
+            default = self.quietly(lambda: som.pactl('get-default-source'))
+            if now.get(default):
+                self.set_muted({'fontes': [default], 'volta': 0})
+
     def _events(self):
+        turn = 0
         while True:
             time.sleep(2)
+            turn += 1
+            if audio_pc.PENDING:
+                self.quietly(audio_pc.check_pending)
+            if turn % 3 == 0 or (self.s.get('mic_mudo') or {}).get('volta'):
+                self.watch_microphone()
             for event in cerebro.assistant_tools.pop_events():
                 text = event['text'].replace('Reminder: ', 'Lembrete: ', 1)
                 self.emit('lembrete', text)

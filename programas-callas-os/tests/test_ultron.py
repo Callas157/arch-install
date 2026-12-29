@@ -44,6 +44,86 @@ class PackageTests(unittest.TestCase):
             self.assertIn('--hash=sha256:', block)
 
 
+class SoundRequestTests(unittest.TestCase):
+    """Frases do jeito que se fala: cada uma tem que mexer só no que foi pedido."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        try:
+            from callas_ultron import audio, som
+        except ImportError as error:
+            self.skipTest(str(error))
+        self.audio, self.done = audio, []
+
+        def output(name, title, port, current=False):
+            return dict(id=name, sink=name, title=title, port=port, card='alsa_card.' + name, type='', connected=True, current=current)
+
+        def stream(index, name, binary):
+            return {'index': index, 'sink': 1, 'mute': False, 'volume': {'l': {'value_percent': '80%'}},
+                    'properties': {'application.name': name, 'application.process.binary': binary}}
+        outputs = [output('pci', 'Line Out (Áudio interno)', 'analog-output-lineout'), output('hdmi', 'HDMI (NVidia)', 'hdmi-output-0'),
+                   output('g733', 'Speakers (G733 Gaming Headset)', 'analog-output', True)]
+        lists = {'sink-inputs': [stream(1, 'Brave', 'brave'), stream(2, 'WEBRTC VoiceEngine', 'Discord'), stream(3, 'spotify', 'spotify')],
+                 'source-outputs': [stream(5, 'WEBRTC VoiceEngine', 'Discord')], 'sinks': [],
+                 'sources': [{'name': 'fifine', 'mute': False, 'properties': {}}, {'name': 'g733.monitor', 'mute': False, 'properties': {}}]}
+
+        def pactl(*command, data=False):
+            if command[0] == 'list':
+                return lists[command[1]]
+            if command[0].startswith('get'):
+                return 'g733' if 'sink' in command[0] else 'fifine'
+            if command[0] != 'set-sink-port':
+                self.done.append(' '.join(command))
+            return ''
+        test = self
+
+        class Engine:
+            s = {}
+            voice_sink = staticmethod(lambda: '')
+            set_voice_output = staticmethod(lambda where: test.done.append('voz ' + where))
+            set_voice_volume = staticmethod(lambda level: test.done.append(f'voz {level}'))
+            set_muted = staticmethod(lambda value: test.done.append('mudo ' + str(bool(value and value['volta'])) if value else 'ligado'))
+        for item in (patch.object(som, 'outputs', lambda: outputs), patch.object(som, 'pactl', pactl), patch.object(audio, 'pactl', pactl),
+                     patch.object(som, 'aliases', dict), patch.object(audio, 'app', Engine), patch.object(audio, 'known', lambda text: ''),
+                     patch.object(audio, 'windows', lambda: [{'pid': 1, 'classe': 'discord', 'arquivo': 'discord', 'ativa': True}]),
+                     patch.dict(audio.LAST, programa='', quando=0, volume=None), patch.dict(audio.PENDING, clear=True)):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def check(self, said, *expected):
+        self.done.clear()
+        self.audio.understand(said)
+        self.assertEqual(list(expected), self.done, said)
+
+    def test_any_program_goes_and_comes_back(self):
+        self.check('Ultron, troca a saída de áudio do Brave para a saída P2.', 'move-sink-input 1 pci')
+        self.check('Ultron, joga a saída de áudio do Brave de volta pro meu fone', 'move-sink-input 1 g733')
+        self.check('joga o áudio do Discord no home theater', 'move-sink-input 2 pci')
+        self.check('joga a saída de áudio de volta pro meu fone', 'move-sink-input 2 g733')
+
+    def test_without_the_headset_everything_goes_to_the_speakers(self):
+        for said in ('Ultron, eu tô sem o fone', 'quero ver um vídeo no YouTube, mas eu não quero usar fone'):
+            self.check(said, 'set-default-sink pci', *(f'move-sink-input {number} pci' for number in (1, 2, 3)))
+
+    def test_his_own_voice(self):
+        self.check('Ultron, tu tá falando muito baixinho, aumenta teu volume de voz', 'voz 130')
+        self.check('eu não tô te ouvindo, eu não estou com fone de ouvido, fala comigo pelo outro som aí do PC', 'voz pci')
+
+    def test_volume_of_the_program_in_use(self):
+        self.check('esse aplicativo aqui tá muito alto, abaixa o volume dele pra mim', 'set-sink-input-volume 2 60%', 'set-sink-input-mute 2 0')
+
+    def test_microphone(self):
+        self.check('muta meu microfone', 'set-source-mute fifine 1', 'mudo False')
+        self.check('desabilita meu microfone aí por uns 2 minutos', 'set-source-mute fifine 1', 'mudo True')
+        self.check('muta meu microfone no Discord', 'set-source-output-mute 5 1')
+        self.assertEqual([120, 1800, 90], [self.audio.duration(text) for text in ('dois minutos', 'por meia hora', '1 minuto e meio')])
+
+    def test_what_is_not_about_sound_is_left_to_the_ai(self):
+        for said in ('que horas são', 'desliga o Discord', 'qual saída de som está em uso?', 'conta uma piada sobre fone', 'aumenta o volume'):
+            self.check(said)
+
+
 class InstallTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

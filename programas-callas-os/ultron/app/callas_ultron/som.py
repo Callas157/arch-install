@@ -6,7 +6,6 @@ import subprocess
 import tempfile
 import time
 import unicodedata
-from pathlib import Path
 
 import numpy as np
 
@@ -188,33 +187,6 @@ def use_output(item):
         except RuntimeError:
             pass
     return item
-
-
-def playing():
-    """[(número, nome)] de cada programa que tem som aberto agora, sem a fala do Ultron."""
-    found = []
-    for stream in pactl('list', 'sink-inputs', data=True):
-        info = stream.get('properties', {})
-        names = [info.get(key, '') for key in ('application.name', 'application.process.binary', 'media.name', 'node.name', 'application.id')]
-        if info.get('application.name') != 'Ultron':
-            found.append((str(stream['index']), [name for name in names if name]))
-    return found
-
-
-def streams_of(program):
-    words = plain(re.sub(r'^(o|a|os|as) ', '', program.strip(), flags=re.I))
-    return [(number, names) for number, names in playing() if words and any(
-        re.search(rf'\b{re.escape(words)}', plain(name)) for name in names)]
-
-
-def move_program(program, item):
-    """Só o som de um programa muda de lugar; o resto continua onde está."""
-    streams = streams_of(program)
-    if streams:
-        item = ready(item)
-        for number, _ in streams:
-            pactl('move-sink-input', number, item['sink'])
-    return bool(streams)
 
 
 def volume(level=None, change=None, mute=None):
