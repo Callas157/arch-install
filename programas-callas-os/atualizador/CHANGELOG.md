@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.48 — 2026-12-29
+
+- **Ultron copia a sua voz**: diga "copia a minha voz" e fale por 15 segundos. Ele passa a responder com ela. "Volta pra sua voz normal" desfaz.
+- **Voz para você ou para o Ultron**: ao copiar a voz de um áudio, ele pergunta deixando claro se ela vai no seu microfone ou se é ele quem vai falar assim. Sem você dizer, vai no seu microfone.
+
 ## 4.0.47 — 2026-12-29
 
 - **Vozes no seu microfone com o Ultron**: peça "me deixa com voz de monstro" e os amigos ouvem assim na call do Discord. São dez: robô, monstro, gigante, esquilo, criança, velhinho, locutor, telefone, alienígena e caverna. "Volta minha voz normal" desfaz.

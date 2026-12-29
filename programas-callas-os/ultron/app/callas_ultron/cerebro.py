@@ -53,8 +53,9 @@ brain._guard_prompt = lambda: (
     'Microfone: microfone, com minutos quando for por um tempo. Se a pessoa disser que está sem o fone, passe o som para o alto-falante; '
     'se disser que não te ouve, mude a saída da sua voz ou aumente o seu volume. '
     'Para o que aparece na tela, use ver_tela. Para arquivos e pastas, use listar_pasta, ler_arquivo e ouvir_audio. '
-    'Para falar com a voz de um áudio, use imitar_voz; para trocar de voz, usar_voz. '
-    'Isso é a SUA voz. A voz da pessoa no microfone, para os amigos ouvirem, é voz_no_microfone, também com um arquivo de uma pasta. '
+    'Há duas vozes diferentes. A voz da PESSOA no microfone dela, para os amigos ouvirem ela falando como outro, é voz_no_microfone, '
+    'também com um arquivo de uma pasta: é isso que ela quer quando pede para copiar a voz de alguém sem dizer mais nada. '
+    'A SUA voz, só quando ela pedir que você fale assim: imitar_voz com um áudio, copiar_minha_voz com a voz dela, usar_voz para trocar. '
     'Para conversar com os amigos dela no Discord, conversar_na_call; para dar um recado ou contar uma piada a eles, falar_na_call. '
     'Para clima, use get_weather; para notícias, preços e fatos atuais, use web_search. '
     'Quando pedirem para achar ou corrigir um problema do sistema: primeiro use investigar até achar a causa em fatos; depois proponha uma '
@@ -122,6 +123,11 @@ def rule(pattern, action):
     return re.compile(pattern, re.I), action
 
 
+def own_voice():
+    from .chamada import owner
+    return ('usar_voz', {'nome': owner()}) if owner() in ferramentas.app.voices() else ('copiar_minha_voz', {})
+
+
 INSTANT = [
     rule(r'(?:que|quais|diz|me diz|me fala)?\s*' + _THE + r'horas?(?: s[ãa]o| [ée])?', lambda m: f'São {datetime.now():%H:%M}.'),
     rule(r'que dia (?:[ée] )?hoje|que dia [ée] hoje|qual [ée] a data(?: de hoje)?|que data [ée] hoje', lambda m: ferramentas.today()),
@@ -141,6 +147,9 @@ INSTANT = [
          lambda m: ('ver_tela', {'pergunta': 'O que está aparecendo na tela?'})),
     rule(r'bloqueia ' + _THE + r'(?:pc|computador|tela)', lambda m: ('bloquear_pc', {})),
     rule(r'(?:abre|abrir|abra) ' + _THE + r'(.{2,40})', lambda m: ('abrir_programa', {'nome': m[1]}) if ferramentas.known_program(m[1]) else None),
+    rule(r'(?:quero que (?:voc[êe]|tu) )?(?:copi|imit|clon|aprend|grav)\w+ (?:a )?minha (?:pr[óo]pria )?voz(?: .{0,20})?',
+         lambda m: None if re.search(r'microfone|arquivo|[áa]udio|pasta', m[0], re.I) else ('copiar_minha_voz', {})),
+    rule(r'(?:fal|us)\w+ (?:com )?(?:a )?minha (?:pr[óo]pria )?voz', lambda m: own_voice()),
     rule(r'(?:volta|usa|volte|use)(?: (?:para|pra|com))? (?:a )?(?:sua |tua )?voz (?:normal|original|de antes)|volta a falar normal',
          lambda m: ('usar_voz', {'nome': 'normal'})),
 ]

@@ -29,11 +29,12 @@ STATES = {  # texto, cor da esfera, agitação
     'speaking': ('Falando', '#ff2d2d', 1.6),
     'mudo': ('Microfone mudo. Clique no microfone para voltar', '#7d8394', .15),
     'na call': ('Conversando na call', '#ff6a3a', .9),
+    'gravando': ('Gravando a sua voz', '#ff8a4c', 1.3),
     'paused': ('Microfone desligado', '#7d8394', .15),
     'error': ('Não encontrei o microfone', '#b45cff', .2),
     'sem modelo': ('Baixando o reconhecimento de voz', '#8a8fa3', .5),
 }
-DOING = {'voz_no_microfone': 'Preparando a voz', 'conversar_na_call': 'Entrando na conversa', 'falar_na_call': 'Falando na call', 'ver_tela': 'Olhando a tela', 'web_search': 'Pesquisando', 'get_weather': 'Vendo o tempo', 'listar_pasta': 'Olhando a pasta',
+DOING = {'copiar_minha_voz': 'Preparando a gravação', 'voz_no_microfone': 'Preparando a voz', 'conversar_na_call': 'Entrando na conversa', 'falar_na_call': 'Falando na call', 'ver_tela': 'Olhando a tela', 'web_search': 'Pesquisando', 'get_weather': 'Vendo o tempo', 'listar_pasta': 'Olhando a pasta',
          'ler_arquivo': 'Lendo o arquivo', 'ouvir_audio': 'Ouvindo o áudio', 'trocar_saida_de_som': 'Trocando o som',
          'investigar': 'Investigando', 'corrigir_arquivo': 'Preparando a correção', 'mover_som_de_programa': 'Trocando o som',
          'abrir_programa': 'Abrindo', 'abrir_site': 'Abrindo'}
@@ -611,7 +612,8 @@ class Window(QWidget):
             group.addAction(action)
             action.triggered.connect(lambda _=False, name=name: self.pick_voice(name))
         menu.addSeparator()
-        menu.addAction('Imitar a voz de um áudio...', self.new_voice)
+        menu.addAction('O Ultron imita um áudio...', lambda: self.new_voice('Fala com essa voz'))
+        menu.addAction('O Ultron copia a minha voz', lambda: self.reply('Copia a minha voz'))
         if current:
             menu.addAction(f'Esquecer a voz {current}', lambda: self.engine.forget_voice(current))
         menu.addSeparator()
@@ -633,6 +635,8 @@ class Window(QWidget):
             mine.addSeparator()
             for name in self.engine.voices():
                 option(name, (studio.kind, studio.name) == ('voz', name), lambda name=name: studio.voice(name))
+        mine.addSeparator()
+        mine.addAction('Usar a voz de um áudio...', lambda: self.new_voice('Aplica essa voz no meu microfone'))
 
     def change_mine(self, work):
         def run():
@@ -645,12 +649,12 @@ class Window(QWidget):
         self.add(text, False)
         self.engine.mouth.say(text)
 
-    def new_voice(self):
+    def new_voice(self, request):
         path, _ = QFileDialog.getOpenFileName(self, 'Escolha um áudio com uma pessoa falando', '',
                                               'Áudio e vídeo (*.mp3 *.wav *.ogg *.opus *.m4a *.flac *.aac *.mp4 *.webm *.mkv)')
         if path and not self.busy:
             self.files = [Path(path)]
-            self.text.setText('Imita essa voz')
+            self.text.setText(request)
             self.send()
 
     # --- janela, bandeja e saída ---

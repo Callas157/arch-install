@@ -356,6 +356,8 @@ class Engine:
             state = 'speaking' if self.mouth.speaking else 'thinking'  # os ouvidos já voltaram, mas a resposta ainda vem
         if state in ('idle', 'follow') and self.s.get('mic_mudo'):
             state = 'mudo'
+        if state == 'paused' and self.hud_listening:
+            state = 'gravando'
         if state == 'idle' and self.call.mode:
             state = 'na call'
         if state != self.state:
@@ -487,10 +489,10 @@ class Engine:
     def _imitate_now(self, text, files):
         """Um áudio com "imita essa voz" não precisa da IA para ser entendido."""
         audio = next((path for path in files if path.suffix.lower() in ferramentas.AUDIOS), None)
-        if not audio or not re.search(r'(imit|copi|clon|aprend|us[ae]|fal[ae]).{0,40}(voz|igual|assim|ele|ela)', text, re.I):
+        if not audio or not re.search(r'(imit|copi|clon|aprend|aplic|coloc|us[ae]|fal[ae]).{0,40}(voz|igual|assim|ele|ela)', text, re.I):
             return ''
         self.history.append({'role': 'user', 'content': f'{text} [áudio: {audio.name}]'})
-        mine = re.search(r'microfone|minha voz|eu (come[çc]\w+ a )?fal[ao]r?|quando eu', text, re.I)
+        mine = re.search(r'microfone|n[ao] minha|(mud|troc)\w+ (a )?minha voz|eu (come[çc]\w+ a )?fal[ao]r?|quando eu', text, re.I)
         result = cerebro.brain._run_tool('callas', 'voz_no_microfone' if mine else 'imitar_voz', {'arquivo': str(audio)}, text)
         draft = cerebro.brain._DRAFTS.get('callas')
         return draft['say'] if draft else str(result).removeprefix('Tool failed: ') if mine else 'Não consegui abrir esse áudio.'
@@ -555,7 +557,42 @@ class Engine:
         soundfile.write(folder / 'amostra.wav', piece, rate, subtype='PCM_16')
         return name
 
-    def install_imitator(self, path, label, microphone=False):
+    def record_owner(self):
+        """Grava a pessoa falando no microfone dela, para o Ultron aprender a voz."""
+        if self.hud_listening:
+            return 'Já estou gravando.'
+        if self.s.get('mic_mudo'):
+            return 'Seu microfone está mudo. Ligue e me peça de novo.'
+        self.hud_listening, self.conversing = True, False  # enquanto grava, nada do que a pessoa diz é um pedido
+        threading.Thread(target=self._record_owner, daemon=True).start()
+        return ('Vou gravar a sua voz por quinze segundos. Quando eu terminar esta frase, fale normalmente, '
+                'por exemplo contando como foi o seu dia.')
+
+    def _record_owner(self):
+        try:
+            time.sleep(1)
+            for _ in range(400):
+                if not self.mouth.speaking and not self.turn.locked():
+                    break
+                time.sleep(.1)
+            self.emit('andamento', 'Gravando a sua voz')
+            with som.Microphone(24000) as microphone:
+                pieces = [microphone.read(2400)[0].reshape(-1) for _ in range(155)]
+            self.emit('andamento', '')
+            import soundfile
+            with tempfile.TemporaryDirectory(prefix='ultron-') as scratch:
+                file = Path(scratch) / 'voz.wav'
+                soundfile.write(file, np.concatenate(pieces[3:]), 24000)
+                text = 'Gravei. ' + self.learn_voice(file, chamada.owner())
+        except (RuntimeError, OSError, ValueError) as error:
+            self.emit('andamento', '')
+            text = 'Não consegui aprender a sua voz. ' + str(error)
+        finally:
+            self.hud_listening = False
+        self.emit('lembrete', text)
+        self.mouth.say(text)
+
+    def install_imitator(self, path=None, label='', microphone=False):
         def work():
             try:
                 if microphone:
@@ -563,7 +600,7 @@ class Engine:
                     text = 'A troca de voz está pronta. ' + self.learn_for_microphone(path, label)
                 else:
                     self.imitator.install()
-                    text = 'O imitador está pronto. ' + self.learn_voice(path, label)
+                    text = 'O imitador está pronto. ' + (self.learn_voice(path, label) if path else 'Agora me peça: copia a minha voz.')
             except Exception as error:  # noqa: BLE001
                 text = 'Não consegui preparar o imitador. ' + str(error)
             self.emit('lembrete', text)

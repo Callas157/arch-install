@@ -66,9 +66,11 @@ TOOLS = [
          'busca filtra pelo nome.', {'pasta': 'string', 'busca': 'string'}, ['pasta']),
     tool('ler_arquivo', 'Lê um arquivo de texto ou PDF, ou descreve uma imagem.', {'arquivo': 'string', 'pasta': 'string'}, ['arquivo']),
     tool('ouvir_audio', 'Ouve um arquivo de áudio ou vídeo e diz o que é falado nele.', {'arquivo': 'string', 'pasta': 'string'}, ['arquivo']),
-    tool('imitar_voz', 'Aprende a voz de um arquivo de áudio e passa a falar com ela. nome é como a voz vai se chamar.',
+    tool('imitar_voz', 'O próprio ULTRON aprende a voz de um arquivo de áudio e passa a falar com ela. Só quando a pessoa quer que o Ultron fale '
+         'assim; se ela não disser de quem é a vez, use voz_no_microfone. nome é como a voz vai se chamar.',
          {'arquivo': 'string', 'pasta': 'string', 'nome': 'string'}, ['arquivo']),
-    tool('voz_no_microfone', 'Muda a voz da PESSOA no microfone dela, para os amigos ouvirem na call. voz: "normal", um efeito (robô, monstro, '
+    tool('copiar_minha_voz', 'O próprio ULTRON aprende a voz da pessoa, gravando uns segundos pelo microfone dela, e passa a falar com ela.'),
+    tool('voz_no_microfone', 'Muda a voz da PESSOA no microfone dela, para os amigos ouvirem na call, como o Voicemod. voz: "normal", um efeito (robô, monstro, '
          'gigante, esquilo, criança, velhinho, locutor, telefone, alienígena, caverna) ou o nome de uma voz já guardada. Para a voz de um '
          'arquivo, preencha arquivo e pasta, e em voz o nome da pessoa, se ela disser.',
          {'voz': 'string', 'arquivo': 'string', 'pasta': 'string'}),
@@ -563,10 +565,15 @@ def run(name, arguments, said):
             path = find_file(text.get('arquivo'), text.get('pasta', ''), AUDIOS)
             label = text.get('nome') or path.stem
             if not app.imitator.installed():
-                return confirm(f'Para imitar vozes, preciso baixar o imitador, que ocupa uns 9 GB no disco. Baixo e aprendo a voz de '
+                return confirm(f'Para eu falar com outra voz, preciso baixar o imitador, que ocupa uns 9 GB no disco. Baixo e aprendo a voz de '
                                f'{path.name}? Use só a sua voz ou a de quem deixou.', 'baixar-imitador', {'arquivo': str(path), 'nome': label})
-            return confirm(f'Posso aprender a voz de {path.name}? Use só a sua voz ou a de quem deixou.', 'imitar',
+            return confirm(f'Posso aprender a voz de {path.name}, para eu mesmo falar com ela? Use só a sua voz ou a de quem deixou.', 'imitar',
                            {'arquivo': str(path), 'nome': label})
+        case 'copiar_minha_voz':
+            if not app.imitator.installed():
+                return confirm('Para eu falar com a sua voz, preciso baixar o imitador, que ocupa uns 9 GB no disco. Posso baixar?',
+                               'baixar-minha-voz', {})
+            return app.record_owner()
         case 'voz_no_microfone':
             return microphone_voice(text)
         case 'conversar_na_call':
@@ -638,6 +645,8 @@ def execute(action, arguments):
             if app.imitator.can_change():
                 return app.learn_for_microphone(arguments['arquivo'], arguments['nome'])
             return app.install_imitator(arguments['arquivo'], arguments['nome'], microphone=True)
+        case 'baixar-minha-voz':
+            return app.install_imitator()
         case 'baixar-imitador':
             return app.install_imitator(arguments['arquivo'], arguments['nome'])
         case 'energia':

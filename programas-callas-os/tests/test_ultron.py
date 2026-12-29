@@ -164,6 +164,11 @@ class CallTests(unittest.TestCase):
                      'abre o Discord', 'voltei', 'pega o áudio na pasta downloads e aplica no meu microfone'):
             self.check(said)
 
+    def test_copying_a_voice_says_who_will_use_it(self):
+        text = (SOURCE / 'app/callas_ultron/ferramentas.py').read_text(encoding='utf-8')
+        self.assertIn('para eu mesmo falar com ela?', text)
+        self.assertIn('no seu microfone? Só com a voz de quem deixou.', text)
+
     def test_effects_keep_size_and_never_overflow(self):
         import numpy as np
         wave = sum(np.sin(np.arange(48000) * 2 * np.pi * tone / 48000) * .25 for tone in (150, 900)).astype(np.float32)
