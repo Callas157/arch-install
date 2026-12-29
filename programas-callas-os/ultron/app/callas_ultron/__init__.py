@@ -9,7 +9,7 @@ import os
 import shutil
 from pathlib import Path
 
-VERSION = '1.5.0'
+VERSION = '1.6.0'
 
 _SETTINGS = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'callas-ultron'
 # Tudo mora em uma pasta só, que a Central escolhe: Documentos/Ultron. O que tem milhares de arquivos fica em pastas
@@ -63,31 +63,31 @@ def settle():
     return text
 
 
-def read_key():
+def read_key(which='NVIDIA_API_KEY'):
     try:
         for line in KEYS.read_text(encoding='utf-8').splitlines():
             name, found, value = line.partition('=')
-            if found and name.strip() == 'NVIDIA_API_KEY':
+            if found and name.strip() == which:
                 return value.strip().strip('"\'')
     except OSError:
         pass
     return ''
 
 
-def save_key(value):
+def save_key(value, which='NVIDIA_API_KEY'):
     """Só este usuário lê o arquivo, desde o primeiro instante."""
     KEYS.parent.mkdir(parents=True, exist_ok=True)
     others = []
     if KEYS.is_file():
         others = [line for line in KEYS.read_text(encoding='utf-8').splitlines()
-                  if line.partition('=')[0].strip() != 'NVIDIA_API_KEY']
+                  if line.partition('=')[0].strip() != which]
     temporary = KEYS.with_suffix('.novo')
     temporary.unlink(missing_ok=True)
     with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w', encoding='utf-8') as out:
-        out.write('\n'.join([*others, *(['NVIDIA_API_KEY=' + value] if value else [])]) + '\n')
+        out.write('\n'.join([*others, *([which + '=' + value] if value else [])]) + '\n')
     temporary.replace(KEYS)
 
 
 # Os programas que ele abre e os comandos que roda não herdam nem a chave nem as bibliotecas dele.
-for name in ('NVIDIA_API_KEY', 'PYTHONPATH', 'ULTRON_PASTA'):
+for name in ('NVIDIA_API_KEY', 'GROQ_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'PYTHONPATH', 'ULTRON_PASTA'):
     os.environ.pop(name, None)

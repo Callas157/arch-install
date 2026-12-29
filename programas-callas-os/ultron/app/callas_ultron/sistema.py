@@ -16,7 +16,7 @@ from ultron.server import assistant_tools
 from . import CONFIG
 
 COPIES = CONFIG / 'copias'
-# Senhas e chaves ficam de fora: tudo o que o Ultron lê vai para a NVIDIA.
+# Senhas e chaves ficam de fora: tudo o que o Ultron lê pode ir para uma IA da internet.
 _SECRET = re.compile(
     r'(^|/)(\.ssh|\.gnupg|\.password-store|kwalletd?|keyrings|\.aws|\.kube|\.docker)(/|$)|/(g?shadow-?|sudoers)$|'
     r'(^|/)(cookies(\.sqlite)?|login data|key4\.db|logins\.json|local state|web data|\.netrc|\.pgpass|\.git-credentials)$|'

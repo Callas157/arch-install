@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, cerebro, chamada, copia, fala, ferramentas, microfone, som
+from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, som
 from . import audio as audio_pc
 
 desktop = cerebro.desktop
@@ -329,6 +329,8 @@ class Engine:
         self.turn = threading.Lock()
         self.imitator = Imitator(lambda text: emit('andamento', text))
         self.mouth = Mouth(self)
+        ias.tell = lambda text: emit('aviso', text)
+        local.notify = lambda text: emit('andamento', text)
         self.brain = self  # os ouvidos chamam app.brain.ask(texto)
         ferramentas.app = audio_pc.app = self
         self.studio = microfone.Studio(self)
@@ -344,6 +346,7 @@ class Engine:
         threading.Thread(target=copia.watch, args=(lambda text: self.emit('lembrete', text), self.closing), daemon=True, name='ultron-copia').start()
         if self.s.get('voz'):
             self.imitator.start()
+        local.wake()
 
     def close(self):
         self.closing.set()
@@ -353,6 +356,7 @@ class Engine:
         self.quietly(self.studio.close)
         self.mouth.stop()
         self.imitator.stop()
+        local.stop()
 
     def set_state(self, state):
         if state in ('idle', 'follow') and self.turn.locked():
@@ -363,6 +367,8 @@ class Engine:
             state = 'gravando'
         if state == 'idle' and self.call.mode:
             state = 'na call'
+        if state == 'hearing':
+            threading.Thread(target=local.wake, daemon=True).start()  # carrega enquanto a pessoa ainda fala
         if state != self.state:
             if 'hearing' in (state, self.state):
                 self.studio.hush(state == 'hearing')

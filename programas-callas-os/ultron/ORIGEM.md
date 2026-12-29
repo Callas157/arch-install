@@ -10,7 +10,14 @@ Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuá
 - `empacotar.py` gera `callas-ultron.tar.gz`, o que a Central instala. Rode depois de qualquer mudança em `app`.
 - Para publicar uma versão nova, aumente `VERSION` em `app/callas_ultron/__init__.py` e gere o pacote de novo. Quem já o tem vê
   o botão Atualizar.
-- A chave da NVIDIA fica só em `~/.config/callas-ultron/cloud-keys.env`, digitada na janela. Nunca vem para o repositório.
+- As chaves das IAs ficam só em `~/.config/callas-ultron/cloud-keys.env`, digitadas na janela. Nunca vêm para o repositório.
+- `ias.py`: as IAs gratuitas (NVIDIA, Groq, Gemini e OpenRouter) e a troca sozinha quando uma chega no limite, cai ou recusa a chave.
+  O Claude fica de fora, por decisão do Callas. Limites conferidos em 2026-12-29; eles mudam, e por isso o código segue o que cada
+  resposta diz, sem contar pedidos. Nos testes, `ULTRON_API_BASE` e `ULTRON_BASE_GROQ` (`_GEMINI`, `_OPENROUTER`) trocam o endereço.
+- `local.py`: a IA deste computador, baixada só quando a pessoa pede. O motor é o llama.cpp (MIT) do conda-forge, com cada arquivo
+  preso por SHA-256 em `motor-local.txt`; o modelo é o Qwen3.5-4B (Apache 2.0). Responde o papo e os pedidos simples, e tudo quando
+  não há outra. Só atende neste computador, com uma senha nova a cada vez. Sai da placa de vídeo com jogo pesado aberto ou depois de
+  15 minutos parada: não mexer nisso sem conferir os jogos do Callas.
 - A imitação de voz usa o Chatterbox (licença MIT), baixado à parte quando a pessoa pede. Ele marca o áudio, de forma que não se
   ouve, como feito por IA: não tirar essa marca.
 - A voz da pessoa no microfone: `microfone.py` cria o "Microfone do Ultron" só enquanto é preciso e o desfaz ao fechar. Os efeitos
@@ -19,8 +26,8 @@ Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuá
   isso também é GPL-3.0. Precisa de placa NVIDIA. Sempre pede o sim e lembra que é só com a voz de quem deixou.
 - Na call (`chamada.py`) ele se apresenta como IA e só conversa: quem está lá não alcança ferramenta, arquivo nem dado do computador.
   Não ligar ferramentas ali.
-- Tudo dele fica em `Documentos/Ultron` (pedido do Callas): `Memoria`, `Vozes`, `Programa`, `Reconhecimento-de-voz`, `Troca-de-voz` e
-  `Registros`. Fora dela só a chave e o endereço da pasta, em `~/.config/callas-ultron`, para a chave não ir junto numa cópia. Remover
+- Tudo dele fica em `Documentos/Ultron` (pedido do Callas): `Memoria`, `Vozes`, `Programa`, `Reconhecimento-de-voz`, `Troca-de-voz`,
+  `IA-local` e `Registros`. Fora dela só as chaves e o endereço da pasta, em `~/.config/callas-ultron`, para elas não irem junto numa cópia. Remover
   o Ultron pela Central mantém `Memoria` e `Vozes`.
-- `copia.py`: todo dia copia `Memoria` e `Vozes` para outro disco, achado pelo UUID e só se estiver montado; a chave não vai. Cada
+- `copia.py`: todo dia copia `Memoria` e `Vozes` para outro disco, achado pelo UUID e só se estiver montado; as chaves não vão. Cada
   instalação tem um número, e uma instalação nova nunca apaga as cópias da anterior. A volta acontece ao abrir, em `settle()`.

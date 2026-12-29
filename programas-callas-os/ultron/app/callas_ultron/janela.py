@@ -14,10 +14,9 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
-from . import LOGS, PROGRAM, copia, read_key, save_key, settle
+from . import LOGS, PROGRAM, copia, ias, local, save_key, settle
 
 SOCKET = f'callas-ultron-{os.getuid()}'
-KEY_PAGE = 'https://build.nvidia.com/settings/api-keys'
 AUTOSTART = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'autostart/callas-ultron.desktop'
 RED = QColor('#ff3b30')
 STATES = {  # texto, cor da esfera, agitação
@@ -44,6 +43,9 @@ STYLE = '''
 QLabel { background: transparent; }
 #titulo { font-size: 21px; font-weight: 700; letter-spacing: 3px; }
 #situacao { color: #b4b9c9; }
+#nome { font-size: 19px; font-weight: 600; }
+#cartao { background: #141722; border: 1px solid #262b3b; border-radius: 12px; }
+#cartao QLineEdit { padding: 8px; }
 #pequeno { color: #969cb0; font-size: 12px; }
 #eu { background: #3a1a20; border: 1px solid #6b2a33; border-radius: 14px; padding: 9px 13px; }
 #ele { background: #171a25; border: 1px solid #262b3b; border-radius: 14px; padding: 9px 13px; }
@@ -251,7 +253,7 @@ class Window(QWidget):
         self.setMinimumSize(380, 520)
         self.engine, self.factory = None, engine_factory
         self.files, self.answer, self.quitting, self.busy = [], None, False, False
-        self.saved, self.disks, self.restarting = [], [], False
+        self.saved, self.disks, self.restarting, self.starting = [], [], False, False
         self.event_in.connect(self.receive)
         self.pages = QStackedWidget()
         layout = QVBoxLayout(self)
@@ -259,9 +261,10 @@ class Window(QWidget):
         layout.addWidget(self.pages)
         self.pages.addWidget(self.key_page())
         self.pages.addWidget(self.chat_page())
+        self.pages.addWidget(self.minds_page())
         self.tray = self.make_tray()
         self.look_for_copies()
-        if read_key():
+        if ias.anyone():
             self.begin()
         else:
             self.key_field.setFocus()
@@ -279,15 +282,15 @@ class Window(QWidget):
         box.addWidget(orb, alignment=Qt.AlignmentFlag.AlignHCenter)
         title = QLabel('ULTRON', objectName='titulo', alignment=Qt.AlignmentFlag.AlignCenter)
         box.addWidget(title)
-        text = QLabel('Falta só a chave gratuita da NVIDIA, que é a IA que responde por ele. Crie a chave no site, copie e cole aqui.',
+        text = QLabel('Falta só a chave gratuita de uma inteligência, que é quem pensa por ele. Crie a da NVIDIA no site, copie e cole aqui.',
                       objectName='situacao', wordWrap=True, alignment=Qt.AlignmentFlag.AlignCenter)
         box.addWidget(text)
         site = QPushButton('Pegar a chave no site da NVIDIA', objectName='comum')
-        site.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(KEY_PAGE)))
+        site.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(ias.PROVIDERS['nvidia']['site'])))
         box.addWidget(site)
-        self.key_field = QLineEdit(objectName='chave', placeholderText='Cole a chave aqui (começa com nvapi-)')
+        self.key_field = QLineEdit(objectName='chave', placeholderText='Cole a chave aqui')
         self.key_field.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key_field.setAccessibleName('Chave da NVIDIA')
+        self.key_field.setAccessibleName('Chave')
         self.key_field.returnPressed.connect(self.check_key)
         self.key_field.textChanged.connect(lambda value: self.key_button.setEnabled(bool(value.strip())))
         box.addWidget(self.key_field)
@@ -310,24 +313,152 @@ class Window(QWidget):
         value = self.key_field.text().strip()
         if not value or not self.key_button.isEnabled():
             return
-        if not value.startswith('nvapi-'):
-            self.key_text.setText('Essa chave não parece ser da NVIDIA. Ela começa com nvapi-.')
+        who = ias.recognise(value)
+        if not who:
+            self.key_text.setText('Não reconheci essa chave. A da NVIDIA começa com nvapi-.')
             return
         self.key_button.setEnabled(False)
         self.key_text.setText('Conferindo a chave...')
-        threading.Thread(target=lambda: self.event_in.emit('chave', (value, test_key(value))), daemon=True).start()
+        threading.Thread(target=lambda: self.event_in.emit('chave', (who, value, ias.check(who, value))), daemon=True).start()
 
-    def key_checked(self, value, answer):
-        self.key_button.setEnabled(True)
+    def key_checked(self, who, value, answer):
+        name = ias.title(who)
         if answer == 'recusada':
-            self.key_text.setText('A NVIDIA não aceitou essa chave. Copie de novo no site e confira se veio inteira.')
+            text = f'A {name} não aceitou essa chave. Copie de novo no site e confira se veio inteira.'
+        else:
+            save_key(value, ias.PROVIDERS[who]['key'])
+            ias.renew()
+            text = f'Chave da {name} guardada.' if answer == 'certa' else f'Chave da {name} guardada, mas não consegui conferir agora.'
+        self.key_button.setEnabled(True)
+        self.key_text.setText('Ela fica guardada só neste computador.' if answer != 'recusada' else text)
+        if self.pages.currentIndex() == 2 or answer == 'recusada':
+            self.minds_text.setText(text)
+            self.show_minds_state()
+        else:
+            self.key_field.clear()
+            self.begin()
+            if answer != 'certa':
+                self.add(text + ' Se eu não responder, veja a internet.', False)
+        if answer != 'recusada':
+            self.mind_rows[who]['field'].clear()
+
+    # --- inteligências ---
+
+    def minds_page(self):
+        """Uma linha por inteligência, na ordem em que elas assumem."""
+        page = QWidget()
+        box = QVBoxLayout(page)
+        box.setContentsMargins(22, 16, 22, 16)
+        box.setSpacing(10)
+        head = QHBoxLayout()
+        head.addWidget(QLabel('Inteligências', objectName='nome'), 1)
+        back = QPushButton('Voltar', objectName='anexo')
+        back.clicked.connect(self.leave_minds)
+        head.addWidget(back)
+        box.addLayout(head)
+        box.addWidget(QLabel('Quando uma chega no limite, a próxima continua a conversa. São todas gratuitas, e você não precisa de todas.',
+                             objectName='situacao', wordWrap=True))
+        body = QWidget(objectName='conversa')
+        rows = QVBoxLayout(body)
+        rows.setContentsMargins(0, 4, 4, 4)
+        rows.setSpacing(10)
+        self.mind_rows = {'local': self.mind_row(rows, 'IA deste computador', 'Responde o papo e os pedidos simples, sem internet e sem limite. '
+                                                 'Sai da placa de vídeo quando você abre um jogo pesado.')}
+        button = QPushButton('Baixar (3 GB)', objectName='anexo')
+        button.clicked.connect(self.local_button)
+        self.mind_rows['local']['line'].addWidget(button)
+        self.mind_rows['local']['line'].addStretch()
+        self.mind_rows['local']['button'] = button
+        for who, data in ias.PROVIDERS.items():
+            row = self.mind_rows[who] = self.mind_row(rows, data['title'], data['about'])
+            field = QLineEdit(objectName='chave', placeholderText='Cole a chave aqui')
+            field.setEchoMode(QLineEdit.EchoMode.Password)
+            field.setAccessibleName('Chave da ' + data['title'])
+            field.returnPressed.connect(lambda who=who: self.check_mind(who))
+            site = QPushButton('Pegar a chave', objectName='anexo')
+            site.clicked.connect(lambda _=False, page=data['site']: QDesktopServices.openUrl(QUrl(page)))
+            row['line'].addWidget(field, 1)
+            row['line'].addWidget(site)
+            row['field'] = field
+        rows.addStretch()
+        scroll = QScrollArea(widgetResizable=True, horizontalScrollBarPolicy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(body)
+        box.addWidget(scroll, 1)
+        self.minds_text = QLabel('As chaves ficam guardadas só neste computador.', objectName='pequeno', wordWrap=True)
+        box.addWidget(self.minds_text)
+        self.minds_timer = QTimer(self, interval=2000, timeout=self.show_minds_state)
+        return page
+
+    def mind_row(self, rows, title, about):
+        card = QFrame(objectName='cartao')
+        box = QVBoxLayout(card)
+        box.setContentsMargins(14, 11, 14, 12)
+        box.setSpacing(6)
+        top = QHBoxLayout()
+        top.addWidget(QLabel(title), 1)
+        state = QLabel(objectName='pequeno')
+        top.addWidget(state)
+        box.addLayout(top)
+        box.addWidget(QLabel(about, objectName='pequeno', wordWrap=True))
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        box.addLayout(line)
+        rows.addWidget(card)
+        return {'state': state, 'line': line}
+
+    def show_minds(self):
+        self.pages.setCurrentIndex(2)
+        self.minds_text.setText('As chaves ficam guardadas só neste computador.')
+        self.show_minds_state()
+        self.minds_timer.start()
+
+    def show_minds_state(self):
+        if self.pages.currentIndex() != 2 or not self.isVisible():
+            self.minds_timer.stop()
+        for who in ias.PROVIDERS:
+            state = ias.situation(who)
+            self.mind_rows[who]['state'].setText(state)
+            self.mind_rows[who]['field'].setPlaceholderText('Cole a chave aqui' if state == 'Sem chave' else 'Trocar a chave')
+        row, state = self.mind_rows['local'], local.situation()
+        row['state'].setText(state)
+        row['button'].setText('Remover' if local.installed() else 'Baixar (3 GB)')
+        row['button'].setEnabled(state != 'Baixando' and (local.installed() or local.fits()))
+
+    def leave_minds(self):
+        if ias.anyone():
+            self.begin()
+        else:
+            self.pages.setCurrentIndex(0)
+
+    def check_mind(self, who):
+        value = self.mind_rows[who]['field'].text().strip()
+        if not value:
             return
-        save_key(value)
-        self.key_field.clear()
-        self.key_text.setText('Ela fica guardada só neste computador.')
-        self.begin()
-        if answer != 'certa':
-            self.add('A chave foi guardada, mas não consegui conferir agora. Se eu não responder, veja a internet.', False)
+        starts, other = ias.PROVIDERS[who]['starts'], ias.recognise(value)
+        if other and other != who or starts and not value.startswith(starts):
+            self.minds_text.setText(f'Essa chave é da {ias.title(other)}. Cole no lugar dela.' if other else f'A chave da {ias.title(who)} começa com {starts}')
+            return
+        self.minds_text.setText('Conferindo a chave...')
+        threading.Thread(target=lambda: self.event_in.emit('chave', (who, value, ias.check(who, value))), daemon=True).start()
+
+    def local_button(self):
+        if local.installed():
+            local.remove()
+            self.minds_text.setText('A IA deste computador foi removida.')
+            self.show_minds_state()
+            return
+
+        def run():
+            try:
+                local.install()
+                local.wake()
+                text = 'A IA deste computador está pronta. Agora eu converso mesmo sem internet.'
+            except (RuntimeError, OSError) as error:
+                text = str(error)
+            self.event_in.emit('ia-local', text)
+        self.minds_text.setText('Baixando. Pode fechar esta tela, eu aviso quando terminar.')
+        threading.Thread(target=run, daemon=True).start()
+        QTimer.singleShot(100, self.show_minds_state)
 
     # --- conversa ---
 
@@ -355,7 +486,7 @@ class Window(QWidget):
         more = self.tool('menu', 'Mais opções')
         more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)
-        menu.addAction('Chave da NVIDIA', self.show_key)
+        menu.addAction('Inteligências', self.show_minds)
         self.start_action = QAction('Iniciar com o sistema', self, checkable=True, checked=AUTOSTART.is_file())
         self.start_action.toggled.connect(set_autostart)
         menu.addAction(self.start_action)
@@ -416,8 +547,9 @@ class Window(QWidget):
         self.pages.setCurrentIndex(1)
         self.key_back.show()
         self.text.setFocus()
-        if self.engine:
+        if self.engine or self.starting:
             return
+        self.starting = True
         self.set_state('')
 
         def load():
@@ -474,7 +606,13 @@ class Window(QWidget):
                 self.progress.setText(value)
                 self.progress.show()
                 QTimer.singleShot(9000, self.progress.hide)
+            case 'ia-local':
+                self.minds_text.setText(value)
+                self.show_minds_state()
+                self.receive('lembrete', value)
             case 'andamento':
+                if value and self.pages.currentIndex() == 2:
+                    self.minds_text.setText(value)
                 self.progress.setText(value + '...' if value else '')
                 self.progress.setVisible(bool(value))
             case 'microfone':
@@ -732,10 +870,6 @@ class Window(QWidget):
 
     # --- janela, bandeja e saída ---
 
-    def show_key(self):
-        self.pages.setCurrentIndex(0)
-        self.key_field.setFocus()
-
     def make_tray(self):
         tray = QSystemTrayIcon(orb_icon(), self)
         menu = QMenu(self)
@@ -774,21 +908,6 @@ class Window(QWidget):
             self.engine.close()
         self.tray.hide()
         QApplication.quit()
-
-
-def test_key(value):
-    """'certa', 'recusada' ou '' quando não deu para saber."""
-    import httpx
-
-    from . import cerebro
-    url, _name, model = cerebro.brain.PROVIDERS['nvidia']
-    url = os.environ.get('ULTRON_API_BASE', url)
-    try:
-        answer = httpx.post(url + '/chat/completions', headers={'Authorization': 'Bearer ' + value}, timeout=20,
-                            json={'model': model, 'max_tokens': 1, 'messages': [{'role': 'user', 'content': 'oi'}]})
-    except httpx.HTTPError:
-        return ''
-    return 'recusada' if answer.status_code in (401, 403) else 'certa' if answer.is_success else ''
 
 
 def make_engine(emit):
@@ -848,7 +967,7 @@ def main():
         window.leave() if bytes(client.readAll().data()) == b'sair' else window.bring()
     server.newConnection.connect(visit)
     server.listen(SOCKET)
-    if '--bandeja' not in sys.argv or not read_key():
+    if '--bandeja' not in sys.argv or not ias.anyone():
         window.show()
     if told:
         window.add(told, False)

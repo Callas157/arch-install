@@ -114,12 +114,13 @@ Vozes                   As amostras das vozes que você ensinou.
 Programa                O aplicativo.
 Reconhecimento-de-voz   O que ele usa para entender o que você fala.
 Troca-de-voz            O download grande das vozes copiadas. Só aparece quando você usa uma pela primeira vez.
+IA-local                A IA deste computador, que responde sem internet. Só aparece quando você baixa.
 Registros               Anotações de erros, para descobrir problemas.
 
 Memoria e Vozes não dá para baixar de novo. O Ultron copia as duas todo dia para outro disco, na pasta "Copia do Ultron".
 Para escolher o disco ou trazer ele de volta: três pontinhos, Cópia de segurança.
 O resto volta sozinho ao instalar o Ultron pela Central.
-Não mude o nome nem o lugar destas pastas. A chave da NVIDIA não fica aqui, por segurança.
+Não mude o nome nem o lugar destas pastas. As chaves das IAs não ficam aqui, por segurança.
 '''
 ULTRON_PACKAGE = HERE / 'callas-ultron.tar.gz'
 ULTRON_ENTRY = APPLICATIONS / 'callas-ultron.desktop'
@@ -1759,7 +1760,7 @@ def install_ultron():
         write(ULTRON_AUTOSTART, re.sub(r'^Exec="[^"]+"', lambda _: f'Exec="{launcher}"', text, flags=re.M))
     shutil.rmtree(ULTRON_OLD, ignore_errors=True)
     refresh_menu()
-    print('Ultron instalado. Abra e cole a sua chave gratuita da NVIDIA para começar.' if first else 'Ultron atualizado. Abra de novo para usar.')
+    print('Ultron instalado. Abra e cole a chave gratuita de uma das IAs para começar.' if first else 'Ultron atualizado. Abra de novo para usar.')
 
 
 def close_ultron():
@@ -1773,7 +1774,7 @@ def remove_ultron():
     for path in (ULTRON_ENTRY, ULTRON_ICON, ULTRON_AUTOSTART, ULTRON_POINTER):
         path.unlink(missing_ok=True)
     # The memory and the voices cannot be downloaded again: they stay for a new installation.
-    for folder in (ULTRON_PROGRAM, ULTRON / 'Reconhecimento-de-voz', ULTRON / 'Troca-de-voz', ULTRON / 'Registros', ULTRON_OLD):
+    for folder in (ULTRON_PROGRAM, ULTRON / 'Reconhecimento-de-voz', ULTRON / 'Troca-de-voz', ULTRON / 'IA-local', ULTRON / 'Registros', ULTRON_OLD):
         shutil.rmtree(folder, ignore_errors=True)
     refresh_menu()
     print('Ultron removido. A memória e as vozes dele continuam em Documentos, na pasta Ultron, para uma nova instalação.')
@@ -1797,9 +1798,10 @@ NOTICES = {
     'cursor-rgb': '',  # Nothing to warn about: one click installs and applies.
     'perifericos': 'O ícone fica ao lado do relógio e inicia com o sistema. Funciona com Logitech G733, Attack Shark X6, '
                    'FreeWolf F75 e controle Xbox no receptor USB.' + password(' A senha é pedida para liberar o acesso aos aparelhos.'),
-    'ultron': 'Ocupa cerca de 2 GB, tudo em Documentos, na pasta Ultron. Ao abrir, ele pede uma chave gratuita da NVIDIA, que é a IA que responde. '
+    'ultron': 'Ocupa cerca de 2 GB, tudo em Documentos, na pasta Ultron. Ao abrir, ele pede a chave gratuita de uma IA, como a da NVIDIA; '
+              'com mais de uma, quando uma chega no limite a próxima continua. '
               'O que você fala vira texto neste computador; o texto, os arquivos e registros que ele ler e a foto da tela, quando você pedir, '
-              'vão para a NVIDIA. A voz dele usa o serviço da Microsoft.',
+              'vão para a IA que responder. A voz dele usa o serviço da Microsoft.',
     'nvibrant': 'As cores ficam mais vivas na hora e a cada início do sistema. A intensidade é ajustada em Configurar.',
     'discord': 'É a versão oficial do site do Discord, sem Flatpak, para detectar seus jogos. '
                'Ela fica na pasta Discord dos seus documentos.',

@@ -1,6 +1,6 @@
 """A cópia de segurança de quem o Ultron é: Memoria e Vozes, todo dia, em outro disco. E o caminho de volta.
 
-A chave da NVIDIA nunca vai junto. Uma cópia só entra no disco escolhido, achado pelo número dele (UUID) e montado na hora:
+As chaves das IAs nunca vão junto. Uma cópia só entra no disco escolhido, achado pelo número dele (UUID) e montado na hora:
 sem ele, nada é gravado em outro lugar.
 """
 
@@ -34,7 +34,7 @@ LOCK = threading.RLock()
 READ_ME = '''Aqui está quem o Ultron é: o que ele lembra, o jeito dele e as vozes. Cada pasta é uma cópia de um dia.
 
 Se o sistema for reinstalado: instale o Ultron pela Central e escolha "Trazer o Ultron de volta".
-A chave da NVIDIA não fica aqui, por segurança. Não apague nem mude o nome destas pastas.
+As chaves das IAs não ficam aqui, por segurança. Não apague nem mude o nome destas pastas.
 '''
 
 

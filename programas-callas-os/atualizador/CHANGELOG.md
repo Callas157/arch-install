@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.1.1 — 2026-12-29
+
+- **O Ultron não para mais no limite**: além da NVIDIA, ele aceita chaves gratuitas da Groq, do Google Gemini e do OpenRouter. Quando uma chega no limite ou cai, a próxima continua a conversa sozinha. Fica nos três pontinhos, em Inteligências.
+- **IA neste computador**: baixe a IA local (3 GB) e ele responde o papo e os pedidos simples sem internet e sem limite. Precisa de uma placa NVIDIA com 8 GB ou mais.
+- **O jogo vem primeiro**: a IA local sai da placa de vídeo quando você abre um jogo pesado, e as da internet assumem.
+
 ## 4.1.0 — 2026-12-29
 
 - **Cópia de segurança do Ultron**: todo dia ele guarda a memória e as vozes em outro disco do computador. Se houver mais de um, você escolhe qual nos três pontinhos, em Cópia de segurança. A chave da NVIDIA não vai junto.

@@ -12,10 +12,9 @@ import subprocess
 import threading
 import time
 
-import httpx
 import numpy as np
 
-from . import CONFIG, cerebro, microfone, som
+from . import CONFIG, cerebro, ias, microfone, som
 
 log = logging.getLogger('ultron.callas')
 RATE, CHUNK = 16000, 1280
@@ -57,16 +56,7 @@ def prompt(only_called, away):
 
 def think(messages, tokens=160):
     """Uma resposta sem ferramentas: o que vem da call não aciona nada."""
-    url, headers, model = cerebro.brain._endpoint(cerebro.brain.BRAIN_MODEL)
-    body = {'model': model, 'messages': messages, 'max_tokens': tokens, 'temperature': .8}
-    if cerebro.brain._accepts_reasoning_effort(url, headers, model):
-        body['reasoning_effort'] = 'none'
-    answer = httpx.post(url, json=body, headers=headers, timeout=httpx.Timeout(20, connect=4))
-    if answer.status_code == 400 and body.pop('reasoning_effort', None):
-        answer = httpx.post(url, json=body, headers=headers, timeout=httpx.Timeout(20, connect=4))
-    answer.raise_for_status()
-    text = answer.json()['choices'][0]['message'].get('content') or ''
-    return re.sub(r'<think>.*?</think>', '', text, flags=re.S).strip()
+    return ias.complete(messages, tokens)
 
 
 class Call:

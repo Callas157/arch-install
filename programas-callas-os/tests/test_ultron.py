@@ -1,4 +1,5 @@
 """Ultron em Programas: o pacote é o do código, instala, atualiza e sai sem deixar nada para trás."""
+import http.server
 import importlib.util
 import json
 import os
@@ -8,6 +9,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -242,6 +245,197 @@ class CopyTests(unittest.TestCase):
         self.assertIn('estragada', self.copy.bring_back())
         self.assertEqual(['gosta de RPG'], self.knows())
         self.assertFalse((self.folder / '.voltando').exists())
+
+
+class MindTests(unittest.TestCase):
+    """Várias inteligências: quando uma para, a próxima continua, e a daqui sai da frente do jogo."""
+
+    def setUp(self):
+        sys.path[:0] = [str(SOURCE / 'app'), '/home/user/ultron/OpenUltron/src']
+        self.addCleanup(lambda: [sys.path.remove(path) for path in (str(SOURCE / 'app'), '/home/user/ultron/OpenUltron/src')])
+        try:
+            from callas_ultron import cerebro, ias, local
+        except ImportError as error:
+            self.skipTest(str(error))
+        self.brain, self.minds, self.local, self.asked, self.told = cerebro, ias, local, [], []
+        self.answers = {}  # IA -> lista de (código, corpo, cabeçalhos) ou texto, a última vale para sempre
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+
+            def do_POST(self):
+                who = self.path.split('/')[1]
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                test.asked.append((who, body['model']))
+                test.roles = [item['role'] for item in body['messages']]
+                queue = test.answers.get(who, ['Oi de ' + who + '.'])
+                item = queue.pop(0) if len(queue) > 1 else queue[0]
+                code, text, head = item if isinstance(item, tuple) else (200, item, {})
+                self.send_response(code)
+                for name, value in head.items():
+                    self.send_header(name, value)
+                self.end_headers()
+                if code == 200:
+                    delta = {'content': text} if isinstance(text, str) else {'tool_calls': [{'index': 0, 'id': 'c1', 'function': {
+                        'name': text['name'], 'arguments': '{}'}}]}
+                    if body.get('stream'):
+                        text = 'data: ' + json.dumps({'model': 'x', 'choices': [{'delta': delta}]}) + '\n\ndata: [DONE]\n\n'
+                    else:
+                        text = json.dumps({'choices': [{'message': delta}]})
+                self.wfile.write(text.encode())
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.base = f'http://127.0.0.1:{server.server_port}'
+        self.keys = {data['key']: data['starts'] + who for who, data in ias.PROVIDERS.items()}
+        self.here = {'installed': False, 'ready': False, 'blocked': ''}
+        ias.renew()
+        ias.LAST.update(who='', signature='')
+        ias._told.clear()
+        ias._offline = 0
+        for item in (patch.object(ias, 'read_key', lambda which: self.keys.get(which, '')), patch.object(ias, 'tell', self.told.append),
+                     patch.object(ias, 'base_of', lambda who: f'{self.base}/{who}'), patch.object(local, 'url', lambda: self.base + '/local'),
+                     patch.object(local, 'wake', lambda: self.told.append('acordando')), patch.object(local, 'wait', lambda: self.here['installed']),
+                     patch.object(local, 'stop', lambda: None), patch.object(local, 'secret', lambda: 'daqui'), patch.object(cerebro.assistant_tools, 'memory_facts', lambda: []),
+                     patch.object(cerebro.audio, 'situation', lambda request: ''),
+                     patch.dict(os.environ, NO_PROXY='127.0.0.1', no_proxy='127.0.0.1'),
+                     *(patch.object(local, name, lambda name=name: self.here[name]) for name in self.here)):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def say(self, text):
+        self.asked.clear()
+        return ''.join(piece for piece in self.brain.ask([{'role': 'user', 'content': text}], 'teste') if isinstance(piece, str)).strip()
+
+    def test_the_next_one_answers_when_the_limit_comes(self):
+        self.assertEqual('Oi de nvidia.', self.say('e aí, beleza contigo?'))
+        self.answers['nvidia'] = [(429, 'Too many requests', {'retry-after': '300'})]
+        self.assertEqual('Oi de groq.', self.say('e aí, beleza contigo?'))
+        self.assertIn('limite', self.told[0])
+        self.assertEqual('Oi de groq.', self.say('e agora?'))
+        self.assertEqual(['groq'], [who for who, _ in self.asked])  # não insiste em quem está no limite
+        self.assertEqual(1, len(self.told))
+        self.assertIn('Descansando', self.minds.situation('nvidia'))
+
+    def test_a_limit_in_the_middle_of_a_tool_keeps_the_request(self):
+        for who in ('nvidia', 'gemini', 'openrouter'):
+            self.keys.pop(self.minds.PROVIDERS[who]['key'])
+        self.answers['groq'] = [{'name': 'inteligencias'}, (429, 'Rate limit reached on tokens per minute. Please try again in 7.66s', {}), 'Tudo certo por aqui.']
+        self.assertEqual('Tudo certo por aqui.', self.say('quais IAs você tem?'))
+        self.assertEqual(3, len(self.asked))
+        self.assertNotEqual(self.asked[1][1], self.asked[2][1])
+        self.assertEqual([0], [place for place, role in enumerate(self.roles) if role == 'system'])  # o Qwen recusa mais de uma
+
+    def test_everyone_at_the_limit_says_until_when(self):
+        for who in self.minds.PROVIDERS:
+            self.answers[who] = [(429, 'limit reached: requests per day', {'retry-after': '3600'})]
+        text = self.say('e aí, beleza contigo?')
+        self.assertRegex(text, r'no limite até umas \d\d:\d\d')
+        self.say('e agora?')
+        self.assertEqual([], self.asked)
+        self.here['installed'] = True
+        self.assertEqual('Oi de local.', self.say('me explica o que é um buraco negro'))
+
+    def test_a_refused_key_waits_for_a_new_one(self):
+        self.answers['nvidia'] = [(401, 'no', {})]
+        self.assertEqual('Oi de groq.', self.say('e aí, beleza contigo?'))
+        self.assertEqual('Chave recusada', self.minds.situation('nvidia'))
+        self.keys['NVIDIA_API_KEY'] = 'nvapi-outra'
+        self.answers.clear()
+        self.assertEqual('Oi de nvidia.', self.say('e agora?'))
+
+    def test_the_local_one_takes_the_simple_talk_and_works_offline(self):
+        self.here.update(installed=True, ready=True)
+        self.assertEqual('Oi de local.', self.say('e aí, beleza contigo?'))
+        self.assertEqual('Oi de nvidia.', self.say('pesquisa as notícias de hoje'))
+        self.assertEqual('Oi de nvidia.', self.say('meu som está com um bug, corrige'))
+        self.here['ready'] = False  # ainda carregando: a nuvem responde e ela vem depois
+        self.assertEqual('Oi de nvidia.', self.say('e aí, beleza contigo?'))
+        self.assertIn('acordando', self.told)
+        self.here.update(ready=True, blocked='A IA deste computador está fora da placa de vídeo por causa do jogo (Overwatch).')
+        self.assertEqual('Oi de nvidia.', self.say('e aí, beleza contigo?'))
+        self.here['blocked'] = ''
+        with patch.object(self.minds, 'base_of', lambda who: 'http://127.0.0.1:9'):
+            self.assertEqual('Oi de local.', self.say('me explica o que é um buraco negro'))
+
+    def test_the_call_uses_all_of_them_too(self):
+        self.answers['nvidia'] = [(503, 'busy', {})]
+        self.assertEqual('Oi de groq.', self.minds.complete([{'role': 'user', 'content': 'oi'}]))
+
+    def test_nothing_goes_to_the_call_unless_asked(self):
+        tools = self.brain.ferramentas
+        for text in ('me conta uma piada curta', 'conta uma piada pra mim', 'tô meio desanimado hoje'):
+            self.assertIsNone(tools.TO_FRIENDS.search(text), text)
+        for text in ('conta uma piada pros caras', 'fala na call que já volto', 'avisa que eu já volto', 'dá um oi pro Lucas', 'manda um recado', 'diz que eu saí'):
+            self.assertIsNotNone(tools.TO_FRIENDS.search(text), text)
+        self.answers['nvidia'] = [{'name': 'falar_na_call'}, 'Pronto.']
+        with patch.object(tools, 'app') as app:
+            self.assertEqual('Pronto.', self.say('me conta uma piada curta'))
+            app.call.say_once.assert_not_called()
+            self.answers['nvidia'] = [{'name': 'falar_na_call'}, 'Pronto.']
+            self.say('conta uma piada pra galera da call')
+            app.call.say_once.assert_called_once()
+
+    def test_keys_are_recognised_and_claude_is_out(self):
+        for value, who in (('nvapi-1', 'nvidia'), ('gsk_1', 'groq'), ('AIzaSy1', 'gemini'), ('sk-or-v1-1', 'openrouter'), ('sk-ant-1', '')):
+            self.assertEqual(who, self.minds.recognise(value))
+        self.assertFalse([who for who in self.minds.PROVIDERS if re.search('claude|anthropic', who)])
+
+
+class GameTests(unittest.TestCase):
+    """A IA deste computador e os jogos: o pesado tira ela da placa; o leve e a área de trabalho, não."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        try:
+            from callas_ultron import local
+        except ImportError as error:
+            self.skipTest(str(error))
+        self.real_games, self.real_name = local.games, local.name_of
+        self.local, self.usage, self.open, self.names = local, {1: 300 * 2**20}, {}, {1: 'kwin_wayland', 2: 'brave', 9: 'Fortnite'}
+        for item in (patch.object(local, 'on_card', lambda: self.usage), patch.object(local, 'games', lambda: self.open),
+                     patch.object(local, 'name_of', lambda pid: self.names.get(pid, '')), patch.dict(local._state, games={}, process=None)):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def test_heavy_and_light(self):
+        self.assertEqual('', self.local.heavy_game())
+        self.usage[2] = 3 * 2**30  # o navegador não é um jogo
+        self.assertEqual('', self.local.heavy_game())
+        self.open = {5: 'Lunar.exe'}
+        self.usage[5] = 400 * 2**20
+        self.assertEqual('Lunar', self.local.heavy_game())  # acabou de abrir: ainda não se sabe
+        self.local._state['games'][5] -= 120
+        self.assertEqual('', self.local.heavy_game())
+        self.open[6], self.usage[6] = 'Overwatch.exe', 4 * 2**30
+        self.assertEqual('Overwatch', self.local.heavy_game())
+        self.open, self.usage = {}, {9: 5 * 2**30}  # sem marca nenhuma, a memória da placa entrega
+        self.assertEqual('Fortnite', self.local.heavy_game())
+
+    def test_a_card_that_does_not_tell_belongs_to_the_game(self):
+        self.usage.clear()
+        self.open = {5: 'Overwatch.exe'}
+        self.local._state['games'] = {5: 0}
+        self.assertEqual('Overwatch', self.local.heavy_game())
+
+    def test_real_processes(self):
+        game = subprocess.Popen(['sleep', '20'], env={**os.environ, 'SteamAppId': '2357570'})
+        helper = subprocess.Popen(['sh', '-c', 'sleep 20; true'], env={**os.environ, 'SteamAppId': '0'})
+        self.addCleanup(game.kill)
+        self.addCleanup(helper.kill)
+        time.sleep(.3)
+        with patch.object(self.local, 'name_of', self.real_name):
+            found = self.real_games()
+        self.assertEqual('sleep', found.get(game.pid))
+        self.assertNotIn(helper.pid, found)
 
 
 class CallTests(unittest.TestCase):
