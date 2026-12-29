@@ -96,6 +96,26 @@ def selection_svg(accent, hover):
     )
 
 
+def rounded_svg(name, radius, fill, *, opacity='1', border=None, gap=0):
+    """The nine pieces that Kvantum stretches into a rounded box, with an empty gap around it."""
+    size, inner = radius + gap, radius - 1
+    side = f'M0 {gap}H8V{size}H0Z'
+    curve = f'M{gap} {size}A{radius} {radius} 0 0 1 {size} {gap}V{size}Z'
+    line = f'M0 {gap}H8V{gap + 1}H0Z'
+    curve_line = (f'M{gap} {size}A{radius} {radius} 0 0 1 {size} {gap}V{gap + 1}'
+                  f'A{inner} {inner} 0 0 0 {gap + 1} {size}Z')
+    pieces = [f'<rect id="{name}" width="8" height="8" fill="{fill}" fill-opacity="{opacity}"/>']
+    for names, width, shape, rim in ((('top', 'right', 'bottom', 'left'), 8, side, line),
+                                     (('topleft', 'topright', 'bottomright', 'bottomleft'), size, curve, curve_line)):
+        for turn, piece in enumerate(names):
+            # The transparent base keeps the gap inside the piece, which Kvantum measures.
+            pieces.append(f'<g id="{name}-{piece}"><g transform="rotate({turn * 90})">'
+                          f'<rect width="{width}" height="{size}" fill="{fill}" fill-opacity="0"/>'
+                          f'<path d="{shape}" fill="{fill}" fill-opacity="{opacity}"/>'
+                          + (f'<path d="{rim}" fill="{border}"/>' if border else '') + '</g></g>')
+    return '\n'.join(pieces)
+
+
 def titlebar_scheme(scheme, tint, opacity):
     """The colours of the theme with a translucent titlebar, which only Dolphin asks KWin to use."""
     folders = [Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share'),
@@ -144,8 +164,9 @@ def configure(kvantum, palette, *, template=TEMPLATE):
     # KWin already styles popups; the Arc Dark shadow adds a second dark rim.
     config['%General'].update(composite='true', translucent_windows='true', blurring='true',
                               reduce_window_opacity='0', no_window_pattern='true',
-                              shadowless_popup='true', menu_blur_radius='10', tooltip_blur_radius='10')
-    config['Hacks']['transparent_dolphin_view'] = 'true'
+                              shadowless_popup='true', menu_blur_radius='8', tooltip_blur_radius='6')
+    # The resize grip stuck out of the round corner of the dialogs, which resize by their edges anyway.
+    config['Hacks'].update(transparent_dolphin_view='true', force_size_grip='false')
     for group in ('Window', 'Dialog'):
         config[group] = {'interior': 'false'}
         config[group + 'Translucent'] = {'interior': 'true', 'interior.element': 'callas-window'}
@@ -166,6 +187,22 @@ def configure(kvantum, palette, *, template=TEMPLATE):
         'frame.top': '5', 'frame.right': '5', 'frame.bottom': '5', 'frame.left': '5',
         'text.normal.color': '#f5f5f5', 'text.press.color': '#15151a', 'text.toggle.color': '#15151a',
     })
+
+    # Arc Dark draws popups with square corners. Dolphin paints its small status bar as a tooltip.
+    for group, element, radius in (('Menu', 'callas-menu', '8'), ('ToolTip', 'callas-tooltip', '6')):
+        config[group] = {'inherits': 'PanelButtonCommand', 'frame': 'true', 'frame.element': element,
+                         'interior': 'true', 'interior.element': element, 'frame.expansion': '0',
+                         **{f'frame.{side}': radius for side in ('top', 'right', 'bottom', 'left')}}
+    # A square bar would look out of place inside the round menu, and hid the white icons.
+    config['MenuItem'].update({'frame.element': 'callas-menuitem', 'interior.element': 'callas-menuitem',
+                               **{f'frame.{side}': '5' for side in ('top', 'right', 'bottom', 'left')}})
+    # Its tabs are joined to the page by a dark outline, which crosses the glass as a broken line.
+    config['Tab'].update({'frame.element': 'callas-tab', 'interior.element': 'callas-tab',
+                          'text.normal.color': blend(background, '#ffffff', .70),
+                          'text.focus.color': '#f5f5f5', 'text.toggle.color': '#f5f5f5',
+                          **{f'frame.{side}': '8' for side in ('top', 'right', 'bottom', 'left')}})
+    for group in ('TabFrame', 'TabBarFrame'):
+        config[group] = {'inherits': 'PanelButtonCommand', 'frame': 'false', 'interior': 'false'}
 
     # Dolphin always keeps one current item; the dashed box made it look selected.
     config['Focus'] = {'frame': 'false', 'interior': 'false'}
@@ -189,11 +226,17 @@ def configure(kvantum, palette, *, template=TEMPLATE):
     # The toolbar shows the same glass as the rest of the window.
     toolbar_svg = f'<rect id="callas-toolbar-normal" width="32" height="32" fill="{background}" fill-opacity="0"/>'
     selection = selection_svg(accent, blend(background, accent, .20))
+    boxes = [rounded_svg('callas-menu-normal', 8, background, border=border),
+             rounded_svg('callas-tooltip-normal', 6, background, border=border),
+             *(rounded_svg(f'callas-menuitem-{state}', 5, blend(background, accent, .35))
+               for state in ('focused', 'pressed', 'toggled')),
+             *(rounded_svg(f'callas-tab-{state}', 6, '#ffffff', opacity=strength, gap=2)
+               for state, strength in (('normal', '0'), ('focused', '.05'), ('toggled', '.11')))]
     output = StringIO()
     config.write(output, space_around_delimiters=False)
     theme = kvantum / THEME
     kvconfig = output.getvalue()
-    svg = '\n'.join((artwork, glass, toolbar_svg, selection, close + tail))
+    svg = '\n'.join((artwork, glass, toolbar_svg, selection, *boxes, close + tail))
     write(theme / f'{THEME}.kvconfig', kvconfig)
     write(theme / f'{THEME}.svg', svg)
     titlebar = titlebar_scheme(f"Callas-{palette.get('id')}", tint, opacity)

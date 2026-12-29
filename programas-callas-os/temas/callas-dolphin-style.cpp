@@ -3,11 +3,28 @@
 #include <QFile>
 #include <QFileSystemWatcher>
 #include <QPointer>
+#include <QPushButton>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStylePlugin>
 #include <QTimer>
+
+// The folder in the properties window is a button to choose another icon. Flat, it only shows a box under the mouse.
+class IconButtons final : public QObject
+{
+public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (event->type() == QEvent::Polish && object->inherits("KIconButton")) {
+            if (auto *button = qobject_cast<QPushButton *>(object))
+                button->setFlat(true);
+        }
+        return false;
+    }
+};
 
 class CallasGlassStyle final : public QStylePlugin
 {
@@ -24,6 +41,7 @@ public:
         auto *application = qobject_cast<QApplication *>(QCoreApplication::instance());
         if (!style || !application)
             return style;
+        application->installEventFilter(new IconButtons(application));
 
         const QString directory = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
             + QStringLiteral("/Kvantum/CallasOSGlassDolphin");

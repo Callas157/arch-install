@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.0.28 — 2026-12-29
+
+- **Menus do Dolphin arredondados**: o menu do botão direito, os submenus e as listas de escolha tinham cantos retos. Agora são redondos, com um contorno fino e a mesma cor escura de antes. O item sob o mouse também ficou arredondado, em um tom do tema que deixa o texto e o ícone legíveis.
+- **Janela de Propriedades sem a linha preta**: a linha passava por cima de Geral e quebrava para baixo antes de Permissões. A aba aberta agora tem um fundo claro e arredondado, como as abas do próprio Dolphin.
+- **Só a pastinha em Propriedades**: saiu o quadrado preto de trás do ícone. Ele continua sendo um botão para trocar o ícone.
+- **Canto das janelas do Dolphin**: saiu a marca que aparecia sobre a curva de baixo, à direita.
+
 ## 4.0.27 — 2026-12-28
 
 - **Dolphin sem a linha escura nas bordas**: uma linha fina aparecia por dentro da janela, nos quatro lados e em todos os temas. Era a sombra da janela, que o KDE desenha um pouco por baixo dela: numa janela comum não se vê, mas o vidro deixava aparecer. Agora a sombra fica só do lado de fora. O contorno claro continua, e as outras janelas não mudam.

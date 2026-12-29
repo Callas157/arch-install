@@ -17,7 +17,7 @@ class DolphinGlassTests(unittest.TestCase):
             root = Path(scratch)
             template = root / 'stock'
             template.mkdir()
-            stock_config = '[%General]\n[GeneralColors]\n[Hacks]\n[Focus]\nframe=true\nframe.element=focus\n[ItemView]\n[Toolbar]\n'
+            stock_config = '[%General]\n[GeneralColors]\n[Hacks]\n[Focus]\nframe=true\nframe.element=focus\n[ItemView]\n[Toolbar]\n[Tab]\n[MenuItem]\n'
             stock_svg = ('<svg xmlns="http://www.w3.org/2000/svg">'
                          '<rect id="itemview-toggled" style="fill:#5294e2"/>'
                          '<rect id="dock-normal" style="fill:#383c4a"/>'
@@ -35,14 +35,25 @@ class DolphinGlassTests(unittest.TestCase):
             self.assertEqual(config['GeneralColors']['window.color'], '#252329')
             self.assertEqual(config['%General']['reduce_window_opacity'], '0')
             self.assertTrue(config['%General'].getboolean('shadowless_popup'))
-            for key in ('menu_blur_radius', 'tooltip_blur_radius'):
-                self.assertEqual(config['%General'].getint(key), 10)
             self.assertEqual(config['ItemView']['text.press.color'], '#15151a')
             self.assertEqual(dict(config['Focus']), {'frame': 'false', 'interior': 'false'})
             self.assertEqual(config['WindowTranslucent']['interior.element'], 'callas-window')
             self.assertEqual(config.get('DialogTranslucent', 'interior.element', fallback=None), 'callas-window')
 
             elements = {item.get('id'): item for item in ElementTree.parse(theme.with_suffix('.svg')).iter()}
+            # Popups are round, and the blur behind them follows the same curve.
+            for group, blur, state in (('Menu', 'menu_blur_radius', 'normal'), ('ToolTip', 'tooltip_blur_radius', 'normal'),
+                                       ('MenuItem', None, 'toggled'), ('Tab', None, 'toggled')):
+                element = config[group]['interior.element']
+                self.assertEqual(config[group]['frame.element'], element)
+                self.assertIn(f'{element}-{state}', elements)
+                for piece in ('top', 'right', 'bottom', 'left', 'topleft', 'topright', 'bottomleft', 'bottomright'):
+                    self.assertIn(f'{element}-{state}-{piece}', elements)
+                if blur:
+                    self.assertEqual(config['%General'][blur], config[group]['frame.top'])
+            # No outline around the page of the tabs: it crossed the glass as a broken line.
+            for group in ('TabFrame', 'TabBarFrame'):
+                self.assertEqual((config[group]['frame'], config[group]['interior']), ('false', 'false'))
             glass = elements['callas-window-normal']
             self.assertEqual(glass.get('fill'), '#252329')
             self.assertGreater(float(glass.get('fill-opacity')), 0)
@@ -91,7 +102,7 @@ class DolphinGlassTests(unittest.TestCase):
             template = root / 'stock'
             template.mkdir()
             (template / 'KvArcDark.kvconfig').write_text(
-                '[%General]\n[GeneralColors]\n[Hacks]\n[Focus]\n[ItemView]\n[Toolbar]\n')
+                '[%General]\n[GeneralColors]\n[Hacks]\n[Focus]\n[ItemView]\n[Toolbar]\n[Tab]\n[MenuItem]\n')
             (template / 'KvArcDark.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
             schemes = root / 'data/color-schemes'
             schemes.mkdir(parents=True)
