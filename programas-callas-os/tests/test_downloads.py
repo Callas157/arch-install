@@ -1,0 +1,116 @@
+"""The download bar: what each program prints, and what Ultron tells by itself."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module
+
+
+gui = load('callas_downloads_gui', ROOT / 'atualizador/callas-update-gui.py')
+logs = load('callas_downloads_logs', ROOT / 'atualizador/callas-logs.py')
+baixados = load('callas_downloads_ultron', ROOT / 'ultron/app/callas_ultron/baixados.py')
+
+
+class ProgressTests(unittest.TestCase):
+    def read(self, text):
+        progress = gui.Progress(); reader = gui.OutputReader(progress)
+        return progress, ''.join(reader.feed(text[start:start + 7]) for start in range(0, len(text), 7)) + reader.rest()
+
+    def test_pacman(self):
+        """Lines of pacman 6 in a terminal."""
+        progress, text = self.read('Total Download Size:   164.56 MiB\n'
+                                   ' firefox-140-1-x86_64    40.0 MiB  35.0 MiB/s 00:03 [######------]  61%\n'
+                                   ' Total (0/4)             82.28 MiB  85.0 MiB/s 00:01 [#####-------]  50%\r')
+        self.assertEqual((progress.percent, progress.done, round(progress.speed / 1e6)), (50, 82.28 * 2**20, 89))
+        self.assertEqual(progress.words(), '50% · 86 MB de 173 MB · 89 MB/s')
+        self.assertEqual(text, 'Total Download Size:   164.56 MiB\n')
+
+    def test_one_line_for_each_package_stays_for_the_history(self):
+        _progress, text = self.read('(1/2) upgrading linux [####----]  50%\r(1/2) upgrading linux [########] 100%\r\n'
+                                    '(2/2) upgrading mesa [########] 100%\n(2/2) upgrading mesa [########] 100%\n')
+        self.assertEqual(text, '(1/2) upgrading linux [########] 100%\n(2/2) upgrading mesa [########] 100%\n')
+        self.assertIn('linux, mesa', gui.explain_packages(text)[0]['items'][0]['text'])
+
+    def test_flatpak(self):
+        for gap in ('\xa0', '?'):
+            progress, text = self.read(f' 1.     org.x.GL   26.08   i   flathub   < 150,5{gap}MB\n 2.     org.x.Y   stable   i   flathub   < 49,5{gap}MB\n'
+                                       f'Instalando 1/2… ██████████ 100%  35,3{gap}MB/s\rInstalando 2/2… █████       50%  35,3{gap}MB/s  00:01')
+            self.assertEqual((progress.percent, progress.total, progress.speed), (87, 200e6, 35.3e6))
+            self.assertIn('de até 200 MB', progress.words())
+            self.assertNotIn('██', text)
+
+    def test_helpers_of_the_central(self):
+        progress, text = self.read('==> Baixando X…\nCALLAS_DOWNLOAD 250000000 1000000000 100000000\npronto\n')
+        self.assertEqual((progress.percent, text), (25, '==> Baixando X…\npronto\n'))
+        progress.speeds = [1e8]
+        self.assertEqual(progress.words(), '25% · 250 MB de 1,0 GB · 100 MB/s · falta 8 s')
+        progress.line('==> Instalando')
+        self.assertEqual((progress.percent, progress.downloading), (None, False))
+
+    def test_a_question_without_end_of_line_is_seen(self):
+        reader = gui.OutputReader(gui.Progress())
+        self.assertEqual((reader.feed('a\nContinuar? [s/N] '), reader.pending), ('a\n', 'Continuar? [s/N] '))
+        self.assertEqual(reader.rest(), 'Continuar? [s/N] ')
+
+    def test_the_network_of_the_computer_counts_only_during_a_download(self):
+        for told, speed in (('Total Download Size: 100 MiB', 5e6), ('Limpando', 0)):
+            progress = gui.Progress(); progress.line(told); progress.moment, progress.network = 100.0, 0
+            with patch.object(gui.time, 'monotonic', return_value=101.0), patch.object(gui, 'network_received', return_value=5_000_000):
+                progress.tick()
+            self.assertEqual((progress.speed, progress.percent), (speed, 4 if speed else None))
+
+
+class RecordTests(unittest.TestCase):
+    def test_new_records_say_that_they_already_have_a_filter(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            for data in (b'Opera\xc3\xa7\xc3\xa3o: Atualizar a Central\n\nok\n', b'x' * (3 * 2**20)):
+                path = Path(temporary) / 'Sistema/a.log'; path.parent.mkdir(exist_ok=True)
+                path.write_bytes(logs.completed(data))
+                self.assertLessEqual(path.stat().st_size, logs.MAX_FILE)
+                self.assertTrue(gui.read_record(path)['sorted'])
+                self.assertNotIn('Histórico: ', gui.read_record(path)['text'])
+
+
+class UltronTests(unittest.TestCase):
+    def test_a_download_is_told_while_it_runs_and_saved_when_it_ends(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(baixados, 'PLACE', Path(temporary) / 'callas-downloads'):
+            saved = Path(temporary) / 'saved'
+            logger = Path(temporary) / 'logger'; logger.write_text(f'#!/bin/sh\necho "$@" > {saved}\ncat >> {saved}\n'); logger.chmod(0o755)
+            with patch.object(baixados, 'LOGGERS', ([str(logger)],)):
+                download = baixados.Download('voz', 'Baixar vozes do Ultron', 1000)
+                download.step('Baixando a voz…', 1000); download.samples = [(time.monotonic() - 1, 0)]; download.at(400)
+                key, data = gui.running_downloads(baixados.PLACE)[0]
+                self.assertEqual((key, data['done'], data['total'], data['lines']), ('voz', 400, 1000, ['Baixando a voz…']))
+                download.finish()
+            self.assertEqual(gui.running_downloads(baixados.PLACE), [])
+            text = saved.read_text()
+            self.assertTrue(text.startswith('--write Aplicativos\nOperação: Baixar vozes do Ultron\nResultado: concluída\n'))
+            path = Path(temporary) / 'Aplicativos/a.log'; path.parent.mkdir(); path.write_text(text.partition('\n')[2])
+            record = gui.read_record(path)
+            self.assertEqual(gui.record_kind(record['title'], 'Aplicativos'), 'Downloads')
+            self.assertEqual(gui.explain(record, Path(temporary))[1][0]['heading'], 'O download')
+
+    def test_a_command_is_measured_by_what_it_leaves_in_the_folder(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            download = baixados.Download('x', 'X', 4_000_000, publish=False); download.step('', 4_000_000)
+            script = f"import time; open({temporary + '/a'!r}, 'wb').write(bytes(4_000_000)); time.sleep(1.3); print('ok')"
+            result = download.run([sys.executable, '-c', script], [temporary])
+            self.assertEqual((result.returncode, result.stdout), (0, 'ok\n'))
+            self.assertGreaterEqual(download.done, 3_900_000)
+
+
+if __name__ == '__main__': unittest.main()

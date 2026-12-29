@@ -21,7 +21,7 @@ from pathlib import Path
 
 import httpx
 
-from . import FOLDER, LOGS
+from . import FOLDER, LOGS, baixados
 
 log = logging.getLogger('ultron.callas')
 HOME = FOLDER / 'IA-local'
@@ -32,6 +32,7 @@ MODEL = {'name': 'Qwen3.5-4B-Q4_K_M.gguf', 'size': 2740937888,
          'url': 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf'}
 MAMBA = ('https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-1.tar.bz2',
          'ac4e93e4e20c41525042e7c789efc6a3a615a954dfed52afebe83ddafe4199ad')
+ENGINE_SIZE = 210_000_000  # o motor, somado no conda-forge
 NEEDS = 4.6 * 2**30    # o que ela ocupa na placa, com folga
 CARD = 7.5 * 2**30     # placas menores ficam com a nuvem
 HEAVY = 1.2 * 2**30    # um programa que usa mais que isto na placa é um jogo pesado
@@ -296,9 +297,10 @@ def situation():
 # --- baixar e remover -------------------------------------------------------------------
 
 
-def download(address, target, size, digest):
+def download(address, target, size, digest, meter):
     """Continua de onde parou, e só aceita o arquivo certo."""
     part = target.with_suffix('.parte')
+    meter.resume(part.stat().st_size if part.is_file() else 0)
     for _ in range(6):
         have = part.stat().st_size if part.is_file() else 0
         if have >= size:
@@ -310,9 +312,9 @@ def download(address, target, size, digest):
                 with open(part, 'ab' if answer.status_code == 206 else 'wb') as out:
                     for piece in answer.iter_bytes(2**20):
                         out.write(piece)
-                        if time.time() - shown > 2:
+                        if time.time() - shown > 1:
                             shown = time.time()
-                            notify(f'Baixando a IA deste computador: {out.tell() * 100 // size}%')
+                            meter.at(out.tell())
         except httpx.HTTPError as error:
             log.info('Download da IA local: %s', type(error).__name__)
             time.sleep(2)
@@ -325,12 +327,19 @@ def download(address, target, size, digest):
     part.replace(target)
 
 
+def tell(download):
+    speed = f' · {baixados.speed_text(download.speed)}' if download.speed > 5e4 else ''
+    notify(f'{download.text}: {download.percent}%{speed}')
+
+
 def install():
     """Baixa o motor (uns 210 MB) e o modelo (2,7 GB) para a pasta do Ultron."""
     with _lock:
         if _state['busy']:
             return
         _state['busy'] = True
+    error = 'O download foi interrompido.'
+    meter = baixados.Download('ia-local', 'Baixar a IA deste computador para o Ultron', ENGINE_SIZE + MODEL['size'], tell)
     try:
         if not fits():
             raise RuntimeError('A IA deste computador precisa de uma placa de vídeo com 8 GB ou mais.')
@@ -338,7 +347,7 @@ def install():
         if shutil.disk_usage(HOME).free < 6 * 2**30:
             raise RuntimeError('Faltam uns 6 GB livres no disco.')
         if not (ENGINE / 'bin/llama-server').is_file():
-            notify('Baixando o motor da IA deste computador')
+            meter.step('Baixando o motor da IA', ENGINE_SIZE)
             scratch = HOME / '.baixados'
             shutil.rmtree(scratch, ignore_errors=True)
             shutil.rmtree(ENGINE, ignore_errors=True)
@@ -350,9 +359,9 @@ def install():
                     raise RuntimeError('O download do motor veio diferente do esperado.')
                 with tarfile.open(fileobj=io.BytesIO(pack.content)) as package:
                     package.extract('bin/micromamba', scratch, filter='data')
-                result = subprocess.run(
+                result = meter.run(
                     [str(scratch / 'bin/micromamba'), 'create', '-y', '-q', '--no-rc', '-r', str(scratch), '-p', str(ENGINE), '-f', str(LOCK_FILE)],
-                    stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**environment(), 'HOME': str(scratch)})
+                    env={**environment(), 'HOME': str(scratch)})
                 if result.returncode or not (ENGINE / 'bin/llama-server').is_file():
                     log.error('Motor da IA local: %s', (result.stderr or result.stdout)[-1500:])
                     shutil.rmtree(ENGINE, ignore_errors=True)
@@ -360,12 +369,20 @@ def install():
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)
         if not (HOME / MODEL['name']).is_file():
-            download(MODEL['url'], HOME / MODEL['name'], MODEL['size'], MODEL['sha256'])
+            meter.base = max(meter.base, ENGINE_SIZE - meter.part)
+            meter.step('Baixando a IA deste computador', MODEL['size'])
+            download(MODEL['url'], HOME / MODEL['name'], MODEL['size'], MODEL['sha256'], meter)
         (HOME / 'pronta').touch()
         _state['failed'] = 0
-    except httpx.HTTPError as error:
-        raise RuntimeError('O download não terminou. Confira a internet e tente de novo.') from error
+        error = ''
+    except httpx.HTTPError as problem:
+        error = 'O download não terminou. Confira a internet e tente de novo.'
+        raise RuntimeError(error) from problem
+    except (RuntimeError, OSError) as problem:
+        error = str(problem)
+        raise
     finally:
+        meter.finish(error)
         _state['busy'] = False
         notify('')
 

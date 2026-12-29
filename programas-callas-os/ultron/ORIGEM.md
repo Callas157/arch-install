@@ -30,6 +30,7 @@ Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuá
 - Tudo dele fica em `Documentos/Ultron` (pedido do Callas): `Memoria`, `Vozes`, `Programa`, `Reconhecimento-de-voz`, `Troca-de-voz`,
   `IA-local` e `Registros`. Fora dela só as chaves e o endereço da pasta, em `~/.config/callas-ultron`, para elas não irem junto numa cópia. Remover
   o Ultron pela Central mantém `Memoria` e `Vozes`.
+- `baixados.py` mede o que o Ultron baixa e conta para a Central, que mostra no Histórico. A instalação pela Central também o usa.
 - `copia.py`: todo dia copia `Memoria` e `Vozes` para outro disco, achado pelo UUID e só se estiver montado; as chaves não vão. Cada
   instalação tem um número, e uma instalação nova nunca apaga as cópias da anterior. A volta acontece ao abrir, em `settle()`.
 - `topo.py` e `topo.qml`: a janelinha no topo do monitor principal, com ondas que seguem a voz. O KWin a desenha, como o Relógio nos

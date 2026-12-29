@@ -576,7 +576,8 @@ class InstallTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         self.x = load('callas_extras_ultron', ROOT / 'central/callas-extras.py')
         self.commands = []
-        for name, value in (('ULTRON_PACKAGE', PACKAGE), ('refresh_menu', lambda: None), ('run', self.run_command)):
+        for name, value in (('ULTRON_PACKAGE', PACKAGE), ('refresh_menu', lambda: None), ('run', self.run_command),
+                            ('measured', lambda _meter, _size, argv, _folders=None, **_: self.run_command(argv))):
             patcher = patch.object(self.x, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -629,7 +630,7 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(old.exists())
 
     def test_a_failed_download_leaves_no_half_installed_program(self):
-        with patch.object(self.x, 'run', side_effect=RuntimeError('sem internet')), self.assertRaises(RuntimeError):
+        with patch.object(self.x, 'measured', side_effect=RuntimeError('sem internet')), self.assertRaises(RuntimeError):
             self.x.install_ultron()
         self.assertEqual(self.x.ultron_version(), '')
         self.assertFalse(self.x.ULTRON_ENTRY.exists())

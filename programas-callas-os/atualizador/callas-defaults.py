@@ -221,8 +221,7 @@ def update_one(user, key):
     if name not in installed[kind]:
         raise ValueError('Instale o aplicativo antes de atualizá-lo.')
     if kind == 'flatpak':
-        apps.command(['/usr/bin/flatpak', 'update', '--system', '--noninteractive',
-                      '--assumeyes', '--', 'app/' + name])
+        apps.flatpak('update', '--system', '--assumeyes', '--', 'app/' + name)
         print(f'{entry["title"] if entry else name}: atualização verificada.', flush=True)
         return
     candidate = metadata(entry, installed)['available']

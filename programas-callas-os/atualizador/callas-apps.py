@@ -79,6 +79,16 @@ def command(args):
     return result.stdout
 
 
+def flatpak(*args):
+    """The Central gives a terminal: there Flatpak itself shows how much was downloaded and how fast."""
+    if not (os.environ.get('SUDO_UID') and sys.stdout.isatty()):
+        command(['flatpak', args[0], '--noninteractive', *args[1:]]); return
+    result = subprocess.run(['flatpak', *args], stdin=subprocess.DEVNULL,
+                            env=dict(os.environ, LC_ALL='C.UTF-8', CALLAS_KERNEL_UPDATE_CONTEXT='apps'))
+    if result.returncode:
+        raise RuntimeError('Falha em flatpak: veja os detalhes.')
+
+
 def inventory():
     packages = {}
     for line in command(['/usr/bin/pacman', '-Q']).splitlines():
@@ -199,7 +209,7 @@ def install(entry, user):
     if entry['source'] == 'flatpak':
         command(['flatpak', 'remote-add', '--system', '--if-not-exists', 'flathub',
                  'https://dl.flathub.org/repo/flathub.flatpakrepo'])
-        command(['flatpak', 'install', '--system', '--noninteractive', '--assumeyes', 'flathub', name])
+        flatpak('install', '--system', '--assumeyes', 'flathub', name)
     elif entry['source'] == 'aur':
         command(['/usr/local/libexec/callas-aur-install', user, name])
     elif native().install_packages([name]):

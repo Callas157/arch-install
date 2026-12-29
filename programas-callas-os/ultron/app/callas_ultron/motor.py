@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, som
+from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, baixados, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, som
 from . import audio as audio_pc
 
 desktop = cerebro.desktop
@@ -53,6 +53,8 @@ class Imitator:
     FOLDER = CHANGER
     IDLE = 600
     CHANGER = '51383efd921027683c89e5348211d93ff12ac2a8'  # a versão do Seed-VC que troca a voz ao vivo
+    # O que cada parte baixa, somado nos sites de origem em 2026-12-29. No disco, as bibliotecas ocupam bem mais.
+    LIBRARIES, VOICE, LIVE = 3_360_000_000, 3_209_000_000, 1_522_000_000
 
     def __init__(self, notify):
         self.notify = notify
@@ -80,13 +82,27 @@ class Imitator:
         # Sem o PYTHONPATH do aplicativo: aqui o Python e as bibliotecas são outros.
         keep = {name: value for name, value in os.environ.items() if name not in ('PYTHONPATH', 'PYTHONHOME', 'NVIDIA_API_KEY')}
         return {**keep, 'HF_HOME': str(self.FOLDER / 'Modelos'), 'PYTHONNOUSERSITE': '1',
+                'HF_HUB_DISABLE_XET': '1',  # sem ele o arquivo cresce na pasta: dá para medir e para continuar de onde parou
                 'UV_CACHE_DIR': str(self.FOLDER / '.baixados'), 'UV_PYTHON_INSTALL_DIR': str(PROGRAM / '.python')}
 
-    def install(self):
+    def _tell(self, download):
+        speed = f' · {baixados.speed_text(download.speed)}' if download.speed > 5e4 else ''
+        self.notify(f'{download.text}: {download.percent}%{speed}')
+
+    def _part(self, download, text, size, command, name, folder=None):
+        download.step(text, size)
+        result = download.run(command, folder, env=self.environment())
+        if result.returncode:
+            log.error('%s: %s', name, result.stderr[-1500:])
+            raise RuntimeError('O download não terminou. Confira a internet e peça de novo: ele continua de onde parou.')
+
+    def install(self, download=None):
         """Uma parte por vez; a pessoa pode continuar conversando."""
         if self.busy:
             return
-        self.busy = True
+        self.busy, whole = True, download is None
+        download = download or baixados.Download('voz', 'Baixar o imitador de voz do Ultron', self.LIBRARIES + self.VOICE, self._tell)
+        error = 'O download foi interrompido.'
         try:
             self.FOLDER.mkdir(parents=True, exist_ok=True)
             if shutil.disk_usage(self.FOLDER).free < 14 * 2**30:
@@ -96,50 +112,67 @@ class Imitator:
             if not uv:
                 raise RuntimeError('Reinstale o Ultron pela Central.')
             script = str(Path(__file__).with_name('imitador.py'))
-            for text, command in (
-                    ('Baixando o imitador de voz (parte 1 de 2)', [uv, 'venv', '--quiet', '--clear', '--python', '3.11', str(self.FOLDER / '.venv')]),
-                    ('Baixando o imitador de voz (parte 1 de 2)', [uv, 'pip', 'install', '--quiet', '--python', str(self.python()),
-                                                                   'chatterbox-tts==0.1.7', 'setuptools<81']),
-                    ('Baixando o imitador de voz (parte 2 de 2)', [str(self.python()), script, '--baixar'])):
-                self.notify(text)
-                result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=self.environment())
-                if result.returncode:
-                    log.error('Imitador: %s', result.stderr[-1500:])
-                    raise RuntimeError('O download não terminou. Confira a internet e peça de novo.')
+            download.step('Preparando o Python do imitador')
+            result = download.run([uv, 'venv', '--quiet', '--clear', '--python', '3.11', str(self.FOLDER / '.venv')], env=self.environment())
+            if result.returncode:
+                log.error('Imitador: %s', result.stderr[-1500:])
+                raise RuntimeError('O download não terminou. Confira a internet e peça de novo.')
+            self._part(download, 'Baixando as bibliotecas de voz', self.LIBRARIES,
+                       [uv, 'pip', 'install', '--quiet', '--python', str(self.python()), 'chatterbox-tts==0.1.7', 'setuptools<81'], 'Imitador')
+            self._part(download, 'Baixando o imitador de voz', self.VOICE, [str(self.python()), script, '--baixar'], 'Imitador',
+                       self.models('ResembleAI/chatterbox'))
             (self.FOLDER / 'pronto').touch()
+            error = ''
+        except (RuntimeError, OSError) as problem:
+            error = str(problem)
+            raise
         finally:
-            self._done()
+            self._done(not error)
+            if whole or error:
+                download.finish(error)
 
     def install_changer(self):
         """A parte ao vivo usa o mesmo ambiente do imitador, mais o Seed-VC (GPL-3.0), que vem do projeto original."""
         if self.busy:
             return
-        if not self.installed():
-            self.install()
+        first = not self.installed()
+        download = baixados.Download('voz', 'Baixar a voz ao vivo do Ultron', self.LIVE + (self.LIBRARIES + self.VOICE if first else 0), self._tell)
+        if first:
+            self.install(download)
         self.busy = True
+        error = 'O download foi interrompido.'
         try:
-            self.notify('Baixando a troca de voz ao vivo (uns 2 GB)')
+            download.step('Preparando a troca de voz ao vivo')
             shutil.rmtree(self.code(), ignore_errors=True)
             pack = httpx.get('https://codeload.github.com/Plachtaa/seed-vc/tar.gz/' + self.CHANGER, timeout=120, follow_redirects=True)
             pack.raise_for_status()
             with tarfile.open(fileobj=io.BytesIO(pack.content)) as package:
                 package.extractall(self.FOLDER, filter='data')
             uv = Path(sys.executable).with_name('uv')
-            for command in ([str(uv) if uv.is_file() else shutil.which('uv') or 'uv', 'pip', 'install', '--quiet', '--python', str(self.python()),
-                             'munch==4.0.0'],
-                            [str(self.python()), str(Path(__file__).with_name('trocador.py')), str(self.code()), '--baixar']):
-                result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=self.environment())
-                if result.returncode:
-                    log.error('Troca de voz: %s', result.stderr[-1500:])
-                    raise RuntimeError('O download não terminou. Confira a internet e peça de novo.')
+            uv = str(uv) if uv.is_file() else shutil.which('uv') or 'uv'
+            self._part(download, 'Completando as bibliotecas de voz', 0,
+                       [uv, 'pip', 'install', '--quiet', '--python', str(self.python()), 'munch==4.0.0'], 'Troca de voz')
+            self._part(download, 'Baixando a troca de voz ao vivo', self.LIVE,
+                       [str(self.python()), str(Path(__file__).with_name('trocador.py')), str(self.code()), '--baixar'], 'Troca de voz',
+                       self.models('Plachta/Seed-VC', 'funasr/campplus', 'FunAudioLLM/CosyVoice-300M', 'facebook/wav2vec2-xls-r-300m'))
             (self.FOLDER / 'trocador-pronto').touch()
-        except httpx.HTTPError as error:
-            raise RuntimeError('O download não terminou. Confira a internet e peça de novo.') from error
+            error = ''
+        except httpx.HTTPError as problem:
+            error = 'O download não terminou. Confira a internet e peça de novo.'
+            raise RuntimeError(error) from problem
+        except (RuntimeError, OSError) as problem:
+            error = str(problem)
+            raise
         finally:
-            self._done()
+            self._done(not error)
+            download.finish(error)
 
-    def _done(self):
-        shutil.rmtree(self.FOLDER / '.baixados', ignore_errors=True)
+    def models(self, *names):
+        return [self.FOLDER / 'Modelos/hub' / ('models--' + name.replace('/', '--')) for name in names]
+
+    def _done(self, complete=True):
+        if complete:  # sem isto, uma queda de internet faria baixar tudo de novo
+            shutil.rmtree(self.FOLDER / '.baixados', ignore_errors=True)
         self.busy = False
         self.notify('')
 
@@ -579,9 +612,9 @@ class Engine:
         if self.imitator.can_change() if microphone else self.imitator.installed():
             return self.learn_for_microphone(path, label) if microphone else self.learn_voice(path, label)
         _, warning = self.keep_voice(path, label)  # a amostra fica guardada já, mesmo se o download demorar
-        size = 'uns 3 GB' if self.imitator.installed() else 'uns 12 GB' if microphone else 'uns 9 GB'
+        size = '1,5 GB' if self.imitator.installed() else 'uns 8 GB' if microphone else 'uns 6,5 GB'
         started = self.install_imitator(VOICES / clean_name(label) / 'amostra.wav', label, microphone)
-        return f'Guardei a voz. {warning} Falta o programa que fala com ela, de {size}. {started}'.replace('  ', ' ')
+        return f'Guardei a voz. {warning} Falta o programa que fala com ela, um download de {size}. {started}'.replace('  ', ' ')
 
     def record_owner(self):
         """Grava a pessoa falando no microfone dela, para o Ultron aprender a voz."""

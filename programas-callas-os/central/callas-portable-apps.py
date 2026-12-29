@@ -77,6 +77,11 @@ def run(argv):
         raise RuntimeError(f'{Path(argv[0]).name} terminou com o código {result.returncode}.')
 
 
+def quiet_flatpak():
+    """In a terminal, which the Central gives, Flatpak shows how much was downloaded and how fast."""
+    return [] if sys.stdout.isatty() else ['--noninteractive']
+
+
 def native_inventory(manager):
     if manager == 'pacman':
         lines = query(['pacman', '-Q']).splitlines()
@@ -415,7 +420,7 @@ def install(ids):
             if row['source'] == 'plasmoid':
                 run([sys.executable, str(APP / 'callas-widget.py'), '--install'])
             elif row['source'] == 'flatpak':
-                run(['flatpak', 'install', '--' + flathub_scope(), '--noninteractive', '--assumeyes',
+                run(['flatpak', 'install', '--' + flathub_scope(), *quiet_flatpak(), '--assumeyes',
                      'flathub', row['name']])
             elif row['source'] == 'aur':
                 aur_package(row['name'])
@@ -448,7 +453,7 @@ def update(keys):
             if row['source'] == 'aur':
                 aur_package(row['name'])
             elif row['source'] == 'flatpak':
-                run(['flatpak', 'update', '--noninteractive', '--assumeyes', 'app/' + row['name']])
+                run(['flatpak', 'update', *quiet_flatpak(), '--assumeyes', 'app/' + row['name']])
             else:
                 # In dnf, apt and zypper, installing a present package brings its newest version.
                 native_transaction('install', row['name'])

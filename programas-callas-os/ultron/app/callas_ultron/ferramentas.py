@@ -578,7 +578,7 @@ def run(name, arguments, said):
             return {'final': app.use_file(path, text.get('nome') or path.stem, microphone=False)}
         case 'copiar_minha_voz':
             if not app.imitator.installed():
-                return {'final': 'Para falar com a sua voz falta um programa, de uns 9 GB. ' + app.install_imitator()}
+                return {'final': 'Para falar com a sua voz falta um programa, um download de uns 6,5 GB. ' + app.install_imitator()}
             return app.record_owner()
         case 'voz_no_microfone':
             return microphone_voice(text)

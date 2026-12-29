@@ -1,6 +1,9 @@
 """Single-window navigation and icon display without changing host packages."""
+from contextlib import redirect_stdout
 import gc
 import importlib.util
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -150,7 +153,7 @@ class NavigationTests(unittest.TestCase):
         native = dict(id='firefox', title='Firefox', icon='', version='1', new='2')
         for portable, one, every in (
                 (False, (['--update', 'eu', 'flatpak:org.x.Y'], True), (['--manual', 'flatpaks'], True)),
-                (True, (['update', '--system', '--noninteractive', '--assumeyes', 'app/org.x.Y'], False), (['--flatpak-update'], False))):
+                (True, (['update', '--system', '--assumeyes', 'app/org.x.Y'], False), (['--flatpak-update'], False))):
             with self.subTest(portable=portable), patch.object(gui, 'PORTABLE', portable), \
                     patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
                     patch.object(gui.pwd, 'getpwuid', return_value=Mock(pw_name='eu')):
@@ -574,27 +577,77 @@ class NavigationTests(unittest.TestCase):
                                ('Manutencao/b.log', 'Limpeza segura concluída. Espaço liberado: cerca de 2 MiB. Órfãos, VMs, ISOs ficam.\n'),
                                ('Manutencao/c.log', 'Nenhum candidato a remoção automática\n'),
                                ('Aplicativos/d.log', 'Desinstalar: Spotify | flatpak:x\nCódigo: 0\nok\n'),
-                               ('Aplicativos/e.log', 'Atualizar: programas\nCódigo: 0\nok\n'), ('Kernel Linux/f.log', 'x\n')):
-                (folder / name).parent.mkdir(exist_ok=True); (folder / name).write_text(text)
+                               ('Aplicativos/e.log', 'Atualizar: programas\nCódigo: 0\nok\n'), ('Kernel Linux/f.log', 'x\n'),
+                               ('Aplicativos/g.log', 'Operação: Baixar vozes do Ultron\nResultado: concluída\nResumo: Pronto.\n\n==> Voz\nMaior velocidade: 90 MB/s\n'),
+                               ('Callas OS Update/h.log', 'Operação: Atualizar a Central\nResultado: concluída\n\nx\n'),
+                               ('Sistema/i.log', 'Operação: Atualizar sistema\nResultado: concluída\n\nx\n')):
+                (folder / name).parent.mkdir(exist_ok=True); (folder / name).write_text('Histórico: 2\n' + text)
                 os.utime(folder / name, (1000 - ord(name[-5]), 1000 - ord(name[-5])))
             with patch.object(gui, 'logs_folder', return_value=folder):
                 window = gui.Window(); window.show(); window.show_activity()
                 def titles(): return [window.history_list.item(row).text().split('\n')[0] for row in range(window.history_list.count())]
-                self.assertEqual(len(titles()), 6)
+                self.assertEqual(len(titles()), 9)
+                self.assertTrue(window.history_filters['Antigos'].isHidden())
                 for kind, expected in (('Diagnósticos', ['Espaço, backups e VMs']), ('Limpeza', ['Limpeza segura', 'Pacotes órfãos']),
-                                       ('Programas', ['Desinstalar Spotify']), ('Atualizações', ['Atualizar programas']), ('Outros', ['Kernel Linux'])):
+                                       ('Programas', ['Desinstalar Spotify', 'Atualizar programas']), ('Downloads', ['Baixar vozes do Ultron']),
+                                       ('Central', ['Atualizar a Central']), ('Sistema', ['Kernel Linux', 'Atualizar sistema'])):
                     window.history_filters[kind].click()
                     self.assertEqual(titles(), expected)
                     self.assertEqual([name for name, button in window.history_filters.items() if button.isChecked()], [kind])
                 window.close_activity(); window.show_activity()
                 self.assertEqual(window.history_kind, 'Tudo')
 
+    def test_old_records_wait_for_the_separation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / 'Aplicativos').mkdir(); (folder / 'Kernel Linux').mkdir()
+            old, new = folder / 'Aplicativos/a.log', folder / 'Kernel Linux/2026-12-01_10h00m00s.log'
+            old.write_text('Atualizar: programas\nCódigo: 0\nok\n'); new.write_text('Histórico: 2\nx\n')
+            before = {path: path.read_bytes() for path in (old, new)}
+            with patch.object(gui, 'logs_folder', return_value=folder), redirect_stdout(io.StringIO()) as printed:
+                window = gui.Window(); window.show(); window.show_activity()
+                def titles(kind):
+                    window.filter_history(kind)
+                    return [window.history_list.item(row).text().split('\n')[0] for row in range(window.history_list.count())]
+                self.assertFalse(window.history_filters['Antigos'].isHidden())
+                self.assertEqual((titles('Programas'), titles('Antigos'), titles('Sistema')), ([], ['Atualizar programas'], ['Kernel Linux']))
+                self.assertIn('01/12', window.history_list.item(0).text())  # From the name, not from when it was copied.
+                gui.separate_history(['--separar-historico'])
+                self.assertIn('Nada foi mudado', printed.getvalue()); self.assertEqual(titles('Programas'), [])
+                gui.separate_history(['--separar-historico', '--aplicar'])
+                self.assertEqual((titles('Programas'), titles('Antigos')), (['Atualizar programas'], ['Atualizar programas', 'Kernel Linux']))
+                self.assertEqual(window.history_kind, 'Tudo'); self.assertTrue(window.history_filters['Antigos'].isHidden())
+                gui.separate_history(['--separar-historico', '--desfazer'])
+                self.assertEqual(titles('Antigos'), ['Atualizar programas'])
+                self.assertEqual(before, {path: path.read_bytes() for path in (old, new)})
+
+    def test_what_another_program_downloads_appears_in_the_history(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, XDG_RUNTIME_DIR=temporary), \
+                patch.object(gui, 'logs_folder', return_value=Path(temporary) / 'logs'):
+            place = Path(temporary) / 'callas-downloads'; place.mkdir()
+            data = {'title': 'Baixar a voz imitada do Ultron', 'text': 'Baixando a voz…', 'done': 2e9, 'total': 8e9, 'speed': 85e6, 'peak': 9e7,
+                    'started': 1, 'updated': time.time(), 'pid': os.getpid(), 'lines': ['Baixando a voz…']}
+            (place / 'imitador.json').write_text(json.dumps(data))
+            (place / 'morto.json').write_text(json.dumps({**data, 'pid': 2**22 + 5}))
+            (place / 'quebrado.json').write_text('{')
+            window = gui.Window(); window.resize(1200, 760); window.show(); window.open_history()
+            self.assertEqual(window.history_list.count(), 1)
+            self.assertEqual(window.history_list.item(0).text(), 'Baixar a voz imitada do Ultron\nEm andamento · 25% · 85 MB/s')
+            self.assertTrue(window.guest.download.isVisible())
+            self.assertEqual((window.guest.download.percent.text(), window.guest.bar.value()), ('25%', 25))
+            self.assertEqual(window.guest.download.facts['done'][1].text(), '2,0 GB de 8,0 GB')
+            self.assertEqual(window.history_button.text(), 'Em andamento')
+            (place / 'imitador.json').write_text(json.dumps({**data, 'done': 4e9})); window.follow_guests()
+            self.assertEqual(window.guest.download.percent.text(), '50%')
+            (place / 'imitador.json').unlink(); window.follow_guests()
+            self.assertEqual((window.history_list.count(), window.history_button.text()), (0, 'Histórico'))
+
     def test_history_opens_in_the_kind_of_what_the_central_is_doing(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(gui, 'logs_folder', return_value=Path(temporary)):
             window = gui.Window(); window.show()
             def chosen(): return [name for name, button in window.history_filters.items() if button.isChecked()]
-            for action, kind in (('central', 'Atualizações'), ('codex', 'Programas'), ('dolphin-glass', 'Programas'),
-                                 ('games', 'Diagnósticos'), ('kernel:x', 'Outros')):
+            for action, kind in (('central', 'Central'), ('codex', 'Downloads'), ('dolphin-glass', 'Downloads'),
+                                 ('games', 'Diagnósticos'), ('kernel:x', 'Sistema')):
                 with self.subTest(action=action), patch.object(window, 'reopen_updated'):
                     window.close_activity(); seen = []
                     show = window.show_activity
@@ -607,7 +660,7 @@ class NavigationTests(unittest.TestCase):
                     self.assertTrue(window.live.isVisible())
             # Started with the history already open in another kind.
             window.history_filters['Limpeza'].click()
-            self.run_tool(window, 'codex', "print('ok')"); self.assertEqual(chosen(), ['Programas'])
+            self.run_tool(window, 'codex', "print('ok')"); self.assertEqual(chosen(), ['Downloads'])
             # Opened by the person, with nothing running, it shows everything.
             window.close_activity(); window.history_button.click(); self.assertEqual(chosen(), ['Tudo'])
 

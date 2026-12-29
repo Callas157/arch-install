@@ -180,7 +180,8 @@ def update_commands(platform):
 
 
 def flatpak_update_command():
-    return ['flatpak', 'update', '--noninteractive', '--assumeyes']
+    # In a terminal, which the Central gives, Flatpak shows how much was downloaded and how fast.
+    return ['flatpak', 'update', *([] if sys.stdout.isatty() else ['--noninteractive']), '--assumeyes']
 
 
 def cleanup_command(platform):

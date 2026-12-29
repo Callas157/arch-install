@@ -21,6 +21,8 @@ MAX_TOTAL = 128 * 1024**2
 MAX_AGE = 30 * 86400
 MAX_FILES = 60
 ROOT = Path('/var/log/callas-os')
+# In the history of the Central, records with this line go straight to their filter.
+SORTED = 'Histórico: 2\n'.encode()
 
 def documents():
     try: result = subprocess.run(['/usr/bin/xdg-user-dir', 'DOCUMENTS'], capture_output=True, text=True)
@@ -108,7 +110,9 @@ def create_log(base):
 
 def completed(data):
     timestamp = datetime.datetime.now().astimezone().strftime('%d/%m/%Y às %H:%M:%S %z')
-    return identified(('Encerrado em: ' + timestamp + '\n').encode() + data)
+    # Cut here, a very long record does not lose these lines.
+    head = ('Encerrado em: ' + timestamp + '\n').encode() + SORTED
+    return identified(head + data[-(MAX_FILE - 4096):])
 
 def write_log(category, data, origin=None):
     if os.geteuid() == 0 or category not in CATEGORIES:
@@ -163,7 +167,7 @@ def export(user):
                 stream.seek(0, 2); stream.seek(max(0, stream.tell() - MAX_FILE)); data = stream.read()
             stamp = datetime.datetime.fromtimestamp(path.stat().st_mtime).strftime('%Y-%m-%d_%Hh%Mm%Ss')
             origin = path.stem + '-' + stamp + '-' + hashlib.sha256(data).hexdigest()[:8] + '.log'
-            user_command(user, '--write', category, '--origin', origin, input=data)
+            user_command(user, '--write', category, '--origin', origin, input=SORTED + data[-(MAX_FILE - 64):])
 
 def main():
     os.umask(0o077)

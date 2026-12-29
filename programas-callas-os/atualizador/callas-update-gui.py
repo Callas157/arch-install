@@ -22,7 +22,9 @@ import random
 import re
 import shutil
 import subprocess
+import struct
 import sys
+import termios
 import time
 import unicodedata
 
@@ -152,7 +154,7 @@ if __name__ == '__main__' and __spec__ is None:
 
 from shiboken6 import isValid
 from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QDate, QDateTime, QLocale, QFileSystemWatcher, QProcess, QProcessEnvironment, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QBrush, QImage, QRadialGradient, QRegion
+from PySide6.QtGui import QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QBrush, QImage, QRadialGradient, QRegion, QTextCursor
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
     QGridLayout, QPushButton, QComboBox, QLabel, QProgressBar, QPlainTextEdit, QFrame,
@@ -586,6 +588,219 @@ def progress_state(text):
         stage = text.split('==>', 1)[1].strip()
     percentages = re.findall(r'(?<!\d)(100|[1-9]?\d)%', text)
     return stage, int(percentages[-1]) if percentages else None
+
+def amount(number, unit):
+    """Bytes in '1,5 GiB', '133 KiB' or '35.3 MB', in the language of the program that printed it."""
+    if ',' in number and '.' in number:
+        number = number.replace(min(',.', key=number.rfind), '')
+    base = 1024 if 'i' in unit else 1000
+    return float(number.replace(',', '.')) * base ** ('BKMGT'.find(unit[:1].upper()) if unit[:1] in 'BkKMGT' else 0)
+
+
+def size_label(value):
+    return f'{value / 1e9:.1f} GB'.replace('.', ',') if value >= 999.5e6 else f'{value / 1e6:.0f} MB'
+
+
+def speed_label(value):
+    return f'{value / 1e6:.0f} MB/s' if value >= 9.95e6 else f'{value / 1e6:.1f} MB/s'.replace('.', ',')
+
+
+def time_label(seconds):
+    return (f'{seconds / 3600:.1f} h'.replace('.', ',') if seconds >= 5400 else f'{seconds / 60:.0f} min' if seconds >= 90 else
+            f'{max(1, round(seconds))} s')
+
+
+def network_received(root=Path('/sys/class/net')):
+    """Bytes the whole computer has received. Real cards only: a VPN or a virtual machine would count twice."""
+    total = 0
+    for card in root.glob('*/device'):
+        try: total += int((card.parent / 'statistics/rx_bytes').read_text())
+        except (OSError, ValueError): continue
+    return total
+
+
+NUMBER, UNIT = r'(\d[\d.,]*)', r'((?:[kKMGT]i?)?B|bytes)'
+DOWNLOAD_TOLD = re.compile(r'CALLAS_DOWNLOAD (\d+) (\d+) (\d+)$')  # From the helpers of the Central: done, total and speed.
+PACMAN_BAR = re.compile(rf'\s*(.+?)\s+{NUMBER}\s+{UNIT}\s+{NUMBER}\s+{UNIT}/s\s+\S+\s+\[[^]]*\]\s+(\d+)%')
+ANY_BAR = re.compile(r'\[[-#=>oC .]{5,}\]\s*(\d+)%\s*$')
+FLATPAK_ROW = re.compile(rf'\s*(\d+)\.\s.*\s{NUMBER}[\s?]{UNIT}(?:\s*\(.*\))?\s*$')
+FLATPAK_BAR = re.compile(r'\S+(?: (\d+)/(\d+))?(?:…|\?|\.\.\.)\s.*?(\d+)%')
+SPEED = re.compile(rf'{NUMBER}[\s?]?{UNIT}/s')
+DOWNLOAD_SIZE = re.compile(rf'(?:Total Download Size|Tamanho total (?:de|do) download|Total download size|Need to download|Need to get|'
+                           rf'É preciso (?:baixar|obter))\s*:?\s*{NUMBER}\s*{UNIT}?', re.IGNORECASE)
+PACKAGE_STEP = re.compile(r'\(\s*(\d+)/(\d+)\)\s')
+
+
+class Progress:
+    """How far an operation is, from what the program prints and, when it says nothing, from the network."""
+    POINTS = 60  # One reading per second in the small graph.
+
+    def __init__(self):
+        self.stage = ''
+        self.speed = self.peak = 0
+        self.speeds = []
+        self.told = -10.0  # When the program itself last said the speed.
+        self.network = self.moment = None
+        self.package_line = ''
+        self.next_stage()
+
+    def next_stage(self):
+        self.percent, self.done, self.total, self.about = None, 0, 0, False
+        self.downloading, self.parts, self.counting = False, {}, False
+
+    def say(self, speed):
+        self.told, self.speed = time.monotonic(), speed
+        self.peak = max(self.peak, speed)
+
+    def line(self, text):
+        """True for what only moves a bar, which the saved text does not need."""
+        found = DOWNLOAD_TOLD.match(text)
+        if found:
+            self.done, self.total, speed = map(int, found.groups())
+            self.percent = min(100, self.done * 100 // self.total) if self.total else None
+            self.downloading, self.about = True, False
+            self.say(speed)
+            return True
+        found = PACMAN_BAR.match(text)
+        if found:
+            name, number, unit, speed, speed_unit, percent = found.groups()
+            whole = name.startswith('Total (')
+            self.counting = self.counting or whole
+            if whole or not self.counting:
+                # Without the size of everything, each file is told by itself.
+                self.done, self.percent, self.downloading, self.about = amount(number, unit), int(percent), True, False
+                if self.total: self.percent = min(100, int(self.done * 100 / self.total))
+                self.say(amount(speed, speed_unit))
+            return True
+        found = ANY_BAR.search(text)
+        if found:
+            step = PACKAGE_STEP.match(text)
+            if step: self.package(step)
+            self.stage = progress_state(text)[0] or self.stage
+            # One line for each package stays: the history says from it what changed.
+            again, self.package_line = text == self.package_line, text
+            return not step or found[1] != '100' or again
+        found = FLATPAK_BAR.match(text)
+        if found:
+            part, parts, percent = (int(value) if value else 1 for value in found.groups())
+            sizes = [self.parts.get(number, 0) for number in range(1, parts + 1)]
+            self.downloading = True
+            if sum(sizes):
+                self.total, self.about = sum(sizes), True  # Flatpak says up to how much it will download.
+                self.done = sum(sizes[:part - 1]) + sizes[part - 1] * percent / 100
+                self.percent = int(self.done * 100 / self.total)
+            else:
+                self.percent = int(((part - 1) * 100 + percent) / parts)
+            speed = SPEED.search(text)
+            if speed: self.say(amount(*speed.groups()))
+            return True
+        found = FLATPAK_ROW.match(text)
+        if found:
+            if found[1] == '1': self.parts = {}
+            self.parts[int(found[1])] = amount(found[2], found[3])
+            return False
+        found = DOWNLOAD_SIZE.search(text)
+        if found:
+            self.next_stage()
+            self.total, self.downloading = amount(found[1], found[2] or 'B'), True
+            self.about = True  # Until the program says how much arrived, the network of the computer does.
+            return False
+        step = PACKAGE_STEP.match(text)
+        if step:
+            self.package(step)
+        stage, percent = progress_state(text)
+        if '==>' in text:
+            self.next_stage()
+            self.downloading = bool(re.search('baixando|download', text, re.IGNORECASE))
+        elif percent is not None and not self.total:
+            self.percent = percent
+        if stage: self.stage = stage
+        speed = SPEED.search(text)
+        if speed and percent is not None: self.say(amount(*speed.groups()))
+        return False
+
+    def package(self, step):
+        """'(3/12) installing': the download is over, and this is how many packages are ready."""
+        self.next_stage()
+        self.percent = min(100, int(int(step[1]) * 100 / max(1, int(step[2]))))
+
+    def tick(self):
+        """Once a second, while the operation runs."""
+        now = time.monotonic()
+        if self.moment is not None and now - self.moment < .9: return
+        received = network_received()
+        if self.moment is not None:
+            arrived = max(0, received - self.network)
+            if now - self.told > 3:
+                self.speed = arrived / (now - self.moment) if self.downloading else 0
+                if self.speed < 1e5: self.speed = 0  # What any idle computer receives.
+                self.peak = max(self.peak, self.speed)
+                if self.about and self.total and not self.parts:
+                    self.done = min(self.total * .99, self.done + arrived)
+                    self.percent = int(self.done * 100 / self.total)
+            self.speeds = [*self.speeds, self.speed][-self.POINTS:]
+        self.moment, self.network = now, received
+
+    @property
+    def whole_network(self):
+        """The speed is of everything the computer is downloading, not only of this."""
+        return self.speed > 0 and time.monotonic() - self.told > 3
+
+    def remaining(self):
+        recent = [speed for speed in self.speeds[-8:] if speed]
+        if not self.total or not recent or self.done >= self.total: return None
+        return (self.total - self.done) * len(recent) / sum(recent)
+
+    def words(self):
+        """The same in one line: '45% · 3,2 GB de 8,1 GB · 85 MB/s · falta 1 min'."""
+        left = self.remaining()
+        return ' · '.join(filter(None, (
+            f'{self.percent}%' if self.percent is not None else '',
+            f"{size_label(self.done)} de {'até ' if self.parts else ''}{size_label(self.total)}" if self.total else '',
+            speed_label(self.speed) if self.speed else '',
+            f'falta {time_label(left)}' if left and self.speed else '')))
+
+
+class OutputReader:
+    """Splits what a program prints: the bars move the progress, the rest is kept as text."""
+    def __init__(self, progress):
+        self.progress, self.pending, self.last = progress, '', ''
+
+    def feed(self, text):
+        self.pending += ANSI.sub('', text)
+        kept = []
+        while True:
+            end = re.search(r'\r\n|\n|\r(?!$)', self.pending)
+            if not end: break
+            line, self.pending = self.pending[:end.start()], self.pending[end.end():]
+            moving = self.progress.line(line)
+            if moving or end[0] == '\r': continue  # The next text is written over this one.
+            if line.strip(): self.last = line.strip()
+            kept.append(line + '\n')
+        return ''.join(kept)
+
+    def rest(self):
+        """What was left without the end of the line, when the program closes."""
+        text, self.pending = self.pending, ''
+        return '' if not text.strip() or self.progress.line(text) else text
+
+
+def running_downloads(place=None):
+    """What other programs of Callas, like Ultron, are downloading by themselves: [(key, data)]."""
+    place = place or Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/' + str(os.getuid()))) / 'callas-downloads'
+    found = []
+    for path in sorted(place.glob('*.json')):
+        data = read_json_file(path, None)
+        try:
+            data = {'title': str(data['title']), 'text': str(data['text']), 'lines': [str(line) for line in data['lines']],
+                    **{name: float(data[name]) for name in ('done', 'total', 'speed', 'peak', 'updated', 'pid')}}
+            # Closed in the middle, the program leaves the file behind.
+            os.kill(int(data['pid']), 0)
+        except (TypeError, KeyError, ValueError, OSError):
+            continue
+        if time.time() - data['updated'] < 120: found.append((path.stem, data))
+    return found
+
 
 GRAPHICS_PROFILES = {
     'radv': ('RADV · Vulkan AMD', 'vulkan-radeon'),
@@ -1598,6 +1813,13 @@ def write_log(text, category='Aplicativos'):
     return done.returncode == 0
 
 
+def operation_record(title, code, summary, *, cancelled=False, before=''):
+    """The first lines of a record, which the history reads."""
+    result = 'cancelada' if cancelled else 'concluída' if code == 0 else f'não concluída (código {code})'
+    return (f"{version_label()}\nOperação: {title}\nResultado: {result}\nResumo: {' '.join(summary.split())}\n"
+            + (f'Versão anterior: {before}\n' if before else '') + '\n')
+
+
 GLASS_ACTION = 'dolphin-glass'  # What Aparência downloads for a theme, followed in that page.
 # Name and log folder of what runs in the first tab.
 OPERATIONS = {'sistema': ('Atualizar sistema', 'Sistema'), 'flatpaks': ('Atualizar programas', 'Aplicativos'),
@@ -1769,8 +1991,12 @@ class NativeAppsDialog(QDialog):
         self.dismiss.clicked.connect(lambda: self.report(''))
         line.addWidget(self.dismiss)
         activity.addLayout(line)
-        self.progress = QProgressBar(); self.progress.setRange(0, 0); self.progress.setTextVisible(False); self.progress.hide()
+        self.numbers = QLabel(objectName='programText'); self.numbers.setTextFormat(Qt.PlainText); self.numbers.hide()
+        activity.addWidget(self.numbers)
+        self.progress = SmoothBar(); self.progress.setRange(0, 0); self.progress.hide()
         activity.addWidget(self.progress)
+        self.work, self.meter = '', Progress()  # What is running, for the history, and how far it is.
+        self.meter_timer = QTimer(self); self.meter_timer.setInterval(500); self.meter_timer.timeout.connect(self.show_numbers)
         self.details = QPlainTextEdit(); self.details.setReadOnly(True); self.details.setMaximumBlockCount(4000)
         self.details.setFixedHeight(125); self.details.hide(); activity.addWidget(self.details)
         self.activity.hide()
@@ -1821,10 +2047,25 @@ class NativeAppsDialog(QDialog):
         self.details.setVisible(visible)
         self.details_button.setText('Ocultar detalhes' if visible else 'Ver detalhes')
 
-    def begin(self, text):
+    def begin(self, text, title=''):
+        """`title` is how the history calls it."""
+        self.work, self.meter = title or text.rstrip('…'), Progress()
         self.details.clear(); self.show_details(False)
         self.details_button.show()
         self.report(text)
+
+    def show_numbers(self):
+        """How much was downloaded and how fast, under what is being done."""
+        self.meter.tick()
+        words = self.meter.words()
+        self.numbers.setText(words); self.numbers.setVisible(bool(words))
+        self.progress.setRange(0, 0 if self.meter.percent is None else 100)
+        if self.meter.percent is not None: self.progress.setValue(self.meter.percent)
+
+    def keep_record(self, title, code, summary, output):
+        """Leave in the history what has no record of its own."""
+        if not write_log(operation_record(title, code, summary) + output.strip()):
+            self.details.appendPlainText('Não foi possível salvar o log em Documentos.')
 
     def ask(self, title, text, label, callback, refuse='Cancelar'):
         self.ask_options(title, text, ((label, callback), (refuse, lambda: None)))
@@ -2206,7 +2447,7 @@ class NativeAppsDialog(QDialog):
 
     def update_flatpak(self, app):
         if self.busy or self.waiting(): return
-        self.begin(f'Atualizando {app["title"]}…')
+        self.begin(f'Atualizando {app["title"]}…', f'Atualizar {app["title"]}')
 
         def finished(code, output, error):
             if not write_log(f'Atualizar: {app["title"]} | flatpak:{app["id"]}\nCódigo: {code}\n{output}\n{error}'):
@@ -2216,7 +2457,7 @@ class NativeAppsDialog(QDialog):
             self.refresh(message=f'{app["title"]} atualizado.' if not code else
                          f'{app["title"]} não foi atualizado. {lines[-1] if lines else ""}'.strip())
         if PORTABLE or app['scope'] == 'user':
-            self.run_helper(['update', '--' + app['scope'], '--noninteractive', '--assumeyes', 'app/' + app['id']], False,
+            self.run_helper(['update', '--' + app['scope'], '--assumeyes', 'app/' + app['id']], False,
                             finished, helper=shutil.which('flatpak') or '/usr/bin/flatpak', stream=True)
         else:
             self.run_helper(['--update', pwd.getpwuid(os.getuid()).pw_name, 'flatpak:' + app['id']], True, finished)
@@ -2248,7 +2489,7 @@ class NativeAppsDialog(QDialog):
             steps.append(('Codex', [str(Path(__file__).resolve()), '--update-codex-program'], False, '/usr/bin/python3'))
         if not steps:
             self.report('Nada para atualizar aqui.'); return
-        self.begin('')
+        self.begin('', 'Atualizar programas')
         failed = []
 
         def step(index):
@@ -2260,6 +2501,7 @@ class NativeAppsDialog(QDialog):
                 self.refresh(message=result)
                 return
             name, arguments, privileged, helper = steps[index]
+            self.meter = Progress()
             self.report(f'Atualizando {name}… ({index + 1} de {len(steps)})')
 
             def finished(code, output, error):
@@ -2287,7 +2529,7 @@ class NativeAppsDialog(QDialog):
             if not PORTABLE and app.get('removal'): text += '\n\nO Callas OS Update respeita esta escolha.'
             self.ask(f'Desinstalar {app["title"]}?', text, 'Desinstalar', lambda: self.uninstall_program(app, True))
             return
-        self.begin(f'Desinstalando {app["title"]}…')
+        self.begin(f'Desinstalando {app["title"]}…', f'Desinstalar {app["title"]}')
 
         def removed(code, output, error):
             if not write_log(f'Desinstalar: {app["title"]} | {app["id"]}\nCódigo: {code}\n{output}\n{error}'):
@@ -2315,6 +2557,8 @@ class NativeAppsDialog(QDialog):
         text += program_notices(apps)
 
         def ready(code, output, error):
+            last = ((error or output).strip().splitlines() or [''])[-1]
+            self.keep_record('Instalar ' + names, code, last, output + '\n' + error)
             if code:
                 self.show_details(True)
                 self.refresh(message=((error or output).strip().splitlines() or ['A dependência não foi instalada.'])[-1])
@@ -2322,7 +2566,7 @@ class NativeAppsDialog(QDialog):
                 proceed()
 
         def download():
-            self.begin(f'Baixando {names}…')
+            self.begin(f'Baixando {names}…', 'Instalar ' + names)
             self.run_helper(['--dependencies', *missing], False, ready, helper=EXTRAS_HELPER, stream=True)
 
         controller = getattr(self, 'controller', None)
@@ -2360,7 +2604,7 @@ class NativeAppsDialog(QDialog):
                 return
             self.ask(title + '?', text, action, lambda: self.change_program(app, action, confirmed=True))
             return
-        self.begin({'Atualizar': 'Atualizando ', 'Aplicar': 'Aplicando '}.get(action, 'Instalando ') + app['title'] + '…')
+        self.begin({'Atualizar': 'Atualizando ', 'Aplicar': 'Aplicando '}.get(action, 'Instalando ') + app['title'] + '…', title)
 
         def finished(code, output, error):
             summary = (error or output).strip().splitlines()
@@ -2370,6 +2614,7 @@ class NativeAppsDialog(QDialog):
                 message = f'{title}: {summary[-1]}' if summary else title + ' falhou.'
             else:
                 message = (output.strip().splitlines() or [title + ' concluído.'])[-1]
+            self.keep_record(title, code, message, output + '\n' + error)
             if code: self.show_details(True)
             self.refresh(message=message)
 
@@ -2394,6 +2639,8 @@ class NativeAppsDialog(QDialog):
                        self.uninstall_button): widget.setEnabled(not busy)
         self.dismiss.setVisible(not busy)
         self.progress.setVisible(busy)
+        if busy: self.meter_timer.start()
+        else: self.meter_timer.stop(); self.numbers.hide()
         if not busy: self.set_catalog_controls()
         self.selection_changed()
         for page in self.config_pages.values(): page.setEnabled(not busy)
@@ -2426,29 +2673,62 @@ class NativeAppsDialog(QDialog):
             self.set_catalog_controls()
         else:
             self.set_busy(True)
-        output = bytearray(); error = bytearray(); finished_once = False
+        output = []; error = []; finished_once = False
         env = QProcessEnvironment.systemEnvironment(); env.remove('CALLAS_KERNEL_UPDATE_CONTEXT')
         env.insert('PYTHONUNBUFFERED', '1')
+        env.insert('CALLAS_PROGRESS', '1')
         env.insert('SUDO_ASKPASS', str(Path(__file__).resolve().with_name('callas-update-askpass')))
         process.setProcessEnvironment(env)
+        shown = privileged or stream
+        master = slave = notifier = None
+        if shown:
+            # In a terminal, pacman and Flatpak say how much arrived and how fast.
+            env.insert('TERM', 'xterm'); env.insert('COLUMNS', '120')
+            process.setProcessEnvironment(env)
+            try:
+                master, slave = pty.openpty()
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 120, 0, 0))
+                os.set_blocking(master, False)
+                process.setStandardOutputFile(os.ttyname(slave))
+            except OSError: pass
+        decoders = {id(kept): codecs.getincrementaldecoder('utf-8')('replace') for kept in (output, error)}
+        readers = {id(kept): OutputReader(self.meter) for kept in (output, error)}
+
+        def take(kept, data, last=False):
+            text = decoders[id(kept)].decode(data, last)
+            if shown:
+                text = readers[id(kept)].feed(text) + (readers[id(kept)].rest() if last else '')
+                self.details.moveCursor(QTextCursor.MoveOperation.End); self.details.insertPlainText(text)
+            kept.append(text)
+
         def read_stdout():
-            data = bytes(process.readAllStandardOutput()); output.extend(data)
-            if privileged or stream: self.details.insertPlainText(data.decode('utf-8', 'replace'))
-        def read_stderr():
-            data = bytes(process.readAllStandardError()); error.extend(data)
-            if privileged or stream: self.details.insertPlainText(data.decode('utf-8', 'replace'))
+            data = bytes(process.readAllStandardOutput())
+            while master is not None:
+                try: piece = os.read(master, 65536)
+                except OSError: break  # Nothing more for now.
+                if not piece: break
+                data += piece
+            take(output, data)
+        def read_stderr(): take(error, bytes(process.readAllStandardError()))
         process.readyReadStandardOutput.connect(read_stdout); process.readyReadStandardError.connect(read_stderr)
+        if master is not None:
+            notifier = QSocketNotifier(master, QSocketNotifier.Read, self)
+            notifier.activated.connect(lambda *_: read_stdout())
         def finished(code, *_):
             nonlocal finished_once
             if finished_once: return
             finished_once = True; read_stdout(); read_stderr()
+            if notifier is not None: notifier.setEnabled(False); notifier.deleteLater()
+            for end in (master, slave):
+                if end is not None: os.close(end)
+            for kept in (output, error): take(kept, b'', True)
             self.process = None
             process.deleteLater()
             if background:
                 self.set_catalog_controls()
             else:
                 self.set_busy(False)
-            callback(code, output.decode('utf-8', 'replace'), error.decode('utf-8', 'replace'))
+            callback(code, ''.join(output), ''.join(error))
         process.finished.connect(finished)
         process.errorOccurred.connect(lambda value: finished(1) if value == QProcess.FailedToStart else None)
         argv = helper_command(helper, *args)
@@ -2474,6 +2754,7 @@ class NativeAppsDialog(QDialog):
 
     def refresh(self, *_, message=''):
         if self.busy: return
+        if message: self.work = ''  # It ended, and its record is saved.
         if self.process is not None:
             self.refresh_pending = True
             return
@@ -2567,7 +2848,8 @@ class NativeAppsDialog(QDialog):
                      text + notices, 'Sim' if notices else 'Instalar', lambda: self.install_apps(selected, True),
                      'Não' if notices else 'Cancelar')
             return
-        self.begin('Instalando ' + (selected[0]['title'] if len(selected) == 1 else f'{len(selected)} programas') + '…')
+        what = selected[0]['title'] if len(selected) == 1 else f'{len(selected)} programas'
+        self.begin(f'Instalando {what}…', 'Instalar ' + what)
         def installed(code, output, error):
             if not write_log('Restaurar: ' + ', '.join(ids) + f'\nCódigo: {code}\n' + output + '\n' + error):
                 self.details.appendPlainText('Não foi possível salvar o log em Documentos.')
@@ -3025,6 +3307,7 @@ CENTRAL_STYLE = '''
         border: 1px solid palette(mid);
         border-radius: 14px; }
     QLabel#panelTitle { font-size: 19px; font-weight: 680; }
+    QLabel#bigPercent { font-size: 34px; font-weight: 700; color: #91e3ff; }
     QScrollArea#readingArea, QWidget#noteSheet { background: transparent; }
     QFrame#noteCard { background: #0f1317; border: 1px solid #23272b; border-radius: 11px; }
     QLabel#noteLead { font-size: 15px; color: #dbe4ee; }
@@ -4869,7 +5152,7 @@ class AppearancePage(HelperPage):
         if state == 'running':
             waiting = not window.details.toPlainText().strip() and not window.cancelling
             self.progress.tell(state, window.live_title, WAITING_TEXT if waiting else
-                               window.stage.text().replace(' atualizações', ' o Kvantum, que faz o vidro'),
+                               ' · '.join(filter(None, (window.stage.text().replace(' atualizações', ' o Kvantum, que faz o vidro'), window.progress.words()))),
                                window.bar.value() if window.bar.maximum() else None,
                                cancellable=can_cancel(window.action) and not window.cancelling)
         else:
@@ -5387,6 +5670,71 @@ class SmoothBar(QProgressBar):
         draw_progress(QPainter(self), QRectF(self.rect()), self.value() if self.maximum() else None)
 
 
+class SpeedGraph(QWidget):
+    """The last minute of the download, like the one in Steam."""
+    def __init__(self):
+        super().__init__()
+        self.speeds = []
+        self.setMinimumWidth(90); self.setFixedHeight(46)
+        self.setAccessibleName('Velocidade no último minuto')
+
+    def show_speeds(self, speeds):
+        self.speeds = list(speeds)
+        self.update()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing); painter.setPen(Qt.NoPen)
+        top, count = max([*self.speeds, 1e6]), Progress.POINTS
+        width = self.width() / count
+        for index, speed in enumerate(self.speeds):
+            height = max(1.5, (self.height() - 2) * speed / top)
+            left = self.width() - (len(self.speeds) - index) * width
+            color = QColor('#57cff4'); color.setAlpha(90 + 140 * (index + 1) // len(self.speeds))
+            painter.setBrush(color)
+            painter.drawRoundedRect(QRectF(left + .6, self.height() - height, max(1, width - 1.2), height), 1, 1)
+
+
+class DownloadPanel(QWidget):
+    """How much arrived, how fast and how long is left, with the graph of the last minute."""
+    def __init__(self):
+        super().__init__()
+        row = QHBoxLayout(self); row.setContentsMargins(0, 2, 0, 4)
+        self.percent = QLabel('', objectName='bigPercent')
+        row.addWidget(self.percent, alignment=Qt.AlignVCenter)
+        self.facts = {}
+        for name in ('speed', 'done', 'left'):
+            column = QVBoxLayout(); column.setSpacing(1)
+            title, value = QLabel('', objectName='meterTitle'), QLabel('', objectName='meterValue')
+            column.addStretch(); column.addWidget(title); column.addWidget(value); column.addStretch()
+            row.addLayout(column)
+            self.facts[name] = title, value
+        self.graph = SpeedGraph()
+        row.addWidget(self.graph, 1, alignment=Qt.AlignVCenter)
+        row.addStretch()
+        # In a small window the numbers stay whole, and what gives way is the graph.
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.hide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.layout().setSpacing(26 if self.width() >= 560 else 14)
+
+    def show_progress(self, progress):
+        left = progress.remaining()
+        peak = f' · máx. {speed_label(progress.peak)}' if progress.peak and self.width() >= 560 else ''
+        for name, title, value in (
+                ('speed', ('Internet do PC' if progress.whole_network else 'Velocidade') + peak, speed_label(progress.speed) if progress.downloading or progress.speed else ''),
+                ('done', 'Baixado', f"{size_label(progress.done)} de {'até ' if progress.parts else ''}{size_label(progress.total)}" if progress.total else ''),
+                ('left', 'Falta', time_label(left) if left and progress.speed else '')):
+            for label, text in zip(self.facts[name], (title, value)):
+                label.setText(text); label.setVisible(bool(value))
+        self.percent.setText(f'{progress.percent}%'); self.percent.setVisible(progress.percent is not None)
+        self.graph.show_speeds(progress.speeds)
+        self.graph.setVisible(any(progress.speeds) and progress.downloading and self.width() >= 560)
+        self.setVisible(progress.percent is not None or progress.speed > 0)
+
+
 STATE_COLORS = {'running': '#91e3ff', 'done': '#7fe0b5', 'failed': '#ff9dac', 'cancelled': '#aeb8c2'}
 
 
@@ -5570,7 +5918,7 @@ def explain_program(record):
     """Installing or removing programs."""
     text, removing = record['text'], record['title'].startswith('Desinstalar')
     done = re.findall(r'^([^$=>:\n][^:\n]{0,60}): (?:instalad|removid)[oa]\b', text, re.MULTILINE)
-    names = list(dict.fromkeys(done)) or [record['title'].split(' ', 1)[1]]
+    names = [name for name in dict.fromkeys(done) if name.strip()] or [record['title'].split(' ', 1)[1]]
     items = [simple_note(name, 'Saiu do computador.' if removing else 'Instalado e pronto para usar.') for name in names]
     if 'flatpak ' in text: items.append(simple_note('Tipo do programa', 'Flatpak, que vem separado do sistema.'))
     if 'Dados pessoais preservados' in text:
@@ -5678,17 +6026,24 @@ def explain_maintenance(text):
             {'heading': 'Máquinas virtuais e ISOs', 'items': machines or [simple_note('', 'Nenhum arquivo encontrado.')]}]
 
 
-HISTORY_KINDS = ('Tudo', 'Atualizações', 'Programas', 'Limpeza', 'Diagnósticos', 'Outros')
+# The filters of the history and what each one keeps.
+HISTORY_KINDS = {'Tudo': '', 'Central': 'As atualizações da própria Central', 'Sistema': 'Atualizações do sistema, kernel, driver e discos',
+                 'Programas': 'Programas atualizados e desinstalados', 'Downloads': 'O que foi baixado e instalado',
+                 'Limpeza': 'Limpezas e pacotes sem uso', 'Diagnósticos': 'Consultas, que não mudam nada', 'Outros': 'O resto'}
+OLD_KIND = 'Antigos'  # Saved before these filters and still waiting for the separation.
+HISTORY_INDEX = '.filtros.json'  # {file: filter} of the old records already separated.
+SYSTEM_FOLDERS = ('Sistema', 'Sistema e Pacman', 'Kernel Linux', 'Driver NVIDIA', 'Seguranca e Firewall', 'Instalacao', 'Manutencao', 'Manutenção')
 
 
 def record_kind(title, folder):
     """In which part of the history an operation goes."""
-    if title.startswith(('Atualizar', 'Reparar Callas OS')): return 'Atualizações'
     if title in ('Limpeza segura', 'Pacotes órfãos'): return 'Limpeza'
     if title.startswith(('Diagnóstico', 'Espaço, backups')) or folder == 'Jogos': return 'Diagnósticos'
-    if title.startswith(('Instalar ', 'Desinstalar ')) or folder in ('Aplicativos', 'AUR'): return 'Programas'
-    if folder in ('Callas OS Update', 'Sistema e Pacman', 'Sistema', 'Central'): return 'Atualizações'
-    return 'Outros'
+    if title in ('Atualizar a Central', 'Atualizar Callas OS', 'Reparar Callas OS') or folder in ('Central', 'Callas OS Update'): return 'Central'
+    if title == 'Atualizar sistema': return 'Sistema'
+    if title.startswith(('Baixar ', 'Instalar ', 'Aplicar ')) or title in ('Codex', 'Vidro do Dolphin'): return 'Downloads'
+    if title.startswith(('Atualizar ', 'Desinstalar ')) or folder in ('Aplicativos', 'AUR'): return 'Programas'
+    return 'Sistema' if folder in SYSTEM_FOLDERS else 'Outros'
 
 
 def friendly_fact(name, value):
@@ -5721,6 +6076,10 @@ def explain(record, folder):
     if update: return update
     if re.match(r'(?:Desinstalar|Instalar) ', record['title']):
         return summary, explain_program(record)
+    arrived = re.findall(r'^(Recebido da internet|Maior velocidade|Tempo total): (.+)$', text, re.MULTILINE)
+    if arrived:
+        steps = [simple_note('', line) for line in re.findall(r'^==> (.+)$', text, re.MULTILINE)]
+        return summary, [{'heading': 'O download', 'facts': arrived, 'items': []}, *([{'heading': 'O que foi baixado', 'items': steps}] if steps else [])]
     blocks = text_blocks(text)
     sections = []
     for kind, value in blocks:
@@ -5739,7 +6098,7 @@ def read_record(path):
     with path.open('rb') as stream:
         text = stream.read(2 * 1024**2).decode('utf-8', errors='replace')
     head, body = [], text
-    while body.startswith(('Encerrado em: ', 'Callas OS | ', 'Central Callas OS ', 'Operação: ', 'Resultado: ', 'Resumo: ', 'Versão anterior: ')):
+    while body.startswith(('Encerrado em: ', 'Versão instalada ', 'Callas OS | ', 'Central Callas OS ', 'Operação: ', 'Resultado: ', 'Resumo: ', 'Versão anterior: ', 'Histórico: ')):
         line, _, body = body.partition('\n')
         head.append(line)
     fields = dict(line.split(': ', 1) for line in head if ': ' in line)
@@ -5767,12 +6126,60 @@ def read_record(path):
         elif title: state = 'done'
         freed = re.search(r'^Limpeza segura concluída\. ([^\n]+?\.) ', body, re.MULTILINE)
         if freed: summary = freed[1]
-    saved = path.stat().st_mtime
+    saved = record_moment(path, path.stat().st_mtime)
     moment = time.localtime(saved)
-    return {'title': title or FOLDER_NAMES.get(path.parent.name, path.parent.name), 'state': state, 'summary': summary, 'text': body.strip(),
+    return {'sorted': 'Histórico' in fields, 'title': title or FOLDER_NAMES.get(path.parent.name, path.parent.name), 'state': state, 'summary': summary, 'text': body.strip(),
             'saved': saved, 'previous': fields.get('Versão anterior', ''),
             'when': ('Hoje' if moment[:3] == time.localtime()[:3] else time.strftime('%d/%m' if moment[0] == time.localtime()[0] else '%d/%m/%Y', moment))
             + time.strftime(' às %H:%M', moment)}
+
+
+def record_moment(path, changed):
+    """When it was saved. Copied from the system, a record has another date, and the name keeps the real one."""
+    named = re.search(r'(\d{4}-\d\d-\d\d_\d\dh\d\dm\d\ds)', path.name)
+    try: moment = time.mktime(time.strptime(named[1], '%Y-%m-%d_%Hh%Mm%Ss')) if named else changed
+    except (ValueError, OverflowError): return changed
+    return changed if abs(moment - changed) < 2 else moment
+
+
+def separated_records(folder):
+    """What the separation of the old records decided: {file: filter}."""
+    index = read_json_file(folder / HISTORY_INDEX, {})
+    return {name: kind for name, kind in index.items() if kind in HISTORY_KINDS} if isinstance(index, dict) else {}
+
+
+def shown_kind(record, path, folder, separated):
+    """The filter of one saved record; the old ones wait in their own until someone separates them."""
+    if record['sorted']: return record_kind(record['title'], path.parent.name)
+    return separated.get(str(path.relative_to(folder)), OLD_KIND)
+
+
+def separate_history(arguments, folder=None):
+    """Put the old records in the filters. Nobody calls it alone: only with --aplicar it saves, and no record is touched."""
+    folder = folder or logs_folder()
+    index = folder / HISTORY_INDEX
+    if '--desfazer' in arguments:
+        index.unlink(missing_ok=True)
+        print('Separação desfeita: os registros antigos voltaram para o filtro Antigos.'); return 0
+    separated, groups = separated_records(folder), {}
+    for _saved, path in saved_records(folder, 10**6):
+        try: record = read_record(path)
+        except OSError: continue
+        name = str(path.relative_to(folder))
+        if not record['sorted'] and name not in separated:
+            groups.setdefault(record_kind(record['title'], path.parent.name), []).append((name, record))
+    for kind in HISTORY_KINDS:
+        if kind not in groups: continue
+        print(f'\n{kind}: {len(groups[kind])}')
+        for name, record in groups[kind]: print(f"  {record['when']}  {record['title']}  ({name})")
+    found = {name: kind for kind, records in groups.items() for name, _record in records}
+    if not found: print('Nenhum registro antigo para separar.'); return 0
+    if '--aplicar' not in arguments:
+        print(f'\n{len(found)} registros antigos. Nada foi mudado: para separar, repita com --aplicar.'); return 0
+    draft = index.with_name(HISTORY_INDEX + '.novo')
+    draft.write_text(json.dumps({**separated, **found}, ensure_ascii=False, indent=1), encoding='utf-8')
+    os.replace(draft, index)
+    print(f'\n{len(found)} registros antigos separados. Para voltar atrás: --desfazer.'); return 0
 
 
 def saved_records(folder, limit=40, pattern='*/*.log'):
@@ -5781,7 +6188,7 @@ def saved_records(folder, limit=40, pattern='*/*.log'):
     for path in folder.glob(pattern) if folder.is_dir() else ():
         try:
             if not path.is_symlink():
-                found.append((path.stat().st_mtime, path))
+                found.append((record_moment(path, path.stat().st_mtime), path))
         except OSError:
             continue
     return sorted(found, reverse=True)[:limit]
@@ -5897,6 +6304,8 @@ class OperationView(QWidget):
         self.bar.setRange(0, 100)
         self.bar.hide()
         layout.addWidget(self.bar)
+        self.download = DownloadPanel()
+        layout.addWidget(self.download)
         self.headline = QLabel('', objectName='noteLead')
         self.headline.setTextFormat(Qt.PlainText); self.headline.setWordWrap(True); self.headline.hide()
         layout.addWidget(self.headline)
@@ -5964,6 +6373,15 @@ class OperationView(QWidget):
         self.cancel_button.hide()
         footer.addWidget(self.cancel_button)
         layout.addLayout(footer)
+
+    def show_progress(self, progress):
+        """While it runs; None when it is over."""
+        self.bar.setVisible(progress is not None)
+        if progress is None:
+            self.download.hide(); return
+        self.bar.setRange(0, 0 if progress.percent is None else 100)
+        if progress.percent is not None: self.bar.setValue(progress.percent)
+        self.download.show_progress(progress)
 
     def show_complete(self, visible):
         self.details.setVisible(visible)
@@ -7174,6 +7592,7 @@ class Window(QWidget):
         super().__init__()
         self.active_page = None
         self.programs_page = None
+        self.guests = {}  # What runs outside the operation of this window.
         self.removable = RemovablePrograms(self)
         self.tab_history = ['home']
         self.tab_index = 0
@@ -7184,6 +7603,7 @@ class Window(QWidget):
         self.master = None
         self.notifier = None
         self.decoder = codecs.getincrementaldecoder('utf-8')('replace')
+        self.progress = Progress(); self.reader = OutputReader(self.progress)
         self.before = None
         self.action = None
         self.pending = ''
@@ -7918,14 +8338,13 @@ class Window(QWidget):
         folder.setToolTip('Abre os arquivos salvos em Documentos')
         page_heading(layout, 'Histórico', 'appointment-soon', 'O que a Central já fez neste computador',
                      back=back_button(self.close_activity), action=folder)
-        row = QHBoxLayout(); row.setSpacing(6); layout.addLayout(row)
+        self.history_row = WrappingHeader(); layout.addWidget(self.history_row)
         self.history_kind, self.history_filters = 'Tudo', {}
-        for kind in HISTORY_KINDS:
+        for kind in (*HISTORY_KINDS, OLD_KIND):
             button = self.history_filters[kind] = QPushButton(kind, objectName='filter')
             button.setCheckable(True); button.setChecked(kind == 'Tudo')
+            button.setToolTip({**HISTORY_KINDS, OLD_KIND: 'Registros de antes desta organização'}[kind])
             button.clicked.connect(lambda _checked=False, kind=kind: self.filter_history(kind))
-            row.addWidget(button)
-        row.addStretch()
         body = QHBoxLayout()
         body.setSpacing(12)
         layout.addLayout(body, 1)
@@ -7934,6 +8353,7 @@ class Window(QWidget):
         self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.history_list.setTextElideMode(Qt.ElideRight)
         self.history_list.currentItemChanged.connect(self.show_record)
+        self.history_list.setMinimumWidth(160)
         body.addWidget(self.history_list, 2)
         card = QFrame(objectName='card')
         inside = QVBoxLayout(card)
@@ -7941,8 +8361,8 @@ class Window(QWidget):
         self.operation_views = QStackedWidget()
         inside.addWidget(self.operation_views)
         body.addWidget(card, 5)
-        self.live, self.record = OperationView(), OperationView()
-        for view in (self.live, self.record):
+        self.live, self.record, self.guest = OperationView(), OperationView(), OperationView()
+        for view in (self.live, self.record, self.guest):
             self.operation_views.addWidget(view)
         # The running operation, used by start, read_output and poll.
         for name in ('stage', 'status', 'bar', 'details', 'input_row', 'response', 'restart_panel'):
@@ -7954,14 +8374,19 @@ class Window(QWidget):
         self.live.cancel_button.clicked.connect(self.cancel_operation)
         self.live.choice.clicked.connect(lambda: self.start('orphans', remove=self.unused))
         self.unused = self.removing = ()
+        self.guest_meters, self.read_before = {}, {}
+        self.history_filters[OLD_KIND].hide()
+        self.guest_timer = QTimer(self); self.guest_timer.setInterval(1000); self.guest_timer.timeout.connect(self.follow_guests)
+        self.guest_timer.start()
         self.appearance_told = False
         self.from_top = False  # An update started by the button of the window, not by a tool.
 
     def live_kind(self):
-        return record_kind(self.live_title, OPERATIONS.get(self.action, ('', ''))[1])
+        return record_kind(self.live_title, OPERATIONS.get(self.action, ('', 'Manutenção'))[1])
 
     def open_history(self, *_):
         """The person opened it: everything, unless something is running now."""
+        self.follow_guests()
         self.show_activity(followed=self.process is not None)
 
     def show_activity(self, *, followed=True):
@@ -7985,30 +8410,104 @@ class Window(QWidget):
         for name, button in self.history_filters.items(): button.setChecked(name == kind)
         self.fill_history()
 
-    def fill_history(self):
+    def running_guests(self):
+        """What runs outside the operation of this window: the page Programas and the downloads of Ultron."""
+        found = {}
+        page = self.programs_page
+        if page is not None and page.busy and page.work:
+            found['programas'] = {'title': page.work, 'status': page.status.text(), 'text': page.details.toPlainText(), 'progress': page.meter}
+        for key, data in running_downloads():
+            progress = self.guest_meters.setdefault(key, Progress())
+            progress.downloading, progress.done, progress.total, progress.peak = True, data['done'], data['total'], data['peak']
+            progress.percent = min(99, int(data['done'] * 100 / data['total'])) if data['total'] else None
+            progress.say(data['speed'])
+            progress.speeds = [*progress.speeds, data['speed']][-Progress.POINTS:]
+            found['download:' + key] = {'title': data['title'], 'status': data['text'], 'text': '\n'.join('==> ' + line for line in data['lines']),
+                                        'progress': progress}
+        self.guest_meters = {key: meter for key, meter in self.guest_meters.items() if 'download:' + key in found}
+        return found
+
+    def follow_guests(self):
+        """Once a second: the list changes only when something begins or ends, and the bar all the time."""
+        if not self.isVisible(): return
+        before, self.guests = self.guests, self.running_guests()
+        changed = {key: guest['title'] for key, guest in before.items()} != {key: guest['title'] for key, guest in self.guests.items()}
+        if changed: self.fit_navigation()
+        if self.pages.currentWidget() is not self.activity_page: return
+        item = self.history_list.currentItem()
+        chosen = item.data(Qt.UserRole) if item is not None else ''
+        if changed:
+            ended = chosen in before and chosen not in self.guests
+            # Whoever is reading an older record stays there; from the top of the list, the new download comes forward.
+            self.fill_history(None if ended or self.history_list.currentRow() < 1 else chosen)
+        elif chosen in self.guests:
+            self.show_guest(chosen)
+        for row in range(self.history_list.count()):
+            item = self.history_list.item(row)
+            guest = self.guests.get(item.data(Qt.UserRole))
+            if guest: item.setText(f"{guest['title']}\n{self.guest_words(guest)}")
+
+    @staticmethod
+    def guest_words(guest):
+        progress = guest['progress']
+        return ' · '.join(filter(None, ('Em andamento', f'{progress.percent}%' if progress.percent is not None else '',
+                                        speed_label(progress.speed) if progress.speed else '')))
+
+    def show_guest(self, key):
+        guest, view = self.guests[key], self.guest
+        view.stage.setText(guest['title']); view.status.setText(guest['status'])
+        view.show_progress(guest['progress'])
+        if view.details.toPlainText() != guest['text'].rstrip('\n') or not view.details.toPlainText():
+            view.details.setPlainText(guest['text'].rstrip('\n')); view.refresh()
+            view.details.moveCursor(QTextCursor.MoveOperation.End)
+        if self.operation_views.currentWidget() is not view:
+            view.show_complete(False); self.operation_views.setCurrentWidget(view)
+
+    def known_record(self, path):
+        """The same file is not read again every time the list is filled."""
+        info = path.stat()
+        key = str(path), info.st_mtime_ns, info.st_size, time.localtime()[:3]
+        if key not in self.read_before:
+            self.read_before[key] = {name: value for name, value in read_record(path).items() if name != 'text'}
+        return self.read_before[key]
+
+    def fill_history(self, chosen=None):
+        """`chosen` keeps the person in the record they are reading, when it is still in the list."""
         if self.history_folder is None:
             self.history_folder = logs_folder()
+        records, separated, now = [], separated_records(self.history_folder), {}
+        for saved, path in saved_records(self.history_folder, 700):
+            try: record = self.known_record(path)
+            except OSError: continue
+            records.append((saved, path, record, shown_kind(record, path, self.history_folder, separated)))
+        waiting = any(kind == OLD_KIND for *_rest, kind in records)
+        self.history_filters[OLD_KIND].setVisible(waiting)
+        if self.history_kind == OLD_KIND and not waiting:
+            self.history_kind = 'Tudo'; self.history_filters['Tudo'].setChecked(True)
         self.history_list.blockSignals(True)
         self.history_list.clear()
         kind = self.history_kind
+        def also(place): return f' · {place}' if kind == 'Tudo' else ''
         if self.live_title and kind in ('Tudo', self.live_kind()):
-            self.add_record(self.live_title, 'Em andamento' if self.live_state == 'running' else 'Agora há pouco',
+            self.add_record(self.live_title, ('Em andamento' if self.live_state == 'running' else 'Agora há pouco') + also(self.live_kind()),
                             self.live_state, None)
+        for key, guest in self.guests.items():
+            if kind in ('Tudo', record_kind(guest['title'], 'Aplicativos')):
+                self.add_record(guest['title'], self.guest_words(guest), 'running', key)
         started, finished = self.live_time
-        for saved, path in saved_records(self.history_folder, 400):
-            if self.history_list.count() >= 40: break
+        for saved, path, record, place in records:
+            if self.history_list.count() >= 80: break
             # The operation of this session is already the first one.
-            if self.live_title and started <= saved <= (finished or time.time()) + 2:
+            if self.live_title and started <= saved <= (finished or time.time()) + 2 and (
+                    record_kind(record['title'], path.parent.name) == self.live_kind()):
                 continue
-            try:
-                record = read_record(path)
-            except OSError:
-                continue
-            if kind in ('Tudo', record_kind(record['title'], path.parent.name)):
-                self.add_record(record['title'], record['when'], record['state'], path)
+            if kind in ('Tudo', place):
+                self.add_record(record['title'], record['when'] + also(place), record['state'], path)
         self.history_list.blockSignals(False)
         if self.history_list.count():
-            self.history_list.setCurrentRow(0)
+            row = next((row for row in range(self.history_list.count())
+                        if chosen is not None and self.history_list.item(row).data(Qt.UserRole) == chosen), 0)
+            self.history_list.blockSignals(True); self.history_list.setCurrentRow(row); self.history_list.blockSignals(False)
             self.show_record(self.history_list.currentItem())
         else:
             self.record.stage.setText('Nada por aqui ainda' if kind == 'Tudo' else f'Nada em {kind}')
@@ -8020,13 +8519,15 @@ class Window(QWidget):
     def add_record(self, title, when, state, path):
         item = QListWidgetItem(state_icon(state), f'{title}\n{when}')
         item.setData(Qt.UserRole, str(path) if path else '')
-        item.setToolTip(title)
+        item.setToolTip(item.text())
         self.history_list.addItem(item)
 
     def show_record(self, item, _previous=None):
         if item is None:
             return
         path = item.data(Qt.UserRole)
+        if path in self.guests:
+            self.show_guest(path); return
         if not path:
             if self.live_state == 'running': self.live.refresh()
             else: self.explain_live()
@@ -8061,12 +8562,14 @@ class Window(QWidget):
         super().resizeEvent(event)
         self.fit_navigation()
         self.place_live()
+        filters = list(self.history_filters.values())
+        self.history_row.arrange(self.width() - 52, filters[:5], filters[5:], [])
 
     def fit_navigation(self):
         """In a small window these buttons get shorter."""
         wide = self.width() >= 830
         self.gear.setText('Configurações' if wide else '')
-        self.history_button.setText(('Em andamento' if self.process is not None else 'Histórico') if wide else '')
+        self.history_button.setText(('Em andamento' if self.process is not None or self.guests else 'Histórico') if wide else '')
         self.update_button.setText(('Central pausada' if wide else 'Pausada') if self.paused_until else
                                    'Atualizar' if not wide else self.published_label if self.published else 'Procurar atualização')
         for layout in (self.strip.layout(), self.titlebar.layout()): layout.activate()
@@ -8601,18 +9104,19 @@ class Window(QWidget):
         self.live.show_complete(False); self.live.choice.hide()
         self.removing, self.unused = remove, ()
         self.details.clear(); self.pending = ''; self.decoder.reset()
+        self.progress = Progress(); self.reader = OutputReader(self.progress)
         self.stage.setText(self.live_title if action in ('clean', 'report', 'orphans') else
                            'Preparando as entradas assinadas' if action == 'secure-boot-prepare' else
                            'Preparando o HD500G' if action == 'hd500' else
                            'Preparando o download' if action == GLASS_ACTION else
                            'Preparando atualização' if action != 'games' else 'Preparando diagnóstico')
         self.status.setText('Preparando…' if action == 'central' else WAITING_TEXT)
-        self.bar.setRange(0, 0)
-        self.bar.show()
+        self.live.show_progress(self.progress)
         env = os.environ.copy()
         env['SUDO_ASKPASS'] = str(Path(__file__).resolve().with_name('callas-update-askpass'))
         env['PYTHONUNBUFFERED'] = '1'
         env['TERM'] = 'dumb'
+        env['CALLAS_PROGRESS'] = '1'
         env.pop('CALLAS_KERNEL_UPDATE_CONTEXT', None)
         master, slave = pty.openpty()
         try:
@@ -8664,23 +9168,16 @@ class Window(QWidget):
                 raise
             if not data:
                 self.notifier.setEnabled(False); break
-            text = ANSI.sub('', self.decoder.decode(data)).replace('^C', '').replace('\r\n', '\n').replace('\r', '\n')
-            self.details.moveCursor(self.details.textCursor().MoveOperation.End)
+            text = self.reader.feed(self.decoder.decode(data).replace('^C', ''))
+            self.pending = self.reader.pending
+            self.details.moveCursor(QTextCursor.MoveOperation.End)
             self.details.insertPlainText(text)
-            self.pending += text
-            lines = self.pending.split('\n'); self.pending = lines.pop()[-8192:]
-            for line in lines:
-                stage, percent = progress_state(line)
-                if self.cancelling: continue
-                if stage:
-                    self.stage.setText(stage)
-                    self.bar.setRange(0, 0)
-                if percent is not None:
-                    self.bar.setRange(0, 100); self.bar.setValue(percent)
-                    self.status.setText(f'{percent}% da etapa atual')
-                elif line.strip(): self.status.setText(line.strip().removeprefix('==> ')[-180:])
-            # Prompts often have no terminating newline.
-            if self.pending.strip() and not self.cancelling: self.status.setText(self.pending.strip()[-180:])
+            if not self.cancelling:
+                if self.progress.stage: self.stage.setText(self.progress.stage)
+                self.live.show_progress(self.progress)
+                # Prompts often have no terminating newline.
+                last = self.pending.strip() or self.reader.last
+                if last: self.status.setText(last.removeprefix('==> ')[-180:])
             if self.action == 'orphans':
                 if not self.unused and re.search(r'\[s/N\]\s*:?\s*$', self.pending):
                     # The window never leaves a question waiting: it removes only the same list the person saw.
@@ -8706,13 +9203,17 @@ class Window(QWidget):
     def poll(self):
         if self.process is None: return
         if self.process.poll() is None:
-            percent = self.bar.value() if self.bar.maximum() else None
+            self.progress.tick()
+            if not self.cancelling: self.live.show_progress(self.progress)
             waiting = not self.details.toPlainText().strip()
-            self.sync_tile('running', WAITING_TEXT if waiting and not self.cancelling else self.stage.text(), percent)
+            fast = f' · {speed_label(self.progress.speed)}' if self.progress.speed else ''
+            self.sync_tile('running', WAITING_TEXT if waiting and not self.cancelling else self.stage.text() + fast, self.progress.percent)
             if isinstance(self.active_page, AppearancePage): self.active_page.follow_operation()
             return
         code = self.process.returncode
         self.read_output()
+        self.details.moveCursor(QTextCursor.MoveOperation.End); self.details.insertPlainText(self.reader.rest())
+        self.live.show_progress(None)
         self.timer.stop(); self.notifier.setEnabled(False); self.notifier.deleteLater(); self.notifier = None
         os.close(self.master); self.master = None; self.process = None
         for button in (*self.buttons, self.update_button): button.setEnabled(True)
@@ -8853,10 +9354,7 @@ class Window(QWidget):
         self.live_state = 'cancelled' if self.cancelling else 'done' if code == 0 else 'failed'
         self.fit_navigation()
         if PORTABLE or self.action == 'central':
-            header = (f'{version_label()}\nOperação: {self.live_title}\n'
-                      f"Resultado: {'cancelada' if self.cancelling else 'concluída' if code == 0 else f'não concluída (código {code})'}\n"
-                      f"Resumo: {' '.join(self.status.text().split())}\n"
-                      + (f'Versão anterior: {self.version_before}\n' if self.version_before else '') + '\n')
+            header = operation_record(self.live_title, code, self.status.text(), cancelled=self.cancelling, before=self.version_before)
             if not write_log(header + self.details.toPlainText(), category):
                 self.status.setText(self.status.text() + ' Não foi possível salvar o log em Documentos.')
         self.live_time = (self.live_time[0], time.time())
@@ -9048,4 +9546,5 @@ if __name__ == '__main__':
         except Exception as exc:
             print('Não foi possível instalar Codex: ' + str(exc), file=sys.stderr)
             sys.exit(1)
+    elif '--separar-historico' in sys.argv[1:]: sys.exit(separate_history(sys.argv[1:]))
     else: sys.exit(main())

@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 4.1.5 — 2026-12-29
+
+- **Barra de download nova**: porcentagem, velocidade em MB/s, quanto já baixou, quanto falta e um gráfico do último minuto. Aparece no Histórico, e a aba Programas mostra os mesmos números.
+- **Downloads do Ultron na Central**: a voz imitada e a IA deste computador, pedidas dentro do Ultron, aparecem no Histórico enquanto baixam. Se a internet cair, o download da voz continua de onde parou.
+- **Histórico organizado**: Central, Sistema, Programas, Downloads, Limpeza, Diagnósticos e Outros. Cada registro novo vai direto para o filtro certo.
+- **Nada mais fica de fora**: instalar ou atualizar o Ultron, o Claude, o Codex e os extras agora também deixa registro.
+- **Registros antigos em Antigos**: os de antes desta versão ficam juntos nesse filtro, sem nenhuma mudança neles.
+
 ## 4.1.4 — 2026-12-29
 
 - **Copiar a voz de quem está na call**: silencie os outros no Discord e peça "Ultron, copia a voz do Neto no Discord". Ele responde só para você, junta 15 segundos de fala e coloca a voz no seu microfone. Também fica no menu de vozes, para pedir em silêncio.

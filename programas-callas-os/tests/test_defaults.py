@@ -102,12 +102,11 @@ class DefaultsTests(unittest.TestCase):
                 patch.object(self.helper, 'apps_module') as apps:
             apps.return_value.inventory.return_value = {'native': {'linux': '7'}, 'flatpak': {'org.x.Y': '1'}}
             self.helper.update_one('fixture', 'flatpak:org.x.Y')
-            self.assertEqual(apps.return_value.command.call_args.args[0],
-                             ['/usr/bin/flatpak', 'update', '--system', '--noninteractive', '--assumeyes', '--', 'app/org.x.Y'])
-            apps.return_value.command.reset_mock()
+            apps.return_value.flatpak.assert_called_once_with('update', '--system', '--assumeyes', '--', 'app/org.x.Y')
+            apps.return_value.flatpak.reset_mock()
             for key in ('flatpak:org.not.Here', 'flatpak:--user', 'flatpak:', 'native:linux', 'flatpak'):
                 with self.assertRaises(ValueError): self.helper.update_one('fixture', key)
-            apps.return_value.command.assert_not_called()
+            apps.return_value.flatpak.assert_not_called()
 
     def test_targeted_update_respects_the_catalog_and_uses_only_the_selected_package(self):
         with patch.object(self.helper, 'defaults', return_value=[self.haruna]), \

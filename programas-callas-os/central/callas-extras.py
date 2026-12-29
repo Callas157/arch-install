@@ -9,6 +9,7 @@ import ast
 import contextlib
 import gettext
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -127,6 +128,7 @@ O resto volta sozinho ao instalar o Ultron pela Central.
 Não mude o nome nem o lugar destas pastas. As chaves das IAs não ficam aqui, por segurança.
 '''
 ULTRON_PACKAGE = HERE / 'callas-ultron.tar.gz'
+ULTRON_LIBRARIES, ULTRON_HEARING = 310_000_000, 564_000_000  # what each part downloads
 ULTRON_ENTRY = APPLICATIONS / 'callas-ultron.desktop'
 ULTRON_ICON = DATA / 'icons/hicolor/scalable/apps/callas-ultron.svg'
 ULTRON_AUTOSTART = CONFIG / 'autostart/callas-ultron.desktop'
@@ -190,6 +192,12 @@ def read_json(path, fallback):
         return fallback
 
 
+def tell_download(done, total, speed):
+    """For the bar of the Central. In a terminal nobody asked for this line."""
+    if os.environ.get('CALLAS_PROGRESS'):
+        print(f'CALLAS_DOWNLOAD {int(done)} {int(total)} {int(speed)}', flush=True)
+
+
 def download(url, target, limit=400 * 1024 * 1024, algorithm='sha256'):
     """Save an HTTPS download and return its checksum."""
     request = urllib.request.Request(url, headers={'User-Agent': 'CallasOS-Central'})
@@ -197,12 +205,17 @@ def download(url, target, limit=400 * 1024 * 1024, algorithm='sha256'):
     with urllib.request.urlopen(request, timeout=60) as response, open(target, 'wb') as out:
         if not response.url.startswith('https://'):
             raise RuntimeError('O download saiu de uma conexão segura e foi cancelado.')
+        whole, moment, before = int(response.headers.get('Content-Length') or 0), time.monotonic(), 0
         while block := response.read(1024 * 1024):
             size += len(block)
             if size > limit:
                 raise RuntimeError('O download passou do tamanho esperado.')
             digest.update(block)
             out.write(block)
+            elapsed = time.monotonic() - moment
+            if elapsed >= 1:
+                tell_download(size, whole, (size - before) / elapsed)
+                moment, before = time.monotonic(), size
     return digest.hexdigest()
 
 
@@ -1972,7 +1985,26 @@ def packaged_ultron():
         return ultron_text(package.extractfile('app/callas_ultron/__init__.py').read().decode())
 
 
-def ultron_python(requirements):
+def ultron_meter(folder):
+    """The part of Ultron that measures its own downloads also measures its installation."""
+    spec = importlib.util.spec_from_file_location('callas_ultron_baixados', folder / 'callas_ultron/baixados.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.Download('instalar', 'Ultron', 0, lambda state: tell_download(state.done, state.total, state.speed), publish=False)
+
+
+def measured(meter, size, argv, folders=None, **options):
+    """Like run, telling how much of `size` has arrived."""
+    print('$ ' + ' '.join(map(str, argv)), flush=True)
+    meter.step('', size)
+    result = meter.run(argv, folders, **options)
+    if result.stdout.strip():
+        print(result.stdout.strip(), flush=True)
+    if result.returncode:
+        raise RuntimeError(f'{Path(argv[0]).name} terminou com o código {result.returncode}.')
+
+
+def ultron_python(requirements, meter):
     """Its own Python 3.12: a system update never leaves the voice libraries without a matching version."""
     venv, mark = ULTRON_PROGRAM / '.venv', ULTRON_PROGRAM / '.venv/callas-pronto'
     digest = hashlib.sha256(requirements.read_bytes()).hexdigest()
@@ -1994,8 +2026,9 @@ def ultron_python(requirements):
              '--require-hashes', '-r', str(only)], env=environment)
         uv = scratch + '/uv/bin/uv'
         run([uv, 'venv', '--quiet', '--clear', '--python', '3.12', str(venv)], env=environment)
-        run([uv, 'pip', 'install', '--quiet', '--python', str(venv / 'bin/python'), '--require-hashes', '--only-binary', ':all:',
-             '-r', str(requirements)], env=environment)
+        meter.total += ULTRON_LIBRARIES
+        measured(meter, ULTRON_LIBRARIES, [uv, 'pip', 'install', '--quiet', '--python', str(venv / 'bin/python'), '--require-hashes',
+                                           '--only-binary', ':all:', '-r', str(requirements)], env=environment)
     write(mark, digest)
 
 
@@ -2012,11 +2045,15 @@ def install_ultron():
         models = ULTRON / 'Reconhecimento-de-voz'
         if (ULTRON_OLD / 'modelos').is_dir() and not models.exists():
             shutil.move(ULTRON_OLD / 'modelos', models)
-        ultron_python(Path(scratch) / 'app/requirements.txt')
+        meter = ultron_meter(Path(scratch) / 'app')
+        ready = [models / 'hub' / ('models--Systran--faster-whisper-' + name) for name in ('tiny', 'small')]
+        meter.total = 0 if all(folder.is_dir() for folder in ready) else ULTRON_HEARING
+        ultron_python(Path(scratch) / 'app/requirements.txt', meter)
         new = Path(scratch) / 'app'
         print('==> Preparando o reconhecimento de voz (cerca de 540 MB na primeira vez)', flush=True)
-        run([str(ULTRON_PROGRAM / '.venv/bin/python'), '-m', 'callas_ultron', '--preparar'],
-            env={**os.environ, 'ULTRON_PASTA': str(ULTRON), 'PYTHONPATH': f'{new}:{new}/openultron', 'PYTHONDONTWRITEBYTECODE': '1'})
+        hearing = [str(ULTRON_PROGRAM / '.venv/bin/python'), '-m', 'callas_ultron', '--preparar']
+        measured(meter, ULTRON_HEARING if meter.total not in (0, ULTRON_LIBRARIES) else 0, hearing, ready,
+            env={**os.environ, 'HF_HUB_DISABLE_XET': '1', 'ULTRON_PASTA': str(ULTRON), 'PYTHONPATH': f'{new}:{new}/openultron', 'PYTHONDONTWRITEBYTECODE': '1'})
         replace_folder(new, ULTRON_PROGRAM / 'app')
     write(launcher, f'#!/bin/sh\nexport ULTRON_PASTA="{ULTRON}"\nexport PYTHONPATH="{ULTRON_PROGRAM}/app:{ULTRON_PROGRAM}/app/openultron"\n'
                     f'exec "{ULTRON_PROGRAM}/.venv/bin/python" -m callas_ultron "$@"\n', 0o755)
