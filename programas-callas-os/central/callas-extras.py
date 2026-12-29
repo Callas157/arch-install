@@ -1745,7 +1745,7 @@ NOTICES = {
     'perifericos': 'O ícone fica ao lado do relógio e inicia com o sistema. Funciona com Logitech G733, Attack Shark X6, '
                    'FreeWolf F75 e controle Xbox no receptor USB.' + password(' A senha é pedida para liberar o acesso aos aparelhos.'),
     'ultron': 'Ocupa cerca de 2 GB. Ao abrir, ele pede uma chave gratuita da NVIDIA, que é a IA que responde. '
-              'O que você fala vira texto neste computador; o texto, os arquivos enviados e a foto da tela, quando você pedir, '
+              'O que você fala vira texto neste computador; o texto, os arquivos e registros que ele ler e a foto da tela, quando você pedir, '
               'vão para a NVIDIA. A voz dele usa o serviço da Microsoft.',
     'nvibrant': 'As cores ficam mais vivas na hora e a cada início do sistema. A intensidade é ajustada em Configurar.',
     'discord': 'É a versão oficial do site do Discord, sem Flatpak, para detectar seus jogos. '

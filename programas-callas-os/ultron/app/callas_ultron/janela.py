@@ -32,6 +32,7 @@ STATES = {  # texto, cor da esfera, agitação
 }
 DOING = {'ver_tela': 'Olhando a tela', 'web_search': 'Pesquisando', 'get_weather': 'Vendo o tempo', 'listar_pasta': 'Olhando a pasta',
          'ler_arquivo': 'Lendo o arquivo', 'ouvir_audio': 'Ouvindo o áudio', 'trocar_saida_de_som': 'Trocando o som',
+         'investigar': 'Investigando', 'corrigir_arquivo': 'Preparando a correção', 'mover_som_de_programa': 'Trocando o som',
          'abrir_programa': 'Abrindo', 'abrir_site': 'Abrindo'}
 STYLE = '''
 * { font-size: 14px; color: #eceef5; }
@@ -351,6 +352,15 @@ class Window(QWidget):
         box.addWidget(self.scroll, 1)
         self.progress = QLabel(objectName='pequeno', visible=False, wordWrap=True)
         box.addWidget(self.progress)
+        self.question = QWidget(visible=False)
+        answers = QHBoxLayout(self.question)
+        answers.setContentsMargins(0, 0, 0, 0)
+        for text in ('Sim', 'Não'):
+            button = QPushButton(text, objectName='anexo')
+            button.clicked.connect(lambda _=False, text=text: self.reply(text))
+            answers.addWidget(button)
+        answers.addStretch()
+        box.addWidget(self.question)
         self.chips = QHBoxLayout()
         self.chips.setSpacing(6)
         box.addLayout(self.chips)
@@ -407,6 +417,7 @@ class Window(QWidget):
                 self.set_state(value)
             case 'pessoa':
                 self.busy = True
+                self.question.hide()
                 if value:
                     self.add(value[0], True)
                 self.answer = None
@@ -417,10 +428,12 @@ class Window(QWidget):
             case 'resposta':
                 if self.answer is None:
                     self.answer = self.add('', False)
-                self.answer.setText(value.strip())
+                self.answer.setText(value.replace('```', '').strip())
             case 'fim':
                 self.busy, self.answer = False, None
                 self.show_send()
+            case 'pergunta':
+                self.question.setVisible(bool(value))
             case 'lembrete':
                 self.add(value, False)
                 if not self.isActiveWindow():
@@ -540,6 +553,12 @@ class Window(QWidget):
         self.show_send()
         self.engine.mouth.stop()
         threading.Thread(target=self.engine.ask, args=(text, files, True), daemon=True).start()
+
+    def reply(self, text):
+        if self.engine and not self.busy:
+            self.files = []
+            self.text.setText(text)
+            self.send()
 
     # --- microfone e vozes ---
 

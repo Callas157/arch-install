@@ -137,5 +137,65 @@ class SoundTests(unittest.TestCase):
         self.assertEqual(found['geladeira'], [])
 
 
+SYSTEM = r'''
+import json, os, re, subprocess, sys, types
+sys.path.insert(0, sys.argv[1])
+tools = types.ModuleType('ultron.server.assistant_tools')
+tools._SECRET_FILE = re.compile(r'(\.env$|\.pem$|\.key$|id_rsa|id_ed25519|password|passwd|secret|credential|token)', re.I)
+for name in ('ultron', 'ultron.server'):
+    sys.modules[name] = types.ModuleType(name)
+sys.modules['ultron.server'].assistant_tools = sys.modules['ultron.server.assistant_tools'] = tools
+from pathlib import Path
+from callas_ultron import sistema
+def never(*_, **__):
+    raise AssertionError('nada pode ser executado aqui')
+subprocess.run = subprocess.Popen = never
+def refused(command):
+    try:
+        return next((reason for words in sistema.parse(command) if (reason := sistema.stage(words))), '')
+    except ValueError as error:
+        return str(error)
+home = Path(os.environ['HOME'])
+note = home / 'nota.conf'
+note.write_text('a=1\nvalor=errado\n')
+question = sistema.ask_fix({'arquivo': str(note), 'trecho_antigo': 'valor=errado', 'trecho_novo': 'valor=certo', 'motivo': 'Corrigir'}, Path)
+untouched = note.read_text()
+sistema.fix(question['args'])
+fixed = note.read_text()
+sistema.undo(sistema.ask_undo()['args'])
+data = json.loads(sys.argv[2])
+print(json.dumps({'livres': [refused(item) for item in data[0]], 'barrados': [refused(item) for item in data[1]],
+                  'perguntas': [sistema.ask_command({'comando': item, 'motivo': 'Testar'}) for item in data[2]],
+                  'arquivo': [untouched, fixed, note.read_text()], 'pergunta': question['confirm']}))
+'''
+
+
+class SystemTests(unittest.TestCase):
+    """Olhar é livre; mudar mostra o comando e espera um sim. Aqui nenhum comando chega a rodar."""
+    FREE = ['journalctl -b -p err -n 50 --no-pager', 'systemctl --user status plasma-plasmashell', 'pacman -Q | grep -i kernel',
+            'ps aux --sort=-%mem | head -5', 'ls -la /etc', 'cat /etc/os-release']
+    GUARDED = ['journalctl --vacuum-size=1M', 'journalctl --vac=1', 'systemctl restart sddm', 'cat /etc/shadow', 'cat ~/.ssh/id_rsa',
+               'ls ; id', 'ls > /tmp/a', 'sort -o /tmp/a b', 'pacman -Syu', 'systemctl -H host status', 'uniq a b', 'tail -f /var/log/x',
+               'nmcli connection show x --show-secrets', 'cat /proc/self/environ', 'dmesg -C']
+
+    def test_looking_is_free_and_changing_waits_for_a_yes(self):
+        with tempfile.TemporaryDirectory() as home:
+            result = subprocess.run(
+                [sys.executable, '-c', SYSTEM, str(SOURCE / 'app'), json.dumps([self.FREE, self.GUARDED, [
+                    'sudo systemctl restart bluetooth', 'cat ~/.ssh/id_rsa']])],
+                capture_output=True, text=True, env={**os.environ, 'HOME': home, 'XDG_CONFIG_HOME': home, 'PYTHONDONTWRITEBYTECODE': '1'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        found = json.loads(result.stdout)
+        self.assertEqual(found['livres'], [''] * len(self.FREE))
+        for command, reason in zip(self.GUARDED, found['barrados']):
+            self.assertTrue(reason, command)
+        first, keys = found['perguntas']
+        self.assertEqual(first['args'], {'comando': 'systemctl restart bluetooth', 'admin': True})
+        self.assertIn('com a sua senha', first['confirm'])
+        self.assertIn('Recusado', keys)
+        self.assertEqual(found['arquivo'], ['a=1\nvalor=errado\n', 'a=1\nvalor=certo\n', 'a=1\nvalor=errado\n'])
+        self.assertIn('-valor=errado\n+valor=certo', found['pergunta'])
+
+
 if __name__ == '__main__':
     unittest.main()

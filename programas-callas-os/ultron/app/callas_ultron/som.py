@@ -41,8 +41,8 @@ class Microphone:
 class Player:
     """Toca um trecho e pode ser calado no meio."""
 
-    def __init__(self):
-        self.process = None
+    def __init__(self, output=lambda: ''):
+        self.process, self.output = None, output
 
     def play(self, audio, rate):
         import soundfile
@@ -51,7 +51,9 @@ class Player:
             self.play_file(file.name)
 
     def play_file(self, path):
-        self.process = subprocess.Popen(['paplay', '--client-name=Ultron', '--stream-name=Falando', str(path)],
+        sink = self.output()
+        self.process = subprocess.Popen(['paplay', '--client-name=Ultron', '--stream-name=Falando',
+                                         *(['--device=' + sink] if sink else []), str(path)],
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.process.wait()
 
@@ -153,12 +155,14 @@ def find_output(wanted):
             if len(chosen) > 1 and re.search(r'home ?theat|\bp ?2\b|linha|receiver', words):
                 line = [item for item in chosen if re.search(r'lineout|line out|linha', plain(item['port'] + ' ' + item['title']))]
                 chosen = line or [item for item in chosen if not re.search(r'usb|headset|wireless', plain(item['card'] + item['title']))] or chosen
-            return chosen
-    useful = [word for word in words.split() if len(word) > 2 and word not in ('som', 'audio', 'saida', 'para')]
+            if chosen:
+                return chosen
+    useful = [word for word in words.split() if (len(word) > 2 or word == 'p2') and word not in ('som', 'audio', 'saida', 'para', 'placa', 'mae')]
     return [item for item in options if useful and any(word in plain(item['title']) for word in useful)]
 
 
-def use_output(item):
+def ready(item):
+    """Deixa a saída pronta para receber som, ligando a placa e a porta dela se for preciso."""
     if item['card'] and not item['sink']:
         profile = max(item['profiles'], key=lambda name: item['priority'].get(name, 0))
         pactl('set-card-profile', item['card'], profile)
@@ -172,6 +176,11 @@ def use_output(item):
         raise RuntimeError('Essa saída não apareceu no sistema.')
     if item['port']:
         pactl('set-sink-port', item['sink'], item['port'])
+    return item
+
+
+def use_output(item):
+    item = ready(item)
     pactl('set-default-sink', item['sink'])
     for stream in pactl('list', 'sink-inputs', data=True):  # o que já está tocando vai junto
         try:
@@ -179,6 +188,33 @@ def use_output(item):
         except RuntimeError:
             pass
     return item
+
+
+def playing():
+    """[(número, nome)] de cada programa que tem som aberto agora, sem a fala do Ultron."""
+    found = []
+    for stream in pactl('list', 'sink-inputs', data=True):
+        info = stream.get('properties', {})
+        names = [info.get(key, '') for key in ('application.name', 'application.process.binary', 'media.name', 'node.name', 'application.id')]
+        if info.get('application.name') != 'Ultron':
+            found.append((str(stream['index']), [name for name in names if name]))
+    return found
+
+
+def streams_of(program):
+    words = plain(re.sub(r'^(o|a|os|as) ', '', program.strip(), flags=re.I))
+    return [(number, names) for number, names in playing() if words and any(
+        re.search(rf'\b{re.escape(words)}', plain(name)) for name in names)]
+
+
+def move_program(program, item):
+    """Só o som de um programa muda de lugar; o resto continua onde está."""
+    streams = streams_of(program)
+    if streams:
+        item = ready(item)
+        for number, _ in streams:
+            pactl('move-sink-input', number, item['sink'])
+    return bool(streams)
 
 
 def volume(level=None, change=None, mute=None):

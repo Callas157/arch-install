@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.0.45 — 2026-12-29
+
+- **Ultron muda o som de um programa só**: diga "joga o Spotify na P2" e só ele muda de saída. O resto do som e a voz do Ultron continuam onde estavam. Para ele falar sempre no fone, peça "responde no fone".
+- **Ultron investiga e corrige problemas**: ele olha qualquer pasta e os registros de erro do sistema. Antes de rodar um comando ou mudar um arquivo, mostra o que vai fazer e espera o seu sim. Dá para desfazer a última mudança em arquivo.
+- **Voz do Ultron mais confiável**: quando o serviço de voz não responde, ele tenta de novo na mesma hora.
+
 ## 4.0.44 — 2026-12-29
 
 - **Ultron em Programas**: um assistente de voz com IA, em aplicativo próprio. Chame "Ultron" no microfone e peça: trocar a saída de som, mudar o volume, abrir programas e sites, ver o que está na tela, olhar pastas e ler arquivos. Ele responde falando, em português.

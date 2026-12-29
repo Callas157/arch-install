@@ -16,12 +16,12 @@ from pathlib import Path
 
 import numpy as np
 
-from . import CONFIG, DATA, VOICES, cerebro, ferramentas, som
+from . import CONFIG, DATA, VOICES, cerebro, fala, ferramentas, som
 
 desktop = cerebro.desktop
 log = logging.getLogger('ultron.callas')
 SETTINGS = CONFIG / 'app.json'
-DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.1}
+DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.1}
 PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
@@ -156,7 +156,7 @@ class Mouth:
         self.said = collections.deque(maxlen=8)
         self.words, self.ready = queue.Queue(), queue.Queue(maxsize=2)
         self.making = False
-        self.player = som.Player()
+        self.player = som.Player(app.voice_sink)
         cerebro.ultron_voice.warm()
         threading.Thread(target=self._make, daemon=True, name='ultron-voz').start()
         threading.Thread(target=self._play, daemon=True, name='ultron-boca').start()
@@ -185,7 +185,7 @@ class Mouth:
             if audio is not None:
                 return audio
         try:
-            return cerebro.ultron_voice.synth(text)
+            return fala.synth(text)
         except Exception as error:  # noqa: BLE001 -- sem internet ainda há a voz simples
             log.warning('Voz da internet falhou: %s', type(error).__name__)
         espeak = shutil.which('espeak-ng') or shutil.which('espeak')
@@ -338,7 +338,8 @@ class Engine:
                     if isinstance(piece, dict):
                         self.emit('fazendo', piece)
                         continue
-                    answer, pending = answer + piece, pending + piece
+                    # Um comando ou uma mudança de arquivo se lê na tela; em voz alta vai só a pergunta.
+                    answer, pending = answer + piece, pending + re.sub(r'```.*?```', '', piece, flags=re.S)
                     self.emit('resposta', answer)
                     while found := re.match(r'^([\s\S]*?[.!?…])(\s+)', pending):
                         self.mouth.say(found[1])
@@ -352,6 +353,7 @@ class Engine:
                 self.mouth.say(answer)
             self.history = [*self.history, {'role': 'assistant', 'content': answer.strip() or '...'}][-14:]
             self.emit('fim', answer)
+            self.emit('pergunta', cerebro.brain._DRAFTS.get('callas', {}).get('action', ''))
         if self.state == 'thinking':
             self.set_state('idle' if self.s['listening'] else 'paused')
         return answer
@@ -396,6 +398,21 @@ class Engine:
         with self.model_lock:
             parts, _ = self.models[1].transcribe(audio, language='pt', beam_size=5, vad_filter=True)
             return ' '.join(part.text.strip() for part in parts)
+
+    # --- por onde ele fala ---
+
+    def set_voice_output(self, identity):
+        self.s['saida_voz'] = identity
+        save_settings(self.s)
+
+    def voice_sink(self):
+        """A saída escolhida para a voz, enquanto ela estiver ligada; senão, a do sistema."""
+        if not self.s.get('saida_voz'):
+            return ''
+        try:
+            return next((item['sink'] for item in som.outputs() if item['id'] == self.s['saida_voz'] and item['connected']), '')
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            return ''
 
     # --- vozes ---
 

@@ -15,13 +15,14 @@ from pathlib import Path
 
 from ultron.server import assistant_tools, pc_control
 
-from . import CONFIG, som
+from . import CONFIG, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
 AUDIOS = {'.mp3', '.wav', '.ogg', '.opus', '.m4a', '.flac', '.aac', '.oga', '.webm', '.mp4', '.mkv'}
 TEXTS = {'.txt', '.md', '.csv', '.log', '.json', '.xml', '.html', '.ini', '.conf', '.toml', '.yaml', '.yml', '.srt', '.sh', '.py',
          '.js', '.css', '.desktop'}
+FOLLOW = []  # o que acabou de ser feito com o sim da pessoa, para o Ultron conferir e continuar
 app = None  # o aplicativo: dono das vozes e do reconhecimento de fala
 
 
@@ -40,6 +41,10 @@ _BORROWED = {item['function']['name']: item for item in assistant_tools.TOOLS if
 TOOLS = [
     tool('trocar_saida_de_som', 'Troca por onde o som do computador sai. destino é o que a pessoa disse: home theater, saída P2, '
          'fone, monitor, TV ou o nome do aparelho.', {'destino': 'string'}, ['destino']),
+    tool('mover_som_de_programa', 'Joga só o som de um programa (Spotify, Brave, um jogo) em outra saída; o resto, e a voz do Ultron, '
+         'continuam onde estão. Use sempre que a pessoa citar o programa.', {'programa': 'string', 'destino': 'string'}, ['programa', 'destino']),
+    tool('saida_da_voz', 'Escolhe por onde o próprio Ultron fala, por exemplo sempre no fone. "sistema" volta a seguir a saída do sistema.',
+         {'destino': 'string'}, ['destino']),
     tool('listar_saidas_de_som', 'Lista as saídas de som ligadas e qual está em uso.'),
     tool('nomear_saida_de_som', 'Guarda um apelido para uma saída de som, quando a pessoa ensina qual é qual.',
          {'apelido': 'string', 'saida': 'string'}, ['apelido', 'saida']),
@@ -54,7 +59,7 @@ TOOLS = [
     tool('fechar_programa', 'Fecha um programa aberto (pergunta antes).', {'nome': 'string'}, ['nome']),
     tool('ver_tela', 'Olha a tela do computador e responde uma pergunta sobre ela. monitor só quando a pessoa diz qual: 1 é o '
          'principal, 2 é o outro.', {'pergunta': 'string', 'monitor': 'integer'}, ['pergunta']),
-    tool('listar_pasta', 'Mostra o que há em uma pasta da pessoa (Downloads, Documentos, Músicas...), do mais novo ao mais antigo. '
+    tool('listar_pasta', 'Mostra o que há em uma pasta: Downloads, Documentos, Músicas ou qualquer caminho do sistema, como /etc, do mais novo ao mais antigo. '
          'busca filtra pelo nome.', {'pasta': 'string', 'busca': 'string'}, ['pasta']),
     tool('ler_arquivo', 'Lê um arquivo de texto ou PDF, ou descreve uma imagem.', {'arquivo': 'string', 'pasta': 'string'}, ['arquivo']),
     tool('ouvir_audio', 'Ouve um arquivo de áudio ou vídeo e diz o que é falado nele.', {'arquivo': 'string', 'pasta': 'string'}, ['arquivo']),
@@ -63,6 +68,17 @@ TOOLS = [
     tool('usar_voz', 'Troca a voz com que o Ultron fala: "normal" ou o nome de uma voz já aprendida.', {'nome': 'string'}, ['nome']),
     tool('estado_do_pc', 'Uso de processador, memória e disco, e os programas mais pesados.'),
     tool('area_de_transferencia', 'Lê o texto que a pessoa copiou, só quando ela pergunta sobre ele.'),
+    tool('investigar', 'Roda um comando que só consulta, sem perguntar: journalctl, systemctl status, coredumpctl, pacman -Q, ps, df, '
+         'lspci, dmesg, grep, cat, ls, pactl list... Pode usar "|", sem redirecionar. É o primeiro passo para achar a causa de um problema.',
+         {'comando': 'string'}, ['comando']),
+    tool('executar_comando', 'Roda um comando que muda alguma coisa no sistema. A pessoa vê o comando e diz sim antes. Nunca use sudo: '
+         'marque como_administrador. motivo completa a frase "Para ...", em português simples.',
+         {'comando': 'string', 'motivo': 'string', 'como_administrador': 'boolean'}, ['comando', 'motivo']),
+    tool('corrigir_arquivo', 'Troca um trecho de um arquivo de texto, ou cria um arquivo com trecho_antigo vazio. trecho_antigo precisa ser '
+         'copiado exatamente e aparecer uma vez só: leia o arquivo antes. A pessoa vê a mudança e diz sim. motivo completa "Para ...".',
+         {'arquivo': 'string', 'trecho_antigo': 'string', 'trecho_novo': 'string', 'motivo': 'string'},
+         ['arquivo', 'trecho_antigo', 'trecho_novo', 'motivo']),
+    tool('desfazer_correcao', 'Desfaz a última mudança que o Ultron fez em um arquivo.'),
     tool('bloquear_pc', 'Bloqueia a tela.'),
     tool('energia', 'Suspende, reinicia ou desliga o computador (pergunta antes).',
          {'acao': choice('suspender', 'reiniciar', 'desligar')}, ['acao']),
@@ -162,14 +178,9 @@ _XDG = {'downloads': 'DOWNLOAD', 'transferencias': 'DOWNLOAD', 'documentos': 'DO
 
 
 def allowed(path):
-    """Só pastas da pessoa e discos montados, sem itens ocultos nem arquivos de senha."""
+    """Qualquer lugar do sistema, menos onde ficam senhas e chaves."""
     path = Path(path).expanduser().resolve()
-    home = Path.home().resolve()
-    root = next((base for base in (home, Path('/mnt'), Path('/media'), Path('/run/media'), Path('/var/mnt'))
-                 if path.is_relative_to(base)), None)
-    if root is None or any(part.startswith('.') for part in path.relative_to(root).parts):
-        raise RuntimeError('só olho as suas pastas, e não as ocultas do sistema.')
-    if assistant_tools._SECRET_FILE.search(path.name):
+    if not path.is_absolute() or sistema.secret(path):
         raise RuntimeError('esse arquivo parece guardar senhas ou chaves, então não abro.')
     return path
 
@@ -248,7 +259,10 @@ def find_file(name, folder='', kinds=None):
 def list_folder(name, search=''):
     folder = folder_of(name)
     words = som.plain(search).split()
-    items = [item for item in newest(visible(folder)) if all(word in som.plain(item.name) for word in words)
+    inside = visible(folder)
+    if str(name).startswith(('/', '~')):  # um caminho exato mostra também os itens ocultos
+        inside = list(folder.iterdir())
+    items = [item for item in newest(inside) if all(word in som.plain(item.name) for word in words)
              and not assistant_tools._SECRET_FILE.search(item.name)]
     return {'untrusted': 'nomes de arquivos do computador', 'data': {
         'pasta': str(folder), 'total': len(items),
@@ -357,6 +371,28 @@ def short(title):
     return re.sub(r'\s+', ' ', title.replace('(plugged in)', '')).strip()
 
 
+def move_program(program, wanted):
+    found = som.find_output(wanted)
+    if len(found) != 1:
+        names = '; '.join(short(item['title']) for item in found or [item for item in som.outputs() if item['connected']])
+        return f'Não ficou claro qual saída é {wanted}. As opções são: {names}. Qual delas?'
+    if not som.move_program(program, found[0]):
+        return f'{program} não está com som aberto agora. Dê play nele e me peça de novo.'
+    return f"Pronto, {program} agora toca em {short(found[0]['title'])}."
+
+
+def voice_output(wanted):
+    if re.search(r'sistema|padr[ãa]o|normal|mesma', wanted, re.I):
+        app.set_voice_output('')
+        return 'Certo, volto a falar pela saída do sistema.'
+    found = som.find_output(wanted)
+    if len(found) != 1:
+        names = '; '.join(short(item['title']) for item in found or [item for item in som.outputs() if item['connected']])
+        return f'Não ficou claro qual saída é {wanted}. As opções são: {names}. Qual delas?'
+    app.set_voice_output(found[0]['id'])
+    return f"Certo, agora eu falo sempre em {short(found[0]['title'])}."
+
+
 def media(action):
     method = {'próxima': 'Next', 'anterior': 'Previous', 'parar': 'Stop'}.get(action, 'PlayPause')
     names = [line.split()[0] for line in call(['busctl', '--user', 'list', '--no-legend', '--acquired']).splitlines()
@@ -398,6 +434,10 @@ def run(name, arguments, said):
         case 'listar_saidas_de_som':
             return json.dumps([{'saida': short(item['title']), 'em_uso': item['current']} for item in som.outputs() if item['connected']],
                               ensure_ascii=False)
+        case 'mover_som_de_programa':
+            return move_program(text.get('programa', ''), text.get('destino', ''))
+        case 'saida_da_voz':
+            return voice_output(text.get('destino', ''))
         case 'nomear_saida_de_som':
             found = som.name_output(text.get('apelido', ''), text.get('saida', ''))
             return (f"Guardado: {text.get('apelido')} é {short(found[0]['title'])}." if len(found) == 1 else
@@ -461,6 +501,14 @@ def run(name, arguments, said):
             copied = call(['busctl', '--user', '--json=short', 'call', 'org.kde.klipper', '/klipper', 'org.kde.klipper.klipper',
                            'getClipboardContents'])
             return {'untrusted': 'o texto copiado', 'data': str(json.loads(copied)['data'][0])[:4000]}
+        case 'investigar':
+            return sistema.investigate(text.get('comando', ''))
+        case 'executar_comando':
+            return sistema.ask_command(arguments)
+        case 'corrigir_arquivo':
+            return sistema.ask_fix(arguments, allowed)
+        case 'desfazer_correcao':
+            return sistema.ask_undo()
         case 'bloquear_pc':
             call(['loginctl', 'lock-session'])
             return 'Tela bloqueada.'
@@ -486,6 +534,15 @@ def execute(action, arguments):
         case 'fechar':
             result = pc_control.execute('close_app', {'name': arguments['nome']})
             return 'Fechado.' if result.startswith('Closed') else 'Pedi para fechar, mas ele ainda está aberto.'
+        case 'comando':
+            result, good = sistema.run_command(arguments)
+            FOLLOW.append(f"O comando `{arguments['comando']}` foi aprovado e terminou assim:\n{result}")
+            return 'Rodei o comando.' if good else 'O comando não deu certo.'
+        case 'corrigir':
+            FOLLOW.append(sistema.fix(arguments))
+            return 'Arquivo corrigido.'
+        case 'desfazer':
+            return sistema.undo(arguments)
         case 'tela':
             CONFIG.mkdir(parents=True, exist_ok=True)
             SCREEN_OK.touch()

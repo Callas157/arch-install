@@ -8,7 +8,7 @@ do inglês. Tudo roda em um processo só, sem abrir porta na rede.
 import os
 from pathlib import Path
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'callas-ultron'
 DATA = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share') / 'callas-ultron'
@@ -50,11 +50,8 @@ def save_key(value):
     with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w', encoding='utf-8') as out:
         out.write('\n'.join([*others, *(['NVIDIA_API_KEY=' + value] if value else [])]) + '\n')
     temporary.replace(KEYS)
-    if value:
-        os.environ['NVIDIA_API_KEY'] = value
-    else:
-        os.environ.pop('NVIDIA_API_KEY', None)
 
 
-if key := read_key():
-    os.environ['NVIDIA_API_KEY'] = key
+# Os programas que ele abre e os comandos que roda não herdam nem a chave nem as bibliotecas dele.
+for name in ('NVIDIA_API_KEY', 'PYTHONPATH'):
+    os.environ.pop(name, None)
