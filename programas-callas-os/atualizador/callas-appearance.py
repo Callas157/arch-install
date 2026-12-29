@@ -216,8 +216,8 @@ DOLPHIN_LAUNCHER = Path('/usr/local/libexec/callas-dolphin')
 DOLPHIN_STYLE = Path('/usr/local/lib/callas-os/qt6/plugins/styles/libcallas-dolphin-style.so')
 # KWin only loads an effect built for its exact version, so each KWin update builds it again.
 # A running KWin keeps the code of a name that it has already loaded: a change in the effect needs a new name here.
-DOLPHIN_CORNERS = Path('/usr/lib/qt6/plugins/kwin/effects/plugins/callas-moldura.so')
-OLD_DOLPHIN_CORNERS = DOLPHIN_CORNERS.with_name('callas-cantos.so')
+DOLPHIN_CORNERS = Path('/usr/lib/qt6/plugins/kwin/effects/plugins/callas-moldura-2.so')
+OLD_DOLPHIN_CORNERS = [DOLPHIN_CORNERS.with_name(name) for name in ('callas-cantos.so', 'callas-moldura.so')]
 DOLPHIN_CORNERS_SOURCE = Path('/usr/local/lib/callas-os/callas-dolphin-corners.cpp')
 DOLPHIN_CORNERS_HOOK = Path('/etc/pacman.d/hooks/95-callas-dolphin-corners.hook')
 CHANGE_ICONS = '/usr/lib/plasma-changeicons'
@@ -659,7 +659,8 @@ def build_dolphin_corners(source, target):
                      '-lKF6GuiAddons', *libraries])
             # A new file, never the one that KWin may have open.
             atomic(target, output.read_bytes(), 0o755)
-            target.with_name(OLD_DOLPHIN_CORNERS.name).unlink(missing_ok=True)
+            for old in OLD_DOLPHIN_CORNERS:
+                target.with_name(old.name).unlink(missing_ok=True)
     except (OSError, subprocess.SubprocessError) as error:
         detail = getattr(error, 'stderr', None) or str(error)
         print(f'Dolphin: não foi possível instalar os cantos arredondados ({detail.strip()[-400:]}).', flush=True)
@@ -1358,7 +1359,7 @@ class Session:
         except (OSError, ConfigError, UnicodeError):
             return
         if any(settings.get('Plugins', f'{effect.stem}Enabled', fallback='true').lower() == 'false'
-               for effect in (DOLPHIN_CORNERS, OLD_DOLPHIN_CORNERS)):
+               for effect in (DOLPHIN_CORNERS, *OLD_DOLPHIN_CORNERS)):
             return  # Turned off by hand in KDE.
 
         def effects(method, effect=DOLPHIN_CORNERS):
@@ -1367,7 +1368,8 @@ class Session:
         if 'true' in effects('isEffectLoaded'):
             return
         # The one from an earlier version would dispute the same window.
-        effects('unloadEffect', OLD_DOLPHIN_CORNERS)
+        for old in OLD_DOLPHIN_CORNERS:
+            effects('unloadEffect', old)
         if 'true' not in effects('loadEffect'):
             print('Dolphin: o KWin não carregou os cantos arredondados.', flush=True)
 

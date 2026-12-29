@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.0.27 — 2026-12-28
+
+- **Dolphin sem a linha escura nas bordas**: uma linha fina aparecia por dentro da janela, nos quatro lados e em todos os temas. Era a sombra da janela, que o KDE desenha um pouco por baixo dela: numa janela comum não se vê, mas o vidro deixava aparecer. Agora a sombra fica só do lado de fora. O contorno claro continua, e as outras janelas não mudam.
+
 ## 4.0.26 — 2026-12-28
 
 - **Topo do Dolphin acompanha o tema**: ao trocar de tema, a barra de cima podia continuar com a cor do tema anterior. A causa: o KDE lê o arquivo de cores uma vez só e não percebia a troca. Agora cada tema tem o seu arquivo, e a cor muda na hora, com o Dolphin aberto.

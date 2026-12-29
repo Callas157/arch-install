@@ -2,6 +2,7 @@
 // Breeze squares the corners as soon as a window touches an edge of the screen, and never asks for blur there.
 // KWin clips the contents and the blur by the radius that the decoration reports, but not the titlebar, which Breeze
 // paints with a smaller curve and in several layers that add up. So the titlebar is painted here, in one layer.
+// Breeze also pushes the shadow two pixels under the window, where it shows through the glass as a thin dark line.
 #include <effect/effecthandler.h>
 #include <effect/effectwindow.h>
 #include <scene/decorationitem.h>
@@ -16,6 +17,7 @@
 #include <KDecoration3/Decoration>
 #include <KDecoration3/DecorationButtonGroup>
 #include <KDecoration3/DecorationSettings>
+#include <KDecoration3/DecorationShadow>
 
 #include <QFontMetricsF>
 #include <QPainter>
@@ -25,6 +27,7 @@
 
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace
 {
@@ -45,6 +48,11 @@ struct Frame : KDecoration3::Decoration
             (decoration->*(&Frame::setBorderOutline))(KDecoration3::BorderOutline(outline.thickness(), outline.color(), radius));
         if (decoration->blurRegion() != blur)
             (decoration->*(&Frame::setBlurRegion))(blur);
+    }
+
+    static void cast(KDecoration3::Decoration *decoration, const std::shared_ptr<KDecoration3::DecorationShadow> &shadow)
+    {
+        (decoration->*(&Frame::setShadow))(shadow);
     }
 };
 
@@ -165,8 +173,14 @@ public:
             clear(window);
             if (auto *item = window->windowItem()->decorationItem())
                 item->setVisible(true);
-            if (auto *decoration = window->decoration())
+            if (auto *decoration = window->decoration()) {
+                decoration->disconnect(this);
                 Frame::apply(decoration, KDecoration3::BorderRadius(), QRegion(), decoration->window()->isMaximized());
+                for (const auto &shadow : m_shadows) {
+                    if (shadow.cut == decoration->shadow() && !shadow.source.expired())
+                        Frame::cast(decoration, shadow.source.lock());
+                }
+            }
         }
     }
 
@@ -180,6 +194,13 @@ private:
     {
         std::unique_ptr<Titlebar> titlebar;
         std::unique_ptr<KWin::OutlinedBorderItem> outline;
+    };
+
+    // Breeze shares one shadow among all windows, so Dolphin needs a copy of its own.
+    struct Shadow
+    {
+        std::weak_ptr<KDecoration3::DecorationShadow> source;
+        std::shared_ptr<KDecoration3::DecorationShadow> cut;
     };
 
     static bool isDolphin(KWin::EffectWindow *window)
@@ -218,8 +239,10 @@ private:
         connect(decoration, &KDecoration3::Decoration::borderRadiusChanged, this, again);
         connect(decoration, &KDecoration3::Decoration::borderOutlineChanged, this, again);
         connect(decoration, &KDecoration3::Decoration::opaqueChanged, this, again);
+        connect(decoration, &KDecoration3::Decoration::shadowChanged, this, [this, window] { shade(window); });
         connect(decoration->window(), &KDecoration3::DecoratedWindow::paletteChanged, this, [this, window] { border(window); });
         shape(window);
+        shade(window);
 
         auto *item = window->windowItem();
         if (!item->decorationItem())
@@ -244,6 +267,42 @@ private:
                      QRegion(0, 0, rect.width(), qRound(decoration->borderTop())), false);
         m_busy = false;
         border(window);
+    }
+
+    void shade(KWin::EffectWindow *window)
+    {
+        auto *decoration = window->decoration();
+        if (!decoration || window->isDeleted())
+            return;
+        const auto source = decoration->shadow();
+        if (!source)
+            return;
+        // While the focus fades, Breeze makes a new shadow for each frame.
+        std::erase_if(m_shadows, [&source](const Shadow &shadow) { return shadow.source.expired() && shadow.cut != source; });
+        for (const auto &shadow : m_shadows) {
+            if (shadow.cut == source)
+                return;
+            if (shadow.source.lock() == source) {
+                Frame::cast(decoration, std::shared_ptr(shadow.cut));
+                return;
+            }
+        }
+        QImage image = source->shadow().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        if (image.isNull())
+            return;
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::black);
+        painter.drawRoundedRect(QRectF(image.rect()) - source->padding(), RADIUS, RADIUS);
+        painter.end();
+        const auto cut = std::make_shared<KDecoration3::DecorationShadow>();
+        cut->setPadding(source->padding());
+        cut->setInnerShadowRect(source->innerShadowRect());
+        cut->setShadow(image);
+        m_shadows.push_back({source, cut});
+        Frame::cast(decoration, cut);
     }
 
     void border(KWin::EffectWindow *window)
@@ -274,6 +333,7 @@ private:
     }
 
     std::unordered_map<KWin::EffectWindow *, Glass> m_glass;
+    std::vector<Shadow> m_shadows;
     bool m_busy = false;
 };
 
