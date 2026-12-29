@@ -23,6 +23,7 @@ LUZES = ((0, 'Desligada'), (1, 'Cor fixa'), (5, 'Cor de cada DPI'), (2, 'Respira
          (6, 'Respirar com a cor do DPI'), (3, 'Neon'), (7, 'Arco-íris'))
 TAXAS = ((8, 125), (4, 250), (2, 500), (1, 1000))
 VEZES, ATE_TECLA, SEGURANDO = 0, 1, 2
+VOLTA_MINIMA, PASSOS_DA_VOLTA = 460, 46  # a macro sem parar do programa original no X6 do Callas: 23 cliques de 20 ms
 
 
 def soma(dados):
@@ -70,6 +71,16 @@ class Macro:
 
     def igual(self, outra):
         return (self.pares(), self.modo, self.vezes) == (outra.pares(), outra.modo, outra.vezes)
+
+    def no_mouse(self):
+        """A macro como ela vai para o mouse. Sem parar, a sequência curta vai repetida: ao fim de cada volta o mouse para se
+        houver um botão apertado, e o dedo ainda está no botão que ligou a macro quando a volta só dura um clique."""
+        passos, vezes = [list(passo) for passo in self.passos], self.vezes if self.modo == VEZES else 1
+        if self.modo == ATE_TECLA and passos:
+            volta = sum(max(10, espera) for _, _, espera in passos)
+            passos = [list(passo) for _ in range(max(1, min(PASSOS_DA_VOLTA // len(self.pares()), -(-VOLTA_MINIMA // volta))))
+                      for passo in passos]
+        return Macro(self.nome, passos, self.modo, vezes)
 
     def pares(self):
         saida = []

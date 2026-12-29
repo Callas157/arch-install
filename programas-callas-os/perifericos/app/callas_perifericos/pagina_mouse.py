@@ -13,7 +13,7 @@ from .visual import Chave, Cor, Cores, Desenho, Deslizante, Fluxo, Lista, SemRod
 
 MODOS = ((mouse.ATE_TECLA, 'Sem parar (liga e desliga)'), (mouse.SEGURANDO, 'Enquanto eu segurar o botão'),
          (mouse.VEZES, 'Um número de vezes'))
-EXPLICA = {mouse.ATE_TECLA: 'Um clique no botão {0} começa e outro clique nele para. Apertar outro botão do mouse também pode parar.',
+EXPLICA = {mouse.ATE_TECLA: 'Um clique no botão {0} começa e outro clique nele para. Para escrever quantas vezes, escolha Um número de vezes.',
            mouse.SEGURANDO: 'Repete enquanto o botão {0} estiver apertado e para quando você soltar.',
            mouse.VEZES: 'Cada clique no botão {0} repete a sequência esse número de vezes e para sozinho. O mouse aceita até 255.'}
 
@@ -407,7 +407,7 @@ class EditorMacro(QWidget):
         codigo = self.clique.currentData()
         self.clique.setCurrentIndex(0)
         if codigo:
-            self.atual.passos += [[codigo, True, 30], [codigo, False, 30]]
+            self.atual.passos += [[codigo, True, 10], [codigo, False, 10]]
             self.mudou_passos(len(self.atual.passos) - 1)
 
     # --- gravação pelo teclado ---
@@ -598,7 +598,7 @@ class PaginaMouse(Pagina):
         for posicao, macro in self.guardadas.items():
             if macro is None:
                 continue
-            numero = next((i for i, outra in enumerate(biblioteca) if outra.igual(macro)), None)
+            numero = next((i for i, outra in enumerate(biblioteca) if outra.igual(macro) or outra.no_mouse().igual(macro)), None)
             if numero is None:
                 nome = next((n for n, p in teclas.BOTOES if p == posicao), str(posicao + 1))
                 macro.nome = macro.nome or nome[:20]
@@ -714,7 +714,7 @@ class PaginaMouse(Pagina):
             if tipo == 'codigo':
                 a.definir_botao(posicao, valor)
                 continue
-            macro, guardada = self.macros.macros[valor], self.guardadas.get(posicao)
+            macro, guardada = self.macros.macros[valor].no_mouse(), self.guardadas.get(posicao)
             if guardada is None or not guardada.igual(macro):
                 enviar.append((posicao, macro))
                 a.definir_botao(posicao, (0x12, 0, posicao + 1))

@@ -49,6 +49,9 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
   estava na posição 6 da memória, a do lateral da frente.
 - Repetição da macro, feita pelo próprio mouse (byte 3): `01` repete sem parar até o próximo clique, e é o que o Callas usa em jogos, no
   botão 5; `02`, enquanto o botão estiver apertado; `00`, de 1 a 255 vezes. "Criar clique automático" já monta o clique esquerdo com 10 ms.
+- Macro sem parar com um clique só (20 ms) deu um único clique no mouse do Callas. A do programa original dele tinha a sequência repetida
+  23 vezes (460 ms). Explicação provável: ao fim de cada volta o mouse para se houver um botão apertado, e o dedo ainda está nele. Por isso
+  `Macro.no_mouse` repete a sequência curta antes de gravar; na tela ela continua curta. Falta confirmar no aparelho.
 - Os desenhos são SVG feitos em `desenhos.py`, e a luz deles segue a última lida do aparelho ou escolhida no app (`luzes`, na
   configuração). Desligado, o desenho apaga. Nada é enviado ou lido a mais por causa do desenho.
 - `janela.py` tem a janela e a mesa; `visual.py`, as cores e as peças; `paginas.py`, `pagina_mouse.py` e `pagina_teclado.py`, as páginas.

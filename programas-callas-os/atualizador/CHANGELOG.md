@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.0.33 — 2026-12-29
+
+- **Macro sem parar dava um clique só**: no Attack Shark X6, a repetição sem parar agora é gravada do mesmo jeito que o programa original gravava. Se você já tem uma macro assim, atualize e clique em Aplicar no mouse. A causa provável: a macro era tão curta que terminava com o dedo ainda no botão, e o mouse entendia isso como pedido para parar.
+- **Clique já entra com a menor espera**: ao inserir um clique na macro, a espera vem em 10 ms, sem precisar reduzir na mão.
+
 ## 4.0.32 — 2026-12-29
 
 - **Macro que liga e desliga**: em Macros do Attack Shark X6, Repetir agora começa por Sem parar. Um clique no botão liga e outro desliga, sem limite de vezes. A opção já existia lá embaixo, com um nome que não explicava isso.

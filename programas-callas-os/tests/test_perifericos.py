@@ -904,6 +904,17 @@ class InterfaceTests(unittest.TestCase):
         pacote = macro.pacotes(posicao + 1)[0]
         self.assertEqual((pacote[2], pacote[4]), (8, self.m.ATE_TECLA))  # posição do botão 5 e repetição sem parar
         macro.verificar()
+        # Igual, passo por passo, à que o programa original gravou no mouse do Callas: uma volta de um clique só não se repete.
+        original = self.m.Macro.lida(MACRO, 7)
+        self.assertTrue(macro.igual(original))
+        self.assertTrue(macro.no_mouse().igual(macro))
+        self.assertEqual(len(editor.atual.passos), 2)
+        # Gravada, não fica pendente; a versão curta que já estiver no mouse precisa ser regravada.
+        novos = pagina.recolher()[0]
+        curta = self.m.Macro.de_dados(editor.atual.dados())
+        for guardada, pendente in ((macro, False), (curta, True)):
+            pagina.recebeu((self.m.Ajustes(novos.blocos), {7: guardada}), '')
+            self.assertEqual((len(editor.macros), pagina.tem_mudanca()), (1, pendente))
         editor.modo.setCurrentIndex(editor.modo.findData(self.m.VEZES))
         editor.modo.activated.emit(editor.modo.currentIndex())
         self.assertTrue(editor.vezes.isVisibleTo(editor))
