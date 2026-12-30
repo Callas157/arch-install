@@ -36,7 +36,7 @@ STATES = {  # texto, cor da esfera, agitação
 DOING = {'copiar_minha_voz': 'Preparando a gravação', 'voz_no_microfone': 'Preparando a voz', 'conversar_na_call': 'Entrando na conversa', 'falar_na_call': 'Falando na call', 'ver_tela': 'Olhando a tela', 'web_search': 'Pesquisando', 'get_weather': 'Vendo o tempo', 'listar_pasta': 'Olhando a pasta',
          'ler_arquivo': 'Lendo o arquivo', 'ouvir_audio': 'Ouvindo o áudio', 'trocar_saida_de_som': 'Trocando o som',
          'investigar': 'Investigando', 'corrigir_arquivo': 'Preparando a correção', 'mover_som_de_programa': 'Trocando o som',
-         'abrir_programa': 'Abrindo', 'abrir_site': 'Abrindo'}
+         'programar': 'Começando a programar', 'janela': 'Mexendo nas janelas', 'executar_comando': 'Rodando o comando', 'abrir_programa': 'Abrindo', 'abrir_site': 'Abrindo'}
 STYLE = '''
 * { font-size: 14px; color: #eceef5; }
 #fundo { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #170b10, stop:.45 #0c0d14, stop:1 #090a10); }

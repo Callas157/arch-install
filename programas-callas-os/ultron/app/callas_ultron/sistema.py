@@ -158,9 +158,9 @@ _RISKY = re.compile(
     r'\|\s*(ba|z|fi)?sh\b|/dev/tcp|autostart|\.config/systemd|\.(bash|zsh)?(rc|_profile|profile)\b|<<', re.I)
 
 
-def overwrites(command):
-    """O comando grava em cima de um arquivo que já existe, ou fora da pasta pessoal?"""
-    home = Path.home().resolve()
+def overwrites(command, project=None):
+    """O comando grava em cima de um arquivo que já existe, ou fora da pasta pessoal? Dentro de um projeto, que tem cópia, só o lado de fora conta."""
+    home = project or Path.home().resolve()
     folder = home
     for word, target in re.findall(r'(?:(?:^|[;&|]\s*)(cd)\s+|(?:\d|&)?>>?\|?\s*(?!&\d))("[^"]*"|\'[^\']*\'|[^\s;&|]+)', command):
         path = os.path.expanduser(target.strip('"\'').replace('${HOME}', '~').replace('$HOME', '~'))
@@ -171,7 +171,7 @@ def overwrites(command):
         path = (folder / path).resolve()
         if word:
             folder = path
-        elif not path.is_relative_to(home) or path.exists() or _STARTS.search(str(path)):
+        elif not path.is_relative_to(home) or not project and path.exists() or _STARTS.search(str(path)):
             return True
     return False
 

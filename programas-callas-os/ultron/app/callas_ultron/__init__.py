@@ -89,5 +89,5 @@ def save_key(value, which='NVIDIA_API_KEY'):
 
 
 # Os programas que ele abre e os comandos que roda não herdam nem a chave nem as bibliotecas dele.
-for name in ('NVIDIA_API_KEY', 'GROQ_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'PYTHONPATH', 'ULTRON_PASTA'):
+for name in ('NVIDIA_API_KEY', 'GROQ_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'ZAI_API_KEY', 'PYTHONPATH', 'ULTRON_PASTA'):
     os.environ.pop(name, None)

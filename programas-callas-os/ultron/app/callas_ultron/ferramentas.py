@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ultron.server import assistant_tools, pc_control
 
-from . import CONFIG, FOLDER, VOICES, audio, copia, ias, janelas, sistema, som
+from . import CONFIG, FOLDER, VOICES, audio, copia, ias, janelas, programar, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida-nuvem'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
@@ -107,6 +107,10 @@ TOOLS = [
          'copiado exatamente e aparecer uma vez só: leia o arquivo antes. Uma cópia fica guardada. motivo completa "Para ...".',
          {'arquivo': 'string', 'trecho_antigo': 'string', 'trecho_novo': 'string', 'motivo': 'string'},
          ['arquivo', 'trecho_antigo', 'trecho_novo', 'motivo']),
+    tool('programar', 'Programa por conta própria em uma pasta, do começo ao fim, enquanto a conversa segue: criar um site, um jogo, um script, um aplicativo, ou '
+         'mudar e corrigir um projeto que já existe. "fazer" começa; pedido leva tudo o que a pessoa disse que quer, com detalhes. "situacao", "parar", "abrir" '
+         'mostra o resultado, "desfazer" volta o projeto ao que era. pasta: nome ou caminho; vazio é o último projeto, ou uma nova.',
+         {'acao': choice('fazer', 'situacao', 'parar', 'abrir', 'desfazer'), 'pedido': 'string', 'pasta': 'string'}, ['acao']),
     tool('desfazer_correcao', 'Desfaz a última mudança que o Ultron fez em um arquivo.'),
     tool('bloquear_pc', 'Bloqueia a tela.'),
     tool('energia', 'Suspende, reinicia ou desliga o computador (pergunta antes).',
@@ -657,6 +661,17 @@ def _run(name, arguments, said):
             return sistema.ask_command(arguments, free())
         case 'corrigir_arquivo':
             return sistema.ask_fix(arguments, allowed, free())
+        case 'programar':
+            match text.get('acao'):
+                case 'situacao':
+                    return programar.situation()
+                case 'parar':
+                    return programar.stop()
+                case 'abrir':
+                    return programar.show()
+                case 'desfazer':
+                    return programar.ask_undo()
+            return programar.start(text.get('pedido') or said, text.get('pasta', ''))
         case 'desfazer_correcao':
             return sistema.ask_undo()
         case 'bloquear_pc':
@@ -705,6 +720,8 @@ def execute(action, arguments):
             return 'Arquivo corrigido.'
         case 'desfazer':
             return sistema.undo(arguments)
+        case 'desfazer_projeto':
+            return programar.undo(arguments)
         case 'tela':
             CONFIG.mkdir(parents=True, exist_ok=True)
             SCREEN_OK.touch()

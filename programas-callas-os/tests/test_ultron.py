@@ -766,6 +766,92 @@ class WindowTests(unittest.TestCase):
         self.assertIn('Não há janela', self.janelas.act({'acao': 'fechar', 'programa': 'gimp'}))
 
 
+class ProgrammingTests(unittest.TestCase):
+    """Programar em uma pasta: a IA é de mentira, os arquivos e os comandos são de verdade."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        try:
+            from callas_ultron import ias, programar
+        except ImportError as error:
+            self.skipTest(str(error))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name).resolve()
+        mine = self.home / 'Documentos/Ultron'
+        self.job, self.said, self.asked, self.answers = programar, [], [], []
+
+        def step(who, model, messages, tools):
+            self.asked.append(json.loads(json.dumps(messages)))
+            answer = self.answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return {'role': 'assistant', 'content': '', 'tool_calls': [{'id': f'c{place}', 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(given)}}
+                                                                       for place, (name, given) in enumerate(answer)]}
+        for item in (patch.object(Path, 'home', lambda: self.home), patch.object(programar, 'FOLDER', mine), patch.object(programar, 'PROJECTS', mine / 'Projetos'),
+                     patch.object(programar, 'STATE', mine / 'Projetos/.ultron.json'), patch.object(programar, 'COPIES', mine / 'Projetos/.copias'),
+                     patch.object(programar, 'app', SimpleNamespace(emit=lambda *_: None, tell_later=self.said.append)),
+                     patch.object(ias, 'step', step), patch.object(ias, 'order', lambda hard=False: [('groq', 'x'), ('gemini', 'g'), ('zai', 'z')]),
+                     patch.object(ias, 'usable', lambda who: True), patch.object(ias, 'failed', lambda *_: None), patch.object(ias, 'answered', lambda *_: None)):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def finish(self):
+        for _ in range(200):
+            if not self.job.working() and self.said:
+                return
+            time.sleep(.05)
+        self.fail('não terminou')
+
+    def test_from_the_request_to_the_end_and_back(self):
+        site = self.home / 'Documentos/site'
+        site.mkdir(parents=True)
+        (site / 'index.html').write_text('<h1>antes</h1>')
+        self.answers += [[('ler', {'arquivo': 'index.html'}), ('trocar', {'arquivo': 'index.html', 'antigo': 'antes', 'novo': 'depois'})],
+                         [('escrever', {'arquivo': 'js/a.js', 'conteudo': 'let a = 1'}), ('rodar', {'comando': 'ls js; false'})], [('escrever', {'arquivo': '../fora.txt', 'conteudo': 'x'})],
+                         [('terminar', {'resumo': 'Troquei o título.', 'abrir': 'index.html'})]]
+        self.assertIn('Comecei', self.job.start('muda o título do meu site', 'Site'))
+        self.finish()
+        self.assertEqual(['Troquei o título.'], self.said)
+        self.assertEqual(('<h1>depois</h1>', 'let a = 1'), ((site / 'index.html').read_text(), (site / 'js/a.js').read_text()))
+        results = [item['content'] for item in self.asked[-1] if item['role'] == 'tool']
+        self.assertIn('<h1>antes</h1>', results[0])
+        self.assertIn('código de saída 1\na.js', results[3])
+        self.assertIn('fora do projeto', results[4])
+        self.assertFalse((self.home / 'Documentos/fora.txt').exists())
+        self.job.undo(self.job.ask_undo()['args'])
+        self.assertEqual('<h1>antes</h1>', (site / 'index.html').read_text())
+        self.assertFalse((site / 'js/a.js').exists())
+
+    def test_the_next_ai_continues_the_work(self):
+        import httpx
+        self.answers += [[('escrever', {'arquivo': 'a.txt', 'conteudo': 'oi'})], httpx.ReadTimeout('limite'), [('terminar', {'resumo': 'Pronto.'})]]
+        self.job.start('cria um bloco de notas', '')
+        self.finish()
+        self.assertEqual((3, ['Pronto.']), (len(self.asked), self.said))
+        self.assertEqual('oi', (self.home / 'Documentos/Ultron/Projetos/bloco-notas/a.txt').read_text())
+
+    def test_which_folder(self):
+        (self.home / 'Documentos/Meu Jogo').mkdir(parents=True)
+        self.assertEqual(self.home / 'Documentos/Meu Jogo', self.job.folder_of('meu jogo', 'muda a cor'))
+        self.assertEqual(self.home / 'Documentos/Ultron/Projetos/calculadora', self.job.folder_of('calculadora', 'cria'))
+        for wide in ('~', '~/Documentos', '/etc', '~/.config/x', '~/Documentos/Ultron', '~/Documentos/Ultron/Memoria', '~/Documentos/Ultron/Projetos/.copias/x'):
+            with self.assertRaises(RuntimeError, msg=wide):
+                self.job.folder_of(wide, 'mexe')
+
+    def test_commands_that_never_run(self):
+        job = self.job.Job(self.home / 'Documentos/a', 'x')
+        job.folder.mkdir(parents=True)
+        for command in ('sudo ls', 'git push', 'cat ~/.ssh/id_rsa'):
+            self.assertIn('Recusado', self.job.run_command(job, command), command)
+        with patch.object(self.job, 'box', lambda folder: None):
+            self.assertIn('Recusado', self.job.run_command(job, 'rm -r x'))
+            self.assertIn('Recusado', self.job.run_command(job, 'echo x > ../b'))
+            self.assertIn('42', self.job.run_command(job, 'expr 6 \\* 7'))
+        self.assertLess(len(self.job.run_command(job, 'yes | head -n 200000')), 14000)
+
+
 class GameTests(unittest.TestCase):
     """A IA deste computador e os jogos: o pesado tira ela da placa; o leve e a área de trabalho, não."""
 

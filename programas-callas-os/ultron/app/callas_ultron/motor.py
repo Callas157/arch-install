@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, baixados, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, som, vivo
+from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, baixados, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, programar, som, vivo
 from . import audio as audio_pc
 
 desktop = cerebro.desktop
@@ -508,7 +508,7 @@ class Engine:
         ias.tell = lambda text: emit('aviso', text)
         local.notify = lambda text: emit('andamento', text)
         self.brain = self  # os ouvidos chamam app.brain.ask(texto)
-        ferramentas.app = audio_pc.app = self
+        ferramentas.app = audio_pc.app = programar.app = self
         self.live = vivo.Live(self)
         self.studio = microfone.Studio(self)
         self.call = chamada.Call(self)
@@ -553,6 +553,16 @@ class Engine:
                 self.studio.hush(hush)
             self.state = state
             self.emit('estado', state)
+
+    def tell_later(self, text):
+        """Conta o fim de um trabalho longo, na tela e em voz alta, sem falar por cima de ninguém."""
+        self.emit('lembrete', text)
+        self.history = [*self.history, {'role': 'assistant', 'content': text}][-14:]
+        for _ in range(240):
+            if self.state in ('idle', 'follow', 'paused') and not self.mouth.speaking and not self.live.speaking:
+                break
+            time.sleep(.5)
+        self.mouth.say(text)
 
     def notice(self, text):
         self.emit('aviso', text)

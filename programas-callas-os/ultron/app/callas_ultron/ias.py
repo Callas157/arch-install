@@ -264,6 +264,7 @@ SUBJECTS = (
      r'instal\w+|desinstal\w+|pc|computador|sistema|lent\w+|configur\w+|atualiz\w+|desfa\w+|internet|driver|placa)\b',
      ('investigar', 'corrigir_arquivo', 'executar_comando', 'desfazer_correcao')),
     (r'\b(lembr\w+|alarme|avis\w+|acord\w+|despert\w+|minutos?|horas?|amanh[ãa]|cancel\w+|tarde|noite)\b', ('set_reminder', 'cancel_reminder', 'list_reminders')),
+    (r'\b(program\w*|c[óo]dig\w*|sites?|p[áa]ginas?|jogos?|scripts?|apps?|aplicativ\w+|projet\w+|cri\w+|fa[zç]\w*|desenvolv\w+|bot|abr\w+|par\w+|desfa\w+)\b', ('programar',)),
     (r'\b(c[óo]pias?|backup|guard\w+|salv\w+|hd|disco)\b', ('copia_de_seguranca',)),
 )
 
@@ -361,6 +362,28 @@ def install(brain):
 def dress(who, body):
     extra = PROVIDERS.get(who, {}).get('extra')
     return {**{name: value for name, value in body.items() if name != 'reasoning_effort'}, **extra} if extra else body
+
+
+def unsigned(messages):
+    """Sem o que só a IA anterior entende."""
+    return [{**item, 'tool_calls': [{name: value for name, value in call.items() if name != 'extra_content'} for call in item['tool_calls']]}
+            if item.get('tool_calls') else item for item in messages]
+
+
+def step(who, model, messages, tools):
+    """Uma volta de um trabalho longo: a mensagem inteira, com as ferramentas que ela quer usar."""
+    url, headers, name = target(who, model)
+    body = dress(who, {'model': name, 'messages': tidy(messages), 'tools': tools, 'max_tokens': 16000, 'temperature': .3, 'reasoning_effort': 'medium'})
+    wait = httpx.Timeout(240, connect=6)
+    answer = httpx.post(url, json=body, headers=headers, timeout=wait)
+    if answer.status_code == 400 and body.pop('reasoning_effort', None):
+        answer = httpx.post(url, json=body, headers=headers, timeout=wait)
+    answer.raise_for_status()
+    message = answer.json()['choices'][0]['message']
+    kept = {'role': 'assistant', 'content': re.sub(r'<think>.*?</think>', '', message.get('content') or '', flags=re.S)}
+    if calls := message.get('tool_calls'):
+        kept['tool_calls'] = [{**call, 'id': call.get('id') or f'c{place}', 'type': 'function'} for place, call in enumerate(calls)]
+    return kept
 
 
 def begin():

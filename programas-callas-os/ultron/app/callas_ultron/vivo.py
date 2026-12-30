@@ -470,7 +470,7 @@ class Live:
             self._push(np.concatenate(kept).astype(np.int16).tobytes())
             while True:
                 piece = stream.read(desktop.CHUNK)[0][:, 0]
-                now, speaking = time.monotonic(), self.speaker.speaking
+                now, speaking = time.monotonic(), self.speaker.speaking or app.mouth.speaking  # o aviso de um trabalho pronto usa a outra voz
                 if now - checked > 1:
                     able, checked, turns = self.usable(), now, turns + 1
                     if not turns % 5 and quiet > .5:  # ela pode ter entrado em uma call, ou trocado de fone
