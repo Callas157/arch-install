@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.29 — 2026-12-30
+
+- **Tela ao desligar e reiniciar**: a tela do dragão espera a área de trabalho soltar o vídeo antes de aparecer e fica uns 4 segundos na tela. Antes as duas disputavam a placa de vídeo e só dava para ver piscadas.
+- **Menos piscada no login**: a tela de login usa a mesma resolução e os mesmos Hz que você deixou na área de trabalho, então o monitor não troca de modo quando você entra.
+
 ## 4.2.28 — 2026-12-30
 
 - **Placa-mãe no NekoFetch**: o terminal mostra o nome da sua placa-mãe em cima do processador, na atualização e na instalação limpa.

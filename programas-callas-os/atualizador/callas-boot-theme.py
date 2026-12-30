@@ -1,10 +1,14 @@
 #!/usr/bin/python3
 """Validate Callas entries and order the main kernel, the LTS and diagnostics."""
 import argparse
+import configparser
+import json
 import os
 from pathlib import Path, PurePosixPath
+import pwd
 import re
 import shlex
+import stat
 import tempfile
 
 TRANSITION = '    if [ -f $prefix/themes/callas/loading.cfg ]; then source $prefix/themes/callas/loading.cfg; fi'
@@ -19,6 +23,7 @@ OnFailure=plymouth-quit.service
 Wants=callas-inicio-fim.service
 
 [Service]
+ExecStartPre=-/usr/local/libexec/callas-boot-theme --login-screens
 ExecStartPre=-/bin/sh -c 'plymouth --ping || exit 0; ligado=$$(stat -c %%Y /dev/dri/card* | sort -n | tail -n 1); falta=$$((4 - $$(date +%%s) + $${ligado:-0})); [ $$falta -le 4 ] || falta=4; [ $$falta -le 0 ] || sleep $$falta; plymouth display-message --text=callas-pronto; sleep 1; plymouth deactivate'
 """,
     'systemd/system/callas-inicio-fim.service': """[Unit]
@@ -33,6 +38,14 @@ ExecStart=/bin/sh -c 'n=0; until pgrep -u sddm -f ^/usr/bin/sddm-greeter >/dev/n
 ExecStopPost=-/usr/bin/plymouth quit --retain-splash
 """,
 }
+# Ao desligar, a sessão ainda usa o vídeo por alguns segundos. A tela só entra quando o
+# KWin sai, porque os dois juntos brigam pela placa. Depois fica 4 s: o monitor leva uns
+# 2 s para voltar da troca de modo, e o PC apagava antes disso.
+for _mode in ('poweroff', 'reboot'):
+    HANDOFF[f'systemd/system/plymouth-{_mode}.service.d/10-callas-fim.conf'] = """[Service]
+ExecStartPre=-/bin/sh -c 'n=0; while pgrep -x kwin_wayland >/dev/null && [ $$n -lt 100 ]; do sleep 0.1; n=$$((n+1)); done'
+ExecStartPost=-/usr/bin/sleep 4
+"""
 PLYMOUTH_OLD = '[Daemon]\nTheme=callas\nShowDelay=0\nUseFirmwareBackground=false\n'
 # UseSimpledrm mostra a tela no vídeo do firmware, antes de o driver da GPU carregar.
 PLYMOUTH_CONF = PLYMOUTH_OLD + 'UseSimpledrm=1\n'
@@ -137,6 +150,7 @@ def install_transition(etc):
     for name, content in HANDOFF.items():
         path = etc / name
         path.parent.mkdir(parents=True, exist_ok=True)
+        if path.parent.name.endswith('.d'): path.parent.chmod(0o755)
         if not path.is_file() or path.read_text() != content:
             path.write_text(content)
             path.chmod(0o644)
@@ -147,17 +161,76 @@ def install_transition(etc):
     return changed
 
 
+def align_modes(desktop, login):
+    """Copia só resolução e Hz da área de trabalho para o mesmo monitor no login."""
+    def outputs(config):
+        return [output for group in config if group.get('name') == 'outputs' for output in group['data']]
+
+    def identity(output):
+        return tuple(output.get(key) for key in ('connectorName', 'edidHash', 'edidIdentifier'))
+
+    chosen = {identity(output): output['mode'] for output in outputs(desktop) if output.get('mode')}
+    changed = False
+    for output in outputs(login):
+        mode = chosen.get(identity(output))
+        if mode and output.get('mode') != mode:
+            output['mode'] = mode
+            changed = True
+    return changed
+
+
+def read_config(path, owner):
+    """Lê a configuração do KWin de uma conta, sem seguir link nem aceitar arquivo alheio."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_size > 4 * 1024 * 1024:
+            raise ValueError(f'Configuração de monitores recusada: {path}')
+        return json.loads(stream.read())
+
+
+def login_screens():
+    """O login usa o modo que a última pessoa deixou nos monitores: sem troca, sem piscada."""
+    greeter = pwd.getpwnam('sddm')
+    state = configparser.ConfigParser(interpolation=None)
+    state.read(Path(greeter.pw_dir) / 'state.conf')
+    person = pwd.getpwnam(state.get('Last', 'User'))
+    if person.pw_uid < 1000:
+        raise ValueError('Conta inesperada no último login')
+    desktop = read_config(Path(person.pw_dir) / '.config/kwinoutputconfig.json', person.pw_uid)
+    # A pasta é do greeter; gravar como ele evita que um link leve o root a outro arquivo.
+    os.setgroups([])
+    os.setgid(greeter.pw_gid)
+    os.setuid(greeter.pw_uid)
+    target = Path(greeter.pw_dir) / '.config/kwinoutputconfig.json'
+    login = read_config(target, greeter.pw_uid)
+    if not align_modes(desktop, login):
+        return False
+    fd, temporary = tempfile.mkstemp(prefix='.callas-kwin-', dir=target.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(login, stream, indent=4)
+        os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--entries', type=Path)
     mode.add_argument('--verify-config', type=Path)
     mode.add_argument('--transition', type=Path, metavar='ETC', help='Instalar a passagem da inicialização até o login')
+    mode.add_argument('--login-screens', action='store_true', help='Usar no login o modo de vídeo da área de trabalho')
     parser.add_argument('--check', action='store_true', help='Validar sem gravar alterações')
     parser.add_argument('--preserve-order', action='store_true', help='Manter os índices das entradas existentes')
     parser.add_argument('--boot-uuid')
     parser.add_argument('--boot-dir', type=Path, default=Path('/boot'))
     args = parser.parse_args()
+    if args.login_screens:
+        print('changed' if login_screens() else 'unchanged')
+        return
     if args.transition:
         # "changed" pede um initramfs novo; os serviços valem sozinhos no próximo boot.
         print('changed' if install_transition(args.transition) else 'unchanged')

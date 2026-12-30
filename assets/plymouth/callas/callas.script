@@ -149,7 +149,8 @@ fun atualizar() {
     global.tick++;
     global.abertura = Math.Min(1, global.abertura + 0.04);
     if (global.saindo) {
-        global.progresso = Math.Max(0, global.progresso - 0.008);
+        # Espera o monitor voltar da troca de modo antes de apagar a luz, em uns 2,5 s.
+        if (global.tick > 60) global.progresso = Math.Max(0, global.progresso - 0.008);
     } else {
         # Sem estimativa do último boot, a luz avança pelo tempo, sem nunca parar.
         tempo = global.tick / 50;

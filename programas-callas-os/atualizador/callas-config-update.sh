@@ -496,6 +496,8 @@ copy_changed "$CALLAS_RELEASE_DIR/callas.script" "$plymouth_dir/callas.script"
 transition_result=$("${boot_theme[@]}" --transition /etc/) ||
   erro 'Não consegui instalar a passagem da inicialização até o login.'
 [[ $transition_result != changed ]] || initramfs_changed=1
+# Já o próximo desligamento usa os serviços novos.
+systemctl daemon-reload || true
 
 for kernel in linux linux-lts; do
   [[ -s /boot/initramfs-$kernel.img ]] || initramfs_changed=1

@@ -194,6 +194,43 @@ class BootThemeTests(unittest.TestCase):
                 for line in re.findall(r"/bin/sh -c '(.*)'", text):
                     subprocess.run(['sh', '-n', '-c', line.replace('$$', '$').replace('%%', '%')], check=True)
 
+    def test_shutdown_waits_for_the_desktop_and_stays_visible(self):
+        helper = self.helper()
+        with tempfile.TemporaryDirectory() as temp:
+            helper.install_transition(Path(temp))
+            for mode in ('poweroff', 'reboot'):
+                path = Path(temp)/f'systemd/system/plymouth-{mode}.service.d/10-callas-fim.conf'
+                text = path.read_text()
+                self.assertIn('ExecStartPost=-/usr/bin/sleep 4', text)
+                self.assertNotRegex(text.replace('$$', ''), r'\$')
+                line = re.search(r"/bin/sh -c '(.*)'", text)[1].replace('$$', '$')
+                # Sem sessão gráfica aberta, não há espera.
+                line = line.replace('kwin_wayland', 'callas-none-xx')
+                subprocess.run(['sh', '-c', line], check=True, timeout=5)
+
+    def test_login_takes_only_the_mode_of_the_same_monitor(self):
+        helper = self.helper()
+        def config(*outputs):
+            return [{'name': 'outputs', 'data': [dict(zip(('connectorName', 'edidHash', 'mode', 'scale'), output)) for output in outputs]},
+                    {'name': 'setups', 'data': [{'outputs': []}]}]
+        slow, fast = ({'width': 1920, 'height': 1080, 'refreshRate': rate} for rate in (60000, 165000))
+        desktop = config(('HDMI-A-1', 'aa', slow, 1), ('DP-3', 'outro', slow, 1))
+        login = config(('HDMI-A-1', 'aa', fast, 1.5), ('DP-3', 'bb', fast, 1))
+        self.assertTrue(helper.align_modes(desktop, login))
+        self.assertEqual(login, config(('HDMI-A-1', 'aa', slow, 1.5), ('DP-3', 'bb', fast, 1)))
+        self.assertFalse(helper.align_modes(desktop, login))
+
+    def test_monitor_configuration_refuses_links_and_other_owners(self):
+        helper = self.helper()
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/'kwinoutputconfig.json'
+            path.write_text('[]')
+            owner = path.stat().st_uid
+            self.assertEqual(helper.read_config(path, owner), [])
+            with self.assertRaises(ValueError): helper.read_config(path, owner + 1)
+            (Path(temp)/'link').symlink_to(path)
+            with self.assertRaises(OSError): helper.read_config(Path(temp)/'link', owner)
+
     def test_transition_preserves_personal_plymouth_conf(self):
         helper = self.helper()
         with tempfile.TemporaryDirectory() as temp:
