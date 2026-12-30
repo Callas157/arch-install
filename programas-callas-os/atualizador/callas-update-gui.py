@@ -3546,6 +3546,9 @@ class HelperPage(QDialog):
         env.insert('SUDO_ASKPASS', str(Path(__file__).resolve().with_name('callas-update-askpass')))
         worker.setProcessEnvironment(env)
         available = [(control, control.isEnabled()) for control in self.controls]
+        # A button that is disabled hands the focus on, and the page would roll to whoever receives it.
+        focused = next((control for control in self.controls if control.hasFocus()), None)
+        if focused is not None: self.scroll.setFocus()
         for control, _ in available:
             control.setEnabled(False)
         self.feedback.setText('Operação em andamento…')
@@ -7442,6 +7445,7 @@ class RemotePage(CardsPanel):
     def __init__(self, parent=None):
         super().__init__('Celular', parent, 'Veja e controle este computador pelo celular, de qualquer rede.')
         self.changing = False
+        self.top = self.feedback
         self.state, self.code, self.watcher = {}, None, None
         self.content.removeItem(self.grid)
         self.facts = FactRow('Controle', 'Conexão', 'Celular agora', 'Ligar pela rede')
@@ -7454,6 +7458,7 @@ class RemotePage(CardsPanel):
                                          'Só entra o celular que você parear, e a conexão é criptografada de ponta a ponta.')
         self.power.clicked.connect(self.turn)
         self.status = words(); box.addWidget(self.status)
+        self.top = self.feedback = self.answer_place(box)
 
         # The rest exists only while the control is on.
         self.active = QWidget(); self.grid = QGridLayout(self.active)
@@ -7476,36 +7481,36 @@ class RemotePage(CardsPanel):
         self.cable_button = QPushButton('Instalar no celular', objectName='install'); self.cable_button.clicked.connect(self.install_by_cable)
         self.cable_button.setStyleSheet('padding: 10px 13px;')
         cable.addWidget(self.cable_button, alignment=Qt.AlignLeft)
-        self.cable_status = Feedback(); self.cable_status.setTextFormat(Qt.PlainText); self.cable_status.setWordWrap(True)
-        cable.addWidget(self.cable_status)
+        self.cable_status = self.answer_place(cable)
         self.pairing = step('2. Pareie o celular', 'Abra o Callas OS no celular e toque em Ler o código do computador.')
         self.pair_button = QPushButton('Parear celular', objectName='install'); self.pair_button.clicked.connect(self.show_code)
         self.pair_button.setStyleSheet('padding: 10px 13px;')
         self.code_place = QVBoxLayout(); self.pairing.addLayout(self.code_place)
         self.pairing.addWidget(self.pair_button, alignment=Qt.AlignLeft)
+        self.pair_status = self.answer_place(self.pairing)
 
         phones, _tag = self.add_card('Celulares pareados')
-        self.phones = QVBoxLayout(); self.phones.setSpacing(8); phones.addLayout(self.phones); phones.addStretch()
+        self.phones = QVBoxLayout(); self.phones.setSpacing(8); phones.addLayout(self.phones); self.phones_status = self.answer_place(phones); phones.addStretch()
 
         card, box, _head = note_card(); self.cards.append(card)
         self.wake = SettingsPage.option(box, 'Ligar pelo cabo de rede',
                                         'A Central deixa a placa de rede esperando o sinal com o computador desligado'
                                         + (' e confere de novo a cada vez que ele liga. ' if not PORTABLE else '. ') +
                                         'Só a BIOS é com você: Wake on LAN ligado (nas placas ASUS, Power On By PCI-E) e ErP desligado.')
+        self.wake.clicked.connect(lambda _on: self.speak_at(self.test_status))
         self.wake.clicked.connect(lambda on: self.run((REMOTE_HELPER, '--acordar', self.state['placa'], 'sim' if on else 'nao'),
                                                       lambda _output: self.refresh(), failed=lambda: self.wake.setChecked(not on)))
         self.wake_status = words(); box.addWidget(self.wake_status)
         row = QHBoxLayout(); row.setSpacing(8); box.addLayout(row)
         row.addWidget(QLabel('Endereço MAC', objectName='factName'))
         self.mac = QLabel(objectName='programTitle'); self.mac.setTextInteractionFlags(Qt.TextSelectableByMouse); row.addWidget(self.mac)
-        self.copy = QPushButton('Copiar', objectName='link'); self.copy.clicked.connect(lambda: self.to_clipboard(self.state['mac'], 'Endereço copiado.'))
+        self.copy = QPushButton('Copiar', objectName='link'); self.copy.clicked.connect(lambda: self.to_clipboard(self.state['mac'], 'Endereço copiado.', self.test_status))
         row.addWidget(self.copy); row.addStretch()
         self.test = QPushButton('Testar o sinal', objectName='open'); self.test.clicked.connect(self.hear)
         self.test.setStyleSheet('padding: 8px 14px;')
         self.test.setToolTip('Confere se o sinal da Alexa chega, sem desligar o computador')
         box.addWidget(self.test, alignment=Qt.AlignLeft)
-        self.test_status = Feedback(); self.test_status.setTextFormat(Qt.PlainText); self.test_status.setWordWrap(True)
-        box.addWidget(self.test_status)
+        self.test_status = self.answer_place(box)
         box.addStretch()
 
         card, _tag = self.add_card('Ligar de longe, com a Alexa')
@@ -7521,17 +7526,18 @@ class RemotePage(CardsPanel):
             if number == 1:
                 self.relay = self.site_button(card, 'Abrir o RemoteRelay', self.open_relay, 'install')
             elif number == 2:
-                self.skill = self.site_button(card, 'Abrir a skill na Amazon', lambda: self.open_site(self.SKILL_SITE))
+                self.skill = self.site_button(card, 'Abrir a skill na Amazon', lambda place: self.open_site(self.SKILL_SITE, place))
             elif number == 4:
-                self.trigger = self.site_button(card, 'Abrir a Voice Monkey', lambda: self.open_site(self.TRIGGER_SITE))
+                self.trigger = self.site_button(card, 'Abrir a Voice Monkey', lambda place: self.open_site(self.TRIGGER_SITE, place))
             elif number == 5:
-                self.playground = self.site_button(card, 'Abrir o Playground', lambda: self.open_site(self.ADDRESS_SITE))
+                self.playground = self.site_button(card, 'Abrir o Playground', lambda place: self.open_site(self.ADDRESS_SITE, place))
         row = QHBoxLayout(); row.setSpacing(8); card.addLayout(row)
         self.alexa = QLineEdit(); self.alexa.setAccessibleName('Endereço do gatilho da Alexa'); self.alexa.setEchoMode(QLineEdit.Password)
         self.alexa.setPlaceholderText('https://…  (endereço do gatilho)')
         self.alexa.returnPressed.connect(self.save_alexa)
         self.save = QPushButton('Salvar', objectName='open'); self.save.clicked.connect(self.save_alexa)
         row.addWidget(self.alexa, 1); row.addWidget(self.save)
+        self.save_status = self.answer_place(card)
         self.arrange()
         self.content.addStretch()
         self.active.hide()
@@ -7539,11 +7545,25 @@ class RemotePage(CardsPanel):
         self.clock = QTimer(self); self.clock.setInterval(2000); self.clock.timeout.connect(self.look)
         QTimer.singleShot(0, self, self.refresh)
 
-    def refresh_shown(self): self.refresh()
+    def refresh_shown(self): self.speak_at(self.top); self.refresh()
+
+    @staticmethod
+    def answer_place(layout):
+        label = Feedback(); label.setTextFormat(Qt.PlainText); label.setWordWrap(True); layout.addWidget(label)
+        return label
+
+    def speak_at(self, place):
+        """Each answer appears beside what was clicked: the top of the page may be out of sight, and a line there moves the rest."""
+        if self.worker is not None: return
+        if self.feedback not in (place, self.test_status, self.cable_status): self.feedback.clear()
+        self.feedback = place
 
     def run(self, command, callback, **options):
-        if self.worker is None: self.changing = command[1] not in ('--estado', '--aplicativo', '--ouvir-sinal')
+        if self.worker is not None: return
+        self.changing = command[1] not in ('--estado', '--aplicativo', '--ouvir-sinal')
+        before = self.feedback.text()
         super().run(command, callback, **options)
+        if self.worker is not None and command[1] in ('--estado', '--aplicativo'): self.feedback.setText(before)  # nobody asked for it
 
     def refresh(self, message=''):
         def loaded(output):
@@ -7551,6 +7571,7 @@ class RemotePage(CardsPanel):
         self.run((REMOTE_HELPER, '--estado'), loaded)
 
     def turn(self, on):
+        self.speak_at(self.top)
         def done(output):
             if on and not PORTABLE and self.state.get('cabo') and not self.state.get('liga'):
                 # On Callas OS nothing asks for a password; a card that refuses does not undo the rest.
@@ -7574,7 +7595,7 @@ class RemotePage(CardsPanel):
                             'Conectando à internet…' if state['funcionando'] else 'O controle está parado. Desligue e ligue a opção de novo.')
         if state['ativo'] and not self.download.count(): self.show_download()
         if self.code is not None and [phone['id'] for phone in state['celulares']] != known:
-            self.close_code(); self.feedback.setText('Celular pareado.')
+            self.close_code(); self.speak_at(self.pair_status); self.pair_status.setText('Celular pareado.')
         clear_layout(self.phones)
         removers = []
         for phone in state['celulares']:
@@ -7587,7 +7608,7 @@ class RemotePage(CardsPanel):
             remove.setToolTip('Este celular deixa de alcançar o computador')
             remove.clicked.connect(lambda _checked=False, phone=phone: self.controller.confirm_action(
                 'Remover celular', f'{phone["nome"]} deixa de alcançar este computador. Para voltar, é só parear de novo.',
-                lambda: self.run((REMOTE_HELPER, '--esquecer', phone['id']), lambda _output: self.refresh()), 'Remover'))
+                lambda: self.forget(phone['id']), 'Remover'))
             row.addWidget(remove); removers.append(remove)
         if not state['celulares']: self.phones.addWidget(words('Nenhum ainda.'))
         self.controls = [*self.fixed, *removers]
@@ -7602,13 +7623,18 @@ class RemotePage(CardsPanel):
         if state['ativo'] and (self.code is not None or not state['rede']): self.clock.start()
         else: self.clock.stop()
 
+    def forget(self, phone):
+        self.speak_at(self.phones_status)
+        self.run((REMOTE_HELPER, '--esquecer', phone), lambda _output: self.refresh())
+
     def show_download(self):
         def loaded(output):
             facts = json.loads(output)
             self.download.addWidget(QrCode(facts['desenho'], 'Código para baixar o aplicativo'))
             link = QPushButton('Copiar o link', objectName='link')
-            link.clicked.connect(lambda: self.to_clipboard(facts['endereco'], 'Link copiado.'))
             self.download.addWidget(link, alignment=Qt.AlignLeft)
+            place = self.answer_place(self.download)
+            link.clicked.connect(lambda: self.to_clipboard(facts['endereco'], 'Link copiado.', place))
         QTimer.singleShot(0, self, lambda: self.run((REMOTE_HELPER, '--aplicativo'), loaded))
 
     def install_by_cable(self):
@@ -7618,6 +7644,7 @@ class RemotePage(CardsPanel):
             phone = json.loads(output)['celular']
             say(f'Pronto, o Callas OS está no celular{f" ({phone})" if phone else ""}. Agora pareie, no passo 2, e desligue a Depuração USB.')
         if self.worker is not None: return
+        self.speak_at(self.cable_status)
         self.run((REMOTE_HELPER, '--instalar-pelo-cabo'), done, failed=lambda: say(self.feedback.text()))
         if self.worker is not None: say('Instalando… Olhe o celular: se ele perguntar, toque em Permitir.')
 
@@ -7629,9 +7656,10 @@ class RemotePage(CardsPanel):
             self.code_place.addWidget(QrCode(facts['desenho'], 'Código para parear o celular'))
             row = QHBoxLayout(); self.code_place.addLayout(row)
             copy = QPushButton('Copiar o código', objectName='link')
-            copy.clicked.connect(lambda: self.to_clipboard(self.code, 'Código copiado. Não mande para ninguém: ele dá acesso ao computador.'))
+            copy.clicked.connect(lambda: self.to_clipboard(self.code, 'Código copiado. Não mande para ninguém: ele dá acesso ao computador.', self.pair_status))
             row.addWidget(copy); row.addWidget(words('Vale 10 minutos e um celular.'), 1)
             self.pair_button.hide(); self.clock.start()
+        self.speak_at(self.pair_status)
         self.run((REMOTE_HELPER, '--parear'), loaded)
 
     def close_code(self):
@@ -7664,12 +7692,13 @@ class RemotePage(CardsPanel):
             heard = json.loads(output.strip().splitlines()[-1])
             sender = f' do aparelho {heard["de"]}' if heard.get('de') else ''
             if heard['chegou']:
-                say(f'O sinal chegou{sender}. Agora desligue o computador e peça de novo: se ele não ligar, falta algo na BIOS.')
+                say(f'O sinal chegou{sender}. Falta só o teste com o computador desligado. Faça quando estiver perto dele: se não ligar, falta algo na BIOS.')
             elif heard.get('outro'):
                 say(f'Chegou um sinal{sender}, mas para outro computador ({heard["outro"]}). Corrija o endereço MAC no cadastro: o deste é {self.state["mac"]}.')
             else:
                 say('Nenhum sinal chegou em um minuto. Confira o endereço MAC no cadastro e se o Echo está na mesma rede deste computador.')
         if self.worker is not None: return
+        self.speak_at(self.test_status)
         self.run((EXTRAS_HELPER, '--ouvir-sinal', self.state['placa']), done, failed=lambda: say(self.feedback.text()))
         if self.worker is not None: say('Ouvindo por um minuto… Diga agora: “Alexa, ligar PC”.')
 
@@ -7678,28 +7707,31 @@ class RemotePage(CardsPanel):
     TRIGGER_SITE = 'https://app.voicemonkey.io/routines'
     ADDRESS_SITE = 'https://app.voicemonkey.io/playground'
 
-    @staticmethod
-    def site_button(card, text, action, look='open'):
+    def site_button(self, card, text, action, look='open'):
         button = QPushButton(text, objectName=look)
         button.setStyleSheet('padding: 8px 14px;')
-        button.clicked.connect(lambda _checked=False: action()); card.addWidget(button, alignment=Qt.AlignLeft)
+        row = QHBoxLayout(); row.setSpacing(10); card.addLayout(row); row.addWidget(button)
+        place = self.answer_place(row); row.setStretchFactor(place, 1); row.addStretch()
+        button.clicked.connect(lambda _checked=False: action(place))
         return button
 
-    def open_site(self, address, message='Página aberta no navegador.'):
-        self.feedback.setText(message if QDesktopServices.openUrl(QUrl(address)) else f'O navegador não abriu. O endereço é {address}')
+    def open_site(self, address, place, message='Página aberta no navegador.'):
+        place.setText(message if QDesktopServices.openUrl(QUrl(address)) else f'O navegador não abriu. O endereço é {address}')
 
-    def open_relay(self):
+    def open_relay(self, place):
         mac = self.state.get('mac', '')
         if mac: QApplication.clipboard().setText(mac)
-        self.open_site(self.RELAY_SITE, 'Endereço MAC copiado. Cole no cadastro do computador.' if mac else 'Página aberta no navegador.')
+        self.open_site(self.RELAY_SITE, place, 'Endereço MAC copiado. Cole no cadastro do computador.' if mac else 'Página aberta no navegador.')
 
     def save_alexa(self):
         address = self.alexa.text().strip()
+        self.speak_at(self.save_status)
         self.run((REMOTE_HELPER, '--alexa', address),
-                 lambda _output: self.refresh('Salvo. O celular recebe na próxima vez que abrir o aplicativo.' if address else ''))
+                 lambda _output: self.refresh('Salvo. Para o celular receber, feche e abra o aplicativo Callas OS.' if address else 'Endereço apagado.'))
+        if self.worker is not None: self.feedback.setText('Salvando…')
 
-    def to_clipboard(self, text, message):
-        QApplication.clipboard().setText(text); self.feedback.setText(message)
+    def to_clipboard(self, text, message, place):
+        QApplication.clipboard().setText(text); place.setText(message)
 
 
 # How the first screen can look. Aleatório is not a look: it chooses one of the others at each opening.

@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.26 — 2026-12-30
+
+- **Aviso ao lado do botão**: em Celular, o Salvo e os outros avisos aparecem perto do que você clicou, e a página não pula mais.
+
 ## 4.2.25 — 2026-12-30
 
 - **Colar o endereço da Voice Monkey ficou mais fácil**: em Celular, o campo da Alexa aceita também o comando que começa com curl, do jeito que o site mostra. A Central tira dele só o que precisa.

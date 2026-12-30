@@ -387,6 +387,34 @@ gui = load('remoto_gui', ROOT / 'atualizador/callas-update-gui.py')
 APP = gui.QApplication.instance() or gui.QApplication([])
 
 
+class StillPageTests(unittest.TestCase):
+    """With the real processes: saving answers beside the button, and the page does not move under the finger."""
+    def test_saving_does_not_move_the_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            helper = Path(folder) / 'ajuda.py'
+            state = {**PageTests.STATE, 'ativo': True, 'funcionando': True, 'rede': True}
+            helper.write_text(f"import json, sys, time\ntime.sleep(.1)\nif sys.argv[1] == '--aplicativo': print(json.dumps({{'endereco': 'x', 'desenho': [[1]]}}))\n"
+                              f"if sys.argv[1] == '--estado': print({json.dumps(json.dumps(state))})\nif sys.argv[-1] == 'ruim': sys.exit('Endereço errado.')\n")
+
+            def until(ready):
+                end = time.monotonic() + 8
+                while not ready() and time.monotonic() < end: APP.processEvents(); time.sleep(.005); places.append(bar.value())
+                self.assertTrue(ready())
+            places = []
+            with patch.object(gui, 'REMOTE_HELPER', helper), patch.object(gui, 'PORTABLE', False):
+                page = gui.RemotePage(); self.addCleanup(page.deleteLater); page.resize(1000, 500); page.show(); page.activateWindow()
+                bar = page.scroll.verticalScrollBar()
+                until(lambda: page.download.count() and page.worker is None)
+                for _ in range(5): APP.processEvents()
+                bar.setValue(bar.maximum()); start = bar.value(); self.assertGreater(start, 0)
+                for typed, said in (('https://x.com/a', 'Salvo.'), ('ruim', 'Endereço errado.')):
+                    places.clear(); page.alexa.setText(typed); page.save.setFocus(); page.save.click()
+                    self.assertEqual(page.save_status.text(), 'Salvando…')
+                    until(lambda: page.worker is None); until(lambda: said in page.save_status.text())
+                    self.assertEqual({*places}, {start}); self.assertEqual(page.top.text(), '')
+                    self.assertLess(abs(page.save_status.mapToGlobal(gui.QPointF()).y() - page.save.mapToGlobal(gui.QPointF()).y()), 80)
+
+
 class PageTests(unittest.TestCase):
     STATE = {'ativo': False, 'funcionando': False, 'rede': False, 'celulares': [], 'pareando': False, 'computador': 'pc',
              'placa': 'enp5s0', 'mac': '02:AA:BB:CC:DD:EE', 'cabo': True, 'liga': False, 'alexa': '', 'baixar': 'https://x'}
@@ -424,7 +452,7 @@ class PageTests(unittest.TestCase):
         # On Callas OS the network card is prepared together, without asking for anything.
         self.assertIn(('--acordar', 'enp5s0', 'sim'), self.asked)
         self.assertTrue(self.page.wake.isChecked()); self.assertEqual(self.page.mac.text(), '02:AA:BB:CC:DD:EE')
-        self.assertEqual(self.page.download.count(), 2)
+        self.assertEqual(self.page.download.count(), 3)
         self.page.power.click(); self.wait()
         self.assertTrue(self.page.active.isHidden())
 
@@ -448,7 +476,7 @@ class PageTests(unittest.TestCase):
                          ['getremoterelay.com', 'www.amazon.com.br', 'app.voicemonkey.io', 'app.voicemonkey.io'])
         self.assertEqual(gui.QApplication.clipboard().text(), '02:AA:BB:CC:DD:EE')
         with patch.object(gui.QDesktopServices, 'openUrl', return_value=False): self.page.relay.click()
-        self.assertIn('getremoterelay.com', self.page.feedback.text())
+        self.assertTrue([label for label in self.page.findChildren(gui.Feedback) if 'O endereço é https://getremoterelay.com' in label.text()])
 
     def test_the_code_leaves_the_screen_when_the_phone_arrives(self):
         self.page.power.click(); self.page.pair_button.click(); self.wait()
@@ -464,7 +492,7 @@ class PageTests(unittest.TestCase):
         self.page.cable_button.click()
         self.assertIn(('--instalar-pelo-cabo',), self.asked)
         self.assertIn('Galaxy A32', self.page.cable_status.text()); self.assertFalse(self.page.cable_status.isHidden())
-        self.assertEqual(self.page.feedback.text(), '')
+        self.assertEqual(self.page.top.text(), '')
 
     def test_the_wheel_over_the_heading_moves_the_open_page(self):
         from PySide6.QtCore import QPoint, QPointF
