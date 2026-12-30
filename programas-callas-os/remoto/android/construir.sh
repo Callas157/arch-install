@@ -69,3 +69,13 @@ cp base.apk full.apk
 "$tools/apksigner" sign --ks "$CHAVE" --ks-pass "file:$SENHA" --ks-key-alias callas-os --v1-signing-enabled false --v4-signing-enabled false --out "$out" aligned.apk
 "$tools/apksigner" verify --min-sdk-version 26 "$out"
 ls -l "$out"
+# O aplicativo instalado lê esta ficha para saber que há versão nova.
+python3 -I - "$out" "$here" <<'FICHA'
+import hashlib, json, pathlib, re, sys
+apk, here = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+manifest, data = (here / 'AndroidManifest.xml').read_text(), apk.read_bytes()
+apk.with_name('versao.json').write_text(json.dumps({
+    'versao': int(re.search(r'versionCode="(\d+)"', manifest)[1]), 'nome': re.search(r'versionName="([^"]+)"', manifest)[1],
+    'novidades': (here / 'novidades.txt').read_text().strip(), 'sha256': hashlib.sha256(data).hexdigest(), 'tamanho': len(data)},
+    ensure_ascii=False, indent=1) + '\n')
+FICHA

@@ -1,0 +1,1 @@
+O aplicativo agora avisa quando há versão nova e se atualiza por aqui, sem cabo.

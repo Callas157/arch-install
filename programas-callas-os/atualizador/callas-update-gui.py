@@ -7376,7 +7376,7 @@ class RemotePage(CardsPanel):
             place = QVBoxLayout(); place.setSpacing(9); box.addLayout(place); box.addStretch()
             return place
         self.download = step('1. Instale pelo QR Code', 'Aponte a câmera do celular. O Android vai pedir para permitir a instalação: é uma vez só.')
-        cable = step('1. Ou instale pelo cabo USB', 'A Central baixa o aplicativo e instala no celular, sem os avisos do Android sobre baixar de fora da loja.')
+        cable = step('1. Ou instale pelo cabo USB', 'A Central baixa o aplicativo e instala no celular, sem os avisos do Android sobre baixar de fora da loja. Se ele já estiver lá, é atualizado e continua pareado.')
         for number, text in enumerate((
                 'No celular: Configurações, Sobre o telefone, Informações do software. Toque 7 vezes em Número de compilação. Isso ativa o modo desenvolvedor.',
                 'Volte às Configurações, abra Opções do desenvolvedor, no fim da lista, e ligue Depuração USB.',

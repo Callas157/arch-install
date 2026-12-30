@@ -180,7 +180,13 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(int(re.search(r'versionCode="(\d+)"', manifest)[1]), self.x.APP_VERSION)
         self.assertIn('android:label="Callas OS"', manifest)
         self.assertTrue(self.x.APP_URL.endswith('/programas-callas-os/remoto/callas-os.apk'))
-        self.assertEqual((ROOT / 'remoto/callas-os.apk').read_bytes()[:2], b'PK')
+        package = (ROOT / 'remoto/callas-os.apk').read_bytes()
+        self.assertEqual(package[:2], b'PK')
+        # What the installed one reads to offer the new one; the wrong sum would refuse every update.
+        card = json.loads((ROOT / 'remoto/versao.json').read_text())
+        self.assertEqual((card['versao'], card['nome']), (self.x.APP_VERSION, re.search(r'versionName="([^"]+)"', manifest)[1]))
+        self.assertEqual((card['sha256'], card['tamanho']), (hashlib.sha256(package).hexdigest(), len(package)))
+        self.assertTrue(card['novidades'])
         # The key that signs it is private.
         self.assertFalse([path for path in ROOT.joinpath('remoto').rglob('*') if path.suffix in ('.jks', '.keystore', '.p12')])
 

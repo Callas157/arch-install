@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.14 — 2026-12-29
+
+- **O aplicativo do celular avisa quando há versão nova**: ao abrir o Callas OS no Android aparece "Deseja atualizar?", com Sim e Mais tarde. Com o Sim ele baixa e se atualiza ali mesmo, sem cabo, sem desinstalar e sem parear de novo. Para receber este aplicativo novo, use uma vez o cabo USB em Monitores e janelas, Celular.
+
 ## 4.2.13 — 2026-12-29
 
 - **Ultron continua ouvindo**: a conversa ao vivo só termina quando você dispensa ele ("por enquanto é só isso", "tchau"), e a janelinha do topo fica no lugar até lá. A causa: ele se despedia sozinho depois de 12 segundos de silêncio. Falar com outra pessoa ou ditar uma mensagem no meio não vira resposta. Com uma call do Discord aberta, a conversa ainda fecha depois de 8 segundos sem falar, para os seus amigos voltarem a ouvir você.

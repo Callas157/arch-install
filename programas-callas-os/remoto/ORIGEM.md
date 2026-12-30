@@ -9,7 +9,10 @@
 1. Mudar `versionCode` e `versionName` em `android/AndroidManifest.xml` e `APP_VERSION` em `callas-remoto.py` (iguais; há teste).
 2. Montar com a **mesma chave de assinatura**. Ela é particular, fica fora do repositório, e sem ela o Android só aceita
    desinstalar e instalar de novo.
-3. O aplicativo instalado mostra sozinho o botão de atualizar.
+3. Escrever em `android/novidades.txt` uma frase simples: ela aparece na pergunta do aplicativo.
+4. `construir.sh` também escreve `versao.json` (número, novidades e SHA-256). Publicar os dois arquivos **no mesmo commit** (há teste).
+5. A partir da 1.2, o aplicativo lê essa ficha ao abrir e pergunta "Deseja atualizar?", com Sim e Mais tarde. Só depois do Sim
+   baixa, confere e entrega ao instalador do Android. Nunca atualizar sem perguntar (pedido do usuário).
 
 ## Instalar pelo cabo USB
 `--instalar-pelo-cabo` baixa o APK da `main` e instala com o `adb` do sistema. Sem ele, baixa o do Google na pasta da pessoa,
