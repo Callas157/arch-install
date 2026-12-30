@@ -7511,15 +7511,18 @@ class RemotePage(CardsPanel):
         card, _tag = self.add_card('Ligar de longe, com a Alexa')
         card.addWidget(words('No Wi-Fi de casa o aplicativo liga o computador sozinho. Na rua, quem manda o sinal é o seu Echo:'))
         for number, text in enumerate((
-                'Crie a conta grátis em getremoterelay.com e cadastre o computador com o nome PC e o endereço MAC desta página. Não precisa instalar nada no computador.',
-                'No aplicativo da Alexa, em Mais, Skills e jogos, ative a skill RemoteRelay e entre com essa conta.',
+                'Abra o RemoteRelay, crie a conta grátis e cadastre o computador com o nome PC. O botão já copia o endereço MAC: é só colar lá.',
+                'Ative a skill RemoteRelay e entre com essa mesma conta. No celular ela fica no aplicativo da Alexa, em Mais, Skills e jogos.',
                 'Diga “Alexa, descobrir dispositivos”. Depois clique em Testar o sinal, nesta página, e diga “Alexa, ligar PC”.',
                 'Para ligar com um toque no aplicativo Callas OS: ative a skill URL Routine Trigger, crie um gatilho no site dela e, '
                 'na Alexa, uma rotina em que esse gatilho liga o PC. Cole aqui o endereço do gatilho.'), 1):
             card.addWidget(words(f'{number}. {text}'))
             if number == 1:
-                site = QPushButton('Copiar o MAC e abrir o site', objectName='link'); card.addWidget(site, alignment=Qt.AlignLeft)
-                site.clicked.connect(self.open_relay)
+                self.relay = self.site_button(card, 'Abrir o RemoteRelay', self.open_relay, 'install')
+            elif number == 2:
+                self.skill = self.site_button(card, 'Abrir a skill na Amazon', lambda: self.open_site(self.SKILL_SITE))
+            elif number == 4:
+                self.trigger = self.site_button(card, 'Abrir o site do gatilho', lambda: self.open_site(self.TRIGGER_SITE))
         row = QHBoxLayout(); row.setSpacing(8); card.addLayout(row)
         self.alexa = QLineEdit(); self.alexa.setAccessibleName('Endereço do gatilho da Alexa')
         self.alexa.setPlaceholderText('https://…  (endereço do gatilho, opcional)')
@@ -7667,9 +7670,24 @@ class RemotePage(CardsPanel):
         self.run((EXTRAS_HELPER, '--ouvir-sinal', self.state['placa']), done, failed=lambda: say(self.feedback.text()))
         if self.worker is not None: say('Ouvindo por um minuto… Diga agora: “Alexa, ligar PC”.')
 
+    RELAY_SITE = 'https://getremoterelay.com/account?locale=pt'
+    SKILL_SITE = 'https://www.amazon.com.br/s?k=RemoteRelay&i=alexa-skills'
+    TRIGGER_SITE = 'https://www.virtualsmarthome.xyz/url_routine_trigger/'
+
+    @staticmethod
+    def site_button(card, text, action, look='open'):
+        button = QPushButton(text, objectName=look)
+        button.setStyleSheet('padding: 8px 14px;')
+        button.clicked.connect(lambda _checked=False: action()); card.addWidget(button, alignment=Qt.AlignLeft)
+        return button
+
+    def open_site(self, address, message='Página aberta no navegador.'):
+        self.feedback.setText(message if QDesktopServices.openUrl(QUrl(address)) else f'O navegador não abriu. O endereço é {address}')
+
     def open_relay(self):
-        self.to_clipboard(self.state['mac'], 'Endereço MAC copiado. Cole no cadastro do computador.')
-        QDesktopServices.openUrl(QUrl('https://getremoterelay.com'))
+        mac = self.state.get('mac', '')
+        if mac: QApplication.clipboard().setText(mac)
+        self.open_site(self.RELAY_SITE, 'Endereço MAC copiado. Cole no cadastro do computador.' if mac else 'Página aberta no navegador.')
 
     def save_alexa(self):
         address = self.alexa.text().strip()

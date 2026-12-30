@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.22 — 2026-12-30
+
+- **Botões para os sites da Alexa**: em Celular, cada passo que usa um site agora tem um botão que abre a página no navegador. O do RemoteRelay já copia o endereço MAC, é só colar.
+
 ## 4.2.21 — 2026-12-30
 
 - **Novidades antes de atualizar**: o botão de versão nova agora abre o Histórico mostrando o que vai mudar. A atualização só começa quando você clicar em Atualizar agora, logo abaixo da lista. O aviso do KDE e o menu do ícone levam ao mesmo lugar.

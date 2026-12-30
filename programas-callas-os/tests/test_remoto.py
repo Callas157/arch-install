@@ -374,6 +374,16 @@ class PageTests(unittest.TestCase):
             self.answer('$ sudo\n' + json.dumps(heard) + '\n')
             self.assertIn(said, self.page.test_status.text())
 
+    def test_each_site_opens_from_its_own_button(self):
+        self.page.power.click(); self.wait()
+        with patch.object(gui.QDesktopServices, 'openUrl', return_value=True) as opened:
+            for button in (self.page.relay, self.page.skill, self.page.trigger): button.click()
+        self.assertEqual([call.args[0].host() for call in opened.call_args_list],
+                         ['getremoterelay.com', 'www.amazon.com.br', 'www.virtualsmarthome.xyz'])
+        self.assertEqual(gui.QApplication.clipboard().text(), '02:AA:BB:CC:DD:EE')
+        with patch.object(gui.QDesktopServices, 'openUrl', return_value=False): self.page.relay.click()
+        self.assertIn('getremoterelay.com', self.page.feedback.text())
+
     def test_the_code_leaves_the_screen_when_the_phone_arrives(self):
         self.page.power.click(); self.page.pair_button.click(); self.wait()
         self.assertTrue(self.page.pair_button.isHidden()); self.assertTrue(self.page.clock.isActive())
