@@ -14,7 +14,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
-from . import LOGS, PROGRAM, copia, ias, local, save_key, settle, topo
+from . import LOGS, PROGRAM, VERSION, copia, ias, local, novidade, save_key, settle, topo
 
 SOCKET = f'callas-ultron-{os.getuid()}'
 AUTOSTART = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'autostart/callas-ultron.desktop'
@@ -618,6 +618,7 @@ class Window(QWidget):
         menu.addAction('Limpar a conversa', self.clear)
         menu.addSeparator()
         menu.addAction('Fechar o Ultron', self.leave)
+        menu.addAction('Versão ' + VERSION).setEnabled(False)
         more.setMenu(menu)
         for button in (self.mic, self.voice, self.minds, more):
             top.addWidget(button, alignment=Qt.AlignmentFlag.AlignTop)
@@ -633,6 +634,17 @@ class Window(QWidget):
         box.addWidget(self.scroll, 1)
         self.progress = QLabel(objectName='pequeno', visible=False, wordWrap=True)
         box.addWidget(self.progress)
+        self.news = QWidget(visible=False)
+        line = QHBoxLayout(self.news)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.addWidget(QLabel('Há uma versão nova do Ultron.', objectName='pequeno'))
+        renew = QPushButton('Atualizar e reabrir', objectName='anexo')
+        renew.clicked.connect(self.restart)
+        line.addWidget(renew)
+        line.addStretch()
+        box.addWidget(self.news)
+        self.news_timer = QTimer(self, interval=60_000, timeout=self.look_for_news)
+        self.news_timer.start()
         self.question = QWidget(visible=False)
         answers = QHBoxLayout(self.question)
         answers.setContentsMargins(0, 0, 0, 0)
@@ -1055,6 +1067,14 @@ class Window(QWidget):
             return
         self.leave()
 
+    def look_for_news(self):
+        if self.news.isHidden() and novidade.waiting():
+            self.news.show()
+
+    def restart(self):
+        self.restarting = True
+        self.leave()
+
     def leave(self):
         self.quitting = True
         if self.engine:
@@ -1089,6 +1109,30 @@ def other_copy(message):
     return True
 
 
+def update(app):
+    """Uma janela pequena enquanto a versão nova entra. Depois ele reabre, já atualizado."""
+    card = QWidget(objectName='fundo', windowTitle='Ultron')
+    card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+    box = QVBoxLayout(card)
+    box.setContentsMargins(34, 26, 34, 26)
+    box.setSpacing(12)
+    orb = Orb(120)
+    orb.set('#ff3b30', .6)
+    box.addWidget(orb, alignment=Qt.AlignmentFlag.AlignHCenter)
+    box.addWidget(QLabel('Atualizando o Ultron...', objectName='nome', alignment=Qt.AlignmentFlag.AlignCenter))
+    box.addWidget(QLabel('Ele abre sozinho em seguida. Suas chaves, a memória e as vozes continuam aqui.', objectName='situacao', wordWrap=True,
+                         alignment=Qt.AlignmentFlag.AlignCenter))
+    card.setFixedWidth(400)
+    if '--bandeja' not in sys.argv:
+        card.show()
+    work = threading.Thread(target=novidade.apply, daemon=True)
+    work.start()
+    clock = QTimer(app, interval=200, timeout=lambda: work.is_alive() or app.quit())
+    clock.start()
+    app.exec()
+    os.execv(str(PROGRAM / 'ultron'), [str(PROGRAM / 'ultron'), *sys.argv[1:], novidade.DONE])
+
+
 def main():
     import logging
     from logging.handlers import RotatingFileHandler
@@ -1110,6 +1154,8 @@ def main():
         return 0
     app.setWindowIcon(orb_icon())
     app.setStyleSheet(STYLE)
+    if novidade.DONE not in sys.argv and novidade.waiting():
+        update(app)
     window = Window()
     window.answers = Answers(window)
     QLocalServer.removeServer(SOCKET)

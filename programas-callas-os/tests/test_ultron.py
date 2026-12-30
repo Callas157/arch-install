@@ -734,6 +734,22 @@ class InstallTests(unittest.TestCase):
             self.assertFalse(self.x.already_current(row, {'native': True}))
             self.assertTrue(self.x.already_current(row, {}))
 
+    def test_he_finds_the_new_version_the_central_brought(self):
+        self.x.install_ultron({})
+        self.assertEqual(str(self.x.HERE), (self.x.ULTRON_PROGRAM / 'central').read_text().strip())
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        from callas_ultron import novidade
+        place = self.home / 'central'
+        place.mkdir()
+        (place / 'callas-extras.py').touch()
+        with patch.object(novidade, 'central', lambda: place):
+            self.assertEqual('', novidade.waiting())  # sem o pacote ele só abre
+            (place / 'callas-ultron.tar.gz').write_bytes(PACKAGE.read_bytes())
+            self.assertEqual('', novidade.waiting())
+            with patch.object(novidade, 'VERSION', '1.9.0'):
+                self.assertEqual(self.x.packaged_ultron(), 'Ultron ' * self.x.packaged_ultron().startswith('Ultron') + novidade.waiting())
+
     def test_the_folder_follows_the_documents_of_the_person(self):
         (self.home / 'config').mkdir(exist_ok=True)
         (self.home / 'config/user-dirs.dirs').write_text('XDG_DOCUMENTS_DIR="$HOME/Meus Documentos"\n')

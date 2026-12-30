@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.10 — 2026-12-29
+
+- **Ultron se atualiza sozinho**: ao abrir, ele instala a versão nova que veio com a Central e continua de onde estava, com as chaves, a memória e as vozes. Se já estiver aberto, mostra o botão Atualizar e reabrir.
+
 ## 4.2.9 — 2026-12-29
 
 - **Chaves do Ultron refeitas**: cada inteligência tem o botão Aplicar, mostra quando a chave está guardada, qual está em uso, e deixa trocar ou remover. O atalho é a chave no topo da janela.

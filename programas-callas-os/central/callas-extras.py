@@ -2077,6 +2077,7 @@ def install_ultron(platform):
     write(ULTRON_ICON, (ULTRON_PROGRAM / 'app/callas_ultron/callas-ultron.svg').read_bytes())
     write(ULTRON / 'LEIA-ME.txt', ULTRON_READ_ME)
     write(ULTRON_POINTER, str(ULTRON) + '\n')
+    write(ULTRON_PROGRAM / 'central', str(HERE) + '\n')  # por onde ele se atualiza ao abrir
     if ULTRON_AUTOSTART.is_file():
         text = ULTRON_AUTOSTART.read_text(encoding='utf-8')
         write(ULTRON_AUTOSTART, re.sub(r'^Exec="[^"]+"', lambda _: f'Exec="{launcher}"', text, flags=re.M))
