@@ -321,6 +321,10 @@ class WindowTests(unittest.TestCase):
         windows.pull.assert_called_once_with('{a}', 'DP-2', (0, 0, 10, 10))
         self.assertIsNone(hands.click)  # the wheel goes to the new one
 
+    def test_a_window_still_on_its_way_did_not_fail(self):
+        # A maximized one tells its new monitor only later: in KWin 6 the phone said that it had been closed.
+        self.assertIn('{veio: !!w}', self.x.Windows.PULL)
+
     def test_without_kwin_the_phone_still_gets_an_answer(self):
         hands = self.hands(Mock(open=Mock(side_effect=OSError)))
         self.assertEqual(self.answer(hands, {'t': 'janelas'}), {'t': 'janelas', 'janelas': None})

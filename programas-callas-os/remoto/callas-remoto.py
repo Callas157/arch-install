@@ -532,7 +532,8 @@ if (w) {
     if ("activeWindow" in workspace) workspace.activeWindow = w; else workspace.activeClient = w;
     if (workspace.raiseWindow) workspace.raiseWindow(w);
 }
-callDBus("%s", "/", "io.github.callas157.remoto", "Janelas", JSON.stringify({veio: !!w && (!screen || w.output === screen)}));
+// The window changes of monitor only after it draws itself in the new size: asking now where it is would say that it failed.
+callDBus("%s", "/", "io.github.callas157.remoto", "Janelas", JSON.stringify({veio: !!w}));
 """
 
     def __init__(self):
