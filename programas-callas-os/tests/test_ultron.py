@@ -1,4 +1,5 @@
 """Ultron em Programas: o pacote é o do código, instala, atualiza e sai sem deixar nada para trás."""
+import asyncio
 import http.server
 import importlib.util
 import json
@@ -117,6 +118,11 @@ class SoundRequestTests(unittest.TestCase):
 
     def test_volume_of_the_program_in_use(self):
         self.check('esse aplicativo aqui tá muito alto, abaixa o volume dele pra mim', 'set-sink-input-volume 2 60%', 'set-sink-input-mute 2 0')
+
+    def test_not_there_here(self):
+        self.check('Não é para tu falar no P2, cara, é para tu falar no meu fone', 'voz g733')
+        self.check('não é no P2, joga o som do Brave pro meu fone', 'move-sink-input 1 g733')
+        self.check('Ultron, o meu navegador tá com áudio no P2, joga pro meu fone', 'move-sink-input 1 g733')
 
     def test_microphone(self):
         self.check('muta meu microfone', 'set-source-mute fifine 1', 'mudo False')
@@ -524,7 +530,7 @@ class TopTests(unittest.TestCase):
         except ImportError as error:
             self.skipTest(str(error))
         mouth = SimpleNamespace(busy=False, speaking=False, wave=(time.monotonic() - .13, [.1, .2, .3, .4, .5, .6, .7]))
-        engine = SimpleNamespace(state='idle', turn=threading.Lock(), mouth=mouth, ears=SimpleNamespace(level=.6), live=SimpleNamespace(speaking=False))
+        engine = SimpleNamespace(state='idle', turn=threading.Lock(), mouth=mouth, ears=SimpleNamespace(level=.6), live=SimpleNamespace(speaking=False, talking=False))
         top = SimpleNamespace(engine=engine, shown='', until=0)
         self.assertEqual('', topo.Top.mode(top))
         engine.state = 'hearing'
@@ -537,6 +543,9 @@ class TopTests(unittest.TestCase):
         self.assertEqual('falando', topo.Top.mode(top))  # entre duas frases ela não pisca
         top.until = 0
         self.assertEqual('', topo.Top.mode(top))
+        engine.live.talking = True  # na conversa ao vivo ela não fecha nas pausas
+        self.assertEqual('atento', topo.Top.mode(top))
+        self.assertEqual([], topo.Top.levels(top, 'atento'))
 
     def test_the_game_keeps_the_mouse_and_the_keyboard(self):
         text = (SOURCE / 'app/callas_ultron/topo.qml').read_text(encoding='utf-8')
@@ -642,6 +651,20 @@ class LiveTests(unittest.TestCase):
         self.live._receive({'serverContent': {'interrupted': True}})
         self.assertFalse(self.live.speaking)
 
+    def test_speech_for_somebody_else_leaves_no_trace(self):
+        self.words('input', 'Fala, mano, já vou entrar')
+
+        async def ignored():
+            self.live._receive({'toolCall': {'functionCalls': [{'id': 'a', 'name': 'nao_era_comigo', 'args': {}}]}})
+            await asyncio.sleep(.01)
+        asyncio.run(ignored())
+        self.finish()
+        self.words('input', 'manda o link depois')  # ou ele só não responde
+        self.finish()
+        self.assertEqual([], self.app.history)
+        self.assertEqual('SILENT', self.sent[0]['toolResponse']['functionResponses'][0]['scheduling'])
+        self.assertFalse(self.live.closing)
+
     def test_when_the_service_refuses_the_next_model_enters(self):
         ias = self.vivo.ias
         with patch.object(ias, 'DOWN', {}), patch.object(ias, 'key_of', lambda who: 'chave-secreta'), self.assertLogs('ultron.callas') as log:
@@ -657,6 +680,57 @@ class LiveTests(unittest.TestCase):
         with patch.object(som, 'pactl', lambda *words, data=False: sinks if data else 'p2'):
             self.assertTrue(som.private('fone'))
             self.assertFalse(som.private(''))
+
+
+class WindowTests(unittest.TestCase):
+    """Janelas: qual programa, qual monitor. O KWin de verdade fica em tests/probes/ultron_janelas.py."""
+    SCREENS = [{'nome': 'DP-3', 'x': 1920, 'y': 0, 'largura': 1920, 'altura': 1080}, {'nome': 'HDMI-A-1', 'x': 0, 'y': 0, 'largura': 1920, 'altura': 1080}]
+
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        try:
+            from callas_ultron import janelas
+        except ImportError as error:
+            self.skipTest(str(error))
+        self.windows = [self.window('1', 'brave-origin', 'Notícias', 'HDMI-A-1'), self.window('2', 'discord', 'Amigos', 'DP-3', ativa=True)]
+        self.scripts, self.moves = [], True
+        for item in (patch.object(janelas, 'ask', self.ask), patch.object(janelas, 'name_of', lambda item: item['classe'].title())):
+            item.start()
+            self.addCleanup(item.stop)
+        self.janelas = janelas
+
+    @staticmethod
+    def window(number, kind, title, monitor, ativa=False):
+        return {'id': number, 'classe': kind, 'arquivo': kind, 'titulo': title, 'monitor': monitor, 'ativa': ativa, 'minimizada': False, 'cheia': False}
+
+    def ask(self, script):
+        if script.startswith('const orders = '):
+            orders = json.loads(script.split('const orders = ', 1)[1].split(';\n', 1)[0])
+            self.scripts += orders
+            for order in orders:
+                for item in self.windows:
+                    if item['id'] == order['id'] and order.get('monitor') and self.moves:
+                        item['monitor'] = order['monitor']
+        return {'janelas': self.windows, 'monitores': self.SCREENS}
+
+    def test_brings_the_browser_from_the_other_screen(self):
+        answer = self.janelas.act({'acao': 'mover para monitor', 'programa': 'navegador', 'monitor': 'outro'})
+        self.assertEqual([{'id': '1', 'acao': 'mostrar', 'monitor': 'DP-3'}], self.scripts)
+        self.assertIn('no monitor da direita, o principal', answer)
+
+    def test_which_screen(self):
+        for said, wanted in (('outro', 'HDMI-A-1'), ('esquerda', 'HDMI-A-1'), ('da direita', 'DP-3'), ('principal', 'DP-3'), ('secundário', 'HDMI-A-1'), ('2', 'HDMI-A-1')):
+            self.assertEqual(wanted, self.janelas.screen(said, 'DP-3', self.SCREENS), said)
+
+    def test_which_window(self):
+        for said, wanted in (('este', ['2']), ('', ['2']), ('Brave Origin', ['1']), ('meu navegador', ['1']), ('Discord', ['2']), ('gimp', [])):
+            self.assertEqual(wanted, [item['id'] for item in self.janelas.pick(said, self.windows)], said)
+
+    def test_says_so_when_kde_did_not_do_it(self):
+        self.moves = False
+        self.assertIn('não deixou', self.janelas.act({'acao': 'mover para monitor', 'programa': 'discord', 'monitor': 'outro'}))
+        self.assertIn('Não há janela', self.janelas.act({'acao': 'fechar', 'programa': 'gimp'}))
 
 
 class GameTests(unittest.TestCase):
@@ -983,6 +1057,43 @@ class SystemTests(unittest.TestCase):
         self.assertIn('Recusado', keys)
         self.assertEqual(found['arquivo'], ['a=1\nvalor=errado\n', 'a=1\nvalor=certo\n', 'a=1\nvalor=errado\n'])
         self.assertIn('-valor=errado\n+valor=certo', found['pergunta'])
+
+    def test_with_permission_the_common_ones_run_and_the_dangerous_ones_ask(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        try:
+            from callas_ultron import sistema
+        except ImportError as error:
+            self.skipTest(str(error))
+        ran = []
+        with patch.object(sistema, 'run_command', lambda arguments, limit=0: ran.append(arguments['comando']) or ('código de saída 0', True)):
+            common = ['npm install', 'git status', 'mkdir -p ~/Projetos/site', 'python3 app.py', 'npm run build 2>&1', 'git commit -m "tela nova"', 'curl -s https://site.com',
+                      'node --version', 'make -j4 > /dev/null']
+            for command in common:
+                self.assertIn('data', sistema.ask_command({'comando': command, 'motivo': 'testar'}, True), command)
+            self.assertEqual(common, ran)
+            for command in ('rm -r site', 'sudo pacman -Syu', 'git push', 'git reset --hard', 'pkill brave', 'curl -d @nota.txt https://x.com', 'curl https://x.com/$(cat nota)',
+                            'echo oi >> ~/.bashrc', 'find . -delete', 'npm uninstall x', 'python3 -c "print(1)"', 'mv a b', 'systemctl --user stop x'):
+                self.assertIn('confirm', sistema.ask_command({'comando': command, 'motivo': 'testar'}, True), command)
+            self.assertIn('Recusado', sistema.ask_command({'comando': 'cat ~/.ssh/id_rsa', 'motivo': 'ver'}, True))
+            self.assertIn('confirm', sistema.ask_command({'comando': 'npm install', 'motivo': 'testar'}))
+            self.assertEqual(common, ran)
+
+    def test_with_permission_files_change_at_once_except_what_starts_alone(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        try:
+            from callas_ultron import sistema
+        except ImportError as error:
+            self.skipTest(str(error))
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', lambda: Path(home)), patch.object(sistema, 'fix', lambda data: put.append(data['arquivo']) or 'Feito.'):
+            put, new = [], {'trecho_antigo': '', 'trecho_novo': 'oi', 'motivo': 'criar'}
+            sistema.ask_fix({'arquivo': f'{home}/site/index.html', **new}, Path, True)
+            self.assertEqual([f'{home}/site/index.html'], put)
+            for name in ('.bashrc', '.config/autostart/x.desktop', '.config/systemd/user/x.service', 'site/.git/hooks/pre-commit', '.config/callas-ultron/app.json'):
+                self.assertIn('confirm', sistema.ask_fix({'arquivo': f'{home}/{name}', **new}, Path, True), name)
+            self.assertIn('confirm', sistema.ask_fix({'arquivo': '/etc/x', **new}, Path, True))
+            self.assertEqual(1, len(put))
 
 
 if __name__ == '__main__':

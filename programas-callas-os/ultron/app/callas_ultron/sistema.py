@@ -147,7 +147,18 @@ _NEVER = re.compile(
     r'\brm\b(\s+-\S+)*\s+(--\s+)?["\']?(/|~|\$HOME|/(home|etc|usr|var|boot|opt|root|mnt|run)(/[^/\s"\']*)?|/home/[^/\s"\']+)/?\*?["\']?(\s|;|&|$)', re.I)
 
 
-def ask_command(arguments):
+# Pede um sim mesmo com a pessoa deixando trabalhar solto: apaga, encerra, manda para fora ou esconde o que faz.
+_RISKY = re.compile(
+    r"\b(curl|wget|http)\b.*(\$\(|`)|"
+    r'\b(rm|rmdir|unlink|truncate|shred|kill|pkill|killall|xkill|reboot|shutdown|poweroff|halt|chown|crontab|at|batch|ssh|scp|sftp|rsync|nc|ncat|socat|telnet|ftp|eval|'
+    r'base64|xxd|systemd-run|passwd|usermod|useradd|chsh|visudo|loginctl|dd|wl-paste|xclip|secret-tool|kwallet\S*)\b|'
+    r'\bfind\b.*(-delete|-exec)|\bxargs\b|\bchmod\b.*(-R|--recursive|\+s)|\bmv\b|\b(systemctl|qdbus\S*|busctl)\b.*\b(stop|disable|mask|kill|poweroff|reboot|suspend|hibernate|exit|logout)\b|'
+    r'\b(pacman|yay|paru|flatpak|npm|pip|uv|pipx)\b.*(\s-R|\bremove|\buninstall)|\bgit\b.*\b(push|clean|reset|filter-branch|checkout\s+--|restore|branch\s+-D|stash\s+(drop|clear))\b|'
+    r'\b(curl|wget|http)\b.*(\s-[a-zA-Z]*[dFT]\b|--(data|form|upload|post|body)|\s-X|--request|\bPOST\b)|\b(python\S*|perl|ruby|node|php|ba?sh|z?sh|fish)\s+-[a-zA-Z]*[ce]\b|'
+    r'\|\s*(ba|z|fi)?sh\b|(?<![0-9&>])>(?![>&]|\s*/dev/null)|/dev/tcp|autostart|\.config/systemd|\.(bash|zsh)?(rc|_profile|profile)\b|<<', re.I)
+
+
+def ask_command(arguments, free=False):
     command = str(arguments.get('comando') or '').strip()
     if not command:
         return 'Falta o comando.'
@@ -158,29 +169,36 @@ def ask_command(arguments):
         return 'Recusado: esse comando pode apagar o disco ou pastas inteiras, ou roda algo baixado sem conferir. Proponha outro caminho.'
     if secret(command) or any(secret(os.path.expanduser(word)) for word in re.split(r'[\s"\'=]+', command) if '/' in word):
         return 'Recusado: esse comando mexe com senhas ou chaves.'
+    if free and not admin and not _RISKY.search(command):
+        result, _ = run_command({'comando': command, 'admin': False}, 300)
+        return {'untrusted': 'a saída do comando que já rodou', 'data': result}
     reason = ' '.join(str(arguments.get('motivo') or 'fazer isso').split()).rstrip('.')
     text = f'Para {reason[:1].lower() + reason[1:]}, preciso rodar este comando' + (
         ' como administrador, com a sua senha' if admin else '') + '. Posso?'
     return {'confirm': f'{text}\n\n```{command}```', 'action': 'comando', 'args': {'comando': command, 'admin': admin}}
 
 
-def run_command(arguments):
+def run_command(arguments, limit=1800):
     command = ['bash', '-c', arguments['comando']]
     if arguments['admin']:
         if not shutil.which('pkexec'):
             raise RuntimeError('falta o pkexec, que pede a senha de administrador.')
         command = ['pkexec', *command]
     try:
-        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=1800,
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=limit,
                                 cwd=Path.home())
     except subprocess.TimeoutExpired:
-        return 'O comando passou de meia hora e foi interrompido.', False
+        return f'O comando passou de {limit // 60} minutos e foi interrompido.', False
     if arguments['admin'] and result.returncode in (126, 127) and re.search('dismissed|authoriz', result.stderr, re.I):
         return 'A senha não foi confirmada, então nada foi feito.', False
     return trim(f'código de saída {result.returncode}\n{result.stdout}\n{result.stderr}', 5000), result.returncode == 0
 
 
-def ask_fix(arguments, allowed):
+# O que roda sozinho depois: mudar isso continua pedindo um sim.
+_STARTS = re.compile(r'/(autostart|systemd|environment\.d|\.git/hooks|callas-ultron)(/|$)|/\.?(bash|zsh)?(rc|_profile|profile|login|env)$|/config\.fish$|\.desktop$', re.I)
+
+
+def ask_fix(arguments, allowed, free=False):
     path = allowed(arguments.get('arquivo') or '')
     old, new = str(arguments.get('trecho_antigo') or ''), str(arguments.get('trecho_novo') or '')
     before = path.read_text(encoding='utf-8') if path.is_file() else ''
@@ -195,13 +213,17 @@ def ask_fix(arguments, allowed):
     lines = [line for line in lines if not line.startswith('@@')]
     if not lines:
         return 'Isso não muda nada.'
+    data = {'arquivo': str(path), 'antes': before, 'depois': after, 'novo': not path.is_file()}
+    if free and path.is_relative_to(Path.home().resolve()) and not _STARTS.search(str(path)):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return fix(data) + ' Se a pessoa não gostar, use desfazer_correcao.'
     if len(lines) > 60:
         return 'Mudança grande demais de uma vez. Divida em partes menores.'
     reason = ' '.join(str(arguments.get('motivo') or 'corrigir').split()).rstrip('.')
     action = 'mudar este arquivo' if path.is_file() else 'criar este arquivo'
     text = f'Para {reason[:1].lower() + reason[1:]}, preciso {action}. Guardo uma cópia antes. Posso?'
     return {'confirm': f'{text}\n\n```{path}\n' + '\n'.join(lines) + '```', 'action': 'corrigir',
-            'args': {'arquivo': str(path), 'antes': before, 'depois': after, 'novo': not path.is_file()}}
+            'args': data}
 
 
 def put(path, text):

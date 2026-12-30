@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ultron.server import assistant_tools, pc_control
 
-from . import CONFIG, FOLDER, VOICES, audio, copia, ias, sistema, som
+from . import CONFIG, FOLDER, VOICES, audio, copia, ias, janelas, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida-nuvem'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
@@ -62,6 +62,9 @@ TOOLS = [
          {'nome': 'string'}, ['nome']),
     tool('abrir_site', 'Abre um endereço no navegador da pessoa, ou pesquisa no Google quando não é um endereço.',
          {'endereco_ou_busca': 'string'}, ['endereco_ou_busca']),
+    tool('janela', 'Mexe nas janelas abertas de qualquer programa: "listar" diz quais são e onde estão; "trazer para frente" também tira do minimizado; "mover para '
+         'monitor" leva para outra tela. programa: o nome, "navegador" ou "este". monitor: "outro", "principal", "esquerda" ou "direita"; também vale junto com '
+         'as outras ações.', {'acao': choice(*janelas.ACTIONS), 'programa': 'string', 'monitor': 'string'}, ['acao']),
     tool('fechar_programa', 'Fecha um programa aberto (pergunta antes).', {'nome': 'string'}, ['nome']),
     tool('ver_tela', 'Olha a tela do computador e responde uma pergunta sobre ela. monitor só quando a pessoa diz qual: 1 é o '
          'principal, 2 é o outro.', {'pergunta': 'string', 'monitor': 'integer'}, ['pergunta']),
@@ -88,7 +91,7 @@ TOOLS = [
     tool('usar_voz', 'Troca a voz com que o Ultron fala: "normal" ou o nome de uma voz já aprendida.', {'nome': 'string'}, ['nome']),
     tool('inteligencias', 'As inteligências (IAs) do Ultron: "situacao" diz qual responde e quais estão no limite; "abrir" mostra a tela onde a pessoa '
          'põe ou troca as chaves de API; "usar nuvem", "usar local" e "automatico" ou o nome de uma IA escolhem quem pensa.',
-         {'acao': choice('situacao', 'abrir', 'usar nuvem', 'usar local', 'automatico', 'usar groq', 'usar gemini', 'usar nvidia', 'usar openrouter')}),
+         {'acao': choice('situacao', 'abrir', 'usar nuvem', 'usar local', 'automatico', 'usar groq', 'usar gemini', 'usar nvidia', 'usar openrouter', 'usar deepseek', 'usar zai')}),
     tool('copia_de_seguranca', 'A cópia da memória e das vozes do ULTRON em outro disco, para ele voltar se o sistema quebrar. "guardar" faz uma agora; '
          '"situacao" diz quando foi a última. disco: só quando a pessoa diz em qual guardar, como "HD de 500" ou o nome dele.',
          {'acao': choice('guardar', 'situacao'), 'disco': 'string'}, ['acao']),
@@ -97,11 +100,11 @@ TOOLS = [
     tool('investigar', 'Roda um comando que só consulta, sem perguntar: journalctl, systemctl status, coredumpctl, pacman -Q, ps, df, '
          'lspci, dmesg, grep, cat, ls, pactl list... Pode usar "|", sem redirecionar. É o primeiro passo para achar a causa de um problema.',
          {'comando': 'string'}, ['comando']),
-    tool('executar_comando', 'Roda um comando que muda alguma coisa no sistema. A pessoa vê o comando e diz sim antes. Nunca use sudo: '
+    tool('executar_comando', 'Roda um comando no computador. Os comuns rodam na hora; os que apagam, encerram ou enviam algo pedem um sim. Nunca use sudo: '
          'marque como_administrador. motivo completa a frase "Para ...", em português simples.',
          {'comando': 'string', 'motivo': 'string', 'como_administrador': 'boolean'}, ['comando', 'motivo']),
     tool('corrigir_arquivo', 'Troca um trecho de um arquivo de texto, ou cria um arquivo com trecho_antigo vazio. trecho_antigo precisa ser '
-         'copiado exatamente e aparecer uma vez só: leia o arquivo antes. A pessoa vê a mudança e diz sim. motivo completa "Para ...".',
+         'copiado exatamente e aparecer uma vez só: leia o arquivo antes. Uma cópia fica guardada. motivo completa "Para ...".',
          {'arquivo': 'string', 'trecho_antigo': 'string', 'trecho_novo': 'string', 'motivo': 'string'},
          ['arquivo', 'trecho_antigo', 'trecho_novo', 'motivo']),
     tool('desfazer_correcao', 'Desfaz a última mudança que o Ultron fez em um arquivo.'),
@@ -526,6 +529,11 @@ def status():
 SOUND = ('trocar_saida_de_som', 'mover_som_de_programa', 'saida_da_voz', 'volume', 'microfone')
 
 
+def free():
+    """A pessoa deixou o Ultron trabalhar sem pedir um sim a cada passo?"""
+    return bool(app and app.s.get('livre', True))
+
+
 def run(name, arguments, said):
     if name in SOUND:
         if ASKED and not audio.asked(name, ASKED):
@@ -577,7 +585,12 @@ def _run(name, arguments, said):
                 host = re.sub(r'^https?://(www\.)?', '', result['args']['url']).split('/')[0]
                 return confirm(f'Posso abrir o site {host}?', 'site', result['args'])
             return result
+        case 'janela':
+            return janelas.act(text)
         case 'fechar_programa':
+            with contextlib.suppress(RuntimeError):  # com janela, o próprio programa pergunta se há algo sem salvar
+                if janelas.pick(text.get('nome', '') or '?', janelas.look()['janelas']):
+                    return janelas.act({'acao': 'fechar', 'programa': text.get('nome', '')})
             processes = pc_control._match_processes(find_name(text.get('nome', '')))
             if not processes:
                 return f"{text.get('nome')} não está aberto, ou faz parte do sistema e não posso fechar."
@@ -624,7 +637,8 @@ def _run(name, arguments, said):
             if text.get('acao') == 'abrir':
                 return open_minds()
             if mode := {'usar nuvem': 'nuvem', 'usar local': 'local', 'automatico': 'auto', 'usar groq': 'groq', 'usar gemini': 'gemini',
-                           'usar nvidia': 'nvidia', 'usar openrouter': 'openrouter'}.get(text.get('acao')):
+                           'usar nvidia': 'nvidia', 'usar openrouter': 'openrouter',
+                           'usar deepseek': 'deepseek', 'usar zai': 'zai'}.get(text.get('acao')):
                 return app.set_mind_mode(mode)
             return ias.dump()
         case 'copia_de_seguranca':
@@ -640,9 +654,9 @@ def _run(name, arguments, said):
         case 'investigar':
             return sistema.investigate(text.get('comando', ''))
         case 'executar_comando':
-            return sistema.ask_command(arguments)
+            return sistema.ask_command(arguments, free())
         case 'corrigir_arquivo':
-            return sistema.ask_fix(arguments, allowed)
+            return sistema.ask_fix(arguments, allowed, free())
         case 'desfazer_correcao':
             return sistema.ask_undo()
         case 'bloquear_pc':

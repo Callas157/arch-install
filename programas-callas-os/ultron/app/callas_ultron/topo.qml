@@ -7,7 +7,7 @@ import org.kde.kwin
 
 Item {
     id: root
-    property string mode: ""         // "", "ouvindo", "pensando" ou "falando"
+    property string mode: ""         // "", "atento", "ouvindo", "pensando" ou "falando"
     property var coming: []          // a força da voz nos próximos instantes
     property real strength: 0
     property real phase: 0
@@ -29,7 +29,7 @@ Item {
             const said = JSON.parse(answer[0])
             root.mode = said.modo
             root.coming = said.forca
-            again.interval = root.mode ? 120 : 10
+            again.interval = root.mode === "atento" ? 200 : root.mode ? 120 : 10
             again.restart()
         }
         onFailed: {
@@ -47,7 +47,7 @@ Item {
     Timer {
         interval: root.moving ? 8 : 33
         repeat: true
-        running: root.mode !== "" || root.open > 0
+        running: root.mode === "atento" ? root.moving || root.strength > .01 : root.mode !== "" || root.open > 0  // atenta, ela não desenha
         onTriggered: {
             const now = Date.now(), step = Math.min(.05, Math.max(.001, (now - root.before) / 1000)), last = root.phase
             root.before = now
@@ -115,7 +115,7 @@ Item {
                             width: 3
                             height: Math.round(3 + 19 * Math.min(1, root.strength * (root.mode === "pensando" ? 2.4 : 1)) * middle * wave)
                             radius: 1.5
-                            color: root.mode === "ouvindo" ? "#ffd9c7" : root.mode === "pensando" ? "#ffb03a" : "#ff5a4d"
+                            color: root.mode === "ouvindo" || root.mode === "atento" ? "#ffd9c7" : root.mode === "pensando" ? "#ffb03a" : "#ff5a4d"
                         }
                     }
                 }

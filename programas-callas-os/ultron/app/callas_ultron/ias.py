@@ -28,6 +28,12 @@ PROVIDERS = {
     'gemini': {'title': 'Google Gemini', 'of': 'do Google Gemini', 'key': 'GEMINI_API_KEY', 'starts': '', 'site': 'https://aistudio.google.com/api-keys',
                'base': 'https://generativelanguage.googleapis.com/v1beta/openai', 'models': ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemma-4-31b-it'],
                'effort': 'low', 'about': 'Faz a conversa ao vivo. No plano gratuito, o Google pode ouvir, ler e usar o que você manda.'},
+    'deepseek': {'title': 'DeepSeek', 'of': 'da DeepSeek', 'key': 'DEEPSEEK_API_KEY', 'starts': '', 'site': 'https://platform.deepseek.com/api_keys',
+                 'base': 'https://api.deepseek.com', 'models': ['deepseek-flash', 'deepseek-v4-pro'], 'effort': 'none', 'extra': {'thinking': {'type': 'disabled'}},
+                 'about': 'Muito boa e barata, mas não é gratuita: a chave só responde com saldo na conta. Os servidores ficam na China.'},
+    'zai': {'title': 'Z.ai (GLM)', 'of': 'da Z.ai', 'key': 'ZAI_API_KEY', 'starts': '', 'site': 'https://z.ai/manage-apikey/apikey-list',
+            'base': 'https://api.z.ai/api/paas/v4', 'models': ['glm-4.7-flash', 'glm-4.5-flash'], 'effort': 'none', 'extra': {'thinking': {'type': 'disabled'}},
+            'about': 'Tem modelos gratuitos. No site, crie a chave do tipo Standard. Os servidores ficam na China.'},
     'openrouter': {'title': 'OpenRouter', 'of': 'da OpenRouter', 'key': 'OPENROUTER_API_KEY', 'starts': 'sk-or-', 'site': 'https://openrouter.ai/settings/keys',
                    'base': 'https://openrouter.ai/api/v1', 'models': ['nvidia/nemotron-3-ultra-550b-a55b:free', 'z-ai/glm-5.3:free',
                                                                     'google/gemma-4-31b-it:free'],
@@ -36,7 +42,7 @@ PROVIDERS = {
 FIRST = ('groq', 'gemini', 'nvidia', 'openrouter')  # a ordem na primeira tela: a NVIDIA nega a chave a algumas contas
 EYES = (('groq', 'qwen/qwen3.8-27b'), ('gemini', 'gemini-3.8-flash'), ('gemini', 'gemini-3.5-flash-lite'))
 ROOM = {'groq': 19000}  # 8.000 tokens por minuto, em letras: o pedido, as ferramentas e o espaço da resposta
-HARD = {'nvidia': 'nvidia/nemotron-3-ultra-550b-a55b'}  # achar a causa de um problema pede o modelo maior
+HARD = {'nvidia': 'nvidia/nemotron-3-ultra-550b-a55b', 'deepseek': 'deepseek-v4-pro'}  # achar a causa de um problema pede o modelo maior
 LOCAL = 'local'
 
 MODE = {'now': 'auto', 'first': ''}  # 'auto', 'nuvem' ou 'local': a escolha da pessoa, por voz ou na janela
@@ -156,6 +162,12 @@ def failed(who, model, error):
     if code in (401, 403) or code == 400 and re.search(r'API key (not valid|expired)|valid API key', words, re.I):
         REFUSED[who] = key_of(who)
         tell(f"A chave {PROVIDERS[who]['of']} não foi aceita. Confira em Inteligências, nos três pontinhos.")
+        return
+    if code == 402 and who == 'deepseek':
+        DOWN.update({(who, other): now + 3600 for other in PROVIDERS[who]['models']})
+        if now - _told.get(who, 0) > 3600:
+            _told[who] = now
+            tell('A DeepSeek está sem saldo. Continuo com as outras.')
         return
     if code in (402, 429):
         wait = _seconds(answer.headers.get('retry-after')) or _seconds((re.search(r'(?:try again in|retryDelay"?:\s*"?)\s*([\d.hms]+)', words) or [0, ''])[1])
@@ -277,6 +289,23 @@ def install(brain):
     brain._ACCEPT_REASONING_EFFORT = tuple(re.sub(r'^https?://', '', base_of(who)).split('/')[0] for who in PROVIDERS)
     brain._refuses_reasoning_effort = lambda url, answer: answer.status_code == 400 and bool(re.search('reasoning|thinking', answer.text, re.I))
 
+    web = brain.httpx
+
+    class Web:
+        """O mesmo httpx, com o que cada IA pede a mais no corpo do pedido."""
+
+        def __getattr__(self, name):
+            return getattr(web, name)
+
+        @staticmethod
+        def stream(method, url, **options):
+            if (now := getattr(_use, 'now', None)) and isinstance(options.get('json'), dict):
+                options['json'] = dress(now[0], options['json'])
+            return web.stream(method, url, **options)
+
+    if not isinstance(web, Web):
+        brain.httpx = Web()
+
     def chat_stream(messages, *arguments, hard=False, easy=False, **options):
         options = {name: value for name, value in options.items() if name not in ('model', 'effort')}
         candidates, last = order(hard, easy), None
@@ -329,6 +358,11 @@ def install(brain):
     return chat_stream
 
 
+def dress(who, body):
+    extra = PROVIDERS.get(who, {}).get('extra')
+    return {**{name: value for name, value in body.items() if name != 'reasoning_effort'}, **extra} if extra else body
+
+
 def begin():
     """Um pedido novo pode começar por qualquer IA."""
     _use.turn = None
@@ -344,7 +378,8 @@ def complete(messages, tokens=300, temperature=.8, easy=True, timeout=20):
         body = {'model': name, 'messages': tidy(messages), 'max_tokens': tokens, 'temperature': temperature}
         if who != LOCAL:
             body['reasoning_effort'] = effort_of(who, model)
-            if body['reasoning_effort'] == 'low':
+            body = dress(who, body)
+            if body.get('reasoning_effort') == 'low':
                 body['max_tokens'] = tokens + 600  # o que ela pensa também conta
         try:
             answer = httpx.post(url, json=body, headers=headers, timeout=httpx.Timeout(timeout, connect=4))
@@ -385,7 +420,7 @@ def wake_local():
 
 _CLOUD = r'(nuvem|online|on line)'
 _HERE = r'(locais|local|offline|off line|(deste|desse|neste|nesse|do|no) (meu )?(computador|pc))'
-_NAMES = {'groq': r'gro(q|k|c|g)\w*|grouk\w*', 'gemini': r'[gj]emini\w*|gemeni|ia d[oa] google', 'nvidia': r'(ia|inteligencia) da (nvidia|envidia|invidia)',
+_NAMES = {'deepseek': r'deep ?se+[ck]\w*|dip ?si[ck]\w*', 'zai': r'glm|z ?ai', 'groq': r'gro(q|k|c|g)\w*|grouk\w*', 'gemini': r'[gj]emini\w*|gemeni|ia d[oa] google', 'nvidia': r'(ia|inteligencia) da (nvidia|envidia|invidia)',
           'openrouter': r'open ?router|open ?rauter'}
 _LEAVE = r'\b(deix\w+ de|par\w+ de|nao|sem|sai\w* d[ao]|tir\w+|deslig\w+|larg\w+|em vez d[aeo]|inves d[aeo])( (?!nuvem|online|local|locais|offline)\w+){0,4} '
 
@@ -409,6 +444,8 @@ def mode_in(said):
         return ''
     dropped = [name for name, words in (('nuvem', _CLOUD), ('local', _HERE)) if re.search(_LEAVE + words + r'\b', text)]
     wanted = [name for name, words in (('nuvem', _CLOUD), ('local', _HERE)) if re.search(r'\b' + words + r'\b', text) and name not in dropped]
+    if (wanted or dropped) == ['local'] and wanted and len(text.split()) > 14:
+        return ''  # ficar só com a daqui desliga a conversa ao vivo: precisa ser um pedido curto e claro
     if len(wanted) == 1 and (len(text.split()) < 9 or re.search(r'\b(versao|modo|ias?|inteligencias?|cerebro|modelo|voce|tu|ultron|voz)\b', text)):
         return wanted[0]
     if not wanted and len(dropped) == 1:

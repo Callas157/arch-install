@@ -100,6 +100,8 @@ class Top(QDBusVirtualObject):
         mouth, state = self.engine.mouth, self.engine.state
         now = ('ouvindo' if state == 'hearing' else 'falando' if mouth.busy or self.engine.live.speaking else
                'pensando' if state == 'thinking' or self.engine.turn.locked() or mouth.speaking else '')
+        if not now and self.engine.live.talking:
+            now = 'atento'  # a conversa continua aberta: ela fica no lugar, parada, até ele ser dispensado
         if now:
             self.shown, self.until = now, time.monotonic() + HOLD
         elif time.monotonic() > self.until:

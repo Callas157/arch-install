@@ -344,11 +344,22 @@ AUDIO = (r'\b(som|sons|audio|volume|saida|fones?|headset|home|p ?2|caixas?|falan
          r'por cento|abaix\w+|aument\w+|desmut\w+|silenci\w+|spotify|youtube|musica|video)\b')
 
 
+def without_refused(text):
+    """"Não é no P2, é no meu fone": sobra só o lugar que a pessoa quer."""
+    for refused, wanted in ((CAIXA + '|' + TELA, FONE), (FONE, CAIXA + '|' + TELA)):
+        found = re.search(r'\b(nao (e|eh|era|quero|fal\w+|sai\w*|precisa|to falando|bot\w+|coloc\w+)|em vez d[eoa]|inves d[eoa]|tir\w+ d[oa])\b((?! e? ?(sim|mas) ).){0,45}?(' + refused + ')', text)
+        rest = found and text[:found.start()] + ' ' + text[found.end():]
+        if rest and re.search(wanted, rest):
+            return ' '.join(rest.split())
+    return text
+
+
 def understand(said):
     """A resposta depois de fazer o que foi pedido, ou None quando a frase não é claramente sobre som."""
     text = ' '.join(_HEARD.get(word, word) for word in plain(said.replace('%', ' por cento ')).split())
     if not re.search(AUDIO, text) or len(text.split()) > 45:
         return more(text)
+    text = without_refused(text)
     if re.search(r'\b(depois|pesquis\w+|procur\w+|que horas|instal\w+|comando|bug|erro)\b|\be (abr[ae]|fech[ae])\b', text):
         return None
     if re.match(r'(qual|quais|quanto|onde|como|por que|porque|quem|o que|sera)\b', text) and not re.search(_DEAF, text):
@@ -525,16 +536,23 @@ class Windows:
 
     def __init__(self):
         import threading
-        self.answer, self.ready = [], threading.Event()
+        self.answer, self.ready, self.turn = None, threading.Event(), threading.Lock()
 
     def receive(self, text):
         try:
             self.answer = json.loads(text)
         except ValueError:
-            self.answer = []
+            self.answer = None
         self.ready.set()
 
     def __call__(self):
+        return self.ask(SCRIPT) or []
+
+    def ask(self, script):
+        with self.turn:
+            return self._ask(script)
+
+    def _ask(self, script):
         import subprocess
         import tempfile
         self.ready.clear()
@@ -545,14 +563,14 @@ class Windows:
                                   timeout=3).stdout
         try:
             with tempfile.NamedTemporaryFile('w', suffix='.js', prefix='ultron-') as file:
-                file.write(SCRIPT)
+                file.write(script)
                 file.flush()
                 number = re.search(r'\d+', kwin('/Scripting', 'org.kde.kwin.Scripting', 'loadScript', 'ss', file.name, name) or '')
                 if not number:
-                    return []
+                    return None
                 kwin(f'/Scripting/Script{number[0]}', 'org.kde.kwin.Script', 'run')
                 self.ready.wait(1.5)
                 kwin('/Scripting', 'org.kde.kwin.Scripting', 'unloadScript', 's', name)
         except (OSError, subprocess.SubprocessError):
-            return []
-        return self.answer if self.ready.is_set() else []
+            return None
+        return self.answer if self.ready.is_set() else None

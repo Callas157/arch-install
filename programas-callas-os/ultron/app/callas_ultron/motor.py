@@ -26,7 +26,7 @@ desktop = cerebro.desktop
 log = logging.getLogger('ultron.callas')
 SETTINGS = CONFIG / 'app.json'
 DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.6,
-            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'voz_ao_vivo': 'Charon'}
+            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'livre': True, 'conferido': 1, 'voz_ao_vivo': 'Charon'}
 PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
@@ -35,6 +35,10 @@ def load_settings():
         data = json.loads(SETTINGS.read_text(encoding='utf-8'))
         if isinstance(data, dict) and data.get('pause_s') == 1.1:  # até a 1.10 ele cortava quem parava para pensar
             data['pause_s'] = DEFAULTS['pause_s']
+        if isinstance(data, dict) and not data.get('conferido'):  # até a 1.13 dava para cair no modo local sem perceber, e a conversa ao vivo sumia
+            data['conferido'] = 1
+            if data.get('cerebro') == 'local':
+                data['cerebro'] = 'auto'
         return {**DEFAULTS, **data} if isinstance(data, dict) else dict(DEFAULTS)
     except (OSError, ValueError):
         return dict(DEFAULTS)
@@ -593,7 +597,7 @@ class Engine:
         if mode == 'nuvem':
             return 'Certo, agora só uso a nuvem' + (', até para entender a sua fala.' if ias.usable('groq') else
                                                    '. Com a chave da Groq, eu também entenderia a sua fala por lá.')
-        return 'Certo, agora penso só neste computador.' if mode == 'local' else 'Certo, voltei para o automático.'
+        return 'Certo, agora penso só neste computador. Assim a conversa ao vivo fica desligada e eu demoro mais.' if mode == 'local' else 'Certo, voltei para o automático.'
 
     def keep(self, name, value):
         self.s[name] = value

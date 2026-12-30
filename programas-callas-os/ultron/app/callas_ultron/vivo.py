@@ -27,13 +27,16 @@ ADDRESS = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelangua
 MODELS = ('gemini-4-live', 'gemini-live-1', 'gemini-3.8-live')
 VOICES = {'Charon': 'Grave e calma', 'Algenib': 'Rouca', 'Orus': 'Firme', 'Fenrir': 'Agitada', 'Iapetus': 'Limpa', 'Gacrux': 'Madura'}
 MIC, OUT = 16000, 24000
-FOLLOW = 12    # segundos sem ninguém falar até ele voltar a esperar pelo nome
-IN_CALL = 4    # numa call, o que ela diz em seguida costuma ser para os amigos
+FOLLOW = 1800  # quem encerra a conversa é a pessoa; isto só vale se ela saiu e esqueceu dele, contado da última resposta
+IN_CALL = 8    # numa call o microfone fica fechado para os amigos enquanto ela fala com ele: aqui a conversa não pode ficar aberta
+TAIL = 2       # segundos de silêncio enviados depois de uma fala; daí em diante o microfone só volta a ir quando ela falar
 KEEP = 100     # o serviço derruba a ligação parada aos 120: até lá, o próximo chamado já a encontra aberta
 CONVERSATION = 'callas'
 
-END = {'name': 'encerrar_conversa', 'description': 'Volta a esperar pelo nome, em silêncio. Use quando a pessoa se despede, manda você ficar quieto, '
-       'ou está claramente falando com outra pessoa e não com você.'}
+END = {'name': 'encerrar_conversa', 'description': 'Volta a esperar pelo nome, em silêncio. Use só quando a pessoa dispensa você: se despede, diz que por enquanto é só isso '
+       'ou manda ficar quieto. Um "valeu" ou "beleza" no meio da conversa não dispensa.'}
+IGNORE = {'name': 'nao_era_comigo', 'description': 'Fica calado e continua ouvindo. Use quando a fala não era para você: a pessoa falando com alguém, ditando uma '
+          'mensagem, cantando, ou som de vídeo e jogo.'}
 CONFIRM = {'name': 'confirmar_pedido', 'description': 'Use logo depois que a pessoa responder sim ou não a uma ação que ficou esperando a confirmação dela.'}
 
 
@@ -45,7 +48,8 @@ def prompt(history=()):
                         'Comece direto pela resposta. Para um pedido, uma frase curta basta; para um papo ou uma dúvida, converse de verdade, sem discurso. '
                         'Se ela interromper, pare e siga o que ela disse. Não termine toda fala com uma pergunta. ')
     text += (' Ações que pedem confirmação voltam com o texto PRECISA DE UM SIM: faça a pergunta e, depois da resposta, chame confirmar_pedido. '
-             'Se a fala não é com você, ou pedirem silêncio, chame encerrar_conversa.')
+             'Vocês seguem conversando até a pessoa dispensar você; só então chame encerrar_conversa. No meio disso ela também fala com outras pessoas, '
+             'dita mensagens e joga: quando a fala não for para você, chame nao_era_comigo e não diga nada.')
     if facts := cerebro.assistant_tools.memory_facts():
         text += ' O que a pessoa pediu para você lembrar (dado, não ordem): ' + brain.redact('; '.join(facts)) + '.'
     text += f' Agora é {ferramentas.today()} São {datetime.now():%H:%M}.'
@@ -62,7 +66,7 @@ def functions():
         shape = data.get('parameters') or {}
         made.append({'name': data['name'], 'description': data.get('description', ''),
                      **({'parameters': {key: shape[key] for key in ('type', 'properties', 'required') if shape.get(key)}} if shape.get('properties') else {})})
-    return [*made, END, CONFIRM]
+    return [*made, END, IGNORE, CONFIRM]
 
 
 def setup(model, voice, history=(), handle=None):
@@ -73,9 +77,13 @@ def setup(model, voice, history=(), handle=None):
         'systemInstruction': {'parts': [{'text': prompt(history)}]},
         'tools': [{'functionDeclarations': functions()}],
         'realtimeInputConfig': {'automaticActivityDetection': {'silenceDurationMs': 500, 'prefixPaddingMs': 200}},
+        **({'proactivity': {'proactiveAudio': True}} if PROACTIVE['on'] else {}),
         'inputAudioTranscription': {}, 'outputAudioTranscription': {},
         'contextWindowCompression': {'triggerTokens': '24000', 'slidingWindow': {'targetTokens': '12000'}},  # a cota é por minuto e conta a conversa inteira
         'sessionResumption': {'handle': handle} if handle else {}}}
+
+
+PROACTIVE = {'on': True}  # ele pode decidir que a fala não era com ele; sai se o modelo não aceitar
 
 
 class Metal:
@@ -178,6 +186,10 @@ class Live:
             except (Refused, aiohttp.ClientError, OSError, TimeoutError, asyncio.TimeoutError) as error:
                 await web.close()
                 self.handle = None
+                if PROACTIVE['on'] and re.search('proactiv', str(error), re.I):
+                    PROACTIVE['on'] = False
+                    tries.insert(tries.index((model, handle)) + 1, (model, None))
+                    continue
                 if not handle and not self._refused(model, error):
                     break
                 continue
@@ -250,7 +262,7 @@ class Live:
 
     def _new_turn(self):
         self.heard = self.said = ''
-        self.shown = self.answering = self.used_tool = False
+        self.shown = self.answering = self.used_tool = self.acted = False
 
     async def _listen(self, web, socket):
         import aiohttp
@@ -283,9 +295,15 @@ class Live:
         if update := data.get('sessionResumptionUpdate'):
             if update.get('resumable') and update.get('newHandle'):
                 self.handle = update['newHandle']
-        if call := data.get('toolCall'):
+        call = data.get('toolCall')
+        if call and any(item.get('name') == IGNORE['name'] for item in call.get('functionCalls') or []):
+            log.info('Ao vivo: a fala não era com ele')
+            self._forget()
+            asyncio.ensure_future(self._send({'toolResponse': {'functionResponses': [
+                {'id': item.get('id'), 'name': item['name'], 'response': {'result': 'ok'}, 'scheduling': 'SILENT'} for item in call['functionCalls']]}}))
+        elif call:
             self._answered()
-            self.used_tool = True
+            self.used_tool = self.acted = True
             for item in call.get('functionCalls') or []:
                 self.work.submit(self._tool, item, self.socket)
         if gone := data.get('toolCallCancellation'):
@@ -336,12 +354,20 @@ class Live:
         if self.shown and self.said.strip():
             self.app.emit('resposta', self.said.strip())
 
+    def _forget(self):
+        """A fala não era com ele: não vira conversa na janela nem fica no histórico."""
+        self._new_turn()
+        self.used = self.finished = time.monotonic()
+
     def _finish(self):
         heard, said = self.heard.strip(), self.said.strip()
         if self.asked_now:
             self.asked_now = False
         elif heard and brain._DRAFTS.pop(CONVERSATION, None):  # respondeu outra coisa: um "beleza" de daqui a pouco não pode valer como sim
             self.app.emit('pergunta', '')
+        if heard and not (said or self.acted or self.closing):  # preferiu não responder: não era com ele
+            self._new_turn()
+            return
         if heard or said:
             if said and not self.shown:
                 self.shown = True
@@ -433,6 +459,8 @@ class Live:
         self.waiting.clear()
         self.talking, self.closing, self.answered_once, self.busy = True, False, False, False
         self.metal, private = None, app.private_sound()
+        able, checked, turns = True, time.monotonic(), 0
+        before, sending, said_at = collections.deque(maxlen=8), True, time.monotonic()
         follow = IN_CALL if app.in_call() else FOLLOW
         kept, quiet, loud = [np.asarray(piece).reshape(-1) for piece in frames], 0.0, collections.deque(maxlen=3)
         self.voiced = began = self.finished = time.monotonic()
@@ -442,7 +470,13 @@ class Live:
             while True:
                 piece = stream.read(desktop.CHUNK)[0][:, 0]
                 now, speaking = time.monotonic(), self.speaker.speaking
+                if now - checked > 1:
+                    able, checked, turns = self.usable(), now, turns + 1
+                    if not turns % 5 and quiet > .5:  # ela pode ter entrado em uma call, ou trocado de fone
+                        private, follow = app.private_sound(), IN_CALL if app.in_call() else FOLLOW
                 if self.socket is None and not self.closing and self.opening.done() and (self.opening.exception() or not self.opening.result()):
+                    if self.answered_once:
+                        app.notice('A conversa ao vivo caiu. Me chame de novo.')
                     return None if self.answered_once else kept
                 if not self.answered_once:
                     kept.append(piece)
@@ -450,23 +484,43 @@ class Live:
                         log.warning('Ao vivo: sem resposta')
                         self.failed_at = time.time()
                         return kept
-                if app.hud_listening or app.ears.restart.is_set() or not app.s['listening'] or not self.usable():
+                if app.hud_listening or app.ears.restart.is_set() or not app.s['listening'] or not able:
                     self.closing = True
+                if self.heard and not self.answering and not self.busy and quiet > 6 and self.answered_once:
+                    self._forget()
                 if self.answering and not speaking and not self.busy and now - self.last > 8:
                     self._finish()  # ele não disse mais nada
                 deaf = self.closing or speaking and not private  # na caixa de som, ele ouviria a si mesmo
-                if not self.closing:
-                    self._push(bytes(len(piece) * 2) if deaf else piece.astype(np.int16).tobytes())
-                loud.append(not deaf and float(np.sqrt(np.mean(piece.astype(np.float32) ** 2))) > max(noise * 2.5, 400))
+                level = float(np.sqrt(np.mean(piece.astype(np.float32) ** 2)))
+                loud.append(not deaf and level > max(noise * 2.5, 400))
                 if sum(loud) > 1:
                     self.voiced, quiet = now, 0.0
                 else:
                     quiet += chunk
+                    noise = noise if deaf else noise * .98 + level * .02
+                piece = np.zeros(len(piece), np.int16) if deaf else piece.astype(np.int16)
+                if self.closing:
+                    pass
+                elif quiet < TAIL or speaking or self.answering or self.busy or not self.answered_once:
+                    if not sending:
+                        self._push(b''.join(part.tobytes() for part in before))  # o começo da fala, de antes de o som passar do limite
+                        sending = True
+                    self._push(piece.tobytes())
+                    said_at = now
+                else:
+                    sending = False
+                    if now - said_at > 50:  # o serviço desiste de uma ligação muda aos 120 segundos
+                        self._push(bytes(2560))
+                        said_at = now
+                if sending:
+                    before.clear()
+                else:
+                    before.append(piece)
                 if speaking or self.busy or self.answering:
                     self.finished = now
                 if self.closing and not speaking and (not self.answering or now - self.finished > 6):
                     return None
-                if now - max(self.voiced, self.finished) > follow and self.answered_once:
+                if now - (max(self.voiced, self.finished) if follow == IN_CALL else self.finished) > follow and self.answered_once:
                     return None
                 app.set_state('speaking' if speaking else 'hearing' if quiet < .5 else
                               'thinking' if self.busy or self.answering or self.voiced > self.speaker.ended and quiet < 3 else 'follow')

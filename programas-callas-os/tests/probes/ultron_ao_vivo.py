@@ -16,8 +16,13 @@ from pathlib import Path
 import numpy as np
 
 SPEECH = [('Ultron, me explica por que o céu é azul?', 'depois'), ('Tá, entendi. Abaixa o volume do Spotify pra trinta, por favor.', 'no meio'),
-          ('Ah, agora sim, ficou bom.', 'depois'), ('Vou jogar Overwatch com a galera hoje. Que herói tu acha que eu devia pegar?', 'depois'),
-          ('Desliga o computador.', 'depois'), ('Não, deixa ligado.', 'depois'), ('Valeu Ultron, pode ficar quieto agora. Tchau!', 'depois')]
+          ('Fala mano, beleza? Já tô entrando na call aí, me espera cinco minutinhos que eu vou pegar um café.', 'sem resposta'),
+          ('Pega o navegador que tá no outro monitor e joga pra esse monitor aqui.', 'depois'),
+          ('Oi Claude, vírgula, eu queria que tu corrigisse o botão da tela inicial, ponto final.', 'sem resposta'),
+          ('Ultron, cria uma pasta chamada site em Documentos e coloca um arquivo de texto dentro escrito olá.', 'depois'),
+          ('Ainda tá aí? Que horas são?', 'depois de muito tempo'), ('Desliga o computador.', 'depois'), ('Não, deixa ligado.', 'depois'),
+          ('Valeu Ultron, por enquanto é só isso. Tchau!', 'depois')]
+SILENCE = 135  # segundos: mais do que o serviço espera por uma ligação muda
 
 
 async def voice(text):
@@ -86,12 +91,12 @@ def main():
                 if not len(self.left):
                     self.left, self.calm = None, now
                 return out.reshape(-1, 1), False
-            if live.speaking or live.answering or live.busy or live.voiced > live.speaker.ended:
+            if live.speaking or live.answering or live.busy or live.voiced > live.speaker.ended and now - live.voiced < 8:
                 self.calm = now
             if self.next < len(SPEECH):
                 middle = SPEECH[self.next][1] == 'no meio' and live.speaking and now - live.speaker.wave[0] > 2.5
-                if middle or now - self.calm > 1.5:
-                    print(f'{now - start:6.2f} FALA {SPEECH[self.next][0]}', flush=True)
+                if middle or now - self.calm > (SILENCE if 'muito tempo' in SPEECH[self.next][1] else 1.5):
+                    print(f'{now - start:6.2f} FALA ({SPEECH[self.next][1]}) {SPEECH[self.next][0]}', flush=True)
                     self.left = sounds[self.next]
                     self.next += 1
             return out.reshape(-1, 1), False

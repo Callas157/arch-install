@@ -14,7 +14,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
-from . import LOGS, PROGRAM, VERSION, copia, ias, local, novidade, save_key, settle, topo, vivo
+from . import LOGS, PROGRAM, VERSION, copia, ias, janelas, local, novidade, save_key, settle, topo, vivo
 
 SOCKET = f'callas-ultron-{os.getuid()}'
 AUTOSTART = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'autostart/callas-ultron.desktop'
@@ -244,6 +244,7 @@ class Answers(QObject):
         super().__init__(parent)
         from . import audio
         self.windows = audio.windows = audio.Windows()
+        janelas.ask = self.windows.ask
         bus = QDBusConnection.sessionBus()
         self.working = bus.registerObject('/Ultron', self, QDBusConnection.RegisterOption.ExportAllSlots) and bus.registerService('br.com.callas.ultron')
 
@@ -613,6 +614,11 @@ class Window(QWidget):
         self.top_action = QAction('Mostrar no topo da tela', self, checkable=True, checked=True)
         self.top_action.toggled.connect(self.show_top)
         menu.addAction(self.top_action)
+        self.free_action = QAction('Trabalhar sem pedir licença', self, checkable=True, checked=True,
+                                   toolTip='Comandos comuns e mudanças nos seus arquivos rodam na hora. O que apaga, encerra ou envia algo continua pedindo um sim.')
+        self.free_action.toggled.connect(lambda on: self.engine and self.engine.keep('livre', on))
+        menu.setToolTipsVisible(True)
+        menu.addAction(self.free_action)
         self.copy_menu = menu.addMenu('Cópia de segurança')
         self.copy_menu.aboutToShow.connect(self.fill_copies)
         menu.addAction('Limpar a conversa', self.clear)
@@ -706,6 +712,7 @@ class Window(QWidget):
                     self.add('Ultron online. Pode me chamar pelo nome, escrever ou soltar um arquivo aqui.', False)
                 self.engine.start()
                 self.top = topo.Top(self, value)
+                self.free_action.setChecked(value.s.get('livre', True))
                 self.top_action.setChecked(value.s.get('topo', True))
                 if value.s.get('topo', True):
                     self.top.start()
