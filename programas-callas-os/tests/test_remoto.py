@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import zipfile
 
@@ -350,6 +351,52 @@ class WindowTests(unittest.TestCase):
                 self.x.program_entry.cache_clear()
                 self.assertEqual(self.x.program_entry('', 'edclasse')['Icon'], 'ed')
                 self.assertEqual(self.x.program_name('', ''), 'Programa')
+
+
+class ArrivalTests(unittest.IsolatedAsyncioTestCase):
+    """The first answer to a phone that has just opened: what it waits for before showing the button."""
+    def setUp(self):
+        self.x = load('remoto_chegada', HELPER)
+        self.said, self.answers = [], []
+        place = SimpleNamespace(relay_url=lambda: 'https://rele.exemplo./', direct_addresses=lambda: ['192.0.2.7:5000'])
+        self.service = SimpleNamespace(screens=[], changed=lambda: None, endpoint=SimpleNamespace(addr=lambda: place))
+        self.x.session = lambda: {'WAYLAND_DISPLAY': 'wayland-0'}
+        self.x.network = dict
+        self.x.screens = lambda environment: self.answers.pop(0)
+
+    def visit(self):
+        visit = self.x.Visit(self.service, SimpleNamespace(remote_id=lambda: 'a'))
+
+        async def tell(**message):
+            self.said.append(([screen['nome'] for screen in message['telas']], len(self.answers)))
+            self.last = message
+        visit.tell = tell
+        return visit
+
+    async def test_the_second_time_does_not_wait_for_kde(self):
+        one, two = ({'nome': name, 'rotulo': name, 'largura': 1, 'altura': 1} for name in ('DP-1', 'DP-2'))
+        self.answers = [[one]]
+        await self.visit().introduce()
+        self.assertEqual(self.said, [(['DP-1'], 0)])
+        self.assertEqual((self.last['rele'], self.last['enderecos']), ('https://rele.exemplo./', ['192.0.2.7:5000']))
+        self.said, self.answers = [], [[one]]
+        await self.visit().introduce()
+        self.assertEqual(self.said, [(['DP-1'], 1)])  # said before the question to KDE, and only once
+        self.said, self.answers = [], [[one, two]]
+        await self.visit().introduce()
+        self.assertEqual(self.said, [(['DP-1'], 1), (['DP-1', 'DP-2'], 0)])
+
+    async def test_no_answer_from_kde_keeps_the_monitors(self):
+        self.service.screens, self.answers = [{'nome': 'DP-1', 'rotulo': '', 'largura': 1, 'altura': 1}], [[]]
+        visit = self.visit()
+        await visit.introduce()
+        self.assertEqual([screen['nome'] for screen in visit.screens], ['DP-1'])
+
+    async def test_login_screen_shows_no_monitors(self):
+        self.service.screens = [{'nome': 'DP-1', 'rotulo': '', 'largura': 1, 'altura': 1}]
+        self.x.session = dict
+        await self.visit().introduce()
+        self.assertEqual((self.said, self.last['sessao']), ([([], 0)], False))
 
 
 class FigureTests(unittest.IsolatedAsyncioTestCase):

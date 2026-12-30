@@ -1,11 +1,11 @@
 {
- "versao": 11,
- "nome": "2.0",
- "novidades": "A atualização continua com o aplicativo minimizado, mostra o andamento nas notificações e avisa quando termina. O arquivo ficou com quase metade do tamanho.",
- "sha256": "e81b7f4ab2891dcb132c597c6dfecb535cad40163662299da1ba57f852cf57e4",
+ "versao": 12,
+ "nome": "2.1",
+ "novidades": "O aplicativo abre com o botão pronto, sem esperar a procura do computador, e a conexão ficou mais rápida.",
+ "sha256": "a877fd913e529b284633e5927c0dde3f18d60d954564208430341a088a4ba046",
  "tamanho": 11523412,
  "arm64": {
-  "sha256": "d0e864ee118aef15ef293ae9c1e3285b6b68372707f7849448e71506b7d3752a",
+  "sha256": "348fa69520fbf7139590414362a0e07de61e40f402857de6735c76680570fadc",
   "tamanho": 6227081
  }
 }

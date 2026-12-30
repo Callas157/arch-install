@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import computer.iroh.BiStream
 import computer.iroh.Connection
 import computer.iroh.Endpoint
@@ -60,6 +61,9 @@ class Computador(val dados: JSONObject) {
     /** Desde a 9, o computador conta as janelas abertas e traz a escolhida. */
     val puxaJanela get() = dados.optInt("app") >= 9
     val alexa: String get() = dados.optString("alexa")
+    /** Onde ele estava na última conversa. Com isso a conexão não espera a internet dizer onde ele está. */
+    val rele: String? get() = dados.optString("rele").ifEmpty { null }
+    val enderecos: List<String> get() = dados.optJSONArray("enderecos")?.let { lista -> (0 until lista.length()).map { lista.getString(it) } } ?: emptyList()
     val monitores: List<Monitor>
         get() = dados.optJSONArray("telas")?.let { lista ->
             (0 until lista.length()).map { lista.getJSONObject(it) }.map { Monitor(it.getString("nome"), it.optString("rotulo")) }
@@ -74,6 +78,7 @@ object Ligacao {
     }
 
     private val PROTOCOLO = "callas-os/remoto/1".toByteArray()
+    private const val DEMORA = 6000L
     private const val MAIOR = 16 * 1024 * 1024
     private val principal = Handler(Looper.getMainLooper())
     private val trabalho = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -85,6 +90,8 @@ object Ligacao {
         private set
     var pc = Computador(JSONObject())
         private set
+    /** Como ele estava da última vez. Enquanto a resposta não vem, o botão já oferece o mais provável. */
+    val estavaLigado get() = guardado.getBoolean("ligado", true)
     /** Recebe as imagens da tela: (tipo, é inteira, dados). Chamado fora da linha principal. */
     @Volatile var imagens: ((Int, Boolean, ByteArray) -> Unit)? = null
 
@@ -117,13 +124,21 @@ object Ligacao {
     private val biblioteca by lazy { IrohAndroid.installAndroidContext(app) }
 
     private fun comecar() {
-        biblioteca
         if (laco?.isActive == true || !guardado.contains("id")) return
+        saida = null; conexao = null
         laco = trabalho.launch {
             var falhas = 0
+            var comecou = SystemClock.elapsedRealtime()
             while (true) {
+                // Sem resposta logo, já dá para ligar. A procura continua por trás.
+                val demora = launch { delay(DEMORA); principal.post { if (conexao == null && estado == Estado.PROCURANDO) { estado = Estado.DESLIGADO; ouvintes.toList().forEach { it.mudou() } } } }
                 try {
-                    conversar { falhas = 0 }
+                    biblioteca
+                    conversar {
+                        demora.cancel(); falhas = 0
+                        if (comecou > 0) Opcoes(app).conexao = SystemClock.elapsedRealtime() - comecou
+                        comecou = 0
+                    }
                 } catch (fim: CancellationException) {
                     if (laco?.isCancelled != false) throw fim
                 } catch (erro: Recusado) {
@@ -131,8 +146,10 @@ object Ligacao {
                     esquecer(); return@launch
                 } catch (_: Exception) {
                 }
+                demora.cancel()
                 saida = null; conexao = null
                 falhas++
+                if (falhas > 1) lembrar(false)
                 // Uma queda rápida da rede ainda não quer dizer que o computador desligou.
                 mudar(if (falhas == 1 && estado == Estado.LIGADO) Estado.PROCURANDO else Estado.DESLIGADO)
                 delay(if (falhas < 3) 800 else 3000)
@@ -146,8 +163,10 @@ object Ligacao {
         val meu = ponto ?: withTimeout(20_000) {
             Endpoint.bind(EndpointOptions(preset = presetN0(), secretKey = chave()))
         }.also { ponto = it }
+        val id = EndpointId.fromString(guardado.getString("id", "")!!)
         val diretos = guardado.getString("endereco", "")!!.split(",").filter { it.isNotEmpty() }
-        val endereco = EndpointAddr(EndpointId.fromString(guardado.getString("id", "")!!), null, diretos)
+        // Se ele mudou de lugar, a biblioteca descobre ao mesmo tempo: o lugar antigo nunca atrapalha.
+        val endereco = runCatching { EndpointAddr(id, pc.rele, (diretos + pc.enderecos).distinct()) }.getOrElse { EndpointAddr(id, null, diretos) }
         val nova = withTimeout(12_000) { meu.connect(endereco, PROTOCOLO) }
         try {
             // Pouca coisa a caminho: melhor pular uma imagem do que mostrar o passado.
@@ -162,6 +181,7 @@ object Ligacao {
             guardado.edit().remove("segredo").apply()
             saida = fila; conexao = nova
             entrou()
+            lembrar(true)
             mudar(Estado.LIGADO)
             launch { while (true) { val video = nova.acceptUni(); launch { runCatching { assistir(video, fila) } } } }
             launch { while (true) { delay(5000); fila.trySend(JSONObject().put("t", "ping")) } }
@@ -239,6 +259,9 @@ object Ligacao {
         ponto = null
         mudar(Estado.SEM_PC)
     }
+
+    /** O pedido de desligar ou suspender também conta: na próxima abertura o botão já é o de ligar. */
+    fun lembrar(ligado: Boolean) = guardado.edit().putBoolean("ligado", ligado).apply()
 
     private fun conhecer(ola: JSONObject) {
         pc = Computador(ola)

@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.34 — 2026-12-30
+
+- **Callas OS no celular abre sem espera** (aplicativo 2.1): o botão de ver a tela, ou de ligar, já vale assim que ele abre.
+- **Conexão mais rápida**: o celular lembra onde o PC está, e a imagem não espera mais o mouse e o teclado.
+
 ## 4.2.33 — 2026-12-30
 
 - **Janelas pelo celular**: o aviso de que a janela não veio não aparece mais quando ela veio.

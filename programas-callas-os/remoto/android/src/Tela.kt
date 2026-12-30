@@ -278,15 +278,23 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
     }
 
     private var ligado = false
+    private var entrou = false
 
     override fun mudou() {
         if (Ligacao.estado == Estado.LIGADO) {
             mostrarMonitores()
             // Depois de uma queda da rede, a imagem volta sozinha.
-            if (!ligado) { ligado = true; Ligacao.dizer("atualizar"); ver() }
+            // Aberta antes de a conexão terminar, e ele está na tela de login: a senha é pedida na primeira tela.
+            if (!ligado && !entrou && !Ligacao.pc.sessao) { finish(); return }
+            if (!ligado) { ligado = true; entrou = true; ver(); Ligacao.dizer("atualizar") }
         } else {
             ligado = false
-            aviso.text = "Sem conexão. Tentando de novo…"; aviso.visibility = View.VISIBLE
+            aviso.text = when {
+                entrou -> "Sem conexão. Tentando de novo…"
+                Ligacao.estado == Estado.PROCURANDO -> "Conectando ao computador…"
+                else -> "O computador ainda não respondeu. Se ele estiver desligado, volte e toque em Ligar. Continuo tentando…"
+            }
+            aviso.visibility = View.VISIBLE
         }
     }
 

@@ -55,7 +55,7 @@ WHEELS = {
     'aarch64': ('https://files.pythonhosted.org/packages/87/ce/f8bfcbffdda7a7d5d2aaf19839fcbeac5414b934b82c627add3875b22a96/iroh-2.0.0-py3-none-manylinux_2_28_aarch64.whl', '42489fbe94793e2b68cc941338a87504a682435ab0602882503e340fcf3aeb20'),
 }
 ALPN = b'callas-os/remoto/1'
-APP_VERSION = 11  # versionCode of callas-os.apk in this same folder of the repository
+APP_VERSION = 12  # versionCode of callas-os.apk in this same folder of the repository
 APP_URL = 'https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk'
 APP_NAME = 'io.github.callas157.remoto'
 # Only when the system has no adb. From Google, which publishes this SHA-1 in its own list (repository2-3.xml).
@@ -1086,6 +1086,7 @@ class Visit:
         self.id, self.since = str(connection.remote_id()), time.monotonic()
         self.environment, self.screens, self.number = {}, [], 0
         self.hands = self.watching = self.watch = self.figures = None
+        self.arrived = False
         self.wants, self.icons = False, set()  # pictures of the windows, and the icons that already went
         self.writing = asyncio.Lock()
 
@@ -1122,14 +1123,32 @@ class Visit:
         return True
 
     async def introduce(self):
-        self.environment = await asyncio.to_thread(session)
-        self.screens = await asyncio.to_thread(screens, self.environment) if self.environment else []
-        card = await asyncio.to_thread(network)
+        self.environment, card = await asyncio.gather(asyncio.to_thread(session), asyncio.to_thread(network))
+        arriving, self.arrived = not self.arrived, True
+        self.screens = self.service.screens if self.environment else []
+        if arriving and self.screens:
+            await self.present(card)  # asking KDE takes a while: the phone opens with the monitors of the last time
+            shown = self.screens
+        else:
+            shown = None
+        self.screens = await self.monitors()
+        if self.screens != shown:
+            await self.present(card)
+        self.service.changed()
+
+    async def monitors(self):
+        """Now and then KDE answers nothing: the monitors of the last time are worth more than none."""
+        if self.environment:
+            self.service.screens = await asyncio.to_thread(screens, self.environment) or self.service.screens
+        return self.service.screens if self.environment else []
+
+    async def present(self, card):
+        # Where this computer is now: with it the phone does not have to ask the internet the next time.
+        place = self.service.endpoint.addr()
         await self.tell(t='ola', nome=socket.gethostname(), sessao=bool(self.environment), telas=[
             {'nome': screen['nome'], 'rotulo': screen['rotulo'], 'largura': screen['largura'], 'altura': screen['altura']} for screen in self.screens],
             mac=card.get('mac', ''), rede=broadcast(card['placa']) if card else '', alexa=options().get('alexa', ''),
-            app=APP_VERSION, baixar=APP_URL)
-        self.service.changed()
+            app=APP_VERSION, baixar=APP_URL, rele=place.relay_url() or '', enderecos=place.direct_addresses())
 
     async def start_hands(self):
         command, extra = screen_command('--maos')
@@ -1203,7 +1222,7 @@ class Visit:
         if not self.environment:
             await self.tell(t='sem-sessao')
             return
-        self.screens = await asyncio.to_thread(screens, self.environment)
+        self.screens = await self.monitors()
         screen = next((screen for screen in self.screens if screen['nome'] == order.get('tela')), None) or next(iter(self.screens), None)
         if screen is None:
             await self.tell(t='erro', texto='Nenhum monitor ligado no computador.')
@@ -1213,16 +1232,16 @@ class Visit:
         if not fixed:
             paths = [path for path in self.connection.paths() if path.is_selected]
             level = 1 if paths and paths[0].is_relay else 0
-        try:
+        self.watch = Watch(self, screen, level, fixed)
+        await self.tell(t='tela', nome=screen['nome'], largura=screen['largura'], altura=screen['altura'], nivel=level)
+        self.watching = asyncio.create_task(self.stream(self.watch))
+        self.service.changed()
+        try:  # the picture does not wait for the mouse and the keyboard
             if self.hands is None or self.hands.returncode is not None:
                 await self.start_hands()
             await self.act({'t': 'tela', 'nome': screen['nome'], 'lugar': [screen[name] for name in ('x', 'y', 'largura', 'altura')]})
         except RuntimeError as error:
             await self.tell(t='erro', texto=str(error))
-        self.watch = Watch(self, screen, level, fixed)
-        await self.tell(t='tela', nome=screen['nome'], largura=screen['largura'], altura=screen['altura'], nivel=level)
-        self.watching = asyncio.create_task(self.stream(self.watch))
-        self.service.changed()
 
     async def stream(self, watch):
         try:
@@ -1346,6 +1365,7 @@ def keep_waking():
 class Service:
     def __init__(self):
         self.visits, self.online, self.endpoint, self.news = set(), False, None, ''
+        self.screens = []  # the monitors of the last time
 
     def changed(self):
         write(STATUS, json.dumps({'pid': os.getpid(), 'rede': self.online, 'conectados': [

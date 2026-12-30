@@ -1,1 +1,1 @@
-A atualização continua com o aplicativo minimizado, mostra o andamento nas notificações e avisa quando termina. O arquivo ficou com quase metade do tamanho.
+O aplicativo abre com o botão pronto, sem esperar a procura do computador, e a conexão ficou mais rápida.

@@ -123,7 +123,7 @@ class Principal : Activity(), Ligacao.Ouvinte {
         val (frase, cor) = when {
             espera.isNotEmpty() -> espera to AZUL
             estado == Estado.SEM_PC -> "Seu computador, no celular" to CINZA
-            estado == Estado.PROCURANDO -> "Procurando…" to CINZA
+            estado == Estado.PROCURANDO -> "Conectando ao computador…" to CINZA
             estado == Estado.DESLIGADO -> "●  Desligado ou sem internet" to CINZA
             pc.sessao -> "●  Ligado" to VERDE
             else -> "●  Ligado, na tela de login" to VERDE
@@ -131,11 +131,12 @@ class Principal : Activity(), Ligacao.Ouvinte {
         situacao.text = frase; situacao.setTextColor(cor)
         grande.text = when {
             estado == Estado.SEM_PC -> "Ler o código do computador"
-            ligado && pc.sessao -> "Ver a tela"
+            ligado && pc.sessao || direto() -> "Ver a tela"
             ligado -> "Digitar a senha do Linux"
             else -> "Ligar o computador"
         }
-        val livre = espera.isEmpty() && estado != Estado.PROCURANDO
+        // No primeiro pareamento ainda não se sabe nada dele: aí, sim, é preciso esperar.
+        val livre = espera.isEmpty() && (estado != Estado.PROCURANDO || pc.dados.length() > 0)
         grande.isEnabled = livre; grande.alpha = if (livre) 1f else .4f
         energia.visibility = if (estado == Estado.SEM_PC) View.GONE else View.VISIBLE
         for (posicao in 0 until energia.childCount) energia.getChildAt(posicao).let { it.isEnabled = ligado && livre; it.alpha = if (it.isEnabled) 1f else .35f }
@@ -160,10 +161,13 @@ class Principal : Activity(), Ligacao.Ouvinte {
         }
     }
 
+    /** Ainda conectando, mas ele estava ligado da última vez: a tela já pode abrir, e a conexão termina lá. */
+    private fun direto() = Ligacao.estado == Estado.PROCURANDO && Ligacao.estavaLigado && Ligacao.pc.sessao
+
     private fun tocar() {
         when {
             Ligacao.estado == Estado.SEM_PC -> startActivityForResult(Intent(this, Leitor::class.java), LER)
-            Ligacao.estado == Estado.LIGADO && Ligacao.pc.sessao -> startActivity(Intent(this, Tela::class.java))
+            Ligacao.estado == Estado.LIGADO && Ligacao.pc.sessao || direto() -> startActivity(Intent(this, Tela::class.java))
             Ligacao.estado == Estado.LIGADO -> pedirSenha()
             else -> ligar()
         }
@@ -239,6 +243,7 @@ class Principal : Activity(), Ligacao.Ouvinte {
         val volta = if (acao != "reiniciar" && Ligacao.pc.alexa.isEmpty()) "\n\nPara ligar de novo você precisa estar no Wi-Fi de casa ou usar a Alexa." else ""
         perguntar("$titulo o computador?", fecha + volta, titulo) {
             Ligacao.dizer("energia", "a" to acao)
+            if (acao != "reiniciar") Ligacao.lembrar(false)
             if (acao == "reiniciar") esperar(REINICIANDO, 75) else esperar(DESLIGANDO, 75)
         }
     }

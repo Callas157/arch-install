@@ -37,6 +37,9 @@ class Opcoes(contexto: Context) {
     var entregou: Long get() = guardado.getLong("entregou", 0); set(v) { guardado.edit().putLong("entregou", v).commit() }
     var tempos: String get() = guardado.getString("tempos", "")!!; set(v) = guardado.edit().putString("tempos", v).apply()
 
+    /** Quanto a última conexão demorou, desde abrir o aplicativo, em milésimos de segundo. */
+    var conexao: Long get() = guardado.getLong("conexao", 0); set(v) = guardado.edit().putLong("conexao", v).apply()
+
     val passo get() = floatArrayOf(.65f, 1f, 1.5f)[velocidade]
 
     /** 1 é a página grudada no dedo. */
