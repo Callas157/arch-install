@@ -258,7 +258,7 @@ class MindTests(unittest.TestCase):
             from callas_ultron import cerebro, ias, local
         except ImportError as error:
             self.skipTest(str(error))
-        self.brain, self.minds, self.local, self.asked, self.told = cerebro, ias, local, [], []
+        self.brain, self.minds, self.local, self.asked, self.told, self.bodies = cerebro, ias, local, [], [], []
         self.answers = {}  # IA -> lista de (código, corpo, cabeçalhos) ou texto, a última vale para sempre
         test = self
 
@@ -275,6 +275,7 @@ class MindTests(unittest.TestCase):
                 body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 test.asked.append((who, body['model']))
                 test.roles = [item['role'] for item in body['messages']]
+                test.bodies.append(body)
                 queue = test.answers.get(who, ['Oi de ' + who + '.'])
                 item = queue.pop(0) if len(queue) > 1 else queue[0]
                 code, text, head = item if isinstance(item, tuple) else (200, item, {})
@@ -369,6 +370,38 @@ class MindTests(unittest.TestCase):
     def test_the_call_uses_all_of_them_too(self):
         self.answers['nvidia'] = [(503, 'busy', {})]
         self.assertEqual('Oi de groq.', self.minds.complete([{'role': 'user', 'content': 'oi'}]))
+
+    def only(self, *names):
+        for who, data in self.minds.PROVIDERS.items():
+            if who not in names:
+                self.keys.pop(data['key'], None)
+
+    def test_groq_alone_talks_sees_and_never_gets_more_than_it_takes(self):
+        self.only('groq')
+        long = [{'role': 'user', 'content': 'antigo ' * 300}, {'role': 'assistant', 'content': 'sei ' * 300}] * 4
+        said = ''.join(item for item in self.brain.ask([*long, {'role': 'system', 'content': 'arquivo ' * 1500}, {'role': 'user', 'content': 'resume isso'}], 'teste')
+                       if isinstance(item, str))
+        self.assertEqual('Oi de groq.', said.strip())
+        body = self.bodies[-1]
+        self.assertLess(len(json.dumps([body['messages'], body['tools']], ensure_ascii=False)), 19800)
+        self.assertEqual('resume isso', body['messages'][-1]['content'])
+        self.assertTrue(body['messages'][0]['content'].startswith('Você é o Ultron'))
+        self.assertIn('arquivo arquivo', body['messages'][0]['content'])
+        self.assertEqual('Oi de groq.', self.minds.see('AAAA', 'o que aparece?'))
+        self.assertEqual('qwen/qwen3.8-27b', self.bodies[-1]['model'])
+        self.assertEqual('Oi de groq.', self.minds.complete([{'role': 'user', 'content': 'oi'}]))
+
+    def test_a_long_text_goes_whole_to_who_has_room(self):
+        self.only('groq', 'gemini')
+        self.assertEqual('Oi de groq.', self.say('e aí, beleza contigo?'))
+        self.assertEqual('Oi de gemini.', self.say('resume: ' + 'palavra ' * 1500))
+        self.assertGreater(len(self.bodies[-1]['messages'][-1]['content']), 11000)
+
+    def test_a_limit_per_minute_of_google_is_short(self):
+        self.only('gemini')
+        self.answers['gemini'] = [(429, 'You exceeded your current quota. GenerateRequestsPerMinutePerProjectPerModel-FreeTier "retryDelay": "21s"', {}), 'Oi.']
+        self.assertEqual('Oi.', self.say('e aí, beleza contigo?'))
+        self.assertLess(max(self.minds.DOWN.values()) - time.time(), 60)
 
     def test_nothing_goes_to_the_call_unless_asked(self):
         tools = self.brain.ferramentas

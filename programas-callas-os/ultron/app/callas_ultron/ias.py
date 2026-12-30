@@ -19,20 +19,23 @@ log = logging.getLogger('ultron.callas')
 
 # Conferido em 29/12/2026 nas páginas oficiais da Groq e do Google; OpenRouter e NVIDIA mudam os limites sem avisar.
 PROVIDERS = {
-    'nvidia': {'title': 'NVIDIA', 'key': 'NVIDIA_API_KEY', 'starts': 'nvapi-', 'site': 'https://build.nvidia.com/settings/api-keys',
+    'nvidia': {'title': 'NVIDIA', 'of': 'da NVIDIA', 'key': 'NVIDIA_API_KEY', 'starts': 'nvapi-', 'site': 'https://build.nvidia.com/settings/api-keys',
                'base': 'https://integrate.api.nvidia.com/v1', 'models': ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-ultra-550b-a55b'],
                'effort': 'none', 'about': 'A principal. Pode usar o que você manda para melhorar os produtos dela.'},
-    'groq': {'title': 'Groq', 'key': 'GROQ_API_KEY', 'starts': 'gsk_', 'site': 'https://console.groq.com/keys',
+    'groq': {'title': 'Groq', 'of': 'da Groq', 'key': 'GROQ_API_KEY', 'starts': 'gsk_', 'site': 'https://console.groq.com/keys',
              'base': 'https://api.groq.com/openai/v1', 'models': ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
              'effort': 'low', 'about': 'Muito rápida, com limite pequeno por dia. Diz que não treina com o que você manda.'},
-    'gemini': {'title': 'Google Gemini', 'key': 'GEMINI_API_KEY', 'starts': '', 'site': 'https://aistudio.google.com/api-keys',
-               'base': 'https://generativelanguage.googleapis.com/v1beta/openai', 'models': ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+    'gemini': {'title': 'Google Gemini', 'of': 'do Google Gemini', 'key': 'GEMINI_API_KEY', 'starts': '', 'site': 'https://aistudio.google.com/api-keys',
+               'base': 'https://generativelanguage.googleapis.com/v1beta/openai', 'models': ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemma-4-31b-it'],
                'effort': 'low', 'about': 'No plano gratuito, o Google pode ler e usar o que você manda.'},
-    'openrouter': {'title': 'OpenRouter', 'key': 'OPENROUTER_API_KEY', 'starts': 'sk-or-', 'site': 'https://openrouter.ai/settings/keys',
+    'openrouter': {'title': 'OpenRouter', 'of': 'da OpenRouter', 'key': 'OPENROUTER_API_KEY', 'starts': 'sk-or-', 'site': 'https://openrouter.ai/settings/keys',
                    'base': 'https://openrouter.ai/api/v1', 'models': ['nvidia/nemotron-3-ultra-550b-a55b:free', 'z-ai/glm-5.3:free',
                                                                     'google/gemma-4-31b-it:free'],
                    'effort': 'none', 'about': 'Reserva com vários modelos. O uso do que você manda depende de cada um.'},
 }
+FIRST = ('groq', 'gemini', 'nvidia', 'openrouter')  # a ordem na primeira tela: a NVIDIA nega a chave a algumas contas
+EYES = (('groq', 'qwen/qwen3.8-27b'), ('gemini', 'gemini-3.8-flash'), ('gemini', 'gemini-3.5-flash-lite'))
+ROOM = {'groq': 19000}  # 8.000 tokens por minuto, em letras: o pedido, as ferramentas e o espaço da resposta
 HARD = {'nvidia': 'nvidia/nemotron-3-ultra-550b-a55b'}  # achar a causa de um problema pede o modelo maior
 LOCAL = 'local'
 
@@ -143,11 +146,12 @@ def failed(who, model, error):
         words = ''
     if code in (401, 403) or code == 400 and re.search(r'API key (not valid|expired)|valid API key', words, re.I):
         REFUSED[who] = key_of(who)
-        tell(f'A {title(who)} não aceitou a chave. Confira em Inteligências, nos três pontinhos.')
+        tell(f"A chave {PROVIDERS[who]['of']} não foi aceita. Confira em Inteligências, nos três pontinhos.")
         return
     if code in (402, 429):
         wait = _seconds(answer.headers.get('retry-after')) or _seconds((re.search(r'(?:try again in|retryDelay"?:\s*"?)\s*([\d.hms]+)', words) or [0, ''])[1])
-        daily = re.search(r'per[ _-]?day|PerDay|daily|\b[RT]PD\b|free-models-per-day|quota', words, re.I)
+        daily = re.search(r'per[ _-]?day|daily|\b[RT]PD\b|free-models-per-day', words, re.I) or (
+            'quota' in words.lower() and not re.search(r'per[ _-]?minute', words, re.I))
         _TRIES[place] = _TRIES.get(place, 0) + 1
         wait = max(wait, 1800 if daily else min(900, 30 * 2 ** (_TRIES[place] - 1)))
         DOWN[place] = now + min(wait, 6 * 3600)
@@ -200,6 +204,34 @@ def tidy(messages):
     return [{**orders[0], 'content': '\n\n'.join(item['content'] for item in orders)}, *(item for item in messages if item['role'] != 'system')]
 
 
+def length(messages):
+    return sum(len(str(item.get('content') or '')) + len(json.dumps(item.get('tool_calls') or '')) for item in messages)
+
+
+def fit(messages, room):
+    """A conversa no tamanho que a IA aceita: saem as falas antigas e, se faltar, o fim dos textos longos."""
+    messages = list(messages)
+    while length(messages) > room:
+        last = max((place for place, item in enumerate(messages) if item['role'] == 'user'), default=0)
+        old = next((place for place, item in enumerate(messages[:last]) if item['role'] != 'system'), None)
+        if old is not None:
+            del messages[old]
+            continue
+        longest = max(range(len(messages)), key=lambda place: len(str(messages[place].get('content') or '')))
+        text = str(messages[longest].get('content') or '')
+        keep = max(3500 if messages[longest]['role'] == 'system' else 600, len(text) - (length(messages) - room) - 20)
+        if keep >= len(text) - 20:
+            break
+        messages[longest] = {**messages[longest], 'content': text[:keep] + '\n(cortado aqui)'}
+    return messages
+
+
+def effort_of(who, model):
+    if model.startswith('gemma-'):
+        return 'minimal'  # nela o raciocínio só liga ou desliga
+    return 'none' if model.startswith('qwen/') else PROVIDERS[who]['effort']
+
+
 # --- dentro do cérebro do OpenUltron -------------------------------------------------
 
 
@@ -210,7 +242,7 @@ def install(brain):
     brain._endpoint = lambda model: target(*_use.now) if getattr(_use, 'now', None) else original(model)
     brain._spare_model = lambda url, model, error: ''
     brain._ACCEPT_REASONING_EFFORT = tuple(re.sub(r'^https?://', '', base_of(who)).split('/')[0] for who in PROVIDERS)
-    brain._refuses_reasoning_effort = lambda url, answer: answer.status_code == 400 and 'reasoning' in answer.text.lower()
+    brain._refuses_reasoning_effort = lambda url, answer: answer.status_code == 400 and bool(re.search('reasoning|thinking', answer.text, re.I))
 
     def chat_stream(messages, *arguments, hard=False, easy=False, **options):
         options = {name: value for name, value in options.items() if name not in ('model', 'effort')}
@@ -221,13 +253,20 @@ def install(brain):
         if turn in candidates:  # quem começou o pedido termina, com as ferramentas que chamou
             candidates.remove(turn)
             candidates.insert(0, turn)
+        tools = len(json.dumps(brain._tools(False), ensure_ascii=False))
+        small = [item for item in candidates if item[0] in ROOM and length(messages) + tools > ROOM[item[0]]]
+        if any(who not in ROOM and who != LOCAL for who, _ in candidates):  # um texto grande vai inteiro para quem tem espaço
+            candidates = [item for item in candidates if item not in small and item[0] != LOCAL] + small + [
+                item for item in candidates if item[0] == LOCAL] if small else candidates
         for who, model in candidates:
             if who == LOCAL and not local.wait():
                 continue
             begun = False
             _use.now = (who, model)
             mine = tidy(messages if LAST['signature'] == who else brain._unsigned(messages))
-            effort = 'low' if hard else None if who == LOCAL else 'none' if model.startswith('qwen/') else PROVIDERS[who]['effort']
+            if who in ROOM:
+                mine = fit(mine, ROOM[who] - tools)
+            effort = 'low' if hard and not model.startswith('gemma-') else None if who == LOCAL else effort_of(who, model)
             try:
                 run = stream(mine, *arguments, model='callas', effort=effort, spare=True, local_down=True, waits=(), **options)
                 while True:
@@ -264,7 +303,7 @@ def complete(messages, tokens=300, temperature=.8, easy=True, timeout=20):
         url, headers, name = target(who, model)
         body = {'model': name, 'messages': tidy(messages), 'max_tokens': tokens, 'temperature': temperature}
         if who != LOCAL:
-            body['reasoning_effort'] = 'none' if model.startswith('qwen/') else PROVIDERS[who]['effort']
+            body['reasoning_effort'] = effort_of(who, model)
             if body['reasoning_effort'] == 'low':
                 body['max_tokens'] = tokens + 600  # o que ela pensa também conta
         try:
@@ -283,21 +322,19 @@ def complete(messages, tokens=300, temperature=.8, easy=True, timeout=20):
 
 
 def see(picture, prompt):
-    """Os olhos de reserva: o Gemini, quando as outras não viram a imagem."""
-    if not usable('gemini'):
-        return ''
-    for model in PROVIDERS['gemini']['models']:
-        if DOWN.get(('gemini', model), 0) > time.time():
+    """Os olhos de quem não tem a NVIDIA nem a OpenRouter, que o OpenUltron já consulta antes."""
+    for who, model in EYES:
+        if not usable(who) or DOWN.get((who, model), 0) > time.time():
             continue
-        url, headers, name = target('gemini', model)
+        url, headers, name = target(who, model)
         try:
-            answer = httpx.post(url, headers=headers, timeout=25, json={'model': name, 'max_tokens': 1000, 'messages': [{'role': 'user', 'content': [
+            answer = httpx.post(url, headers=headers, timeout=25, json={'model': name, 'max_tokens': 1000, 'reasoning_effort': effort_of(who, model), 'messages': [{'role': 'user', 'content': [
                 {'type': 'text', 'text': prompt}, {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + picture}}]}]})
             answer.raise_for_status()
             if text := (answer.json()['choices'][0]['message'].get('content') or '').strip():
                 return text
         except (httpx.HTTPError, ValueError, KeyError, IndexError) as error:
-            failed('gemini', model, error)
+            failed(who, model, error)
     return ''
 
 

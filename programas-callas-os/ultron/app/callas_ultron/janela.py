@@ -11,7 +11,7 @@ from PySide6.QtDBus import QDBusConnection
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen,
                            QPixmap, QRadialGradient)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
 from . import LOGS, PROGRAM, copia, ias, local, save_key, settle, topo
@@ -63,7 +63,8 @@ QToolButton::menu-indicator { image: none; }
 #comum { background: #1c2030; border: 1px solid #2f3549; border-radius: 10px; padding: 11px 18px; }
 #comum:hover, #comum:focus { background: #272c40; }
 #anexo { background: #1c2030; border: 1px solid #2f3549; border-radius: 11px; padding: 4px 10px; font-size: 12px; }
-#anexo:hover { border-color: #ff3b30; }
+#anexo:hover, #anexo:focus { border-color: #ff3b30; }
+#anexo:checked { background: #3a1a20; border-color: #ff3b30; }
 QScrollArea, #conversa { background: transparent; border: none; }
 QScrollBar:vertical { background: transparent; width: 8px; }
 QScrollBar::handle:vertical { background: #333950; border-radius: 4px; min-height: 30px; }
@@ -282,12 +283,27 @@ class Window(QWidget):
         box.addWidget(orb, alignment=Qt.AlignmentFlag.AlignHCenter)
         title = QLabel('ULTRON', objectName='titulo', alignment=Qt.AlignmentFlag.AlignCenter)
         box.addWidget(title)
-        text = QLabel('Falta só a chave gratuita de uma inteligência, que é quem pensa por ele. Crie a da NVIDIA no site, copie e cole aqui.',
+        text = QLabel('Falta só a chave gratuita de uma inteligência, que é quem pensa por ele. Escolha uma, crie a chave no site e cole aqui.',
                       objectName='situacao', wordWrap=True, alignment=Qt.AlignmentFlag.AlignCenter)
         box.addWidget(text)
-        site = QPushButton('Pegar a chave no site da NVIDIA', objectName='comum')
-        site.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(ias.PROVIDERS['nvidia']['site'])))
-        box.addWidget(site)
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        line.addStretch()
+        self.key_choices = QButtonGroup(self)
+        for place, who in enumerate(ias.FIRST):
+            choice = QPushButton(ias.title(who), objectName='anexo', checkable=True)
+            self.key_choices.addButton(choice, place)
+            line.addWidget(choice)
+        line.addStretch()
+        box.addLayout(line)
+        self.key_about = QLabel(objectName='pequeno', wordWrap=True, alignment=Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(self.key_about)
+        self.key_site = QPushButton(objectName='comum')
+        self.key_site.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(ias.PROVIDERS[self.key_who]['site'])))
+        box.addWidget(self.key_site)
+        self.key_choices.idClicked.connect(lambda place: (self.choose_key(ias.FIRST[place]), self.key_text.setText('Ela fica guardada só neste computador.')))
+        self.key_choices.button(0).setChecked(True)
+        self.choose_key(ias.FIRST[0])
         self.key_field = QLineEdit(objectName='chave', placeholderText='Cole a chave aqui')
         self.key_field.setEchoMode(QLineEdit.EchoMode.Password)
         self.key_field.setAccessibleName('Chave')
@@ -309,26 +325,32 @@ class Window(QWidget):
         box.addStretch()
         return page
 
+    def choose_key(self, who):
+        self.key_who = who
+        self.key_about.setText(ias.PROVIDERS[who]['about'] + ' Se o site não liberar a chave, escolha outra.')
+        self.key_site.setText('Pegar a chave no site ' + ias.PROVIDERS[who]['of'])
+
     def check_key(self):
         value = self.key_field.text().strip()
         if not value or not self.key_button.isEnabled():
             return
-        who = ias.recognise(value)
+        starts = ias.PROVIDERS[self.key_who]['starts']
+        who = ias.recognise(value) or ('' if starts or value.startswith('sk-') else self.key_who)
         if not who:
-            self.key_text.setText('Não reconheci essa chave. A da NVIDIA começa com nvapi-.')
+            self.key_text.setText('Não reconheci essa chave.' + (f" A {ias.PROVIDERS[self.key_who]['of']} começa com {starts}" if starts else ''))
             return
         self.key_button.setEnabled(False)
         self.key_text.setText('Conferindo a chave...')
         threading.Thread(target=lambda: self.event_in.emit('chave', (who, value, ias.check(who, value))), daemon=True).start()
 
     def key_checked(self, who, value, answer):
-        name = ias.title(who)
+        name = ias.PROVIDERS[who]['of']
         if answer == 'recusada':
-            text = f'A {name} não aceitou essa chave. Copie de novo no site e confira se veio inteira.'
+            text = f'A chave {name} não foi aceita. Copie de novo no site e confira se veio inteira.'
         else:
             save_key(value, ias.PROVIDERS[who]['key'])
             ias.renew()
-            text = f'Chave da {name} guardada.' if answer == 'certa' else f'Chave da {name} guardada, mas não consegui conferir agora.'
+            text = f'Chave {name} guardada.' if answer == 'certa' else f'Chave {name} guardada, mas não consegui conferir agora.'
         self.key_button.setEnabled(True)
         self.key_text.setText('Ela fica guardada só neste computador.' if answer != 'recusada' else text)
         if self.pages.currentIndex() == 2 or answer == 'recusada':
@@ -436,7 +458,7 @@ class Window(QWidget):
             return
         starts, other = ias.PROVIDERS[who]['starts'], ias.recognise(value)
         if other and other != who or starts and not value.startswith(starts):
-            self.minds_text.setText(f'Essa chave é da {ias.title(other)}. Cole no lugar dela.' if other else f'A chave da {ias.title(who)} começa com {starts}')
+            self.minds_text.setText(f"Essa chave é {ias.PROVIDERS[other]['of']}. Cole no lugar dela." if other else f"A chave {ias.PROVIDERS[who]['of']} começa com {starts}")
             return
         self.minds_text.setText('Conferindo a chave...')
         threading.Thread(target=lambda: self.event_in.emit('chave', (who, value, ias.check(who, value))), daemon=True).start()

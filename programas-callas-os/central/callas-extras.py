@@ -2123,7 +2123,7 @@ NOTICES = {
     'cursor-rgb': '',  # Nothing to warn about: one click installs and applies.
     'perifericos': 'O ícone fica ao lado do relógio e inicia com o sistema. Funciona com Logitech G733, Attack Shark X6, '
                    'FreeWolf F75 e controle Xbox no receptor USB.' + password(' A senha é pedida para liberar o acesso aos aparelhos.'),
-    'ultron': 'Ocupa cerca de 2 GB, tudo em Documentos, na pasta Ultron. Ao abrir, ele pede a chave gratuita de uma IA, como a da NVIDIA; '
+    'ultron': 'Ocupa cerca de 2 GB, tudo em Documentos, na pasta Ultron. Ao abrir, ele pede a chave gratuita de uma IA: Groq, Google, NVIDIA ou OpenRouter; '
               'com mais de uma, quando uma chega no limite a próxima continua. '
               'O que você fala vira texto neste computador; o texto, os arquivos e registros que ele ler e a foto da tela, quando você pedir, '
               'vão para a IA que responder. A voz dele usa o serviço da Microsoft.',

@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.2.8 — 2026-12-29
+
+- **Ultron sem a chave da NVIDIA**: a primeira tela deixa escolher entre Groq, Google Gemini, NVIDIA e OpenRouter. A NVIDIA não libera a chave para algumas contas, e agora ele funciona por inteiro com outra.
+- **Ultron vê a tela com a Groq**: antes, só com a NVIDIA, a OpenRouter ou o Google.
+- **Textos grandes no Ultron**: vão para a inteligência que tem espaço. Só com a Groq, ele lê a parte que cabe em vez de falhar.
+- **Mais respostas grátis no Google**: quando o Gemini chega no limite do dia, um modelo extra do Google continua.
+
 ## 4.2.7 — 2026-12-29
 
 - **Monitores e janelas de cara nova**: a área agora é igual a Kernel e Driver de vídeo e a Limpeza e manutenção. São três botões no topo, Monitores, Janelas e Celular, e cada um abre no painel de baixo.
