@@ -356,6 +356,23 @@ def understand(said):
     return about_microphone(text) or about_voice(text) or about_headset(text) or about_volume(text) or about_output(text)
 
 
+def asked(name, requests):
+    """A pessoa pediu isso agora? Um comentário ("agora sim", "estou ouvindo") não é pedido, mesmo que a IA ache que é."""
+    said = [' '.join(_HEARD.get(word, word) for word in plain(str(item).replace('%', ' por cento ')).split()) for item in requests]
+    if len(said) > 1 and len(said[-1].split()) > 4:
+        said = said[-1:]  # só uma resposta curta ("sim, nele") continua o pedido anterior
+    for text in said:
+        if name in ('trocar_saida_de_som', 'mover_som_de_programa', 'saida_da_voz'):
+            if re.search('|'.join((FONE, CAIXA, TELA, _DEAF)), text) or re.search(_MOVE, text) and re.search(AUDIO + '|' + OUTRA, text):
+                return True
+        elif name == 'volume':
+            if louder(text) or level_in(text) is not None or re.search(r'\b(volume|som|sons|audio|mudo|mais|menos)\b|' + _MUTE + '|' + _UNMUTE, text):
+                return True
+        elif re.search(r'\b(microfones?|mic|fifine|ampli ?game|me (ouv|escut)\w+)\b|' + _MUTE + '|' + _UNMUTE, text):
+            return True
+    return False
+
+
 def about_microphone(text):
     if not re.search(r'\b(microfones?|mic|fifine|ampli ?game)\b', text):
         return None

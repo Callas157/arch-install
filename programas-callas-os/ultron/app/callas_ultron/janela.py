@@ -46,6 +46,11 @@ QLabel { background: transparent; }
 #nome { font-size: 19px; font-weight: 600; }
 #cartao { background: #141722; border: 1px solid #262b3b; border-radius: 12px; }
 #cartao QLineEdit { padding: 8px; }
+#cartao[uso="sim"] { border-color: #ff3b30; }
+#guardada { color: #7fd69a; font-size: 13px; }
+#aplicar { background: #c92a2a; border: 1px solid #c92a2a; border-radius: 11px; padding: 4px 12px; font-size: 12px; font-weight: 600; }
+#aplicar:hover, #aplicar:focus { background: #e03535; }
+#aplicar:disabled { background: #1c2030; border-color: #2f3549; color: #858ba0; }
 #pequeno { color: #969cb0; font-size: 12px; }
 #eu { background: #3a1a20; border: 1px solid #6b2a33; border-radius: 14px; padding: 9px 13px; }
 #ele { background: #171a25; border: 1px solid #262b3b; border-radius: 14px; padding: 9px 13px; }
@@ -196,6 +201,12 @@ def glyph(name, color='#c9cddb'):
     elif name == 'menu':
         for x in (12, 24, 36):
             path.addEllipse(QPointF(x, 24), 1.6, 1.6)
+    elif name == 'chave':
+        path.addEllipse(QPointF(16, 31), 8, 8)
+        path.moveTo(22, 25)
+        path.lineTo(38, 9)
+        path.moveTo(32, 15)
+        path.lineTo(38, 21)
     elif name == 'parar':
         path.addRoundedRect(QRectF(15, 15, 18, 18), 3, 3)
     painter.drawPath(path)
@@ -345,6 +356,7 @@ class Window(QWidget):
 
     def key_checked(self, who, value, answer):
         name = ias.PROVIDERS[who]['of']
+        self.mind_rows[who]['note'] = 'Chave não aceita' if answer == 'recusada' else ''
         if answer == 'recusada':
             text = f'A chave {name} não foi aceita. Copie de novo no site e confira se veio inteira.'
         else:
@@ -363,6 +375,8 @@ class Window(QWidget):
                 self.add(text + ' Se eu não responder, veja a internet.', False)
         if answer != 'recusada':
             self.mind_rows[who]['field'].clear()
+            self.mind_rows[who]['changing'] = False
+            self.show_minds_state()
 
     # --- inteligências ---
 
@@ -373,13 +387,25 @@ class Window(QWidget):
         box.setContentsMargins(22, 16, 22, 16)
         box.setSpacing(10)
         head = QHBoxLayout()
-        head.addWidget(QLabel('Inteligências', objectName='nome'), 1)
+        head.addWidget(QLabel('Inteligências e chaves', objectName='nome'), 1)
         back = QPushButton('Voltar', objectName='anexo')
         back.clicked.connect(self.leave_minds)
         head.addWidget(back)
         box.addLayout(head)
-        box.addWidget(QLabel('Quando uma chega no limite, a próxima continua a conversa. São todas gratuitas, e você não precisa de todas.',
+        box.addWidget(QLabel('Cole a chave de API na linha de cada uma. Quando uma chega no limite, a próxima continua a conversa. São todas gratuitas, e você não precisa de todas.',
                              objectName='situacao', wordWrap=True))
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        self.modes = QButtonGroup(self)
+        for place, name in enumerate(ias.MODES.values()):
+            choice = QPushButton(name, objectName='anexo', checkable=True)
+            self.modes.addButton(choice, place)
+            line.addWidget(choice)
+        line.addStretch()
+        self.modes.idClicked.connect(self.choose_mode)
+        box.addLayout(line)
+        self.mode_text = QLabel(objectName='pequeno', wordWrap=True)
+        box.addWidget(self.mode_text)
         body = QWidget(objectName='conversa')
         rows = QVBoxLayout(body)
         rows.setContentsMargins(0, 4, 4, 4)
@@ -399,9 +425,19 @@ class Window(QWidget):
             field.returnPressed.connect(lambda who=who: self.check_mind(who))
             site = QPushButton('Pegar a chave', objectName='anexo')
             site.clicked.connect(lambda _=False, page=data['site']: QDesktopServices.openUrl(QUrl(page)))
+            saved = QLabel('✓ Chave guardada', objectName='guardada')
+            apply = QPushButton('Aplicar', objectName='aplicar', enabled=False)
+            apply.clicked.connect(lambda _=False, who=who: self.check_mind(who))
+            field.textChanged.connect(lambda text, who=who: self.typed_key(who, text))
+            change = QPushButton('Trocar', objectName='anexo')
+            change.clicked.connect(lambda _=False, who=who: self.change_mind(who))
+            remove = QPushButton('Remover', objectName='anexo')
+            remove.clicked.connect(lambda _=False, who=who: self.remove_mind(who))
+            row['line'].addWidget(saved, 1)
             row['line'].addWidget(field, 1)
-            row['line'].addWidget(site)
-            row['field'] = field
+            for button in (apply, site, change, remove):
+                row['line'].addWidget(button)
+            row.update(field=field, saved=saved, apply=apply, site=site, change=change, remove=remove, changing=False, note='')
         rows.addStretch()
         scroll = QScrollArea(widgetResizable=True, horizontalScrollBarPolicy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(body)
@@ -426,9 +462,23 @@ class Window(QWidget):
         line.setSpacing(8)
         box.addLayout(line)
         rows.addWidget(card)
-        return {'state': state, 'line': line}
+        return {'state': state, 'line': line, 'card': card}
+
+    def choose_mode(self, place):
+        mode = list(ias.MODES)[place]
+        if self.engine:
+            self.minds_text.setText(self.engine.set_mind_mode(mode))
+        self.show_mode()
+
+    def show_mode(self):
+        self.modes.button(list(ias.MODES).index(ias.MODE['now'])).setChecked(True)
+        self.mode_text.setText({
+            'auto': 'O papo simples fica neste computador, se a IA daqui estiver instalada. O resto vai para a nuvem.',
+            'nuvem': (f"Começa pela {ias.title(ias.MODE['first'])}. " if ias.MODE['first'] else '') + 'Costuma ser o mais rápido. Com a chave da Groq, o áudio do que você fala com o Ultron também vai para ela virar texto.',
+            'local': 'Funciona sem internet e nada do que você pede vai para as IAs da nuvem.'}[ias.MODE['now']])
 
     def show_minds(self):
+        self.show_mode()
         self.pages.setCurrentIndex(2)
         self.minds_text.setText('As chaves ficam guardadas só neste computador.')
         self.show_minds_state()
@@ -439,12 +489,56 @@ class Window(QWidget):
             self.minds_timer.stop()
         for who in ias.PROVIDERS:
             state = ias.situation(who)
-            self.mind_rows[who]['state'].setText(state)
-            self.mind_rows[who]['field'].setPlaceholderText('Cole a chave aqui' if state == 'Sem chave' else 'Trocar a chave')
+            row = self.mind_rows[who]
+            row['state'].setText(row['note'] or state)
+            self.mark(row, state == 'Em uso')
+            if state == 'Sem chave':
+                row['changing'] = False
+            entry = state == 'Sem chave' or row['changing']
+            row['saved'].setText('✕ Chave não aceita' if state == 'Chave recusada' else '✓ Chave guardada')
+            for name, shown in (('field', entry), ('apply', entry), ('site', entry), ('saved', not entry), ('change', state != 'Sem chave'),
+                                ('remove', not entry)):
+                row[name].setVisible(shown)
+            row['change'].setText('Cancelar' if row['changing'] else 'Trocar')
         row, state = self.mind_rows['local'], local.situation()
+        if ias.LAST['who'] == ias.LOCAL and state == 'Pronta':
+            state = 'Em uso'
+        self.mark(row, state == 'Em uso')
         row['state'].setText(state)
         row['button'].setText('Remover' if local.installed() else 'Baixar (3 GB)')
         row['button'].setEnabled(state != 'Baixando' and (local.installed() or local.fits()))
+
+    @staticmethod
+    def mark(row, used):
+        """A inteligência que está respondendo fica com a borda acesa."""
+        if row['card'].property('uso') != ('sim' if used else ''):
+            row['card'].setProperty('uso', 'sim' if used else '')
+            row['card'].style().polish(row['card'])
+
+    def typed_key(self, who, text):
+        self.mind_rows[who]['apply'].setEnabled(bool(text.strip()))
+        self.mind_rows[who]['note'] = ''
+
+    def note(self, who, text):
+        """O resultado aparece no cartão da própria IA, além do rodapé."""
+        self.mind_rows[who]['note'] = text
+        self.show_minds_state()
+
+    def change_mind(self, who):
+        row = self.mind_rows[who]
+        row['changing'] = not row['changing']
+        row['field'].clear()
+        self.show_minds_state()
+        if row['changing']:
+            row['field'].setFocus()
+
+    def remove_mind(self, who):
+        save_key('', ias.PROVIDERS[who]['key'])
+        ias.renew()
+        if ias.LAST['who'] == who:
+            ias.LAST['who'] = ''
+        self.minds_text.setText(f"Chave {ias.PROVIDERS[who]['of']} removida deste computador.")
+        self.show_minds_state()
 
     def leave_minds(self):
         if ias.anyone():
@@ -459,8 +553,11 @@ class Window(QWidget):
         starts, other = ias.PROVIDERS[who]['starts'], ias.recognise(value)
         if other and other != who or starts and not value.startswith(starts):
             self.minds_text.setText(f"Essa chave é {ias.PROVIDERS[other]['of']}. Cole no lugar dela." if other else f"A chave {ias.PROVIDERS[who]['of']} começa com {starts}")
+            self.note(who, 'Chave de outra IA')
             return
         self.minds_text.setText('Conferindo a chave...')
+        self.note(who, 'Conferindo...')
+        self.mind_rows[who]['apply'].setEnabled(False)
         threading.Thread(target=lambda: self.event_in.emit('chave', (who, value, ias.check(who, value))), daemon=True).start()
 
     def local_button(self):
@@ -501,6 +598,7 @@ class Window(QWidget):
         names.addStretch()
         top.addLayout(names, 1)
         self.mic = self.tool('microfone', 'Ligar ou desligar o microfone', self.toggle_mic)
+        self.minds = self.tool('chave', 'Inteligências e chaves de API', self.show_minds)
         self.voice = self.tool('voz', 'Escolher a voz')
         self.voice.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.voice.setMenu(QMenu(self))
@@ -508,7 +606,7 @@ class Window(QWidget):
         more = self.tool('menu', 'Mais opções')
         more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)
-        menu.addAction('Inteligências', self.show_minds)
+        menu.addAction('Inteligências e chaves de API', self.show_minds)
         self.start_action = QAction('Iniciar com o sistema', self, checkable=True, checked=AUTOSTART.is_file())
         self.start_action.toggled.connect(set_autostart)
         menu.addAction(self.start_action)
@@ -521,7 +619,7 @@ class Window(QWidget):
         menu.addSeparator()
         menu.addAction('Fechar o Ultron', self.leave)
         more.setMenu(menu)
-        for button in (self.mic, self.voice, more):
+        for button in (self.mic, self.voice, self.minds, more):
             top.addWidget(button, alignment=Qt.AlignmentFlag.AlignTop)
         box.addLayout(top)
         self.scroll = QScrollArea(widgetResizable=True, horizontalScrollBarPolicy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -651,6 +749,11 @@ class Window(QWidget):
                 self.progress.setVisible(bool(value))
             case 'microfone':
                 self.show_mic()
+            case 'modo':
+                self.show_mode()
+            case 'inteligencias':
+                self.bring()
+                self.show_minds()
             case 'na call':
                 self.add('Na call: ' + value, False)
 

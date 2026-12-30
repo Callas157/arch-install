@@ -39,6 +39,10 @@ ROOM = {'groq': 19000}  # 8.000 tokens por minuto, em letras: o pedido, as ferra
 HARD = {'nvidia': 'nvidia/nemotron-3-ultra-550b-a55b'}  # achar a causa de um problema pede o modelo maior
 LOCAL = 'local'
 
+MODE = {'now': 'auto', 'first': ''}  # 'auto', 'nuvem' ou 'local': a escolha da pessoa, por voz ou na janela
+MODES = {'auto': 'Automático', 'nuvem': 'Só a nuvem', 'local': 'Só este computador'}
+HEARING = ('whisper-large-v3-turbo', 'whisper-large-v3')
+
 DOWN = {}      # (IA, modelo) -> até quando não perguntar de novo
 REFUSED = {}   # IA -> a chave que ela recusou
 LAST = {'who': '', 'signature': ''}
@@ -90,9 +94,14 @@ def order(hard=False, easy=False):
         if who in HARD:
             models.sort(key=lambda name: (name != HARD[who]) if hard else (name == HARD[who]))
         cloud += [(who, model) for model in models if DOWN.get((who, model), 0) <= now]
+    cloud.sort(key=lambda item: item[0] != MODE['first'])  # a que a pessoa escolheu pelo nome vem antes
     if _offline > now:
         cloud = []
     here = [(LOCAL, 'local')] if local.installed() and not local.blocked() else []
+    if MODE['now'] == 'nuvem':  # a daqui só entra se nenhuma da nuvem puder responder
+        return cloud or here
+    if MODE['now'] == 'local' and here:
+        return here
     if here and easy and not hard and local.ready():
         return here + cloud
     if here and easy and not local.ready():
@@ -192,8 +201,8 @@ def situation(who):
     if not usable(who):
         return 'Chave recusada'
     if wait := rest(who):
-        return 'Descansando até ' + time.strftime('%H:%M', time.localtime(time.time() + wait + 30))
-    return 'Respondeu por último' if LAST['who'] == who else 'Pronta'
+        return 'No limite até ' + time.strftime('%H:%M', time.localtime(time.time() + wait + 30))
+    return 'Em uso' if LAST['who'] == who else 'Pronta'
 
 
 def tidy(messages):
@@ -232,6 +241,28 @@ def effort_of(who, model):
     return 'none' if model.startswith('qwen/') else PROVIDERS[who]['effort']
 
 
+# As ferramentas de cada assunto. Para quem tem pouco espaço vão só as do assunto da conversa, e cabem mais pedidos por minuto.
+SUBJECTS = (
+    (r'\b(vo[zc]\w*|imit\w+|copi\w+|clon\w+|grav\w+|calls?|discord|microfone|amig\w+|galera|turma|pessoal|caras|fal[ae]\w*|piada|recado|efeito)\b',
+     ('voz_no_microfone', 'imitar_voz', 'copiar_voz_da_call', 'conversar_na_call', 'falar_na_call', 'copiar_minha_voz', 'usar_voz', 'esquecer_turma')),
+    (r'\b(som|sons|[áa]udio|volume|sa[íi]das?|fones?|headset|home|p ?2|caixas?|falantes?|microfone|mic|mut\w+|mudo|alto|baix\w+|ouv\w+|escut\w+|aument\w+|'
+     r'abaix\w+|diminu\w+|monitor|tv|m[úu]sica|spotify|youtube|joga|troca|muda|coloca|passa|mais|menos)\b',
+     ('volume', 'microfone', 'mover_som_de_programa', 'trocar_saida_de_som', 'nomear_saida_de_som', 'saida_da_voz', 'listar_saidas_de_som')),
+    (r'\b(bug|erros?|falh\w+|problemas?|corrig\w+|corre[çc]\w+|consert\w+|arrum\w+|trav\w+|quebr\w+|investig\w+|diagn\w+|funciona\w*|comando|terminal|'
+     r'instal\w+|desinstal\w+|pc|computador|sistema|lent\w+|configur\w+|atualiz\w+|desfa\w+|internet|driver|placa)\b',
+     ('investigar', 'corrigir_arquivo', 'executar_comando', 'desfazer_correcao')),
+    (r'\b(lembr\w+|alarme|avis\w+|acord\w+|despert\w+|minutos?|horas?|amanh[ãa]|cancel\w+|tarde|noite)\b', ('set_reminder', 'cancel_reminder', 'list_reminders')),
+    (r'\b(c[óo]pias?|backup|guard\w+|salv\w+|hd|disco)\b', ('copia_de_seguranca',)),
+)
+
+
+def lean(tools, messages):
+    words = ' '.join(str(item.get('content') or '')[:1500] for item in messages if item['role'] in ('user', 'assistant'))
+    used = {call['function']['name'] for item in messages for call in item.get('tool_calls') or []}
+    out = {name for pattern, names in SUBJECTS if not re.search(pattern, words, re.I) for name in names} - used
+    return [item for item in tools if item['function']['name'] not in out]
+
+
 # --- dentro do cérebro do OpenUltron -------------------------------------------------
 
 
@@ -241,6 +272,8 @@ def install(brain):
     original = brain._endpoint
     brain._endpoint = lambda model: target(*_use.now) if getattr(_use, 'now', None) else original(model)
     brain._spare_model = lambda url, model, error: ''
+    every = brain._tools
+    brain._tools = lambda own_browser=True: getattr(_use, 'tools', None) or every(own_browser)
     brain._ACCEPT_REASONING_EFFORT = tuple(re.sub(r'^https?://', '', base_of(who)).split('/')[0] for who in PROVIDERS)
     brain._refuses_reasoning_effort = lambda url, answer: answer.status_code == 400 and bool(re.search('reasoning|thinking', answer.text, re.I))
 
@@ -253,16 +286,18 @@ def install(brain):
         if turn in candidates:  # quem começou o pedido termina, com as ferramentas que chamou
             candidates.remove(turn)
             candidates.insert(0, turn)
-        tools = len(json.dumps(brain._tools(False), ensure_ascii=False))
+        few = lean(every(False), messages[-7:])
+        tools = len(json.dumps(few, ensure_ascii=False))
         small = [item for item in candidates if item[0] in ROOM and length(messages) + tools > ROOM[item[0]]]
         if any(who not in ROOM and who != LOCAL for who, _ in candidates):  # um texto grande vai inteiro para quem tem espaço
             candidates = [item for item in candidates if item not in small and item[0] != LOCAL] + small + [
                 item for item in candidates if item[0] == LOCAL] if small else candidates
+        whole = set()
         for who, model in candidates:
             if who == LOCAL and not local.wait():
                 continue
             begun = False
-            _use.now = (who, model)
+            _use.now, _use.tools = (who, model), few if who in ROOM and (who, model) not in whole else None
             mine = tidy(messages if LAST['signature'] == who else brain._unsigned(messages))
             if who in ROOM:
                 mine = fit(mine, ROOM[who] - tools)
@@ -280,11 +315,16 @@ def install(brain):
                     yield piece
             except Exception as error:  # noqa: BLE001
                 last = error.__cause__ or error
+                refused = last.response if isinstance(last, httpx.HTTPStatusError) else None
+                if _use.tools and not begun and refused is not None and refused.status_code == 400 and b'tool' in refused.read():
+                    whole.add((who, model))  # quis uma ferramenta que ficou de fora: mais uma vez, com todas
+                    candidates.insert(candidates.index((who, model)) + 1, (who, model))
+                    continue
                 failed(who, model, last)
                 if begun:
                     raise
             finally:
-                _use.now = None
+                _use.now = _use.tools = None
         raise last or RuntimeError('ninguém')
     return chat_stream
 
@@ -335,6 +375,70 @@ def see(picture, prompt):
                 return text
         except (httpx.HTTPError, ValueError, KeyError, IndexError) as error:
             failed(who, model, error)
+    return ''
+
+
+def wake_local():
+    if MODE['now'] != 'nuvem':
+        local.wake()
+
+
+_CLOUD = r'(nuvem|online|on line)'
+_HERE = r'(locais|local|offline|off line|(deste|desse|neste|nesse|do|no) (meu )?(computador|pc))'
+_NAMES = {'groq': r'gro(q|k|c|g)\w*|grouk\w*', 'gemini': r'[gj]emini\w*|gemeni|ia d[oa] google', 'nvidia': r'(ia|inteligencia) da (nvidia|envidia|invidia)',
+          'openrouter': r'open ?router|open ?rauter'}
+_LEAVE = r'\b(deix\w+ de|par\w+ de|nao|sem|sai\w* d[ao]|tir\w+|deslig\w+|larg\w+|em vez d[aeo]|inves d[aeo])( (?!nuvem|online|local|locais|offline)\w+){0,4} '
+
+
+_USE = r'\b(us[aeo]\w*|mud[ae]\w*|troc\w+|pass[ae]\w*|volt[ae]\w*|respond\w+|pens\w+)\b'
+
+
+def mode_in(said):
+    """O modo pedido em "usa a nuvem", "deixa de usar a local", "volta para o automático"; '' quando não é isso."""
+    from .som import plain
+    text = plain(said)
+    if len(text) > 400 or re.search(r'\b(som|audio|volume|luz|carro|arquivos?|pastas?|backup|copias?|sites?|fotos?|videos?|jogos?|salv\w+|guard\w+|chaves?)\b', text):
+        return ''
+    if re.search(_USE, text) and not re.search(r'\b(nao|para de|deixa de|sem)\b', text):
+        for who, names in _NAMES.items():
+            if re.search(rf'\b({names})\b', text):
+                return who
+    if re.search(r'\b(computador|pc)\b', text) and not re.search(r'\b(ias?|inteligencias?|modelo|cerebro|versao)\b', text):
+        return ''
+    if not re.search(r'\b(us\w+|mud\w+|troc\w+|fic\w+|pass\w+|volt\w+|deix\w+|coloc\w+|bot\w+|vai|respond\w+|pens\w+|modo|par\w+ de)\b', text):
+        return ''
+    dropped = [name for name, words in (('nuvem', _CLOUD), ('local', _HERE)) if re.search(_LEAVE + words + r'\b', text)]
+    wanted = [name for name, words in (('nuvem', _CLOUD), ('local', _HERE)) if re.search(r'\b' + words + r'\b', text) and name not in dropped]
+    if len(wanted) == 1 and (len(text.split()) < 9 or re.search(r'\b(versao|modo|ias?|inteligencias?|cerebro|modelo|voce|tu|ultron|voz)\b', text)):
+        return wanted[0]
+    if not wanted and len(dropped) == 1:
+        return 'local' if dropped == ['nuvem'] else 'nuvem'
+    return 'auto' if not wanted and re.search(r'\b(modo|inteligencias?|ias?) (no |em |para o )?automatic[oa]\b|\b(pro|para o|no) (modo )?automatico\b', text) else ''
+
+
+def hear(sound, rate, hints):
+    """A fala em texto pela Groq, no modo da nuvem. '' quando não deu, e aí este computador entende."""
+    if MODE['now'] != 'nuvem' or not usable('groq') or _offline > time.time():
+        return ''
+    import io
+
+    import soundfile
+    for model in HEARING:
+        if DOWN.get(('groq', model), 0) > time.time():
+            continue
+        file = io.BytesIO()
+        soundfile.write(file, sound, rate, format='FLAC', subtype='PCM_16')
+        try:
+            answer = httpx.post(base_of('groq') + '/audio/transcriptions', headers={'Authorization': 'Bearer ' + key_of('groq')},
+                                files={'file': ('fala.flac', file.getvalue(), 'audio/flac')},
+                                data={'model': model, 'language': 'pt', 'temperature': '0', 'response_format': 'json', 'prompt': hints},
+                                timeout=httpx.Timeout(5, connect=2))
+            answer.raise_for_status()
+            return str(answer.json().get('text') or '').strip() or ' '
+        except (httpx.HTTPError, ValueError) as error:
+            failed('groq', model, error)
+            if not isinstance(error, httpx.HTTPStatusError):
+                break
     return ''
 
 

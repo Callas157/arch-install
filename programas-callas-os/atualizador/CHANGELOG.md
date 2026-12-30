@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 4.2.9 — 2026-12-29
+
+- **Chaves do Ultron refeitas**: cada inteligência tem o botão Aplicar, mostra quando a chave está guardada, qual está em uso, e deixa trocar ou remover. O atalho é a chave no topo da janela.
+- **Nuvem ou este computador, por voz**: diga "usa a nuvem", "usa a local", "volta para o automático" ou "usa a IA da Groq". Também dá para escolher na janela. Só na nuvem, com a chave da Groq, a sua fala também é entendida por lá.
+- **Ultron responde mais rápido**: ele já vai entendendo enquanto espera você terminar, e espera mais quando a frase ficou no meio.
+- **Ouve melhor o próprio nome**: "Ultron" no meio ou no fim da frase também chama. Enquanto ele fala, basta dizer "para".
+- **O som só muda quando você pede**: um comentário como "agora sim" não troca mais a saída.
+- **Gasta menos o limite da Groq**: cada pedido ficou menor.
+
 ## 4.2.8 — 2026-12-29
 
 - **Ultron sem a chave da NVIDIA**: a primeira tela deixa escolher entre Groq, Google Gemini, NVIDIA e OpenRouter. A NVIDIA não libera a chave para algumas contas, e agora ele funciona por inteiro com outra.

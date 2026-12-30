@@ -25,14 +25,16 @@ from . import audio as audio_pc
 desktop = cerebro.desktop
 log = logging.getLogger('ultron.callas')
 SETTINGS = CONFIG / 'app.json'
-DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.1,
-            'topo': True}
+DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.6,
+            'topo': True, 'cerebro': 'auto', 'preferida': ''}
 PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
 def load_settings():
     try:
         data = json.loads(SETTINGS.read_text(encoding='utf-8'))
+        if isinstance(data, dict) and data.get('pause_s') == 1.1:  # até a 1.10 ele cortava quem parava para pensar
+            data['pause_s'] = DEFAULTS['pause_s']
         return {**DEFAULTS, **data} if isinstance(data, dict) else dict(DEFAULTS)
     except (OSError, ValueError):
         return dict(DEFAULTS)
@@ -310,6 +312,9 @@ class Mouth:
             self.said.append((time.time(), text))
             try:
                 sound, rate = audio
+                if self.app.asked_at:
+                    log.info('Primeira frase falada %.1f s depois do pedido', time.monotonic() - self.app.asked_at)
+                    self.app.asked_at = 0
                 self.wave = time.monotonic() + .12, som.strength(sound, rate)  # o som leva um instante para sair
                 self.app.emit('falando', None)
                 self.player.play(louder(sound, self.app.s.get('voz_volume', 100)), rate)
@@ -334,9 +339,118 @@ class Ears(desktop.Ears):
     def level(self):
         return self.stream.level if self.stream else 0
 
+    before = 0, None  # quando o último trecho acabou e o que se ouviu até ali: o nome pode cair bem no corte
+    prior = None  # o começo da frase que terminou em "Ultron"
+    DOUBT = re.compile(r'\b(outr[oa]s?|out[oa]|auto|tron\w*|tran\w*|ou o|ul\w*|ol\w*)\b', re.I)  # como o modelo pequeno às vezes ouve "Ultron"
+
+    def burst_text(self, wake, audio):
+        ended, tail = self.before
+        sound = audio[:-desktop.SR // 4]  # o OpenUltron põe um quarto de segundo de silêncio no fim
+        together = tail is not None and time.monotonic() - ended < len(sound) / desktop.SR + .5
+        full = np.concatenate([tail[-desktop.SR:], audio]) if together else audio
+        said = self._read(wake, full)
+        if not desktop._WAKE_ANY.search(said) and self.DOUBT.search(said) and self.app.models and self.app.model_lock.acquire(blocking=False):
+            try:
+                said = self._read(self.app.models[1], full, desktop._STT_HINTS)
+            finally:
+                self.app.model_lock.release()
+        found = bool(desktop._WAKE_ANY.search(said))
+        self.prior = tail if found and together else None
+        whole = np.concatenate([tail, sound])[-6 * desktop.SR:] if together else sound
+        self.before = (0, None) if found else (time.monotonic(), whole)
+        log.info('Trecho: %s', 'ouviu o nome' if found else 'sem o nome')  # sem as palavras: pode ser conversa com outra pessoa
+        if not found and self.app.mouth.speaking and desktop._STOP.match(said):
+            self.app.mouth.stop()
+            self.app.conversing = False
+        return said
+
+    ENOUGH, UNSURE = .8, 1.8  # segundos de silêncio: depois de uma frase inteira, e depois de uma que ficou no ar
+    HANGING = re.compile(r'(\b(e|a|o|as|os|um|uma|que|de|do|da|dos|das|no|na|para|pra|pro|por|com|mas|se|ou|porque|tipo|ent[ãa]o|quando|meu|minha|'
+                         r'seu|sua|n[ée]|assim|a[íi]|[ée]|eu|tu|voc[êe])|,|\.\.\.|…)\W*$', re.I)
+
+    def _hear(self, stream, stt, frames, noise, wake_word):
+        """Ouve até a pessoa terminar. O texto já vai sendo tirado na primeira pausa, para a resposta não esperar."""
+        chunk = desktop.CHUNK / desktop.SR
+        if wake_word and self.prior is not None:
+            frames = [(self.prior * 32767).astype(np.int16), *frames]
+        self.prior = None
+        frames, quiet, voiced, recent = list(frames), 0.0, bool(frames), collections.deque(maxlen=3)
+        job, text, began = None, None, len(frames)
+        while (len(frames) - began) * chunk < 25:
+            piece = stream.read(desktop.CHUNK)[0][:, 0]
+            frames.append(piece)
+            recent.append(float(np.sqrt(np.mean(piece.astype(np.float32) ** 2))) > max(noise * 2.5, 400))
+            if sum(recent) > 1:  # um clique solto do teclado não é fala
+                quiet, voiced, job = 0.0, True, None
+                continue
+            quiet += chunk
+            if not voiced:
+                if quiet > 5:
+                    break
+                continue
+            if job is None and quiet >= .4:
+                job = self._later(stt, np.concatenate(frames))
+            if job is not None and quiet >= self.ENOUGH and job['done'].is_set():
+                text = job['text']
+                clean = desktop._WAKE_PREFIX.sub('', text).strip()
+                if quiet >= (self.UNSURE if not clean or self.HANGING.search(clean) else self.ENOUGH):
+                    break
+            if quiet >= self.UNSURE:
+                break
+        if not voiced:
+            self.app.set_state('idle')
+            if wake_word:
+                self.app.mouth.say('Yes, sir?')
+                self.app.conversing = True
+            return
+        self.app.set_state('thinking')
+        audio, waited = np.concatenate(frames).astype(np.float32) / 32768.0, time.monotonic()
+        job = job or self._later(stt, np.concatenate(frames))
+        job['done'].wait(30)
+        text = desktop._WAKE_PREFIX.sub('', job['text']).strip()
+        log.info('Fala: %.1f s de silêncio, %.1f s para entender (%s), %.1f s de espera', quiet, job['took'], job['where'], time.monotonic() - waited)
+        if not text or desktop._HALLUCINATION.match(text):
+            if wake_word:
+                self.app.mouth.say('Yes, sir?')
+                self.app.conversing = True
+            return
+        if not desktop.owner_voice(audio):
+            return
+        if self.app.mouth.echo(text):
+            log.info('Era a voz do próprio Ultron')
+            return
+        if desktop._STOP.match(text):
+            self.app.mouth.stop()
+            self.app.conversing = False
+            return
+        self.app.conversing = True
+        threading.Thread(target=self.app.brain.ask, args=(text,), daemon=True).start()
+
+    def _later(self, stt, sound):
+        job = {'done': threading.Event(), 'text': '', 'took': 0.0, 'where': 'nuvem'}
+
+        def work():
+            began, audio = time.monotonic(), sound.astype(np.float32) / 32768.0
+            try:
+                text = ias.hear(audio, desktop.SR, desktop._STT_HINTS)
+                if not text:
+                    job['where'] = 'aqui'
+                    with self.app.model_lock:
+                        parts, _ = stt.transcribe(audio, language='pt', beam_size=2, vad_filter=True, initial_prompt=desktop._STT_HINTS)
+                        text = ' '.join(part.text for part in parts)
+                job['text'] = text.strip()
+            except Exception:  # noqa: BLE001
+                log.warning('Não entendi a fala', exc_info=True)
+            finally:
+                job['took'] = time.monotonic() - began
+                job['done'].set()
+        threading.Thread(target=work, daemon=True, name='ultron-entender').start()
+        return job
+
     @staticmethod
-    def burst_text(wake, audio):
-        parts, _ = wake.transcribe(audio, language='pt', beam_size=1, hotwords='Ultron', without_timestamps=True)
+    def _read(model, audio, hints=None):
+        parts, _ = model.transcribe(audio.astype(np.float32), language='pt', beam_size=1, hotwords=None if hints else 'Ultron', initial_prompt=hints,
+                                    without_timestamps=True)
         return ' '.join(part.text for part in parts)
 
     def run(self):
@@ -372,9 +486,11 @@ class Engine:
         self.s = load_settings()
         self.hud_listening, self.conversing, self.state = False, False, ''
         self.models, self.model_lock = None, threading.Lock()
+        ias.MODE['now'] = self.s['cerebro'] if self.s['cerebro'] in ias.MODES else 'auto'
+        ias.MODE['first'] = self.s['preferida']
         self.attachments = []
         self.history = []
-        self.turn = threading.Lock()
+        self.turn, self.asked_at = threading.Lock(), 0
         self.imitator = Imitator(lambda text: emit('andamento', text))
         self.mouth = Mouth(self)
         ias.tell = lambda text: emit('aviso', text)
@@ -394,7 +510,7 @@ class Engine:
         threading.Thread(target=copia.watch, args=(lambda text: self.emit('lembrete', text), self.closing), daemon=True, name='ultron-copia').start()
         if self.s.get('voz'):
             self.imitator.start()
-        local.wake()
+        ias.wake_local()
 
     def close(self):
         self.closing.set()
@@ -416,7 +532,7 @@ class Engine:
         if state == 'idle' and self.call.mode:
             state = 'na call'
         if state == 'hearing':
-            threading.Thread(target=local.wake, daemon=True).start()  # carrega enquanto a pessoa ainda fala
+            threading.Thread(target=ias.wake_local, daemon=True).start()  # carrega enquanto a pessoa ainda fala
         if state != self.state:
             if 'hearing' in (state, self.state):
                 self.studio.hush(state == 'hearing')
@@ -439,6 +555,33 @@ class Engine:
         self.emit('microfone', bool(value))
         if not value and self.state == 'mudo':
             self.set_state('idle')
+
+    def set_mind_mode(self, mode):
+        """Nuvem, este computador, automático ou uma IA pelo nome. Devolve o que contar à pessoa."""
+        first = mode if mode in ias.PROVIDERS else ''
+        if first:
+            if not ias.usable(first):
+                self.emit('inteligencias', None)
+                return f"Falta uma chave que funcione {ias.PROVIDERS[first]['of']}. Abri a tela para você colar."
+            mode = 'nuvem'
+        if mode == 'local' and not local.installed():
+            return 'A inteligência deste computador ainda não está instalada. Ela fica em Inteligências, na minha janela.'
+        if mode == 'nuvem' and not any(ias.usable(who) for who in ias.PROVIDERS):
+            return 'Para usar a nuvem falta uma chave. Ela fica em Inteligências, na minha janela.'
+        self.s['cerebro'] = ias.MODE['now'] = mode
+        self.s['preferida'] = ias.MODE['first'] = first
+        save_settings(self.s)
+        if mode == 'nuvem':
+            local.stop()
+        else:
+            local.wake()
+        self.emit('modo', mode)
+        if first:
+            return f'Certo, agora a {ias.title(first)} responde primeiro. As outras só entram se ela chegar no limite.'
+        if mode == 'nuvem':
+            return 'Certo, agora só uso a nuvem' + (', até para entender a sua fala.' if ias.usable('groq') else
+                                                   '. Com a chave da Groq, eu também entenderia a sua fala por lá.')
+        return 'Certo, agora penso só neste computador.' if mode == 'local' else 'Certo, voltei para o automático.'
 
     def save(self):
         save_settings(self.s)
@@ -495,6 +638,7 @@ class Engine:
         with self.turn:
             self.emit('pessoa', (text, [str(path) for path in files]) if not typed else None)
             self.set_state('thinking')
+            self.asked_at = time.monotonic()
             files = [Path(path) for path in files]
             self.attachments = (self.attachments + files)[-20:]
             gen = self.mouth.gen

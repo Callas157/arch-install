@@ -86,7 +86,9 @@ TOOLS = [
          {'texto': 'string'}, ['texto']),
     tool('esquecer_turma', 'Apaga o que o Ultron lembra das conversas com os amigos na call.'),
     tool('usar_voz', 'Troca a voz com que o Ultron fala: "normal" ou o nome de uma voz já aprendida.', {'nome': 'string'}, ['nome']),
-    tool('inteligencias', 'Diz quais inteligências (IAs) o Ultron tem, qual está respondendo e quais estão no limite.'),
+    tool('inteligencias', 'As inteligências (IAs) do Ultron: "situacao" diz qual responde e quais estão no limite; "abrir" mostra a tela onde a pessoa '
+         'põe ou troca as chaves de API; "usar nuvem", "usar local" e "automatico" ou o nome de uma IA escolhem quem pensa.',
+         {'acao': choice('situacao', 'abrir', 'usar nuvem', 'usar local', 'automatico', 'usar groq', 'usar gemini', 'usar nvidia', 'usar openrouter')}),
     tool('copia_de_seguranca', 'A cópia da memória e das vozes do ULTRON em outro disco, para ele voltar se o sistema quebrar. "guardar" faz uma agora; '
          '"situacao" diz quando foi a última. disco: só quando a pessoa diz em qual guardar, como "HD de 500" ou o nome dele.',
          {'acao': choice('guardar', 'situacao'), 'disco': 'string'}, ['acao']),
@@ -228,8 +230,15 @@ def allowed(path):
     return path
 
 
+def open_minds():
+    app.emit('inteligencias', None)
+    return 'Abri as Inteligências na minha janela. Cole cada chave na linha dela.'
+
+
 def folder_of(name):
     text = str(name or '').strip()
+    if (home := re.match(r'/home/([^/]+)', text)) and not Path(home[0]).is_dir():
+        text = str(Path.home()) + text[home.end():]  # a IA não sabe o nome da pasta pessoal e inventa um
     if text.startswith(('/', '~')):
         path = allowed(text)
         if path.is_dir():
@@ -512,7 +521,21 @@ def status():
                       ensure_ascii=False)
 
 
+SOUND = ('trocar_saida_de_som', 'mover_som_de_programa', 'saida_da_voz', 'volume', 'microfone')
+
+
 def run(name, arguments, said):
+    if name in SOUND:
+        if ASKED and not audio.asked(name, ASKED):
+            return 'Não mudei nada no som: a pessoa não pediu isso, só comentou. Não fale de som nem de saída; responda ao que ela disse.'
+        result = _run(name, arguments, said)
+        # A frase já está pronta: um pedido só não precisa voltar à IA, que tem limite por minuto.
+        alone = ASKED and not re.search(r'\b(e|depois|tamb[ée]m|a[íi]|ent[ãa]o)\b|[?]', ASKED[-1], re.I)
+        return {'final': result} if alone and isinstance(result, str) and not re.search(r'[Pp]ergunte', result) else result
+    return _run(name, arguments, said)
+
+
+def _run(name, arguments, said):
     if name in _BORROWED:
         return assistant_tools.run(name, arguments, said)
     text = {key: str(value).strip() for key, value in arguments.items()}
@@ -596,6 +619,11 @@ def run(name, arguments, said):
         case 'usar_voz':
             return app.choose_voice(text.get('nome', ''))
         case 'inteligencias':
+            if text.get('acao') == 'abrir':
+                return open_minds()
+            if mode := {'usar nuvem': 'nuvem', 'usar local': 'local', 'automatico': 'auto', 'usar groq': 'groq', 'usar gemini': 'gemini',
+                           'usar nvidia': 'nvidia', 'usar openrouter': 'openrouter'}.get(text.get('acao')):
+                return app.set_mind_mode(mode)
             return ias.dump()
         case 'copia_de_seguranca':
             return backup(text)

@@ -2125,7 +2125,7 @@ NOTICES = {
                    'FreeWolf F75 e controle Xbox no receptor USB.' + password(' A senha é pedida para liberar o acesso aos aparelhos.'),
     'ultron': 'Ocupa cerca de 2 GB, tudo em Documentos, na pasta Ultron. Ao abrir, ele pede a chave gratuita de uma IA: Groq, Google, NVIDIA ou OpenRouter; '
               'com mais de uma, quando uma chega no limite a próxima continua. '
-              'O que você fala vira texto neste computador; o texto, os arquivos e registros que ele ler e a foto da tela, quando você pedir, '
+              'O que você fala vira texto neste computador, ou na Groq se você escolher só a nuvem; o texto, os arquivos e registros que ele ler e a foto da tela, quando você pedir, '
               'vão para a IA que responder. A voz dele usa o serviço da Microsoft.',
     'nvibrant': 'As cores ficam mais vivas na hora e a cada início do sistema. A intensidade é ajustada em Configurar.',
     'discord': 'É a versão oficial do site do Discord, sem Flatpak, para detectar seus jogos. '

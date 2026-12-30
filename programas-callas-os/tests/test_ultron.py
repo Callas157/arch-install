@@ -272,7 +272,15 @@ class MindTests(unittest.TestCase):
 
             def do_POST(self):
                 who = self.path.split('/')[1]
-                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                raw = self.rfile.read(int(self.headers['Content-Length']))
+                if self.path.endswith('/transcriptions'):
+                    test.asked.append((who, 'fala'))
+                    code = test.answers.get('fala', 200)
+                    self.send_response(code)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({'text': ' que horas são? ', 'flac': b'fLaC' in raw}).encode())
+                    return
+                body = json.loads(raw)
                 test.asked.append((who, body['model']))
                 test.roles = [item['role'] for item in body['messages']]
                 test.bodies.append(body)
@@ -324,7 +332,7 @@ class MindTests(unittest.TestCase):
         self.assertEqual('Oi de groq.', self.say('e agora?'))
         self.assertEqual(['groq'], [who for who, _ in self.asked])  # não insiste em quem está no limite
         self.assertEqual(1, len(self.told))
-        self.assertIn('Descansando', self.minds.situation('nvidia'))
+        self.assertIn('No limite até', self.minds.situation('nvidia'))
 
     def test_a_limit_in_the_middle_of_a_tool_keeps_the_request(self):
         for who in ('nvidia', 'gemini', 'openrouter'):
@@ -390,6 +398,72 @@ class MindTests(unittest.TestCase):
         self.assertEqual('Oi de groq.', self.minds.see('AAAA', 'o que aparece?'))
         self.assertEqual('qwen/qwen3.8-27b', self.bodies[-1]['model'])
         self.assertEqual('Oi de groq.', self.minds.complete([{'role': 'user', 'content': 'oi'}]))
+
+    def test_a_comment_never_moves_the_sound(self):
+        tools = self.brain.ferramentas
+        for said, name in (('Você não tem voz, cara?  Ah, agora sim.', 'saida_da_voz'), ('Eu estou ouvindo...', 'trocar_saida_de_som')):
+            self.answers['nvidia'] = [{'name': name}, 'Que bom.']
+            with patch.object(tools, '_run') as run, patch.object(tools, 'app'):
+                self.assertEqual('Que bom.', self.say(said))
+                run.assert_not_called()
+        self.answers['nvidia'] = [{'name': 'trocar_saida_de_som'}, 'não devia voltar à IA']
+        with patch.object(tools, '_run', return_value='Certo, tudo no home theater.') as run, patch.object(self.brain.brain, '_instant', lambda *_: None):
+            self.assertEqual('Certo, tudo no home theater.', self.say('joga tudo pro home theater'))
+            run.assert_called_once()
+        self.assertEqual(1, len(self.asked))
+
+    def test_he_changes_between_the_cloud_and_this_computer_when_asked(self):
+        for said, mode in (('muda para a versão da nuvem, automático, e deixa de usar a versão local', 'nuvem'), ('Ultron, usa a nuvem', 'nuvem'),
+                           ('usa a local', 'local'), ('para de usar a nuvem', 'local'), ('volta para o automático', 'auto'), ('salva isso na nuvem', ''),
+                           ('o servidor local caiu', ''), ('coloca o som no automático', ''), ('começa a usar a IA deste computador', 'local'),
+                           ('Você consegue usar a Ia do Groke?', 'groq'), ('usa a ia do google', 'gemini'), ('abre o google', ''), ('troca o som do computador', ''),
+                           ('esse computador está lento', '')):
+            self.assertEqual(mode, self.minds.mode_in(said), said)
+        self.here.update(installed=True, ready=True)
+        with patch.dict(self.minds.MODE, now='nuvem'):
+            self.assertEqual('Oi de nvidia.', self.say('e aí, beleza contigo?'))
+            self.assertNotIn('acordando', self.told)
+            for who in self.minds.PROVIDERS:
+                self.answers[who] = [(429, 'limit', {'retry-after': '600'})]
+            self.say('e aí?')
+            self.assertEqual('Oi de local.', self.say('e aí, beleza contigo?'))
+            self.minds.renew()
+            self.answers.clear()
+        with patch.dict(self.minds.MODE, now='local'):
+            self.assertEqual('Oi de local.', self.say('pesquisa as notícias de hoje'))
+
+    def test_the_speech_goes_to_groq_only_in_the_cloud_mode(self):
+        import numpy
+        sound = numpy.zeros(16000, 'float32')
+        self.assertEqual('', self.minds.hear(sound, 16000, ''))
+        with patch.dict(self.minds.MODE, now='nuvem'):
+            self.assertEqual('que horas são?', self.minds.hear(sound, 16000, ''))
+            self.answers['fala'] = 429
+            self.assertEqual('', self.minds.hear(sound, 16000, ''))
+            self.assertEqual(3, len(self.asked))
+            self.keys.pop('GROQ_API_KEY')
+            self.assertEqual('', self.minds.hear(sound, 16000, ''))
+
+    def test_one_ai_by_name_answers_first(self):
+        with patch.dict(self.minds.MODE, now='nuvem', first='gemini'):
+            self.assertEqual('Oi de gemini.', self.say('e aí, beleza contigo?'))
+
+    def test_his_name_alone_and_the_place_of_the_keys_need_no_ai(self):
+        self.assertEqual('Pode falar.', self.say('Ultron. Ultron!'))
+        with patch.object(self.brain.ferramentas, 'app') as app:
+            self.assertIn('Inteligências', self.say('tu consegue abrir o local de chaves API para eu colocar mais algumas?'))
+            app.emit.assert_called_once_with('inteligencias', None)
+        self.assertEqual([], self.asked)
+
+    def test_groq_gets_only_the_tools_of_the_subject(self):
+        self.only('groq')
+        self.say('e aí, beleza contigo?')
+        few = {item['function']['name'] for item in self.bodies[-1]['tools']}
+        self.assertNotIn('voz_no_microfone', few)
+        self.assertIn('ver_tela', few)
+        self.answers['groq'] = [(400, 'tool call validation failed: attempted to call tool not in request.tools', {}), 'Oi.']
+        self.assertEqual('Oi.', self.say('e aí, beleza contigo?'))
+        self.assertIn('voz_no_microfone', {item['function']['name'] for item in self.bodies[-1]['tools']})
 
     def test_a_long_text_goes_whole_to_who_has_room(self):
         self.only('groq', 'gemini')
