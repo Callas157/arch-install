@@ -54,6 +54,8 @@ class Computador(val dados: JSONObject) {
     val sessao get() = dados.optBoolean("sessao")
     val mac: String get() = dados.optString("mac")
     val rede: String get() = dados.optString("rede")
+    /** Desde a 7, o computador sabe pegar a janela por qualquer ponto. */
+    val pegaJanela get() = dados.optInt("app") >= 7
     val alexa: String get() = dados.optString("alexa")
     val monitores: List<Monitor>
         get() = dados.optJSONArray("telas")?.let { lista ->

@@ -57,8 +57,8 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
         }
         lista.cartao("Gestos na tela do computador") {
             for ((gesto, faz) in listOf("Deslizar um dedo" to "move o mouse", "Tocar" to "clica", "Segurar" to "botão direito",
-                    "Tocar e deslizar" to "arrasta", "Deslizar dois dedos" to "rola a página", "Abrir dois dedos" to "aproxima a imagem")) linha(gesto, faz)
-            addView(texto("Para rolar com um dedo só, ligue o botão Rolar, com as duas setas, na barra ao lado da tela.", 13, CINZA), margem(10))
+                    "Segurar e deslizar" to "arrasta", "Deslizar dois dedos" to "rola a página", "Abrir dois dedos" to "aproxima a imagem")) linha(gesto, faz)
+            addView(texto("Botões na barra ao lado da tela: as duas setas fazem um dedo rolar a página, e as quatro setas fazem um dedo mover a janela que está embaixo do ponteiro.", 13, CINZA), margem(10))
         }
         lista.cartao("Computador") {
             computador = linha("Pareado com", "")

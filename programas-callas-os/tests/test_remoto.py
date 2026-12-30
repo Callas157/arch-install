@@ -83,6 +83,27 @@ class ServiceTests(unittest.TestCase):
         routes.write_text('Iface\n' + line.format('wlan0', 600))
         self.assertFalse(self.x.network(root, routes)['cabo'])
 
+    def test_the_window_is_held_as_plasma_does_and_always_let_go(self):
+        hands = self.x.Hands.__new__(self.x.Hands)
+        hands.input = self.x.Input.__new__(self.x.Input)
+        hands.input.held, sent = set(), []
+        hands.input.request = lambda target, opcode, body=b'': sent.append((opcode, *struct.unpack('<II', body)))
+        config = self.home / 'config/kwinrc'
+        config.parent.mkdir(exist_ok=True)
+        self.x.CONFIG = config.parent
+        for text, key in (('', 125), ('[MouseBindings]\nCommandAllKey=Alt\n', 56), ('[MouseBindings]\nCommandAll1=Nothing\n', None)):
+            config.write_text(text)
+            sent.clear()
+            hands.do({'t': 'mover', 'd': True})
+            config.write_text('')  # changed in the middle: what was pressed is what is let go
+            hands.do({'t': 'mover', 'd': False})
+            keys = [(10, key, 1)] if key else [], [(10, key, 0)] if key else []
+            self.assertEqual(sent, [*keys[0], (2, 0x110, 1), (2, 0x110, 0), *keys[1]])
+            self.assertFalse(hands.input.held)
+        hands.do({'t': 'mover', 'd': True})
+        hands.do({'t': 'soltar'})
+        self.assertFalse(hands.input.held)
+
     def test_the_picture_is_not_asked_without_a_video_card(self):
         # KWin 6.8 closes, with the whole session, when it draws without one.
         self.assertIn("glob('renderD*')", HELPER.read_text().partition('async def photographed')[2][:200])

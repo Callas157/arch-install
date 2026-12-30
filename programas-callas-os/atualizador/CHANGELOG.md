@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.2.19 — 2026-12-30
+
+- **Mover janelas pelo celular**: o aplicativo ganhou o botão Mover, com quatro setas. Ligado, o dedo leva a janela que está embaixo do ponteiro, por qualquer ponto dela.
+- **Levar a janela para o outro monitor**: com o botão Mover ligado, tocar no número do monitor leva a janela junto.
+- **Segurar e arrastar**: segure o dedo até vibrar e deslize, como se segurasse o botão do mouse. Segurar e soltar continua sendo o botão direito.
+
 ## 4.2.18 — 2026-12-30
 
 - **Aviso rápido de versão nova no celular**: com o celular em uso, o aplicativo olha a cada minuto no Wi-Fi e a cada três minutos nos dados móveis, mesmo fechado ou controlando o computador. Com a tela apagada, o aviso chega ao acender. Na primeira vez, o Android pergunta se o aplicativo pode funcionar em segundo plano.

@@ -53,7 +53,7 @@ WHEELS = {
     'aarch64': ('https://files.pythonhosted.org/packages/87/ce/f8bfcbffdda7a7d5d2aaf19839fcbeac5414b934b82c627add3875b22a96/iroh-2.0.0-py3-none-manylinux_2_28_aarch64.whl', '42489fbe94793e2b68cc941338a87504a682435ab0602882503e340fcf3aeb20'),
 }
 ALPN = b'callas-os/remoto/1'
-APP_VERSION = 6  # versionCode of callas-os.apk in this same folder of the repository
+APP_VERSION = 7  # versionCode of callas-os.apk in this same folder of the repository
 APP_URL = 'https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk'
 APP_NAME = 'io.github.callas157.remoto'
 # Only when the system has no adb. From Google, which publishes this SHA-1 in its own list (repository2-3.xml).
@@ -344,6 +344,15 @@ class Input:
             self.press(kind, code, False)
 
 
+def window_key():
+    """The key that moves windows in KWin, or None where the person gave that to something else."""
+    found = re.search(r'(?ms)^\[MouseBindings\]\s*$(.*?)(?=^\[|\Z)', read_text(CONFIG / 'kwinrc'))
+    chosen = dict(re.findall(r'(?m)^(\w+)=(.*?)\s*$', found[1])) if found else {}
+    if chosen.get('CommandAll1', 'Move') not in ('Move', 'Activate, raise and move'):
+        return None
+    return KEYS['alt' if chosen.get('CommandAllKey') == 'Alt' else 'super']
+
+
 def keyboard_layout():
     """(model, layout, variant, options, index) of the keyboard KWin is using."""
     text = read_text(CONFIG / 'kxkbrc')
@@ -430,6 +439,8 @@ class Typist:
 
 class Hands:
     """Does on the screen what the phone asks. One line of JSON for each thing."""
+    CARRY = {(2, BUTTONS[1]), (10, KEYS['super']), (10, KEYS['alt'])}
+
     def __init__(self):
         self.input, self.typist, self.layout = Input(), None, None
         self.screen = 0, 0, 1, 1
@@ -441,6 +452,14 @@ class Hands:
         self.input.press(10, code, False)
         for key in reversed(held):
             self.input.press(10, key, False)
+
+    def carry(self, down):
+        """Holds the window under the pointer by any part of it, as Meta and the mouse do in Plasma."""
+        wanted = [(2, BUTTONS[1])]
+        if key := window_key():
+            wanted.insert(0, (10, key))
+        for kind, code in wanted if down else [held for held in sorted(self.input.held) if held in self.CARRY]:
+            self.input.press(kind, code, down)
 
     def paste(self, text):
         call = ['busctl', '--user', 'call', 'org.kde.klipper', '/klipper', 'org.kde.klipper.klipper']
@@ -485,6 +504,10 @@ class Hands:
                 self.input.move(x + min(max(float(order['x']), 0), 1) * (width - 1), y + min(max(float(order['y']), 0), 1) * (height - 1))
             case 'botao':
                 self.input.press(2, BUTTONS[order['b']], bool(order['d']))
+            case 'mover':
+                self.carry(bool(order['d']))
+            case 'soltar':
+                self.input.release()
             case 'roda':
                 for axis, name in enumerate(('y', 'x')):
                     if amount := min(max(float(order.get(name, 0)), -200), 200):
@@ -899,7 +922,7 @@ class Visit:
             # The phone says something every 5 seconds: silence is a lost network, and a pressed button is let go.
             order = await asyncio.wait_for(self.hear(), 16)
             match order.get('t'):
-                case 'mouse' | 'botao' | 'roda' | 'tecla' | 'texto':
+                case 'mouse' | 'botao' | 'mover' | 'soltar' | 'roda' | 'tecla' | 'texto':
                     await self.act(order)
                 case 'recebi':
                     if self.watch is not None and order['v'] == self.watch.number:
@@ -907,6 +930,7 @@ class Visit:
                 case 'ver':
                     await self.show(order)
                 case 'parar':
+                    await self.act({'t': 'soltar'})
                     await self.hide()
                 case 'atualizar':
                     await self.introduce()
