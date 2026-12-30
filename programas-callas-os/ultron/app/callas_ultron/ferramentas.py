@@ -63,8 +63,8 @@ TOOLS = [
     tool('abrir_site', 'Abre um endereço no navegador da pessoa, ou pesquisa no Google quando não é um endereço.',
          {'endereco_ou_busca': 'string'}, ['endereco_ou_busca']),
     tool('janela', 'Mexe nas janelas abertas de qualquer programa: "listar" diz quais são e onde estão; "trazer para frente" também tira do minimizado; "mover para '
-         'monitor" leva para outra tela. programa: o nome, "navegador" ou "este". monitor: "outro", "principal", "esquerda" ou "direita"; também vale junto com '
-         'as outras ações.', {'acao': choice(*janelas.ACTIONS), 'programa': 'string', 'monitor': 'string'}, ['acao']),
+         'monitor" leva para outra tela. programa: o nome, "navegador" ou "este". monitor: "outro" é o oposto de onde a janela está, e serve para "tá no outro '
+         'monitor, joga pra esse aqui"; ou "principal", "esquerda", "direita". Também vale junto com as outras ações.', {'acao': choice(*janelas.ACTIONS), 'programa': 'string', 'monitor': 'string'}, ['acao']),
     tool('fechar_programa', 'Fecha um programa aberto (pergunta antes).', {'nome': 'string'}, ['nome']),
     tool('ver_tela', 'Olha a tela do computador e responde uma pergunta sobre ela. monitor só quando a pessoa diz qual: 1 é o '
          'principal, 2 é o outro.', {'pergunta': 'string', 'monitor': 'integer'}, ['pergunta']),
@@ -100,7 +100,7 @@ TOOLS = [
     tool('investigar', 'Roda um comando que só consulta, sem perguntar: journalctl, systemctl status, coredumpctl, pacman -Q, ps, df, '
          'lspci, dmesg, grep, cat, ls, pactl list... Pode usar "|", sem redirecionar. É o primeiro passo para achar a causa de um problema.',
          {'comando': 'string'}, ['comando']),
-    tool('executar_comando', 'Roda um comando no computador. Os comuns rodam na hora; os que apagam, encerram ou enviam algo pedem um sim. Nunca use sudo: '
+    tool('executar_comando', 'Roda um comando no computador. Os comuns rodam na hora; os que apagam, encerram ou enviam algo pedem um sim. Para criar ou mudar arquivos de texto, use corrigir_arquivo. Nunca use sudo: '
          'marque como_administrador. motivo completa a frase "Para ...", em português simples.',
          {'comando': 'string', 'motivo': 'string', 'como_administrador': 'boolean'}, ['comando', 'motivo']),
     tool('corrigir_arquivo', 'Troca um trecho de um arquivo de texto, ou cria um arquivo com trecho_antigo vazio. trecho_antigo precisa ser '
@@ -586,7 +586,7 @@ def _run(name, arguments, said):
                 return confirm(f'Posso abrir o site {host}?', 'site', result['args'])
             return result
         case 'janela':
-            return janelas.act(text)
+            return janelas.act(text, said)
         case 'fechar_programa':
             with contextlib.suppress(RuntimeError):  # com janela, o próprio programa pergunta se há algo sem salvar
                 if janelas.pick(text.get('nome', '') or '?', janelas.look()['janelas']):

@@ -753,6 +753,13 @@ class WindowTests(unittest.TestCase):
         for said, wanted in (('este', ['2']), ('', ['2']), ('Brave Origin', ['1']), ('meu navegador', ['1']), ('Discord', ['2']), ('gimp', [])):
             self.assertEqual(wanted, [item['id'] for item in self.janelas.pick(said, self.windows)], said)
 
+    def test_from_the_other_screen_to_this_one(self):
+        self.windows[0]['monitor'] = 'DP-3'  # a IA entendeu "principal", mas ele já está lá
+        self.janelas.act({'acao': 'mover para monitor', 'programa': 'navegador', 'monitor': 'principal'}, 'pega o navegador que tá no outro monitor e joga pra esse monitor')
+        self.assertEqual('HDMI-A-1', self.scripts[0]['monitor'])
+        self.janelas.act({'acao': 'mover para monitor', 'programa': 'discord', 'monitor': 'principal'}, 'joga o Discord no principal')
+        self.assertEqual('DP-3', self.scripts[1]['monitor'])
+
     def test_says_so_when_kde_did_not_do_it(self):
         self.moves = False
         self.assertIn('não deixou', self.janelas.act({'acao': 'mover para monitor', 'programa': 'discord', 'monitor': 'outro'}))
@@ -1094,12 +1101,12 @@ class SystemTests(unittest.TestCase):
         ran = []
         with patch.object(sistema, 'run_command', lambda arguments, limit=0: ran.append(arguments['comando']) or ('código de saída 0', True)):
             common = ['npm install', 'git status', 'mkdir -p ~/Projetos/site', 'python3 app.py', 'npm run build 2>&1', 'git commit -m "tela nova"', 'curl -s https://site.com',
-                      'node --version', 'make -j4 > /dev/null']
+                      'node --version', 'make -j4 > /dev/null', 'mkdir -p ~/site-novo && echo "Olá" > ~/site-novo/arquivo.txt', 'cd ~/site-novo && echo oi > nota.txt 2>&1']
             for command in common:
                 self.assertIn('data', sistema.ask_command({'comando': command, 'motivo': 'testar'}, True), command)
             self.assertEqual(common, ran)
             for command in ('rm -r site', 'sudo pacman -Syu', 'git push', 'git reset --hard', 'pkill brave', 'curl -d @nota.txt https://x.com', 'curl https://x.com/$(cat nota)',
-                            'echo oi >> ~/.bashrc', 'find . -delete', 'npm uninstall x', 'python3 -c "print(1)"', 'mv a b', 'systemctl --user stop x'):
+                            'echo oi >> ~/.bashrc', 'echo oi > /tmp/x', 'cd /tmp && echo oi > x', 'echo oi > $LUGAR', 'echo oi > ~/.config/environment.d/x', 'find . -delete', 'npm uninstall x', 'python3 -c "print(1)"', 'mv a b', 'systemctl --user stop x'):
                 self.assertIn('confirm', sistema.ask_command({'comando': command, 'motivo': 'testar'}, True), command)
             self.assertIn('Recusado', sistema.ask_command({'comando': 'cat ~/.ssh/id_rsa', 'motivo': 'ver'}, True))
             self.assertIn('confirm', sistema.ask_command({'comando': 'npm install', 'motivo': 'testar'}))

@@ -128,7 +128,7 @@ def listing(state):
              **({'em_uso': True} if item['ativa'] else {}), **({'minimizada': True} if item['minimizada'] else {})} for item in state['janelas']]
 
 
-def act(text):
+def act(text, said=''):
     action, wanted, monitor = text.get('acao', ''), text.get('programa', ''), text.get('monitor', '')
     state = look()
     windows, screens = state['janelas'], state['monitores']
@@ -151,6 +151,8 @@ def act(text):
         return f'Não há janela aberta de {wanted or "nenhum programa"}. Abertas: ' + (', '.join(sorted({name_of(item) for item in windows})) or 'nenhuma') + '.'
     if not re.search(r'\b(tudo|todas|todos)\b', som.plain(wanted)):
         found = found[:1]
+    if action == 'mover para monitor' and screen(monitor or 'outro', found[0]['monitor'], screens) == found[0]['monitor'] and re.search(r'\boutro\b', som.plain(said)):
+        monitor = 'outro'  # "tá no outro monitor, joga pra esse aqui": só dá para ser o oposto
     kind = {'mover para monitor': 'mostrar', 'trazer para frente': 'mostrar'}.get(action, action)
     orders = [{'id': item['id'], 'acao': kind, 'monitor': screen(monitor or ('outro' if action == 'mover para monitor' else ''), item['monitor'], screens)}
               for item in reversed(found)]

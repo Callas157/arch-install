@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 4.2.13 — 2026-12-29
+
+- **Ultron continua ouvindo**: a conversa ao vivo só termina quando você dispensa ele ("por enquanto é só isso", "tchau"), e a janelinha do topo fica no lugar até lá. A causa: ele se despedia sozinho depois de 12 segundos de silêncio. Falar com outra pessoa ou ditar uma mensagem no meio não vira resposta. Com uma call do Discord aberta, a conversa ainda fecha depois de 8 segundos sem falar, para os seus amigos voltarem a ouvir você.
+- **Ultron mexe nas janelas**: "pega o navegador que está no outro monitor e joga para esse", trazer para a frente, dividir a tela, maximizar, minimizar, trocar os monitores e fechar.
+- **Ultron trabalha sem pedir licença**: comandos comuns e mudanças nos seus arquivos rodam na hora, com uma cópia guardada. O que apaga, encerra, envia algo ou pede administrador continua esperando um sim. Dá para desligar nos três pontinhos, em Trabalhar sem pedir licença.
+- **Mais duas inteligências**: lugar para a chave da DeepSeek, que precisa de saldo na conta, e da Z.ai, que tem modelos gratuitos.
+- **"Não é no P2, é no meu fone"**: o Ultron agora leva o som para o lugar que você quer, e não para o que você recusou.
+- **Modo local por engano**: quem estava em Só este computador volta uma vez para Automático, porque o modo local desliga a conversa ao vivo.
+
 ## 4.2.12 — 2026-12-29
 
 - **Ultron conversa ao vivo**: com a chave do Gemini, a sua voz vai direto e a resposta já volta falada, em cerca de um segundo. Dá para interromper no meio e continuar sem repetir o nome. A causa da demora: ele transformava fala em texto, pensava, e só depois pedia a voz a outro serviço. Se o Gemini chegar no limite, ele volta ao jeito de antes. No botão de voz, em Conversa ao vivo, dá para trocar a voz ou desligar.

@@ -1,4 +1,4 @@
-"""Investigar e corrigir o sistema. Olhar é livre; tudo o que muda alguma coisa mostra antes o que vai fazer e espera um sim."""
+"""Investigar e corrigir o sistema. Olhar é livre; o que é comum roda na hora; o que apaga, encerra, envia ou pede administrador mostra antes e espera um sim."""
 
 import difflib
 import json
@@ -155,7 +155,25 @@ _RISKY = re.compile(
     r'\bfind\b.*(-delete|-exec)|\bxargs\b|\bchmod\b.*(-R|--recursive|\+s)|\bmv\b|\b(systemctl|qdbus\S*|busctl)\b.*\b(stop|disable|mask|kill|poweroff|reboot|suspend|hibernate|exit|logout)\b|'
     r'\b(pacman|yay|paru|flatpak|npm|pip|uv|pipx)\b.*(\s-R|\bremove|\buninstall)|\bgit\b.*\b(push|clean|reset|filter-branch|checkout\s+--|restore|branch\s+-D|stash\s+(drop|clear))\b|'
     r'\b(curl|wget|http)\b.*(\s-[a-zA-Z]*[dFT]\b|--(data|form|upload|post|body)|\s-X|--request|\bPOST\b)|\b(python\S*|perl|ruby|node|php|ba?sh|z?sh|fish)\s+-[a-zA-Z]*[ce]\b|'
-    r'\|\s*(ba|z|fi)?sh\b|(?<![0-9&>])>(?![>&]|\s*/dev/null)|/dev/tcp|autostart|\.config/systemd|\.(bash|zsh)?(rc|_profile|profile)\b|<<', re.I)
+    r'\|\s*(ba|z|fi)?sh\b|/dev/tcp|autostart|\.config/systemd|\.(bash|zsh)?(rc|_profile|profile)\b|<<', re.I)
+
+
+def overwrites(command):
+    """O comando grava em cima de um arquivo que já existe, ou fora da pasta pessoal?"""
+    home = Path.home().resolve()
+    folder = home
+    for word, target in re.findall(r'(?:(?:^|[;&|]\s*)(cd)\s+|(?:\d|&)?>>?\|?\s*(?!&\d))("[^"]*"|\'[^\']*\'|[^\s;&|]+)', command):
+        path = os.path.expanduser(target.strip('"\'').replace('${HOME}', '~').replace('$HOME', '~'))
+        if path == '/dev/null' and not word:
+            continue
+        if re.search(r'[$`*?(]', path):
+            return True
+        path = (folder / path).resolve()
+        if word:
+            folder = path
+        elif not path.is_relative_to(home) or path.exists() or _STARTS.search(str(path)):
+            return True
+    return False
 
 
 def ask_command(arguments, free=False):
@@ -169,7 +187,7 @@ def ask_command(arguments, free=False):
         return 'Recusado: esse comando pode apagar o disco ou pastas inteiras, ou roda algo baixado sem conferir. Proponha outro caminho.'
     if secret(command) or any(secret(os.path.expanduser(word)) for word in re.split(r'[\s"\'=]+', command) if '/' in word):
         return 'Recusado: esse comando mexe com senhas ou chaves.'
-    if free and not admin and not _RISKY.search(command):
+    if free and not admin and not _RISKY.search(command) and not overwrites(command):
         result, _ = run_command({'comando': command, 'admin': False}, 300)
         return {'untrusted': 'a saída do comando que já rodou', 'data': result}
     reason = ' '.join(str(arguments.get('motivo') or 'fazer isso').split()).rstrip('.')
