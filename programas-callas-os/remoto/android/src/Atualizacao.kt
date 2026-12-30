@@ -96,7 +96,7 @@ class Atualizacao : Activity() {
         andamento.text = when (etapa) {
             Etapa.BAIXANDO -> "Baixando… ${Atualizador.parte}%  ·  ${mega(nova, Atualizador.parte)} de ${mega(nova, 100)} MB"
             Etapa.PRONTO -> "Já está baixado. Falta instalar."
-            Etapa.INSTALANDO -> "Instalando…"
+            Etapa.INSTALANDO -> "O Android está conferindo e instalando. Pode sair desta tela: aviso quando terminar."
             Etapa.PARADO -> if (nova == null) "" else "${mega(nova, 100)} MB. Baixa e instala de uma vez. No fim, o Android fecha o aplicativo: é só abrir de novo."
         }
         grande.text = when {

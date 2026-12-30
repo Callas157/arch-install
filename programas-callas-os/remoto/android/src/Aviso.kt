@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -13,9 +14,11 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
+import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
@@ -107,28 +110,112 @@ object Aviso {
     }
 
     /** Falso quando a pessoa não deixou: assim a mesma versão ainda avisa depois que ela permitir. */
-    fun mostrar(contexto: Context, titulo: String, frase: String, atualizar: Boolean): Boolean {
+    fun mostrar(contexto: Context, titulo: String, frase: String, atualizar: Boolean, numero: Int = NUMERO): Boolean {
         val quadro = contexto.getSystemService(NotificationManager::class.java)
         quadro.createNotificationChannel(NotificationChannel(CANAL, "Atualizações do aplicativo", NotificationManager.IMPORTANCE_HIGH))
         quadro.deleteNotificationChannel("atualizacoes")
         if (!quadro.areNotificationsEnabled()) return false
-        // A aba da atualização por cima da primeira tela: voltar cai nela.
-        val telas = arrayOf(Intent(contexto, Principal::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) +
-            if (atualizar) arrayOf(Intent(contexto, Atualizacao::class.java)) else emptyArray()
-        quadro.notify(NUMERO, Notification.Builder(contexto, CANAL).setSmallIcon(R.drawable.sino).setColor(AZUL).setContentTitle(titulo).setContentText(frase)
-            .setStyle(Notification.BigTextStyle().bigText(frase)).setAutoCancel(true)
-            .setContentIntent(PendingIntent.getActivities(contexto, NUMERO, telas, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build())
+        quadro.notify(numero, Notification.Builder(contexto, CANAL).setSmallIcon(R.drawable.sino).setColor(AZUL).setContentTitle(titulo).setContentText(frase)
+            .setStyle(Notification.BigTextStyle().bigText(frase)).setAutoCancel(true).setContentIntent(abrir(contexto, atualizar)).build())
         return true
     }
 
-    fun tirar(contexto: Context) = contexto.getSystemService(NotificationManager::class.java).cancel(NUMERO)
+    /** A aba da atualização por cima da primeira tela: voltar cai nela. */
+    fun abrir(contexto: Context, atualizar: Boolean): PendingIntent {
+        val telas = arrayOf(Intent(contexto, Principal::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) +
+            if (atualizar) arrayOf(Intent(contexto, Atualizacao::class.java)) else emptyArray()
+        return PendingIntent.getActivities(contexto, if (atualizar) 1 else 2, telas, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    fun tirar(contexto: Context) = contexto.getSystemService(NotificationManager::class.java).run { cancel(NUMERO); cancel(FALTA) }
+
+    /**
+     * O Android fecha o aplicativo quando troca a versão, e às vezes segura o recado de que trocou. Por isso qualquer
+     * despertar da versão nova confere o número: quem chegar primeiro avisa, uma vez só.
+     */
+    fun terminou(contexto: Context, trocou: Boolean = false) {
+        val opcoes = Opcoes(contexto); val atual = Atualizador.versao(contexto); val antes = opcoes.vista
+        if (antes == atual || antes == 0 && !trocou) return
+        opcoes.vista = atual
+        val levou = System.currentTimeMillis() - opcoes.entregou
+        opcoes.tempos = if (opcoes.entregou > 0 && levou in 0..3_600_000) "Baixou em ${tempo(opcoes.baixou)}, instalou em ${tempo(levou)}" else ""
+        opcoes.entregou = 0
+        val nome = contexto.packageManager.getPackageInfo(contexto.packageName, 0).versionName
+        if (opcoes.avisar) mostrar(contexto, "Callas OS atualizado", "Versão $nome instalada. Toque para abrir." + opcoes.tempos.let { if (it.isEmpty()) "" else "\n$it." }, false, PRONTO)
+    }
+
+    private fun tempo(ms: Long) = (ms / 1000).coerceAtLeast(1).let { if (it < 60) "$it s" else "${it / 60} min ${it % 60} s" }
+
+    /** A pessoa já está na versão nova: o aviso não serve mais. */
+    fun abriu(contexto: Context) {
+        val opcoes = Opcoes(contexto)
+        if (opcoes.vista == 0) opcoes.vista = Atualizador.versao(contexto)
+        contexto.getSystemService(NotificationManager::class.java).cancel(PRONTO)
+    }
+
+    const val FALTA = 3
+    private const val PRONTO = 4
 }
 
-/** O Android fecha o aplicativo quando troca a versão. Um toque aqui abre a nova. */
+/**
+ * Enquanto baixa e instala, com o andamento nas notificações. Sem isto, o Android adormece o aplicativo poucos segundos depois
+ * de a pessoa sair dele, e a atualização para no meio.
+ */
+class Andamento : Service() {
+    private val olhar: () -> Unit = { mudou() }
+    private var falta = false
+
+    override fun onBind(pedido: Intent?): IBinder? = null
+
+    override fun onStartCommand(pedido: Intent?, marcas: Int, vez: Int): Int {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CANAL, "Andamento da atualização", NotificationManager.IMPORTANCE_LOW))
+        val preso = runCatching {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NUMERO, quadro(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(NUMERO, quadro())
+        }.isSuccess
+        if (preso) { Atualizador.ouvintes += olhar; mudou() } else stopSelf()
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(vez: Int, tipo: Int) = stopSelf()
+
+    override fun onDestroy() { Atualizador.ouvintes -= olhar; super.onDestroy() }
+
+    private fun quadro(): Notification {
+        val baixando = Atualizador.etapa == Etapa.BAIXANDO
+        return Notification.Builder(this, CANAL).setSmallIcon(R.drawable.sino).setColor(AZUL).setOnlyAlertOnce(true).setOngoing(true)
+            .setContentTitle(if (baixando) "Baixando o Callas OS ${Atualizador.nova?.nome ?: ""}" else "Instalando o Callas OS ${Atualizador.nova?.nome ?: ""}")
+            .setContentText(if (baixando) "${Atualizador.parte}%" else "O Android está conferindo e instalando.")
+            .setProgress(100, Atualizador.parte, !baixando).setContentIntent(Aviso.abrir(this, true)).build()
+    }
+
+    private var antes = ""
+    private fun mudou() {
+        val etapa = Atualizador.etapa
+        if (etapa == Etapa.BAIXANDO || etapa == Etapa.INSTALANDO) {
+            if (Atualizador.perguntando && !falta) {
+                falta = true
+                Aviso.mostrar(this, "Falta confirmar a atualização", "O Android quer a sua confirmação para instalar. Toque aqui.", true, Aviso.FALTA)
+            } else if (!Atualizador.perguntando) falta = false
+            // De dez em dez por cento: o Android descarta avisos que mudam depressa demais.
+            val agora = "$etapa${Atualizador.parte / 10}"
+            if (agora != antes) { antes = agora; getSystemService(NotificationManager::class.java).notify(NUMERO, quadro()) }
+            return
+        }
+        if (Atualizador.erro.isNotEmpty() && Atualizador.naTela == 0) Aviso.mostrar(this, "A atualização não terminou", Atualizador.erro, true)
+        stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
+    }
+
+    companion object {
+        private const val CANAL = "andamento"
+        private const val NUMERO = 2
+        /** Se o Android não deixar, a atualização segue como antes, com o aplicativo aberto. */
+        fun comecar(contexto: Context) { runCatching { contexto.startForegroundService(Intent(contexto, Andamento::class.java)) } }
+    }
+}
+
+/** O Android fecha o aplicativo quando troca a versão. Um toque no aviso abre a nova. */
 class Trocado : BroadcastReceiver() {
     override fun onReceive(contexto: Context, recado: Intent) {
-        if (recado.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        val nome = contexto.packageManager.getPackageInfo(contexto.packageName, 0).versionName
-        if (Opcoes(contexto).avisar) Aviso.mostrar(contexto, "Callas OS atualizado", "Versão $nome instalada. Toque para abrir.", false)
+        if (recado.action == Intent.ACTION_MY_PACKAGE_REPLACED) Aviso.terminou(contexto, true)
     }
 }

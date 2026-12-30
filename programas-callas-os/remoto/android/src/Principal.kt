@@ -101,7 +101,7 @@ class Principal : Activity(), Ligacao.Ouvinte {
 
     override fun onStart() {
         super.onStart(); Ligacao.ouvintes += this; Ligacao.visivel(true); mudou()
-        Atualizador.ouvintes += olhar; Atualizador.comecou(this); pedirNotificacao()
+        Atualizador.ouvintes += olhar; Atualizador.comecou(this); Aviso.abriu(this); pedirNotificacao()
     }
     override fun onStop() {
         super.onStop(); Ligacao.ouvintes -= this; Ligacao.visivel(false); Atualizador.ouvintes -= olhar; Atualizador.parou()

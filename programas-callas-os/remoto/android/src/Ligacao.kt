@@ -41,6 +41,7 @@ class Aplicativo : Application() {
         super.onCreate()
         Ligacao.preparar(this)
         Vigia.combinar(this)
+        Aviso.terminou(this)
     }
 }
 

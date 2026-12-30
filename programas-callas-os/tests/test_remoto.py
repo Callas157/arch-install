@@ -235,6 +235,11 @@ class ServiceTests(unittest.TestCase):
         card = json.loads((ROOT / 'remoto/versao.json').read_text())
         self.assertEqual((card['versao'], card['nome']), (self.x.APP_VERSION, re.search(r'versionName="([^"]+)"', manifest)[1]))
         self.assertEqual((card['sha256'], card['tamanho']), (hashlib.sha256(package).hexdigest(), len(package)))
+        small = (ROOT / 'remoto/callas-os-64.apk').read_bytes()
+        self.assertEqual(card['arm64'], {'sha256': hashlib.sha256(small).hexdigest(), 'tamanho': len(small)})
+        for name, folders in (('callas-os.apk', {'arm64-v8a', 'armeabi-v7a'}), ('callas-os-64.apk', {'arm64-v8a'})):
+            with zipfile.ZipFile(ROOT / 'remoto' / name) as archive:
+                self.assertEqual({path.split('/')[1] for path in archive.namelist() if path.startswith('lib/')}, folders)
         self.assertTrue(card['novidades'])
         # The key that signs it is private.
         self.assertFalse([path for path in ROOT.joinpath('remoto').rglob('*') if path.suffix in ('.jks', '.keystore', '.p12')])

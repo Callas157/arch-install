@@ -30,6 +30,13 @@ class Opcoes(contexto: Context) {
     /** O último monitor visto. */
     var monitor: String get() = guardado.getString("monitor", "")!!; set(v) = guardado.edit().putString("monitor", v).apply()
 
+    /** A versão que já abriu neste celular: se mudou, a atualização terminou. */
+    var vista: Int get() = guardado.getInt("vista", 0); set(v) = guardado.edit().putInt("vista", v).apply()
+    /** Quanto a última atualização demorou para baixar, e quando o arquivo foi entregue ao Android. Gravado na hora: ele fecha o aplicativo. */
+    var baixou: Long get() = guardado.getLong("baixou", 0); set(v) { guardado.edit().putLong("baixou", v).commit() }
+    var entregou: Long get() = guardado.getLong("entregou", 0); set(v) { guardado.edit().putLong("entregou", v).commit() }
+    var tempos: String get() = guardado.getString("tempos", "")!!; set(v) = guardado.edit().putString("tempos", v).apply()
+
     val passo get() = floatArrayOf(.65f, 1f, 1.5f)[velocidade]
 
     /** 1 é a página grudada no dedo. */

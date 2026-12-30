@@ -1,1 +1,1 @@
-A lista de janelas agora mostra o ícone e uma miniatura de cada programa, separados por monitor.
+A atualização continua com o aplicativo minimizado, mostra o andamento nas notificações e avisa quando termina. O arquivo ficou com quase metade do tamanho.

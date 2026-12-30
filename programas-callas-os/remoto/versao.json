@@ -1,7 +1,11 @@
 {
- "versao": 10,
- "nome": "1.9",
- "novidades": "A lista de janelas agora mostra o ícone e uma miniatura de cada programa, separados por monitor.",
- "sha256": "e33720c7f05fefe91d1287b2b5e68b7a6cf14146f7dc73a0a26be2b06512790a",
- "tamanho": 11523412
+ "versao": 11,
+ "nome": "2.0",
+ "novidades": "A atualização continua com o aplicativo minimizado, mostra o andamento nas notificações e avisa quando termina. O arquivo ficou com quase metade do tamanho.",
+ "sha256": "e81b7f4ab2891dcb132c597c6dfecb535cad40163662299da1ba57f852cf57e4",
+ "tamanho": 11523412,
+ "arm64": {
+  "sha256": "d0e864ee118aef15ef293ae9c1e3285b6b68372707f7849448e71506b7d3752a",
+  "tamanho": 6227081
+ }
 }

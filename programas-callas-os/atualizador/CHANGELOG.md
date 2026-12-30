@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.32 — 2026-12-30
+
+- **Atualização do aplicativo do celular**: aplicativo Callas OS 2.0. Ela continua com o aplicativo minimizado, mostra o andamento nas notificações e avisa quando termina ou quando falta confirmar. O arquivo ficou com quase metade do tamanho na maioria dos celulares.
+
 ## 4.2.31 — 2026-12-30
 
 - **Janelas com ícone e miniatura no celular**: aplicativo Callas OS 1.9. A lista de janelas virou quadros com a foto da janela, o ícone e o nome do programa, separados por monitor.

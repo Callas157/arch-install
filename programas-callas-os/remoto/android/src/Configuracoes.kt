@@ -38,6 +38,7 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
 
         lista.cartao("Atualização") {
             linha("Versão instalada", versaoInstalada())
+            if (opcoes.tempos.isNotEmpty()) linha("Última atualização", opcoes.tempos)
             situacao = texto("", 14, CINZA); addView(situacao, margem(4))
             procurar = botao("Procurar atualização") { startActivity(Intent(this@Configuracoes, Atualizacao::class.java)); Atualizador.procurar(this@Configuracoes) }
             addView(procurar, margem(12))

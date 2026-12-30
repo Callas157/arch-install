@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -16,7 +17,7 @@ import kotlin.concurrent.thread
 import org.json.JSONObject
 
 /** Versão que está no repositório e ainda não está neste celular. */
-class Nova(val numero: Int, val nome: String, val novidades: String, val resumo: String, val tamanho: Long, val entrega: String)
+class Nova(val numero: Int, val nome: String, val novidades: String, val resumo: String, val tamanho: Long, val entrega: String, val arquivo: String = "callas-os.apk")
 
 enum class Etapa { PARADO, BAIXANDO, PRONTO, INSTALANDO }
 
@@ -41,6 +42,7 @@ object Atualizador {
     var naTela = 0; private set  // telas à vista: com alguma, a notificação não precisa aparecer
     var dona: Atualizacao? = null
         set(tela) { field = tela; val pedido = espera; if (tela != null && pedido != null) { espera = null; tela.confirmar(pedido) } }
+    val perguntando get() = espera != null
     private var espera: Intent? = null  // a pergunta do Android que chegou com a aba fora da tela
     private var baixado: Nova? = null
     private var conferido = 0L
@@ -71,7 +73,10 @@ object Atualizador {
                 // Nada entrou no repositório desde a última olhada: é só isto, uns 2 KB.
                 if (entrega != "main" && opcoes.entrega == "$entrega $atual") return@runCatching Nova(atual, "", "", "", 0, entrega)
                 val ficha = abrir("versao.json", entrega).use { it.inputStream.readNBytesAte(16 * 1024) }.let { JSONObject(String(it)) }
-                Nova(ficha.getInt("versao"), ficha.getString("nome"), ficha.optString("novidades"), ficha.getString("sha256"), ficha.getLong("tamanho"), entrega)
+                // Quase metade do arquivo é para celulares de 32 bits: um de 64 baixa só a parte dele.
+                val so64 = ficha.optJSONObject("arm64").takeIf { Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a" }; val pacote = so64 ?: ficha
+                Nova(ficha.getInt("versao"), ficha.getString("nome"), ficha.optString("novidades"), pacote.getString("sha256"), pacote.getLong("tamanho"), entrega,
+                    if (so64 != null) "callas-os-64.apk" else "callas-os.apk")
                     .also { if (it.numero <= atual) opcoes.entrega = "$entrega $atual" }
             }.getOrNull()
             principal.post {
@@ -97,11 +102,12 @@ object Atualizador {
         val alvo = nova ?: return
         if (etapa != Etapa.PARADO) return
         val minha = ++volta; val arquivo = lugar(contexto); val meio = File(contexto.cacheDir, "callas-os-$minha.parte")
-        etapa = Etapa.BAIXANDO; parte = 0; erro = ""; contar()
+        etapa = Etapa.BAIXANDO; parte = 0; erro = ""; Andamento.comecar(contexto); contar()
+        val comecou = System.currentTimeMillis()
         thread {
             val falha = runCatching {
                 val conta = MessageDigest.getInstance("SHA-256")
-                abrir("callas-os.apk", alvo.entrega).use { conexao ->
+                abrir(alvo.arquivo, alvo.entrega).use { conexao ->
                     meio.outputStream().use { saida ->
                         val pedaco = ByteArray(1 shl 16); var visto = 0L; var antes = -1
                         while (true) {
@@ -117,7 +123,7 @@ object Atualizador {
             }.exceptionOrNull()
             principal.post {
                 if (volta != minha) { meio.delete(); return@post }
-                if (falha == null && meio.renameTo(arquivo)) { baixado = alvo; etapa = Etapa.PRONTO; instalar(contexto); return@post }
+                if (falha == null && meio.renameTo(arquivo)) { baixado = alvo; etapa = Etapa.PRONTO; Opcoes(contexto).baixou = System.currentTimeMillis() - comecou; instalar(contexto); return@post }
                 else {
                     meio.delete(); etapa = Etapa.PARADO
                     erro = if (falha is IllegalStateException && falha.message == DIFERENTE) DIFERENTE else "Não consegui baixar. Confira a internet e tente de novo."
@@ -131,14 +137,15 @@ object Atualizador {
     fun instalar(contexto: Context) {
         if (etapa != Etapa.PRONTO) return
         val app = contexto.applicationContext; val arquivo = lugar(app)
-        etapa = Etapa.INSTALANDO; erro = ""; contar()
+        etapa = Etapa.INSTALANDO; erro = ""; Andamento.comecar(app); contar()
         thread {
             val falha = runCatching {
                 val oficina = app.packageManager.packageInstaller
                 for (velha in oficina.mySessions) runCatching { oficina.abandonSession(velha.sessionId) }
                 val pedido = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                     setAppPackageName(app.packageName); setSize(arquivo.length())
-                    if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                    // A pessoa está esperando: o Android instala logo e deixa para otimizar depois.
+                    if (Build.VERSION.SDK_INT >= 31) { setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED); setInstallScenario(PackageManager.INSTALL_SCENARIO_FAST) }
                 }
                 val numero = oficina.createSession(pedido)
                 oficina.openSession(numero).use { sessao ->
@@ -146,6 +153,7 @@ object Atualizador {
                         arquivo.inputStream().use { it.copyTo(saida) }; sessao.fsync(saida)
                     }
                     // O sistema preenche a resposta: por isso mutável, e com destino certo.
+                    Opcoes(app).entregou = System.currentTimeMillis()
                     val marcas = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                     sessao.commit(PendingIntent.getBroadcast(app, numero, Intent(app, Recibo::class.java), marcas).intentSender)
                 }
@@ -157,7 +165,8 @@ object Atualizador {
     /** O que o Android disse. Quando dá certo, ele fecha o aplicativo antes de chegar aqui. */
     internal fun respondeu(codigo: Int, pedido: Intent?) {
         if (codigo == PackageInstaller.STATUS_PENDING_USER_ACTION && pedido != null) {
-            dona?.confirmar(pedido) ?: run { espera = pedido }
+            // Com o aplicativo fora da tela, a pergunta do Android não aparece sozinha: sem aviso, ficaria parada até a pessoa voltar.
+            dona?.confirmar(pedido) ?: run { espera = pedido; contar() }
             return
         }
         // O arquivo continua aqui: tentar de novo não baixa outra vez.

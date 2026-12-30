@@ -15,6 +15,9 @@
    15 minutos como garantia). Antes pergunta a última entrega em `info/refs` e lê a ficha e o APK por ela: a `main` atrasa. Mostra um
    botão no canto e uma notificação por versão, nunca um aviso no meio da tela. O toque neles só abre a aba Atualização: **nada
    baixa sozinho**. Um toque em Atualizar, lá, baixa com a barra e já instala, sem segundo botão (pedido do usuário).
+   O serviço `Andamento` segura o aplicativo acordado enquanto baixa e instala, mostra o andamento e avisa quando falta a
+   confirmação do Android. `Aviso.terminou` avisa que acabou, seja qual for o primeiro despertar da versão nova.
+   `callas-os-64.apk` é o mesmo aplicativo só para celulares de 64 bits (campo `arm64` da ficha): quase metade do tamanho.
 6. `README.md` é a página de download que o aplicativo abre: não mudar de lugar.
 
 ## Instalar pelo cabo USB
