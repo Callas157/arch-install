@@ -524,7 +524,7 @@ class TopTests(unittest.TestCase):
         except ImportError as error:
             self.skipTest(str(error))
         mouth = SimpleNamespace(busy=False, speaking=False, wave=(time.monotonic() - .13, [.1, .2, .3, .4, .5, .6, .7]))
-        engine = SimpleNamespace(state='idle', turn=threading.Lock(), mouth=mouth, ears=SimpleNamespace(level=.6))
+        engine = SimpleNamespace(state='idle', turn=threading.Lock(), mouth=mouth, ears=SimpleNamespace(level=.6), live=SimpleNamespace(speaking=False))
         top = SimpleNamespace(engine=engine, shown='', until=0)
         self.assertEqual('', topo.Top.mode(top))
         engine.state = 'hearing'
@@ -542,6 +542,99 @@ class TopTests(unittest.TestCase):
         text = (SOURCE / 'app/callas_ultron/topo.qml').read_text(encoding='utf-8')
         for part in ('property bool outputOnly: true', 'Qt.WindowDoesNotAcceptFocus', 'Workspace.screenOrder[0]', 'onSceneGraphError'):
             self.assertIn(part, text)
+
+
+class LiveTests(unittest.TestCase):
+    """A conversa ao vivo: o que chega do serviço vira conversa na janela, e as travas usam as palavras da pessoa."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        change = patch.dict(os.environ, ULTRON_PASTA=folder.name)
+        change.start()
+        self.addCleanup(change.stop)
+        try:
+            from callas_ultron import ferramentas, vivo
+        except ImportError as error:
+            self.skipTest(str(error))
+        self.vivo, self.tools, self.shown = vivo, ferramentas, []
+        self.app = SimpleNamespace(s={'voz_ao_vivo': 'Charon'}, history=[], voice_sink=lambda: '', emit=lambda *event: self.shown.append(event))
+        self.live = vivo.Live(self.app)
+        self.live.talking = True
+        self.sent = []
+
+        async def send(data):
+            self.sent.append(data)
+        self.live._send = send
+        self.live._play = lambda data: None
+
+    def words(self, side, text):
+        self.live._receive({'serverContent': {side + 'Transcription': {'text': text}}})
+
+    def finish(self):
+        self.live._receive({'serverContent': {'turnComplete': True}})
+
+    def test_a_turn_becomes_one_question_and_one_answer(self):
+        self.words('input', 'Ultron, por que ')
+        self.words('input', 'o céu é azul?')
+        self.words('output', 'Por causa ')
+        self.words('output', 'da atmosfera.')
+        self.finish()
+        self.assertEqual([('pessoa', ('Ultron, por que o céu é azul?', []))], [event for event in self.shown if event[0] == 'pessoa'])
+        self.assertEqual(('fim', 'Por causa da atmosfera.'), self.shown[-1])
+        self.assertEqual(['user', 'assistant'], [item['role'] for item in self.app.history])
+
+    def test_a_tool_answers_with_the_words_of_the_person(self):
+        said = []
+        with patch.object(self.vivo.brain, '_run_tool', lambda conversation, name, arguments, words: said.append((name, words)) or 'Feito.'):
+            self.words('input', 'Ultron, coloca o volume em 30')
+            self.live._receive({'toolCall': {'functionCalls': [{'id': 'a', 'name': 'volume', 'args': {'acao': 'definir', 'nivel': 30}}]}})
+            self.finish()  # o serviço fecha a volta antes de a ferramenta responder
+            self.live.work.shutdown()
+        time.sleep(.2)
+        self.assertEqual([('volume', 'coloca o volume em 30')], said)
+        self.assertEqual('Feito.', self.sent[0]['toolResponse']['functionResponses'][0]['response']['result'])
+        self.words('input', 'Ultron, coloca o volume em 30')  # depois da ferramenta, a mesma fala vem de novo
+        self.words('output', 'Pronto.')
+        self.finish()
+        self.assertEqual(['Ultron, coloca o volume em 30', 'Pronto.'], [item['content'] for item in self.app.history])
+
+    def test_only_a_clear_yes_runs_what_was_waiting(self):
+        brain, done = self.vivo.brain, []
+        held = {'ts': time.time(), 'kind': 'pc', 'tool': 'energia', 'mod': self.tools.__name__, 'say': 'Desligar o computador agora?', 'action': 'energia', 'args': {}}
+        with patch.object(self.tools, 'execute', lambda action, arguments: done.append(action) or 'Desligando.'), patch.object(brain, 'log_action', lambda *_: None):
+            brain._DRAFTS['callas'] = dict(held)
+            self.assertIn('não disse um sim claro', self.live._confirm('acho que o computador tá quente'))
+            self.assertEqual([], done)
+            self.assertEqual('Certo, não fiz nada.', self.live._confirm('Não, deixa'))
+            self.assertEqual([], done)
+            brain._DRAFTS['callas'] = dict(held)
+            self.assertEqual('Desligando.', self.live._confirm('Sim'))
+            self.assertEqual(['energia'], done)
+            self.assertIn('Não há nada', self.live._confirm('Sim'))
+
+    def test_interrupting_silences_him(self):
+        self.live.speaker.ends = time.monotonic() + 9
+        self.live._receive({'serverContent': {'interrupted': True}})
+        self.assertFalse(self.live.speaking)
+
+    def test_when_the_service_refuses_the_next_model_enters(self):
+        ias = self.vivo.ias
+        with patch.object(ias, 'DOWN', {}), patch.object(ias, 'key_of', lambda who: 'chave-secreta'), self.assertLogs('ultron.callas') as log:
+            self.assertTrue(self.live._refused('gemini-4-live', self.vivo.Refused('1011 You exceeded your current quota chave-secreta')))
+            self.assertEqual(['gemini-live-1', 'gemini-3.8-live'], self.live.models())
+        self.assertNotIn('chave-secreta', str(log.output))
+
+    def test_speakers_are_not_a_headset(self):
+        som = self.vivo.som
+        sinks = [{'name': 'fone', 'description': 'G733 Gaming Headset', 'properties': {}, 'ports': []},
+                 {'name': 'p2', 'description': 'Starship/Matisse HD Audio Controller Estéreo analógico', 'active_port': 'analog-output-lineout',
+                  'ports': [{'name': 'analog-output-lineout', 'description': 'Saída de linha', 'type': 'Line'}]}]
+        with patch.object(som, 'pactl', lambda *words, data=False: sinks if data else 'p2'):
+            self.assertTrue(som.private('fone'))
+            self.assertFalse(som.private(''))
 
 
 class GameTests(unittest.TestCase):
