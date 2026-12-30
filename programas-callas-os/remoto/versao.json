@@ -1,7 +1,7 @@
 {
- "versao": 9,
- "nome": "1.8",
- "novidades": "Botão Janelas ao lado dos monitores: escolha uma janela aberta e ela vem para o monitor que você está vendo. E a atualização agora é um toque só: baixa e já instala.",
- "sha256": "a5c65fbdd0ad1a951b33cf9b3210795e1e9d75ff08b86b241bf0bacc588bc4c1",
- "tamanho": 11515220
+ "versao": 10,
+ "nome": "1.9",
+ "novidades": "A lista de janelas agora mostra o ícone e uma miniatura de cada programa, separados por monitor.",
+ "sha256": "e33720c7f05fefe91d1287b2b5e68b7a6cf14146f7dc73a0a26be2b06512790a",
+ "tamanho": 11523412
 }

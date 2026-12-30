@@ -313,7 +313,7 @@ class WindowTests(unittest.TestCase):
         hands.click = 5, 5
         self.assertEqual(self.answer(hands, {'t': 'janelas'}), {'t': 'janelas', 'janelas': [{'id': '{a}'}]})
         self.assertEqual(self.answer(hands, {'t': 'puxar', 'id': '{a}'}), {'t': 'puxada', 'certa': True})
-        windows.pull.assert_called_once_with('{a}', 'DP-2')
+        windows.pull.assert_called_once_with('{a}', 'DP-2', (0, 0, 10, 10))
         self.assertIsNone(hands.click)  # the wheel goes to the new one
 
     def test_without_kwin_the_phone_still_gets_an_answer(self):
@@ -324,8 +324,8 @@ class WindowTests(unittest.TestCase):
     def test_what_the_phone_sends_is_only_text_in_the_script(self):
         windows = self.x.Windows.__new__(self.x.Windows)
         windows.name, windows.run = ':1.5', Mock(return_value={'veio': False})
-        self.assertFalse(windows.pull('"}; quit(); "', 'DP-1'))
-        self.assertIn(json.dumps({'id': '"}; quit(); "', 'monitor': 'DP-1'}), windows.run.call_args.args[0])
+        self.assertFalse(windows.pull('"}; quit(); "', 'DP-1', (0, 0, 9, 9)))
+        self.assertIn(json.dumps({'id': '"}; quit(); "', 'monitor': 'DP-1', 'lugar': (0, 0, 9, 9)}), windows.run.call_args.args[0])
 
     def test_the_program_has_the_name_of_the_menu(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -335,8 +335,47 @@ class WindowTests(unittest.TestCase):
             with patch.object(self.x, 'DATA', Path(folder)):
                 self.assertEqual(self.x.program_name('org.kde.x', 'x'), 'Arquivos')
                 self.assertEqual(self.x.program_name('../../org.kde.x'), 'Arquivos')
-                self.assertEqual(self.x.program_name('', 'steam_app_0nada'), 'Steam_app_0nada')
+                self.assertEqual(self.x.program_name('', 'nada_disto'), 'Nada_disto')
+                self.assertEqual(self.x.program_name('', 'steam_app_730', 'Um Jogo'), 'Um Jogo')
+                (Path(folder) / 'applications/outro.desktop').write_text('[Desktop Entry]\nName=Editor\nIcon=ed\nStartupWMClass=EdClasse\n')
+                self.x.program_entry.cache_clear()
+                self.assertEqual(self.x.program_entry('', 'edclasse')['Icon'], 'ed')
                 self.assertEqual(self.x.program_name('', ''), 'Programa')
+
+
+class FigureTests(unittest.IsolatedAsyncioTestCase):
+    """The list goes first; the icons and the small pictures come after it, and only for who asked."""
+    WINDOWS = [{'id': '{a}', 'arquivo': 'x', 'classe': 'x', 'minimizada': False}, {'id': '{b}', 'arquivo': 'x', 'classe': 'x', 'minimizada': True}]
+
+    async def visit(self, wants):
+        self.x, told, orders = load('remoto_figuras', HELPER), [], []
+        visit = self.x.Visit(Mock(), Mock())
+        visit.wants = wants
+
+        async def tell(**message): told.append(message['t'])
+        visit.tell = tell
+
+        async def process(*_command, **_options):
+            out = self.x.asyncio.StreamReader()
+            out.feed_data(b'{"t": "icone", "arquivo": "x", "classe": "x", "dados": ""}\n{"t": "miniatura", "id": "{a}", "dados": ""}\n'); out.feed_eof()
+            return Mock(stdin=Mock(write=lambda data: orders.append(json.loads(data))), stdout=out, returncode=0)
+        with patch.object(self.x, 'screen_command', return_value=(['x'], {})), patch.dict(os.environ, CALLAS_REMOTO_FOTOS='1'), \
+                patch.object(self.x.asyncio, 'create_subprocess_exec', process):
+            for _ in range(2):
+                answers = self.x.asyncio.StreamReader()
+                answers.feed_data(json.dumps({'t': 'janelas', 'janelas': self.WINDOWS}).encode() + b'\n'); answers.feed_eof()
+                await visit.relay(answers)
+                if visit.figures: await visit.figures
+        return told, orders
+
+    async def test_the_figures_come_after_the_list(self):
+        told, orders = await self.visit(True)
+        self.assertEqual(told[:3], ['janelas', 'icone', 'miniatura'])
+        self.assertEqual(orders[0], {'icones': [{'arquivo': 'x', 'classe': 'x'}], 'janelas': ['{a}']})
+        self.assertEqual(orders[1]['icones'], [])  # the phone already has it
+
+    async def test_an_older_program_receives_only_the_list(self):
+        self.assertEqual(await self.visit(False), (['janelas', 'janelas'], []))
 
 
 class AdministratorTests(unittest.TestCase):

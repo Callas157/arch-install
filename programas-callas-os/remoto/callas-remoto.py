@@ -6,6 +6,7 @@ other by their keys, everything goes encrypted from end to end, and only a phone
 The screen and the input run in processes of their own, only while a phone is watching.
 """
 import asyncio
+import base64
 import contextlib
 import ctypes
 import ctypes.util
@@ -54,7 +55,7 @@ WHEELS = {
     'aarch64': ('https://files.pythonhosted.org/packages/87/ce/f8bfcbffdda7a7d5d2aaf19839fcbeac5414b934b82c627add3875b22a96/iroh-2.0.0-py3-none-manylinux_2_28_aarch64.whl', '42489fbe94793e2b68cc941338a87504a682435ab0602882503e340fcf3aeb20'),
 }
 ALPN = b'callas-os/remoto/1'
-APP_VERSION = 9  # versionCode of callas-os.apk in this same folder of the repository
+APP_VERSION = 10  # versionCode of callas-os.apk in this same folder of the repository
 APP_URL = 'https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk'
 APP_NAME = 'io.github.callas157.remoto'
 # Only when the system has no adb. From Google, which publishes this SHA-1 in its own list (repository2-3.xml).
@@ -446,22 +447,47 @@ class Typist:
         return None
 
 
-@functools.lru_cache(maxsize=200)
-def program_name(entry, kind=''):
-    """The name of a program as the menu shows it."""
+def program_folders():
     folders = [DATA, *map(Path, (os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share').split(':')),
                DATA / 'flatpak/exports/share', Path('/var/lib/flatpak/exports/share')]
+    return list(dict.fromkeys(folder / 'applications' for folder in folders))
+
+
+def read_entry(path):
+    """Name, icon and window class of a program of the menu."""
+    found = {}
+    for line in read_text(path).splitlines():
+        if line.startswith('[') and found:
+            break  # the actions have names too
+        key, equal, value = line.partition('=')
+        if equal and key.strip() in ('Name', 'Name[pt_BR]', 'Name[pt]', 'Icon', 'StartupWMClass'):
+            found.setdefault(key.strip(), value.strip())
+    return found
+
+
+@functools.lru_cache(maxsize=200)
+def program_entry(entry, kind=''):
+    """What the menu knows about the program of a window."""
     for name in dict.fromkeys(Path(name).name.removesuffix('.desktop') for name in (entry, kind, kind.lower()) if name):
-        for folder in folders:
-            found = {}
-            for line in read_text(folder / 'applications' / f'{name}.desktop').splitlines():
-                if line.startswith('[') and found:
-                    break  # the actions have names too
-                key, equal, value = line.partition('=')
-                if equal and key.strip() in ('Name', 'Name[pt_BR]', 'Name[pt]'):
-                    found.setdefault(key.strip(), value.strip())
-            if found:
-                return next(found[key] for key in ('Name[pt_BR]', 'Name[pt]', 'Name') if key in found)[:60]
+        for folder in program_folders():
+            if found := read_entry(folder / f'{name}.desktop'):
+                return found
+    wanted = {name.lower() for name in (entry, kind) if name}
+    for folder in program_folders():
+        for path in sorted(folder.glob('*.desktop')):
+            found = read_entry(path)
+            if found.get('StartupWMClass', '').lower() in wanted:
+                return found
+    return {}
+
+
+def program_name(entry, kind='', title=''):
+    """The name of a program as the menu shows it."""
+    found = program_entry(entry, kind)
+    if name := next((found[key] for key in ('Name[pt_BR]', 'Name[pt]', 'Name') if found.get(key)), ''):
+        return name[:60]
+    if title and re.fullmatch(r'steam_app_\d+|.*\.exe', kind.lower()):
+        return title[:60]  # a game: its title says more than the number of the shop
     plain = (kind or entry).rpartition('.')[2] or 'Programa'
     return (plain[:1].upper() + plain[1:])[:60]
 
@@ -498,6 +524,11 @@ if (w) {
     if (!w.onAllDesktops && w.desktops && w.desktops.length && !w.desktops.some(d => d.id === workspace.currentDesktop.id))
         w.desktops = [workspace.currentDesktop];
     if (screen && w.output !== screen) workspace.sendClientToScreen(w, screen);
+    else if (!workspace.screens) {  // Plasma 5: by the place
+        const [x, y, width, height] = wanted.lugar, g = w.frameGeometry, middle = [g.x + g.width / 2 - x, g.y + g.height / 2 - y];
+        if (middle[0] < 0 || middle[1] < 0 || middle[0] >= width || middle[1] >= height)
+            w.frameGeometry = {x: x + Math.max(0, (width - g.width) / 2), y: y + Math.max(0, (height - g.height) / 2), width: g.width, height: g.height};
+    }
     if ("activeWindow" in workspace) workspace.activeWindow = w; else workspace.activeClient = w;
     if (workspace.raiseWindow) workspace.raiseWindow(w);
 }
@@ -526,12 +557,13 @@ callDBus("%s", "/", "io.github.callas157.remoto", "Janelas", JSON.stringify({vei
         """The open windows, of every monitor, as the phone shows them."""
         found = self.run(self.LIST % self.name)
         return None if found is None else [
-            {'id': window['id'], 'programa': program_name(window['arquivo'], window['classe']), 'titulo': window['titulo'][:100],
-             'monitor': window['monitor'], 'minimizada': window['minimizada']} for window in found]
+            {'id': window['id'], 'programa': program_name(window['arquivo'], window['classe'], window['titulo']),
+             'titulo': window['titulo'][:100], 'monitor': window['monitor'], 'minimizada': window['minimizada'],
+             'arquivo': window['arquivo'][:200], 'classe': window['classe'][:200]} for window in found]
 
-    def pull(self, window, monitor):
+    def pull(self, window, monitor, place):
         """Brings a window to a monitor, in front and in use. False when it was already closed."""
-        found = self.run(self.PULL % (json.dumps({'id': window, 'monitor': monitor}), self.name))
+        found = self.run(self.PULL % (json.dumps({'id': window, 'monitor': monitor, 'lugar': place}), self.name))
         return bool(found and found['veio'])
 
     def run(self, source, patience=2):
@@ -625,7 +657,7 @@ class Hands:
             self.windows = self.windows or Windows()
             if order['t'] == 'puxar':
                 self.click = None  # it was on another window
-                answer = {'t': 'puxada', 'certa': self.windows.pull(str(order['id'])[:60], self.monitor or '')}
+                answer = {'t': 'puxada', 'certa': self.windows.pull(str(order['id'])[:60], self.monitor or '', self.screen)}
             else:
                 answer = {'t': 'janelas', 'janelas': self.windows.open()}
         except (OSError, ValueError, KeyError, TypeError, IndexError):
@@ -729,7 +761,7 @@ class Hands:
 
 class Photos:
     """The screen as pictures, through KWin. For computers without GPU Screen Recorder, or where it fails."""
-    def __init__(self, screen, width, rate):
+    def __init__(self, screen, width, rate, member='CaptureScreen', choices=None):
         from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
         from PySide6.QtGui import QImage
         self.parts = QBuffer, QByteArray, QIODevice, Qt, QImage
@@ -738,6 +770,7 @@ class Photos:
         self.tray.FIELD_TYPES['fds'] = 'u'
         self.bus = self.tray.Bus(descriptors=True)
         self.screen, self.width, self.pause = screen, width, 1 / rate
+        self.member, self.choices = member, choices or {}
 
     def take(self):
         reader, writer = os.pipe()
@@ -757,7 +790,7 @@ class Photos:
                     sent = link.sendmsg([data], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, struct.pack('i', writer))])
                     real(data[sent:])
             bus.link = Carrier()
-            serial = bus.send(1, 'sa{sv}h', (self.screen, {}, 0), path='/org/kde/KWin/ScreenShot2', member='CaptureScreen',
+            serial = bus.send(1, 'sa{sv}h', (self.screen, self.choices, 0), path='/org/kde/KWin/ScreenShot2', member=self.member,
                               interface='org.kde.KWin.ScreenShot2', destination='org.kde.KWin.ScreenShot2', fds=1)
         finally:
             bus.link = link
@@ -796,6 +829,57 @@ class Photos:
                 sys.stdout.buffer.write(struct.pack('>I', len(jpeg)) + jpeg)
                 sys.stdout.buffer.flush()
             time.sleep(max(.01, self.pause - (time.monotonic() - start)))
+
+
+class Figures:
+    """Icons and small pictures of the open windows, one line for each. The phone already has the list on its screen."""
+    ICON, WIDTH, MOST = 96, 360, 24
+
+    def __init__(self):
+        os.environ['QT_QPA_PLATFORM'] = 'offscreen'
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        from PySide6.QtGui import QGuiApplication, QIcon
+        self.parts = QBuffer, QByteArray, QIODevice, QIcon
+        self.app = QGuiApplication(sys.argv[:1])
+        theme = re.search(r'^\[Icons\][^\[]*?^Theme=(.+)$', read_text(CONFIG / 'kdeglobals'), re.M | re.S)
+        folders = [str(folder.parent / 'icons') for folder in program_folders()]
+        QIcon.setThemeSearchPaths(list(dict.fromkeys([str(HOME / '.icons'), *folders, *QIcon.themeSearchPaths()])))
+        QIcon.setFallbackSearchPaths(['/usr/share/pixmaps'])
+        QIcon.setThemeName(theme[1].splitlines()[0].strip() if theme else 'breeze')
+        QIcon.setFallbackThemeName('breeze')
+
+    def icon(self, entry, kind):
+        QBuffer, QByteArray, QIODevice, QIcon = self.parts
+        name = program_entry(entry, kind).get('Icon', '')
+        icon = QIcon(name) if name.startswith('/') else QIcon()
+        game = re.fullmatch(r'steam_app_(\d+)', kind.lower())
+        for other in (name, f'steam_icon_{game[1]}' if game else '', Path(entry).name, kind, kind.lower()):
+            if icon.isNull() and other:
+                icon = QIcon.fromTheme(other)
+        if icon.isNull():
+            return b''
+        out = QByteArray()
+        buffer = QBuffer(out)
+        buffer.open(QIODevice.WriteOnly)
+        icon.pixmap(self.ICON, self.ICON).save(buffer, 'PNG')
+        return bytes(out)
+
+    @staticmethod
+    def say(**figure):
+        figure['dados'] = base64.b64encode(figure['dados']).decode()
+        print(json.dumps(figure), flush=True)
+
+    def run(self, order):
+        for program in order['icones']:
+            if data := self.icon(program['arquivo'], program['classe']):
+                self.say(t='icone', arquivo=program['arquivo'], classe=program['classe'], dados=data)
+        if order['janelas']:
+            photos = Photos('', self.WIDTH, 1, 'CaptureWindow', {'include-decoration': ('b', True), 'include-shadow': ('b', False)})
+            for photos.screen in order['janelas'][:self.MOST]:
+                try:
+                    self.say(t='miniatura', id=photos.screen, dados=photos.picture(*photos.take()))
+                except (RuntimeError, KeyError, ValueError):
+                    continue  # it closed in the meantime: the icon stays
 
 
 def own_python():
@@ -1000,7 +1084,8 @@ class Visit:
         self.service, self.connection = service, connection
         self.id, self.since = str(connection.remote_id()), time.monotonic()
         self.environment, self.screens, self.number = {}, [], 0
-        self.hands = self.watching = self.watch = None
+        self.hands = self.watching = self.watch = self.figures = None
+        self.wants, self.icons = False, set()  # pictures of the windows, and the icons that already went
         self.writing = asyncio.Lock()
 
     async def tell(self, **message):
@@ -1066,7 +1151,41 @@ class Visit:
         """What the process of the screen answers goes to the phone."""
         with contextlib.suppress(Exception):  # the connection ended; the main loop sees it too
             while line := await answers.readline():
-                await self.tell(**json.loads(line))
+                answer = json.loads(line)
+                await self.tell(**answer)
+                if answer.get('janelas') and self.wants:
+                    await self.stop_figures()
+                    self.figures = asyncio.create_task(self.illustrate(answer['janelas']))
+
+    async def illustrate(self, windows):
+        """After the list, what makes it easy to recognize: the icons and then a small picture of each window."""
+        programs = {(window['arquivo'], window['classe']): None for window in windows}
+        # Without a video card, KWin 6.8 closes itself when somebody asks for a picture.
+        card = list(Path('/dev/dri').glob('renderD*')) or os.environ.get('CALLAS_REMOTO_FOTOS')
+        order = {'icones': [{'arquivo': entry, 'classe': kind} for entry, kind in programs if (entry, kind) not in self.icons],
+                 'janelas': [window['id'] for window in windows if not window['minimizada']] if card else []}
+        command, extra = screen_command('--figuras')
+        process = await asyncio.create_subprocess_exec(
+            *command, env={**os.environ, **self.environment, **extra}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, limit=1 << 20)
+        try:
+            process.stdin.write(json.dumps(order).encode())
+            process.stdin.close()
+            while line := await asyncio.wait_for(process.stdout.readline(), 15):
+                figure = json.loads(line)
+                await self.tell(**figure)
+                if figure['t'] == 'icone':
+                    self.icons.add((figure['arquivo'], figure['classe']))
+        except (OSError, ValueError, asyncio.TimeoutError):
+            pass  # the list works without them
+        finally:
+            await stop_process(process, signal.SIGTERM)
+
+    async def stop_figures(self):
+        figures, self.figures = self.figures, None
+        if figures is not None:
+            figures.cancel()
+            await asyncio.gather(figures, return_exceptions=True)
 
     async def act(self, order):
         if self.hands is None or self.hands.returncode is not None:
@@ -1133,6 +1252,10 @@ class Visit:
                 case 'janelas' | 'puxar':
                     if self.hands is None or self.hands.returncode is not None:
                         await self.tell(t='janelas', janelas=None)
+                    if order['t'] == 'janelas':
+                        self.wants = bool(order.get('figuras'))
+                    else:
+                        await self.stop_figures()
                     await self.act(order)
                 case 'recebi':
                     if self.watch is not None and order['v'] == self.watch.number:
@@ -1171,6 +1294,7 @@ class Visit:
             await self.tell(t='erro', texto=error)
 
     async def leave(self):
+        await self.stop_figures()
         await self.hide()
         if self.hands is not None:
             if self.hands.returncode is None:
@@ -1704,6 +1828,8 @@ def main(arguments):
             Hands().run()
         case ['--fotos', screen, width, rate]:
             Photos(screen, int(width), int(rate)).run()
+        case ['--figuras']:
+            Figures().run(json.load(sys.stdin))
         case ['--estado']:
             print(json.dumps(state(), ensure_ascii=False))
         case ['--aplicativo']:

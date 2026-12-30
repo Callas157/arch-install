@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.31 — 2026-12-30
+
+- **Janelas com ícone e miniatura no celular**: aplicativo Callas OS 1.9. A lista de janelas virou quadros com a foto da janela, o ícone e o nome do programa, separados por monitor.
+
 ## 4.2.30 — 2026-12-30
 
 - **Janelas pelo celular**: aplicativo Callas OS 1.8. Um botão embaixo dos monitores mostra tudo que está aberto no PC, e a janela escolhida vem para o monitor que você está vendo.

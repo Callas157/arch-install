@@ -32,6 +32,11 @@ número dela (4 bytes) e, para cada quadro, tamanho, tipo (1 H.264, 2 JPEG) e se
 Mouse e teclado passam pela interface `org_kde_kwin_fake_input` do KWin, liberada só para uma cópia própria do Python.
 KWin 6.8 fecha a sessão quando alguém pede uma foto da tela sem placa de vídeo ativa: não tirar a checagem de `/dev/dri`.
 
+## Janelas
+`janelas` devolve a lista na hora, lida por um script do KWin. Se o pedido traz `figuras`, seguem depois, uma a uma, os ícones
+(`icone`, uma vez por programa em cada conexão) e as miniaturas (`miniatura`, JPEG de 360 px, pelo `CaptureWindow` do KWin).
+As miniaturas mostram o que está aberto: não gravar em disco nem em registro. Sem placa de vídeo, só ícones. `puxar` traz a janela.
+
 ## Tela de login
 O serviço sobe antes do login, como usuário comum. **Nada abre a sessão sem a senha do Linux**: nunca usar a entrada automática
 do SDDM. O aplicativo pede a senha, `callas-extras.py --root-remoto senha` a recebe pela entrada padrão e entrega ao SDDM pelo
