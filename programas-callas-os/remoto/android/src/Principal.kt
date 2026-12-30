@@ -3,9 +3,6 @@ package io.github.callas157.remoto
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.pm.PackageInstaller
-import android.net.Uri
-import android.provider.Settings
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -20,7 +17,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.Space
 import android.widget.TextView
 import org.json.JSONObject
@@ -39,10 +35,7 @@ class Principal : Activity(), Ligacao.Ouvinte {
     private var limite = 0L
     private var senha: AlertDialog? = null
     private var perguntou = false    // uma vez por conexão; depois disso, só pelo botão
-    private var aviso: AlertDialog? = null   // a atualização: a pergunta ou o andamento
-    private var avisar = false               // há versão nova e a pessoa ainda não respondeu
-    private var permitindo = false           // foi às configurações liberar a instalação
-    private var procurou = 0L
+    private val olhar: () -> Unit = { mudou() }
 
     override fun onCreate(antes: Bundle?) {
         super.onCreate(antes)
@@ -51,6 +44,18 @@ class Principal : Activity(), Ligacao.Ouvinte {
         fun por(vista: View, topo: Number = 0, largura: Int = MATCH_PARENT, altura: Int = WRAP_CONTENT, peso: Float = 0f) =
             coluna.addView(vista, LinearLayout.LayoutParams(largura, altura, peso).apply { topMargin = dp(topo) })
 
+        // No canto, como na Central: só aparece quando saiu versão nova.
+        novo = texto("Nova atualização", 13, AZUL, true).apply {
+            background = fundo(0xFF0B2230.toInt(), AZUL, 18); setPadding(dp(16), dp(9), dp(16), dp(9)); isClickable = true
+            setOnClickListener { startActivity(Intent(context, Atualizacao::class.java).putExtra(Atualizacao.BAIXAR, true)) }
+        }
+        val topo = FrameLayout(this)
+        topo.addView(novo, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL))
+        topo.addView(Icone(this, Traco.AJUSTES).apply {
+            setPadding(dp(11), dp(11), dp(11), dp(11)); contentDescription = "Configurações"; background = fundo(0, 0, 23); isClickable = true
+            setOnClickListener { startActivity(Intent(context, Configuracoes::class.java)) }
+        }, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.END or Gravity.CENTER_VERTICAL))
+        por(topo, altura = dp(48))
         por(Space(this), altura = 0, peso = 1f)
         por(ImageView(this).apply { setImageResource(R.drawable.escudo) }, largura = dp(124), altura = dp(124))
         nome = texto("Callas OS", 26, CLARO, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
@@ -75,8 +80,6 @@ class Principal : Activity(), Ligacao.Ouvinte {
             energia.addView(opcao, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (energia.childCount > 0) leftMargin = dp(10) })
         }
         por(energia, 12)
-        novo = botao("Atualizar este aplicativo") { perguntarAtualizacao() }
-        por(novo, 12)
         rodape = texto("", 14, CINZA).apply { gravity = Gravity.CENTER; setPadding(dp(12), dp(14), dp(12), dp(14)); isClickable = true }
         por(rodape, 8)
         coluna.setPadding(dp(26), dp(12), dp(26), dp(10))
@@ -93,24 +96,17 @@ class Principal : Activity(), Ligacao.Ouvinte {
         val codigo = pedido?.dataString ?: return
         // Um endereço pode vir de qualquer página: trocar de computador precisa de um sim.
         if (Ligacao.estado == Estado.SEM_PC) parear(codigo)
-        else perguntar("Trocar de computador?", "Este celular deixa de controlar ${Ligacao.pc.nome} e passa a controlar o do código.", "Trocar") { parear(codigo) }
+        else perguntar("Trocar de computador?", "Este celular deixa de controlar o computador de agora e passa a controlar o do código.", "Trocar") { parear(codigo) }
     }
 
     override fun onStart() {
         super.onStart(); Ligacao.ouvintes += this; Ligacao.visivel(true); mudou()
-        Atualizador.ouvinte = ::respondeu
-        if (permitindo) { permitindo = false; if (packageManager.canRequestPackageInstalls()) baixar() else recusou(SEM_PERMISSAO) }
-        else if (aviso == null && System.currentTimeMillis() - procurou > 6 * 3600_000L) {
-            procurou = System.currentTimeMillis()
-            Atualizador.procurar(this) { avisar = Atualizador.nova != null; if (!isDestroyed) mudou() }
-        }
+        Atualizador.ouvintes += olhar; Atualizador.comecou(this); pedirNotificacao()
     }
     override fun onStop() {
-        super.onStop(); Ligacao.ouvintes -= this; Ligacao.visivel(false); Atualizador.ouvinte = null
+        super.onStop(); Ligacao.ouvintes -= this; Ligacao.visivel(false); Atualizador.ouvintes -= olhar; Atualizador.parou()
         fecharSenha(); perguntou = false  // a senha pela metade não espera ninguém
     }
-
-    override fun onDestroy() { Atualizador.cancelar(); fecharAviso(); super.onDestroy() }
 
     override fun mudou() {
         val estado = Ligacao.estado; val pc = Ligacao.pc
@@ -123,7 +119,7 @@ class Principal : Activity(), Ligacao.Ouvinte {
             espera = ""
         }
         if (!ligado || pc.sessao) { fecharSenha(); perguntou = false }
-        nome.text = if (estado == Estado.SEM_PC) "Callas OS" else pc.nome
+        nome.text = "Callas OS"
         val (frase, cor) = when {
             espera.isNotEmpty() -> espera to AZUL
             estado == Estado.SEM_PC -> "Seu computador, no celular" to CINZA
@@ -144,19 +140,16 @@ class Principal : Activity(), Ligacao.Ouvinte {
         energia.visibility = if (estado == Estado.SEM_PC) View.GONE else View.VISIBLE
         for (posicao in 0 until energia.childCount) energia.getChildAt(posicao).let { it.isEnabled = ligado && livre; it.alpha = if (it.isEnabled) 1f else .35f }
         novo.visibility = if (Atualizador.nova != null) View.VISIBLE else View.GONE
+        novo.text = when (Atualizador.etapa) { Etapa.PARADO -> "Nova atualização"; Etapa.BAIXANDO -> "Baixando ${Atualizador.parte}%"; else -> "Atualizar" }
         if (estado == Estado.SEM_PC) {
             detalhe.text = AJUDA
-            rodape.text = "Digitar o código"; rodape.setOnClickListener { digitar() }
+            rodape.visibility = View.VISIBLE; rodape.text = "Digitar o código"; rodape.setOnClickListener { digitar() }
         } else {
             if (detalhe.text == AJUDA) detalhe.text = ""
-            rodape.text = "Trocar de computador"
-            rodape.setOnClickListener {
-                perguntar("Trocar de computador?", "Este celular deixa de controlar ${pc.nome}. Para voltar, leia o código dele de novo.", "Trocar") { Ligacao.esquecer(); detalhe.text = "" }
-            }
+            rodape.visibility = View.GONE
         }
         if (entrou) startActivity(Intent(this, Tela::class.java))
-        else if (avisar && aviso == null && senha == null && espera.isEmpty()) perguntarAtualizacao()
-        else if (ligado && !pc.sessao && espera.isEmpty() && !perguntou && aviso == null) pedirSenha()
+        else if (ligado && !pc.sessao && espera.isEmpty() && !perguntou) pedirSenha()
     }
 
     override fun chegou(mensagem: JSONObject) {
@@ -199,9 +192,9 @@ class Principal : Activity(), Ligacao.Ouvinte {
             esperar(CONFERINDO, 25)
             Ligacao.dizer("entrar", "senha" to digitada)
         }
-        senha = AlertDialog.Builder(this).setTitle(Ligacao.pc.nome).setMessage("O computador está na tela de login. Digite a senha do Linux para entrar.")
+        senha = AlertDialog.Builder(this).setTitle("Callas OS").setMessage("O computador está na tela de login. Digite a senha do Linux para entrar.")
             .setView(moldura).setNegativeButton("Agora não", null).setPositiveButton("Entrar") { _, _ -> enviar() }
-            .setOnDismissListener { if (senha === it) senha = null; if (avisar && !isFinishing) relogio.post { mudou() } }.create().apply {
+            .setOnDismissListener { if (senha === it) senha = null }.create().apply {
                 window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)  // fica fora de capturas e dos aplicativos recentes
                 window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
             }
@@ -263,66 +256,13 @@ class Principal : Activity(), Ligacao.Ouvinte {
         if (pedido == LER && resultado == RESULT_OK) dados?.getStringExtra("codigo")?.let { parear(it) }
     }
 
-    /** Como na Central: só avisa. Nada é baixado antes do sim. */
-    private fun perguntarAtualizacao() {
-        val nova = Atualizador.nova ?: return
-        if (isFinishing || aviso != null) return
-        avisar = false
-        val novidades = if (nova.novidades.isEmpty()) "" else nova.novidades + "\n\n"
-        mostrarAviso(AlertDialog.Builder(this).setTitle("Atualização disponível").setMessage("Callas OS ${nova.nome}\n\n${novidades}Deseja atualizar?")
-            .setNegativeButton("Mais tarde", null).setPositiveButton("Sim") { _, _ -> relogio.post { atualizar() } }.create())
+    /** Uma vez só, na primeira abertura; depois, em Configurações. */
+    private fun pedirNotificacao() {
+        val opcoes = Opcoes(this)
+        if (android.os.Build.VERSION.SDK_INT < 33 || opcoes.perguntou || !opcoes.avisar || senha != null) return
+        opcoes.perguntou = true
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), NOTIFICAR)
     }
-
-    private fun atualizar() {
-        if (isFinishing) return
-        if (packageManager.canRequestPackageInstalls()) { baixar(); return }
-        mostrarAviso(AlertDialog.Builder(this).setTitle("Uma permissão, uma vez só")
-            .setMessage("O Android precisa que você permita que o Callas OS se atualize. Ligue a chave na próxima tela e volte para cá.")
-            .setNegativeButton("Mais tarde", null).setPositiveButton("Continuar") { _, _ ->
-                permitindo = runCatching { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }.isSuccess
-                if (!permitindo) recusou(SEM_PERMISSAO)
-            }.create())
-    }
-
-    private fun baixar() {
-        val nova = Atualizador.nova ?: return
-        fecharAviso()
-        val barra = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
-        val frase = texto("Baixando… 0%", 15, CLARO)
-        val moldura = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(14), dp(24), dp(4)); addView(frase)
-            addView(barra, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-        }
-        val quadro = AlertDialog.Builder(this).setTitle("Atualizando para ${nova.nome}").setView(moldura).setCancelable(false)
-            .setNegativeButton("Cancelar") { _, _ -> Atualizador.cancelar() }.create()
-        mostrarAviso(quadro)
-        Atualizador.baixar(this, nova, { parte -> barra.progress = parte; frase.text = "Baixando… $parte%" }) { arquivo, erro ->
-            if (isDestroyed) return@baixar
-            if (arquivo == null) { if (erro.isEmpty()) fecharAviso() else recusou(erro); return@baixar }
-            quadro.getButton(AlertDialog.BUTTON_NEGATIVE)?.visibility = View.GONE
-            barra.isIndeterminate = true
-            frase.text = "Instalando… No fim o aplicativo fecha. É só abrir de novo."
-            Atualizador.instalar(this, arquivo) { recusou(it) }
-        }
-    }
-
-    /** O que o Android disse da instalação. Quando dá certo, ele fecha o aplicativo antes de chegar aqui. */
-    private fun respondeu(codigo: Int, pedido: Intent?) {
-        if (codigo == PackageInstaller.STATUS_PENDING_USER_ACTION && pedido != null) {
-            if (runCatching { startActivity(pedido) }.isFailure) recusou(Atualizador.frase(PackageInstaller.STATUS_FAILURE))
-        } else if (codigo == PackageInstaller.STATUS_SUCCESS) fecharAviso()
-        else recusou(Atualizador.frase(codigo))
-    }
-
-    private fun recusou(frase: String) { fecharAviso(); if (frase.isNotEmpty() && !isDestroyed) mostrar("Não atualizou", frase) }
-
-    private fun mostrarAviso(quadro: AlertDialog) {
-        fecharAviso(); aviso = quadro
-        quadro.setOnDismissListener { if (aviso === it) { aviso = null; if (!isFinishing) relogio.post { mudou() } } }
-        quadro.show()
-    }
-
-    private fun fecharAviso() { val velho = aviso; aviso = null; velho?.dismiss() }
 
     private fun mostrar(titulo: String, frase: String) {
         if (!isFinishing) AlertDialog.Builder(this).setTitle(titulo).setMessage(frase).setPositiveButton("Entendi", null).show()
@@ -334,7 +274,7 @@ class Principal : Activity(), Ligacao.Ouvinte {
 
     companion object {
         const val LER = 1
-        const val SEM_PERMISSAO = "Sem essa permissão o Android não deixa o aplicativo se atualizar. Você pode tentar de novo quando quiser."
+        const val NOTIFICAR = 2
         const val AJUDA = "Na Central Callas OS, abra Monitores e janelas, depois Celular, e toque em Parear celular."
         const val LIGANDO = "Ligando…"
         const val DESLIGANDO = "Desligando…"

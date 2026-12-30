@@ -40,6 +40,7 @@ class Aplicativo : Application() {
     override fun onCreate() {
         super.onCreate()
         Ligacao.preparar(this)
+        Vigia.combinar(this)
     }
 }
 

@@ -1,0 +1,28 @@
+package io.github.callas157.remoto
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** O que a pessoa escolheu em Configurações. Fica separado do pareamento: trocar de computador não apaga. */
+class Opcoes(contexto: Context) {
+    private val guardado: SharedPreferences = contexto.getSharedPreferences("opcoes", Context.MODE_PRIVATE)
+    /** -1 é automática; depois, na ordem da lista da tela. */
+    var qualidade: Int get() = guardado.getInt("qualidade", -1).coerceIn(-1, 3); set(v) = guardado.edit().putInt("qualidade", v).apply()
+    var velocidade: Int get() = guardado.getInt("velocidade", 1).coerceIn(0, 2); set(v) = guardado.edit().putInt("velocidade", v).apply()
+    var vibrar: Boolean get() = guardado.getBoolean("vibrar", true); set(v) = guardado.edit().putBoolean("vibrar", v).apply()
+    var avisar: Boolean get() = guardado.getBoolean("avisar", true); set(v) = guardado.edit().putBoolean("avisar", v).apply()
+    /** O Android só deixa perguntar da notificação uma ou duas vezes. */
+    var perguntou: Boolean get() = guardado.getBoolean("perguntou", false); set(v) = guardado.edit().putBoolean("perguntou", v).apply()
+    /** Cada versão nova vira uma notificação só. */
+    var avisada: Int get() = guardado.getInt("avisada", 0); set(v) = guardado.edit().putInt("avisada", v).apply()
+
+    /** O último monitor visto. */
+    var monitor: String get() = guardado.getString("monitor", "")!!; set(v) = guardado.edit().putString("monitor", v).apply()
+
+    val passo get() = floatArrayOf(.65f, 1f, 1.5f)[velocidade]
+
+    companion object {
+        val QUALIDADES = arrayOf("Automática", "Alta (1080p)", "Média (720p)", "Econômica (540p)", "Mínima, para sinal fraco")
+        val VELOCIDADES = arrayOf("Lenta", "Normal", "Rápida")
+    }
+}

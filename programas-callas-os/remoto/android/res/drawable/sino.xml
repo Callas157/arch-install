@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- O escudo em uma cor só, para a barra de notificações. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M58,10L32,2 6,10V31C6,46 17,56.5 32,62C43,58 51.7,51.3 55.7,42.5L46.5,38.5C43.8,44.5 39.2,48.9 32,52C21.5,47.5 15.5,40.5 15.5,31V17L32,12 48.5,17V24L58,20Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M33,18.5L42,31.5L33,44.5L24,31.5Z" />
+</vector>

@@ -11,8 +11,10 @@
    desinstalar e instalar de novo.
 3. Escrever em `android/novidades.txt` uma frase simples: ela aparece na pergunta do aplicativo.
 4. `construir.sh` também escreve `versao.json` (número, novidades e SHA-256). Publicar os dois arquivos **no mesmo commit** (há teste).
-5. A partir da 1.2, o aplicativo lê essa ficha ao abrir e pergunta "Deseja atualizar?", com Sim e Mais tarde. Só depois do Sim
-   baixa, confere e entrega ao instalador do Android. Nunca atualizar sem perguntar (pedido do usuário).
+5. A partir da 1.3, o aplicativo lê essa ficha ao abrir, a cada 5 minutos com ele aberto e a cada 30 minutos fechado. Mostra um
+   botão no canto e uma notificação por versão, nunca um aviso no meio da tela. O toque abre a aba Atualização, que baixa com a
+   barra e espera a pessoa tocar em Atualizar. Nunca instalar sem esse toque (pedido do usuário).
+6. `README.md` é a página de download que o aplicativo abre: não mudar de lugar.
 
 ## Instalar pelo cabo USB
 `--instalar-pelo-cabo` baixa o APK da `main` e instala com o `adb` do sistema. Sem ele, baixa o do Google na pasta da pessoa,

@@ -53,7 +53,7 @@ WHEELS = {
     'aarch64': ('https://files.pythonhosted.org/packages/87/ce/f8bfcbffdda7a7d5d2aaf19839fcbeac5414b934b82c627add3875b22a96/iroh-2.0.0-py3-none-manylinux_2_28_aarch64.whl', '42489fbe94793e2b68cc941338a87504a682435ab0602882503e340fcf3aeb20'),
 }
 ALPN = b'callas-os/remoto/1'
-APP_VERSION = 3  # versionCode of callas-os.apk in this same folder of the repository
+APP_VERSION = 4  # versionCode of callas-os.apk in this same folder of the repository
 APP_URL = 'https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk'
 APP_NAME = 'io.github.callas157.remoto'
 # Only when the system has no adb. From Google, which publishes this SHA-1 in its own list (repository2-3.xml).

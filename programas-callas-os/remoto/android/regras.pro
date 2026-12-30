@@ -2,6 +2,7 @@
 -keep class com.sun.jna.** { *; }
 -keep class computer.iroh.** { *; }
 -keep class io.github.callas157.remoto.Recibo { <init>(); }
+-keep class io.github.callas157.remoto.Trocado { <init>(); }
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 -dontwarn **
 -dontobfuscate

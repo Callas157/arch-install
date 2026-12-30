@@ -18,74 +18,119 @@ import org.json.JSONObject
 /** Versão que está no repositório e ainda não está neste celular. */
 class Nova(val numero: Int, val nome: String, val novidades: String, val resumo: String, val tamanho: Long)
 
+enum class Etapa { PARADO, BAIXANDO, PRONTO, INSTALANDO }
+
 /**
- * Procura versão nova no repositório e, só depois do sim da pessoa, baixa e instala por cima.
+ * Procura versão nova no repositório. Só baixa e instala quando a pessoa pede; o andamento fica aqui, e as telas olham.
  * O Android recusa por conta própria um arquivo que não tenha a mesma assinatura do aplicativo instalado.
  */
 object Atualizador {
     internal var pasta = "https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/"
     private val principal = Handler(Looper.getMainLooper())
     private const val MAIOR = 100L * 1024 * 1024
+    private const val DE_NOVO = 5 * 60_000L  // o GitHub guarda a mesma resposta por cinco minutos
+    val ouvintes = LinkedHashSet<() -> Unit>()
     var nova: Nova? = null; private set
-    var ouvinte: ((codigo: Int, pedido: Intent?) -> Unit)? = null
-        set(novo) { field = novo; if (novo != null) espera?.let { espera = null; novo(it.first, it.second) } }
-    private var espera: Pair<Int, Intent?>? = null  // a resposta que chegou com o aplicativo fora da tela
-    @Volatile private var parou = false
+    var etapa = Etapa.PARADO; private set
+    var parte = 0; private set
+    var erro = ""; private set
+    var procurando = false; private set
+    var semResposta = false; private set
+    var naTela = 0; private set  // telas à vista: com alguma, a notificação não precisa aparecer
+    var dona: Atualizacao? = null
+        set(tela) { field = tela; val pedido = espera; if (tela != null && pedido != null) { espera = null; tela.confirmar(pedido) } }
+    private var espera: Intent? = null  // a pergunta do Android que chegou com a aba fora da tela
+    private var baixado: Nova? = null
+    private var conferido = 0L
+    @Volatile private var volta = 0     // cada download tem o seu número: o cancelado não fala mais
 
-    /** Sem internet ou sem versão nova, fica calado. */
-    fun procurar(contexto: Context, pronto: () -> Unit) {
+    private fun contar() = ouvintes.toList().forEach { it() }
+
+    private var ronda: Runnable? = null
+
+    /** Ao abrir e, com uma tela à vista, a cada poucos minutos. */
+    fun comecou(contexto: Context) {
+        naTela++
+        ronda?.let { principal.removeCallbacks(it) }
+        val app = contexto.applicationContext
+        val vez = object : Runnable { override fun run() { procurar(app); principal.postDelayed(this, DE_NOVO) } }
+        ronda = vez
+        principal.postDelayed(vez, if (System.currentTimeMillis() - conferido > 60_000) 0 else DE_NOVO)
+    }
+
+    fun parou() { naTela--; if (naTela == 0) ronda?.let { principal.removeCallbacks(it) } }
+
+    fun procurar(contexto: Context, pronto: () -> Unit = {}) {
         val atual = versao(contexto)
+        conferido = System.currentTimeMillis(); procurando = true; contar()
         thread {
             val achada = runCatching {
                 val ficha = abrir("versao.json").use { it.inputStream.readNBytesAte(16 * 1024) }.let { JSONObject(String(it)) }
                 Nova(ficha.getInt("versao"), ficha.getString("nome"), ficha.optString("novidades"), ficha.getString("sha256"), ficha.getLong("tamanho"))
             }.getOrNull()
-            principal.post { if (achada != null) { nova = achada.takeIf { it.numero > atual }; pronto() } }
+            principal.post {
+                procurando = false; semResposta = achada == null
+                // No meio do download ou da instalação, a versão escolhida não troca.
+                if (achada != null && (etapa == Etapa.PARADO || etapa == Etapa.PRONTO)) {
+                    if (achada.numero > atual) {
+                        if (etapa == Etapa.PRONTO && baixado?.resumo != achada.resumo) { etapa = Etapa.PARADO; erro = "" }
+                        nova = achada
+                    } else { nova = null; etapa = Etapa.PARADO; erro = ""; lugar(contexto).delete() }
+                }
+                contar(); pronto()
+            }
         }
     }
 
-    fun cancelar() { parou = true }
+    private fun lugar(contexto: Context) = File(contexto.cacheDir, "callas-os.apk")
 
-    fun baixar(contexto: Context, alvo: Nova, andou: (Int) -> Unit, pronto: (File?, String) -> Unit) {
-        parou = false
-        val arquivo = File(contexto.cacheDir, "callas-os.apk")
+    fun cancelar() { if (etapa == Etapa.BAIXANDO) { volta++; etapa = Etapa.PARADO; contar() } }
+
+    fun baixar(contexto: Context) {
+        val alvo = nova ?: return
+        if (etapa != Etapa.PARADO) return
+        val minha = ++volta; val arquivo = lugar(contexto); val meio = File(contexto.cacheDir, "callas-os-$minha.parte")
+        etapa = Etapa.BAIXANDO; parte = 0; erro = ""; contar()
         thread {
-            val erro = runCatching {
+            val falha = runCatching {
                 val conta = MessageDigest.getInstance("SHA-256")
                 abrir("callas-os.apk").use { conexao ->
-                    arquivo.outputStream().use { saida ->
+                    meio.outputStream().use { saida ->
                         val pedaco = ByteArray(1 shl 16); var visto = 0L; var antes = -1
                         while (true) {
                             val lido = conexao.inputStream.read(pedaco); if (lido < 0) break
-                            if (parou) error(""); visto += lido; if (visto > MAIOR) error(DIFERENTE)
+                            if (volta != minha) error(""); visto += lido; if (visto > MAIOR) error(DIFERENTE)
                             conta.update(pedaco, 0, lido); saida.write(pedaco, 0, lido)
-                            val parte = (visto * 100 / alvo.tamanho.coerceAtLeast(1)).toInt().coerceIn(0, 100)
-                            if (parte != antes) { antes = parte; principal.post { if (!parou) andou(parte) } }
+                            val agora = (visto * 100 / alvo.tamanho.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+                            if (agora != antes) { antes = agora; principal.post { if (volta == minha && etapa == Etapa.BAIXANDO) { parte = agora; contar() } } }
                         }
                     }
                 }
                 if (conta.digest().joinToString("") { "%02x".format(it) } != alvo.resumo) error(DIFERENTE)
             }.exceptionOrNull()
-            if (erro != null) arquivo.delete()
             principal.post {
-                when {
-                    parou -> pronto(null, "")
-                    erro == null -> pronto(arquivo, "")
-                    erro is IllegalStateException && erro.message == DIFERENTE -> pronto(null, DIFERENTE)
-                    else -> pronto(null, "Não consegui baixar. Confira a internet e tente de novo.")
+                if (volta != minha) { meio.delete(); return@post }
+                if (falha == null && meio.renameTo(arquivo)) { baixado = alvo; etapa = Etapa.PRONTO }
+                else {
+                    meio.delete(); etapa = Etapa.PARADO
+                    erro = if (falha is IllegalStateException && falha.message == DIFERENTE) DIFERENTE else "Não consegui baixar. Confira a internet e tente de novo."
                 }
+                contar()
             }
         }
     }
 
     /** O sistema mostra a pergunta dele quando precisa; a resposta chega em Recibo. */
-    fun instalar(contexto: Context, arquivo: File, falhou: (String) -> Unit) {
+    fun instalar(contexto: Context) {
+        if (etapa != Etapa.PRONTO) return
+        val app = contexto.applicationContext; val arquivo = lugar(app)
+        etapa = Etapa.INSTALANDO; erro = ""; contar()
         thread {
-            val erro = runCatching {
-                val oficina = contexto.packageManager.packageInstaller
+            val falha = runCatching {
+                val oficina = app.packageManager.packageInstaller
                 for (velha in oficina.mySessions) runCatching { oficina.abandonSession(velha.sessionId) }
                 val pedido = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-                    setAppPackageName(contexto.packageName); setSize(arquivo.length())
+                    setAppPackageName(app.packageName); setSize(arquivo.length())
                     if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 }
                 val numero = oficina.createSession(pedido)
@@ -95,15 +140,24 @@ object Atualizador {
                     }
                     // O sistema preenche a resposta: por isso mutável, e com destino certo.
                     val marcas = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-                    sessao.commit(PendingIntent.getBroadcast(contexto, numero, Intent(contexto, Recibo::class.java), marcas).intentSender)
+                    sessao.commit(PendingIntent.getBroadcast(app, numero, Intent(app, Recibo::class.java), marcas).intentSender)
                 }
             }.exceptionOrNull()
-            arquivo.delete()
-            if (erro != null) principal.post { falhou("O celular não aceitou a instalação. Tente de novo.") }
+            if (falha != null) principal.post { respondeu(PackageInstaller.STATUS_FAILURE, null) }
         }
     }
 
-    internal fun respondeu(codigo: Int, pedido: Intent?) { ouvinte?.invoke(codigo, pedido) ?: run { espera = codigo to pedido } }
+    /** O que o Android disse. Quando dá certo, ele fecha o aplicativo antes de chegar aqui. */
+    internal fun respondeu(codigo: Int, pedido: Intent?) {
+        if (codigo == PackageInstaller.STATUS_PENDING_USER_ACTION && pedido != null) {
+            dona?.confirmar(pedido) ?: run { espera = pedido }
+            return
+        }
+        // O arquivo continua aqui: tentar de novo não baixa outra vez.
+        espera = null; erro = if (codigo == PackageInstaller.STATUS_SUCCESS) "" else frase(codigo)
+        etapa = if (codigo == PackageInstaller.STATUS_SUCCESS) Etapa.PARADO else Etapa.PRONTO
+        contar()
+    }
 
     fun frase(codigo: Int) = when (codigo) {
         PackageInstaller.STATUS_FAILURE_ABORTED -> ""  // a própria pessoa desistiu

@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.2.16 — 2026-12-30
+
+- **Aplicativo do celular com aba de atualização**: quando sai versão nova, aparece um botão no canto do aplicativo e uma notificação no celular. O toque abre a aba que baixa, com a barra andando, e no fim mostra o botão Atualizar.
+- **Todos os monitores no celular**: com dois ou mais monitores, a tela do computador mostra um botão para cada um. O último que você viu volta sozinho.
+- **Configurações no aplicativo**: qualidade da imagem, velocidade do ponteiro, vibração, notificações, computador pareado, versão, página do APK e repositório. Embaixo do escudo agora está escrito Callas OS.
+
 ## 4.2.15 — 2026-12-30
 
 - **Janelinha do Ultron volta a aparecer**: depois de uma atualização ela sumia até a próxima vez que você entrasse no sistema. A causa: o KDE guarda a lista de arquivos de cada pasta e não enxergava o desenho novo. Agora cada versão tem a sua pasta.

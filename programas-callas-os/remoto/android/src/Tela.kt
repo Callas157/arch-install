@@ -50,7 +50,8 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
     private lateinit var teclas: HorizontalScrollView
     private lateinit var aviso: TextView
     private lateinit var voltar: View
-    private lateinit var botaoMonitor: View
+    private lateinit var monitores: LinearLayout             // um botão para cada monitor do computador
+    private lateinit var ladoMonitores: View
     private val presas = LinkedHashMap<String, TextView>()   // Ctrl, Alt… esperando a próxima tecla
     private var video: Video? = null
     private var superficie: Surface? = null
@@ -62,6 +63,7 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
     override fun onCreate(antes: Bundle?) {
         super.onCreate(antes)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        nivel = Opcoes(this).qualidade; monitor = Opcoes(this).monitor
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         val raiz = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val area = FrameLayout(this)
@@ -84,7 +86,6 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
         opcao(Traco.TECLADO, "Teclado") { toque.teclado() }
         opcao(Traco.TECLAS, "Teclas do computador") { teclas.visibility = if (teclas.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
         opcao(Traco.DIREITO, "Botão direito") { toque.clicar(2) }
-        botaoMonitor = opcao(Traco.MONITOR, "Trocar de monitor") { trocarMonitor() }
         opcao(Traco.QUALIDADE, "Qualidade da imagem") { escolherQualidade() }
         opcao(Traco.MENOS, "Esconder a barra") { mostrarBarra(false) }
         voltar = Icone(this, Traco.MOSTRAR).apply {
@@ -93,6 +94,9 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
         }
         val lado = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(barra) }
         area.addView(lado, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(8) })
+        monitores = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = fundo(0xE60E141B.toInt(), BORDA, 14); setPadding(dp(3), dp(3), dp(3), dp(3)) }
+        ladoMonitores = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(monitores); visibility = View.GONE }
+        area.addView(ladoMonitores, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dp(8) })
         area.addView(voltar, FrameLayout.LayoutParams(dp(30), dp(56), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(4) })
         area.addView(teclas, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = dp(6); rightMargin = dp(66); leftMargin = dp(8) })
         raiz.addView(area, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -103,6 +107,7 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
     private fun mostrarBarra(sim: Boolean) {
         barra.visibility = if (sim) View.VISIBLE else View.GONE
         voltar.visibility = if (sim) View.GONE else View.VISIBLE
+        mostrarMonitores()
         if (!sim) teclas.visibility = View.GONE
     }
 
@@ -141,22 +146,33 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
         else if (texto.isNotEmpty()) { soltar(); Ligacao.dizer("texto", "s" to texto) }
     }
 
-    private fun trocarMonitor() {
+    /** Com um monitor só não aparece nada; com dois ou mais, todos ficam à vista, o atual em azul. */
+    private fun mostrarMonitores() {
         val lista = Ligacao.pc.monitores
-        if (lista.size < 2) return
-        monitor = lista[(lista.indexOfFirst { it.nome == monitor } + 1) % lista.size].nome
-        ver()
+        ladoMonitores.visibility = if (lista.size > 1 && barra.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        val atual = lista.indexOfFirst { it.nome == monitor }.coerceAtLeast(0)
+        monitores.removeAllViews()
+        for ((lugar, um) in lista.withIndex()) {
+            val este = lugar == atual
+            monitores.addView(texto("${lugar + 1}", 17, if (este) 0xFF031419.toInt() else CLARO, true).apply {
+                gravity = Gravity.CENTER; background = fundo(if (este) AZUL else 0, 0, 11); isClickable = true
+                contentDescription = "Monitor ${lugar + 1}, ${um.rotulo}"
+                if (Build.VERSION.SDK_INT >= 26) tooltipText = um.rotulo
+                setOnClickListener { if (um.nome != monitor) { monitor = um.nome; Opcoes(context).monitor = monitor; mostrarMonitores(); ver() } }
+            }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { if (lugar > 0) topMargin = dp(3) })
+        }
     }
 
     private fun escolherQualidade() {
-        val nomes = arrayOf("Automática", "Alta (1080p)", "Média (720p)", "Econômica (540p)", "Mínima, para sinal fraco")
-        AlertDialog.Builder(this).setTitle("Qualidade da imagem").setSingleChoiceItems(nomes, nivel + 1) { janela, qual ->
-            nivel = qual - 1; janela.dismiss(); ver()
+        AlertDialog.Builder(this).setTitle("Qualidade da imagem").setSingleChoiceItems(Opcoes.QUALIDADES, nivel + 1) { janela, qual ->
+            nivel = qual - 1; Opcoes(this).qualidade = nivel; janela.dismiss(); ver()
         }.show()
     }
 
     private fun ver() {
-        aviso.text = "Abrindo a tela…"; aviso.visibility = View.VISIBLE
+        val lista = Ligacao.pc.monitores; val lugar = lista.indexOfFirst { it.nome == monitor }
+        aviso.text = if (lista.size > 1 && lugar >= 0) "Abrindo o monitor ${lugar + 1}, ${lista[lugar].rotulo}…" else "Abrindo a tela…"
+        aviso.visibility = View.VISIBLE
         Ligacao.dizer(JSONObject().put("t", "ver").put("tela", monitor).apply { if (nivel >= 0) put("nivel", nivel) })
     }
 
@@ -191,9 +207,9 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
 
     override fun mudou() {
         if (Ligacao.estado == Estado.LIGADO) {
-            botaoMonitor.visibility = if (Ligacao.pc.monitores.size > 1) View.VISIBLE else View.GONE
+            mostrarMonitores()
             // Depois de uma queda da rede, a imagem volta sozinha.
-            if (!ligado) { ligado = true; ver() }
+            if (!ligado) { ligado = true; Ligacao.dizer("atualizar"); ver() }
         } else {
             ligado = false
             aviso.text = "Sem conexão. Tentando de novo…"; aviso.visibility = View.VISIBLE
@@ -205,7 +221,7 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
             "tela" -> {
                 monitor = mensagem.optString("nome")
                 larguraPc = mensagem.optInt("largura", 1920); alturaPc = mensagem.optInt("altura", 1080)
-                toque.medir(larguraPc, alturaPc)
+                toque.medir(larguraPc, alturaPc); mostrarMonitores()
             }
             "erro" -> { aviso.text = mensagem.optString("texto"); aviso.visibility = View.VISIBLE }
             "parou" -> { aviso.text = "A imagem parou. Tentando de novo…"; aviso.visibility = View.VISIBLE; toque.postDelayed({ if (ligado) ver() }, 2500) }
@@ -240,6 +256,8 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
 class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona) {
     private val relogio = Handler(Looper.getMainLooper())
     private val pequeno = dona.dp(9).toFloat()
+    private val vibrar = Opcoes(dona).vibrar
+    private val velocidade = Opcoes(dona).passo
     private var larguraPc = 1920f
     private var alturaPc = 1080f
     private var escala = 1f
@@ -306,7 +324,7 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
 
     private fun apertar(botao: Int, sim: Boolean) { mandarJa(); Ligacao.dizer("botao", "b" to botao, "d" to sim) }
 
-    fun clicar(botao: Int) { apertar(botao, true); apertar(botao, false); performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
+    fun clicar(botao: Int) { apertar(botao, true); apertar(botao, false); if (vibrar) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
 
     // --- Dedos ---
 
@@ -359,7 +377,7 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
         val dx = e.x - antesX; val dy = e.y - antesY
         antesX = e.x; antesY = e.y
         val passo = hypot(dx, dy) / resources.displayMetrics.density
-        val pressa = 1f + (passo / 14f).coerceAtMost(1.6f)   // devagar é preciso, rápido atravessa a tela
+        val pressa = velocidade * (1f + (passo / 14f).coerceAtMost(1.6f))   // devagar é preciso, rápido atravessa a tela
         x = (x + dx * pressa / (larguraPc * escala)).coerceIn(0f, 1f)
         y = (y + dy * pressa / (alturaPc * escala)).coerceIn(0f, 1f)
         mandar(); arrumar()
