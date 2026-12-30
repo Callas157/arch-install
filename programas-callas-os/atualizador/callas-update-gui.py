@@ -176,6 +176,7 @@ GLASS_SDDM_AFTER_LEGACY = GLASS_SDDM.with_name('99-callas-os-glass.conf')
 # limit of 60 queries per hour like the API. The version then comes from the exact commit.
 PUBLISHED_REFS = 'https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack'
 PUBLISHED_VERSION = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/programas-callas-os/atualizador/VERSION'
+PUBLISHED_NOTES = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/programas-callas-os/atualizador/CHANGELOG.md'
 VERSION_INTERVAL = 60 * 1000
 PAUSE_CHOICES = 7, 10, 15, 20, 25, 30
 REOPENED_AS = 'CALLAS_CENTRAL_REABERTA'  # How the window was when it reopened after an update.
@@ -543,6 +544,43 @@ def update_central():
     # The history reads the version from this line, as in the other distributions.
     print(f'Central Callas OS {version} instalada para Callas OS.', flush=True)
     return 0
+
+
+def update_alone():
+    """The automatic update with the window closed, asked by the icon beside the clock. It never asks for a password."""
+    tray = load_tray()
+    if tray is None or os.geteuid() == 0:
+        return NEEDS_SYSTEM
+    lock = open(tray.UPDATE_LOCK, 'a')
+    try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError: return tray.BUSY
+    if tray.held(tray.WINDOW_LOCK) or not tray.automatic() or tray.paused_until() or unfinished_update():
+        return tray.BUSY
+    before, action = installed_version(), 'central'
+    environment = {**os.environ, 'PYTHONUNBUFFERED': '1', 'TERM': 'dumb'}
+
+    def run(command):
+        return subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, check=False)
+    result = run(action_command(action))
+    if result.returncode == NEEDS_SYSTEM and not PORTABLE:
+        action = 'callas'
+        result = run(['/usr/bin/sudo', '-n', '--', *action_command(action)])
+    code, after = result.returncode, installed_version()
+    if code == 0 and not newer_version(after, before):
+        code = 1 if unfinished_update() else tray.BUSY  # The published one was already here.
+    if action == 'central' and code != tray.BUSY:  # Callas OS Update leaves its own record.
+        summary = 'Central atualizada sozinha, em segundo plano.' if code == 0 else 'A atualização automática não terminou.'
+        write_log(operation_record(OPERATIONS[action][0], code, summary, before=before)
+                  + result.stdout.decode(errors='replace'), 'Central' if PORTABLE else 'Callas OS Update')
+    if code == 0:
+        tray.mark_updated(before, after)
+        # A window opened meanwhile is still the old one, and so is the icon.
+        tray.tell_window('updated')
+        for arguments in ((), ('--atualizada', before, after)):
+            subprocess.Popen([*tray.command(), *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+    return code
 
 
 def package_state():
@@ -5532,13 +5570,13 @@ class DownloadPanel(QWidget):
         self.setVisible(progress.percent is not None or progress.speed > 0)
 
 
-STATE_COLORS = {'running': '#91e3ff', 'done': '#7fe0b5', 'failed': '#ff9dac', 'cancelled': '#aeb8c2'}
+STATE_COLORS = {'running': '#91e3ff', 'new': '#57cff4', 'done': '#7fe0b5', 'failed': '#ff9dac', 'cancelled': '#aeb8c2'}
 
 
 def state_icon(state):
     """Small mark for the result of an operation."""
     drawing = {'done': '<path d="m5 12.500 4.500 4.500L19 7.500"/>', 'failed': '<path d="M12 5v9M12 18.500v.1"/>',
-               'running': '<circle cx="12" cy="12" r="7"/><path d="M12 8v4l3 2"/>'}.get(state, '<path d="M8 12h8"/>')
+               'running': '<circle cx="12" cy="12" r="7"/><path d="M12 8v4l3 2"/>', 'new': '<path d="M12 5v11M7 11.500l5 5 5-5M6 20h12"/>'}.get(state, '<path d="M8 12h8"/>')
     pixmap = QPixmap()
     pixmap.loadFromData((f'<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24">'
                          f'<g fill="none" stroke="{STATE_COLORS.get(state, "#89949f")}" stroke-width="2.2" '
@@ -5623,8 +5661,11 @@ def version_before(record, folder):
 
 def release_notes(path=None):
     """What each version brought: {version: (date, [note])}, from the history sent with the Central."""
-    try: text = (path or Path(__file__).resolve().with_name('CHANGELOG.md')).read_text(encoding='utf-8')
+    try: return read_notes((path or Path(__file__).resolve().with_name('CHANGELOG.md')).read_text(encoding='utf-8'))
     except (OSError, UnicodeDecodeError): return {}
+
+
+def read_notes(text):
     notes, current = {}, None
     for line in text.splitlines():
         heading = re.match(r'## (\d+\.\d+\.\d+)(?: — (\d{4})-(\d\d)-(\d\d))?', line)
@@ -5666,6 +5707,14 @@ def explain_update(record, folder):
         headline = (f'A Central já estava na versão {version_name(target)}. Ela foi instalada de novo, e nada mudou.' if before == target else
                     f'A Central foi para a versão {version_name(target)}.')
         chosen = [item for item in notes if item == target]
+    sections = version_sections(notes, chosen)
+    if not sections:
+        sections = [{'heading': 'O que mudou', 'items': [simple_note('', 'A lista de mudanças desta versão não está neste computador.')]}]
+    return headline, sections
+
+
+def version_sections(notes, chosen):
+    """One card for each version, after or before it is installed."""
     # The deliveries of one version are read together, the newest first.
     groups = {}
     for version in sorted(chosen, key=version_key, reverse=True):
@@ -5682,9 +5731,7 @@ def explain_update(record, folder):
                          'tag': 'Novidades' if versions[-1].endswith('.0') else 'Correções' if name == versions[0] else 'Melhorias',
                          'aside': there, 'aside_title': '' if not there else 'Só no sistema Callas OS, sem efeito neste computador' if here else
                          'Esta versão mexeu só no sistema Callas OS.'})
-    if not sections:
-        sections = [{'heading': 'O que mudou', 'items': [simple_note('', 'A lista de mudanças desta versão não está neste computador.')]}]
-    return headline, sections
+    return sections
 
 
 def simple_note(title, text=''):
@@ -5827,6 +5874,8 @@ def explain_maintenance(text):
 HISTORY_KINDS = {'Tudo': '', 'Central': 'As atualizações da própria Central', 'Sistema': 'Atualizações do sistema, kernel, driver e discos',
                  'Programas': 'Programas atualizados e desinstalados', 'Downloads': 'O que foi baixado e instalado',
                  'Limpeza': 'Limpezas e pacotes sem uso', 'Diagnósticos': 'Consultas, que não mudam nada', 'Outros': 'O resto'}
+NEWS = 'novidades'  # The entry of the list about a version not installed yet.
+AUTOMATIC_TEXT = 'Baixa e instala sozinha cada versão nova, inclusive esta, e avisa quando terminar.'
 OLD_KIND = 'Antigos'  # Saved before these filters and still waiting for the separation.
 HISTORY_INDEX = '.filtros.json'  # {file: filter} of the old records already separated.
 SYSTEM_FOLDERS = ('Sistema', 'Sistema e Pacman', 'Kernel Linux', 'Driver NVIDIA', 'Seguranca e Firewall', 'Instalacao', 'Manutencao', 'Manutenção')
@@ -6292,6 +6341,39 @@ class OperationView(QWidget):
         QApplication.clipboard().setText(self.complete_text())
         self.copy_button.setText('Copiado')
         QTimer.singleShot(2000, self.copy_button, lambda: self.copy_button.setText('Copiar'))
+
+
+class NewsView(OperationView):
+    """What a new version brings, read before installing it. Nothing begins until the button is clicked."""
+    def __init__(self):
+        super().__init__()
+        card = QFrame(objectName='noteCard')
+        row = QHBoxLayout(card); row.setContentsMargins(16, 12, 16, 12); row.setSpacing(16)
+        self.automatic = Switch('Atualizar automaticamente')
+        self.automatic_cell = OptionCell('Atualizar sozinha', self.automatic, AUTOMATIC_TEXT, AUTOMATIC_TEXT)
+        self.automatic_cell.setToolTip(AUTOMATIC_TEXT)
+        row.addWidget(self.automatic_cell, 1)
+        self.install = QPushButton('Atualizar agora', objectName='primary')
+        self.install.setStyleSheet('padding: 9px 20px;')
+        row.addWidget(self.install, alignment=Qt.AlignVCenter)
+        self.layout().addWidget(card)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # In a small window, the room belongs to the news; the explanation stays in the tip and in Configurações.
+        self.automatic_cell.about.setVisible(self.width() >= 720)
+
+    def tell(self, text):
+        """While the list is not here."""
+        self.show_sections('', [])
+        self.reading.setText(text); self.reading.show()
+        for button in (self.details_button, self.copy_button): button.hide()
+
+    def show_news(self, sections):
+        self.tell('')
+        self.reading.hide()
+        self.show_sections('', sections)
+        self.reading_area.verticalScrollBar().setValue(0)
 
 
 class DeskMap(QWidget):
@@ -7250,6 +7332,11 @@ class SettingsPage(HelperPage):
         self.startup = self.option(
             card, 'Iniciar junto com o sistema',
             'Ao ligar o computador, o ícone já aparece ao lado do relógio, sem abrir a janela.')
+        line = QFrame(objectName='updateDivider'); line.setFixedHeight(1); card.addWidget(line)
+        self.automatic = self.option(
+            card, 'Atualizar a Central automaticamente',
+            'Baixa e instala sozinha cada versão nova e avisa quando terminar. Com a janela fechada, '
+            'precisa do segundo plano ligado. O sistema e os programas continuam como estão.')
         self.idle = {}
         if EXTRAS_HELPER.is_file():
             self.content.addWidget(QLabel('Quando você não está usando', objectName='groupTitle'))
@@ -7268,7 +7355,8 @@ class SettingsPage(HelperPage):
         self.content.addStretch()
         self.background.clicked.connect(lambda on: self.save('set_background', on))
         self.startup.clicked.connect(lambda on: self.save('set_start_with_system', on))
-        for switch in (self.background, self.startup):
+        self.automatic.clicked.connect(lambda on: self.save('set_automatic', on))
+        for switch in (self.background, self.startup, self.automatic):
             switch.setEnabled(self.tray is not None)
         self.show_choices()
 
@@ -7307,6 +7395,7 @@ class SettingsPage(HelperPage):
         if self.tray is not None:
             self.background.setChecked(self.tray.background())
             self.startup.setChecked(self.tray.starts_with_system())
+            self.automatic.setChecked(self.tray.automatic())
 
     def save(self, choice, on):
         try:
@@ -8010,6 +8099,10 @@ class Window(QWidget):
         self.published = None
         self.pauses = {}  # Until when each pause goes: the one of the Central and the one of the system.
         self.update_wanted = self.update_waiting = False
+        self.alone = False  # The running update was not asked by a click.
+        self.alone_failed = '', 0  # Version that could not be installed alone, and when to try again.
+        self.news = {}  # {version: its sections}, read from GitHub.
+        self.news_query = None
         self.update_button = QPushButton('Procurar atualização', objectName='quiet')
         self.update_hint = (
             'Atualiza só a Central. O sistema e os programas não mudam.' if PORTABLE else
@@ -8247,6 +8340,8 @@ class Window(QWidget):
 
     def changeEvent(self, event):
         super().changeEvent(event)
+        if event.type() == QEvent.ActivationChange and self.isActiveWindow() and hasattr(self, 'known_watcher'):
+            QTimer.singleShot(1500, self, self.look)  # A click on the icon arrives a little later and shows the changes.
         if event.type() == QEvent.WindowStateChange:
             maximized = self.isMaximized() or self.isFullScreen()
             margin = 0 if maximized else 5
@@ -8414,7 +8509,8 @@ class Window(QWidget):
         ]
         found += [Finding(title, 'Configurações da Central', 'configure', setting(name), words) for title, name, words in (
             ('Continuar em segundo plano', 'background', 'bandeja icone relogio fechar minimizar memoria'),
-            ('Iniciar junto com o sistema', 'startup', 'ligar inicializacao automatico autostart boot'))]
+            ('Iniciar junto com o sistema', 'startup', 'ligar inicializacao automatico autostart boot'),
+            ('Atualizar a Central automaticamente', 'automatic', 'atualizacao automatica sozinha versao nova baixar instalar'))]
         if EXTRAS_HELPER.is_file():
             found += [Finding(title, 'Configurações da Central', 'configure', idle(key), words) for title, key, words in (
                 ('Bloquear a tela sozinha', 'bloqueio', 'bloqueio senha inatividade tempo automatico login'),
@@ -8711,8 +8807,10 @@ class Window(QWidget):
         self.operation_views = QStackedWidget()
         inside.addWidget(self.operation_views)
         body.addWidget(card, 5)
-        self.live, self.record, self.guest = OperationView(), OperationView(), OperationView()
-        for view in (self.live, self.record, self.guest):
+        self.live, self.record, self.guest, self.preview = OperationView(), OperationView(), OperationView(), NewsView()
+        self.preview.install.clicked.connect(self.install_update)
+        self.preview.automatic.clicked.connect(self.set_automatic)
+        for view in (self.live, self.record, self.guest, self.preview):
             self.operation_views.addWidget(view)
         # The running operation, used by start, read_output and poll.
         for name in ('stage', 'status', 'bar', 'details', 'input_row', 'response', 'restart_panel'):
@@ -8739,6 +8837,105 @@ class Window(QWidget):
         """The person opened it: everything, unless something is running now."""
         self.follow_guests()
         self.show_activity(followed=self.process is not None)
+
+    def news_waiting(self):
+        """A newer version is known and is not being installed now."""
+        return bool(newer_version(self.published, installed_version()) and not self.paused_until
+                    and not (self.process is not None and self.action in ('central', 'callas')))
+
+    def open_news(self):
+        """The history, at what the new version brings."""
+        self.finish_confirmation(False); self.notice.hide()
+        if self.pages.currentWidget() is not self.activity_page:
+            self.activity_back = self.pages.currentWidget()
+        self.filter_history('Central')
+        self.choose_record(NEWS)
+        self.pages.setCurrentWidget(self.activity_page)
+        self.history_button.setChecked(True)
+
+    def choose_record(self, key):
+        for row in range(self.history_list.count()):
+            if self.history_list.item(row).data(Qt.UserRole) == key: self.history_list.setCurrentRow(row)
+
+    def show_news(self):
+        version, view = self.published, self.preview
+        view.stage.setText(self.published_label)
+        same = version_name(version) == version_name(installed_version())
+        view.status.setText('Veja o que muda antes de atualizar.' + ('' if same else f' Você está na versão {version_name(installed_version())}.'))
+        tray = load_tray()
+        view.automatic_cell.setVisible(tray is not None)
+        view.automatic.setChecked(tray is not None and tray.automatic())
+        if version in self.news: view.show_news(self.news[version])
+        else: self.read_news(version)
+        if self.operation_views.currentWidget() is not view:
+            view.show_complete(False); self.operation_views.setCurrentWidget(view)
+
+    def read_news(self, version):
+        """The list of changes of the published version: the one of this computer ends in the installed version."""
+        self.preview.tell('Buscando as novidades…')
+        if self.news_query is not None: return
+        query = self.news_query = QProcess(self)
+        commit = self.version_seen[0] if self.version_seen[1].strip() == version else None
+
+        def finish(code):
+            if self.news_query is not query: return
+            self.news_query = None
+            notes = read_notes(bytes(query.readAllStandardOutput()).decode(errors='replace')) if code == 0 else {}
+            query.deleteLater()
+            before = installed_version()
+            # The address of the branch may still give the list of an older version, without what is new.
+            if version in notes:
+                self.news[version] = version_sections(notes, [
+                    item for item in notes if newer_version(item, before) and not newer_version(item, version)])
+            if self.operation_views.currentWidget() is not self.preview or not self.news_waiting(): return
+            if version in self.news and version == self.published: self.preview.show_news(self.news[version])
+            elif version != self.published: self.read_news(self.published)
+            else: self.preview.tell('Não consegui buscar as novidades agora. Confira a internet e abra de novo.<br>'
+                                    'Você já pode atualizar mesmo assim.')
+        query.finished.connect(lambda code, _status: finish(code))
+        query.errorOccurred.connect(lambda error: finish(1) if error == QProcess.FailedToStart else None)
+        query.start('curl', ['-fsSL', '--proto', '=https', '--max-time', '20', '--max-filesize', str(4 * 1024 * 1024),
+                             PUBLISHED_NOTES.format(commit or 'main')])
+
+    def set_automatic(self, on):
+        tray = load_tray()
+        try: tray.set_automatic(on)
+        except OSError as error: self.tell('Não foi possível salvar', error.strerror or str(error))
+        else:
+            if tray.background(): start_tray(tray)
+        self.preview.automatic.setChecked(tray.automatic())
+
+    def show_changes(self):
+        """What the last update of the Central brought, in its own record of the history."""
+        if self.operation_busy() or self.pending_confirmation: return
+        if self.pages.currentWidget() is not self.activity_page:
+            self.activity_back = self.pages.currentWidget()
+        self.filter_history('Central')
+        for row in range(self.history_list.count()):
+            path = self.history_list.item(row).data(Qt.UserRole)
+            try: found = path and path != NEWS and version_after(read_record(Path(path))['text'])
+            except OSError: continue
+            if found:
+                self.history_list.setCurrentRow(row); break
+        self.pages.setCurrentWidget(self.activity_page)
+        self.history_button.setChecked(True)
+
+    def seen(self):
+        """The person is looking at the Central: the green mark of the icon ends. True when there was one."""
+        tray = load_tray()
+        if tray is None or not tray.updated(): return False
+        try: tray.UPDATED.unlink(missing_ok=True)
+        except OSError: return False
+        if tray.background(): start_tray(tray)
+        return True
+
+    def look(self):
+        if self.isActiveWindow() and self.process is None: self.seen()
+
+    def updated_outside(self):
+        """The icon beside the clock updated the Central while this window was opening."""
+        self.show_published(None); self.show_version()
+        if self.program_changed(): self.reopen_updated()
 
     def show_activity(self, *, followed=True):
         """Open the history; the Central brings the person to the kind of what it is doing."""
@@ -8845,6 +9042,8 @@ class Window(QWidget):
         if self.live_title and kind in ('Tudo', self.live_kind()):
             self.add_record(self.live_title, ('Em andamento' if self.live_state == 'running' else 'Agora há pouco') + also(self.live_kind()),
                             self.live_state, None)
+        if self.news_waiting() and kind in ('Tudo', 'Central'):
+            self.add_record(self.published_label, 'Veja o que muda antes de atualizar', 'new', NEWS)
         for key, guest in self.guests.items():
             if kind in ('Tudo', record_kind(guest['title'], 'Aplicativos')):
                 self.add_record(guest['title'], self.guest_words(guest), 'running', key)
@@ -8881,6 +9080,8 @@ class Window(QWidget):
         if item is None:
             return
         path = item.data(Qt.UserRole)
+        if path == NEWS:
+            self.show_news(); return
         if path in self.guests:
             self.show_guest(path); return
         if not path:
@@ -8925,7 +9126,8 @@ class Window(QWidget):
         wide = self.width() >= 830
         self.gear.setText('Configurações' if wide else '')
         self.history_button.setText(('Em andamento' if self.process is not None or self.guests else 'Histórico') if wide else '')
-        self.update_button.setText(('Central pausada' if wide else 'Pausada') if self.paused_until else
+        updating = self.process is not None and self.action in ('central', 'callas')
+        self.update_button.setText('Atualizando…' if updating else ('Central pausada' if wide else 'Pausada') if self.paused_until else
                                    'Atualizar' if not wide else self.published_label if self.published else 'Procurar atualização')
         for layout in (self.strip.layout(), self.titlebar.layout()): layout.activate()
 
@@ -8976,19 +9178,31 @@ class Window(QWidget):
         return ''
 
     def request_update(self):
-        """The button at the top: look for a version or, when it already shows one, update."""
+        """The button at the top: look for a version or, when it already shows one, tell what it brings."""
         if self.published:
             self.update_now()
         else:
             self.check_version(asked=True)
 
     def update_now(self):
-        """The person chose to update, here, in the icon or in the notice: start without asking again."""
+        """The person asked for the new version here, in the icon or in the notice: first, what it changes."""
         if self.process is not None and self.action in ('central', 'callas'):
             self.show_activity()
         elif not self.published:
             self.update_wanted = True
             self.check_version(asked=True)
+        elif self.news_waiting():
+            self.open_news()
+        else:
+            self.install_update()  # One that stopped halfway has nothing new to tell.
+
+    def install_update(self):
+        """The button below the news."""
+        tray = load_tray()
+        if tray is not None and tray.held(tray.UPDATE_LOCK):
+            self.tell('A Central já está se atualizando', 'Ela começou sozinha, em segundo plano, e reabre quando terminar.')
+        elif not self.published:
+            self.update_now()
         elif self.page_busy():
             if not self.update_waiting:  # A page still reading something takes only a moment.
                 self.update_waiting = True
@@ -8998,19 +9212,34 @@ class Window(QWidget):
             self.notice.hide()
             self.start_update('callas' if unfinished_update() else 'central')
 
-    def start_update(self, action):
+    def automatic_ready(self):
+        """The automatic update is on and did not fail a short time ago with this version."""
+        tray = load_tray()
+        return (tray is not None and tray.automatic() and not unfinished_update()
+                and (self.alone_failed[0] != self.published or time.monotonic() >= self.alone_failed[1]))
+
+    def update_by_itself(self):
+        """With the window open: the person stays in the page, and the new version opens in the same one."""
+        tray = load_tray()
+        if (self.news_waiting() and self.automatic_ready() and not self.operation_busy() and not self.pending_confirmation
+                and not self.notice.isVisible() and QApplication.activeModalWidget() is None and not tray.held(tray.UPDATE_LOCK)):
+            self.start_update('central', alone=True)
+
+    def start_update(self, action, alone=False):
         """Followed in the history, and the page behind it stays the one the person was in."""
         place, panel = self.home_page.currentWidget(), self.open_panel
-        self.start(action, stay=True)
+        self.start(action, stay=True, **({'alone': True} if alone else {}))
         if self.process is not None and self.action in ('central', 'callas'):
             self.from_top = True
             self.home_page.setCurrentWidget(place)
             self.open_panel = panel
-            self.show_activity()
+            if not alone: self.show_activity()
+            elif self.pages.currentWidget() is self.activity_page: self.fill_history()
+            else: self.place_live()
 
     def stop_waiting(self):
         self.update_waiting = False
-        self.update_now()
+        self.install_update()
 
     def show_published(self, published):
         """The button is what tells about a new version; no question covers the window."""
@@ -9022,6 +9251,11 @@ class Window(QWidget):
         self.update_button.setObjectName('primary' if published else 'quiet')
         self.update_button.style().unpolish(self.update_button)
         self.update_button.style().polish(self.update_button)
+        # While the window is being built, a version already known arrives before the history exists.
+        if hasattr(self, 'preview') and self.pages.currentWidget() is self.activity_page and self.process is None:
+            # Whoever is reading a record stays in it.
+            item = self.history_list.currentItem()
+            self.fill_history(item.data(Qt.UserRole) if item is not None else None)
 
     def follow_known_version(self):
         """The version already announced, here or by the icon beside the clock, lights the button at once.
@@ -9107,11 +9341,15 @@ class Window(QWidget):
             if code == 0 and (newer_version(published, installed_version()) or unfinished_update()):
                 if published != self.published:
                     self.show_published(published)
-                    if newer_version(published, installed_version()):
+                    if newer_version(published, installed_version()) and not self.automatic_ready():
                         announce_version(published, self.version_quiet)
                 if self.update_wanted:
                     self.update_wanted = False
                     self.update_now()
+                else:
+                    if self.operation_views.currentWidget() is self.preview and published not in self.news and self.news_waiting():
+                        self.read_news(published)  # Now the exact commit is known, or the internet is back.
+                    self.update_by_itself()
                 return
             self.update_wanted = False
             if code == 0 and self.published:
@@ -9410,7 +9648,7 @@ class Window(QWidget):
             return
         self.start('codex')
 
-    def start(self, action, confirmed=False, remove=(), stay=False):
+    def start(self, action, confirmed=False, remove=(), stay=False, alone=False):
         if self.page_busy() or self.pending_confirmation or self.wait_for_operation(): return
         if not stay:
             self.return_home()
@@ -9440,7 +9678,7 @@ class Window(QWidget):
             title, text = (('Atualizar sistema', 'Executar a atualização pelo gerenciador nativo desta distribuição? Ela pode incluir kernel e drivers; no Bazzite e em sistemas atômicos, a nova imagem será aplicada após reiniciar.')
                             if PORTABLE else ('Atualizar sistema', 'Atualizar o sistema e os aplicativos? Esta função inclui kernel, com as proteções existentes do Callas OS.'))
             self.confirm_action(title, text, lambda: self.start(action, True)); return
-        self.action, self.from_top, self.appearance_told = action, False, False
+        self.action, self.from_top, self.appearance_told, self.alone = action, False, False, alone
         try: self.before = package_state()
         except (OSError, subprocess.SubprocessError, RuntimeError): self.before = None
         self.reboot_pending = self.cancelling = self.attention = False; self.restart_panel.hide()
@@ -9470,7 +9708,7 @@ class Window(QWidget):
         master, slave = pty.openpty()
         try:
             unprivileged = action in ('codex', 'central') or (PORTABLE and action in ('flatpaks', 'report', 'clean'))
-            argv = command if unprivileged else ['/usr/bin/sudo', '-A', '--', *command]
+            argv = command if unprivileged else ['/usr/bin/sudo', '-n' if alone else '-A', '--', *command]
             # With its own terminal, cancelling works like Ctrl+C, also through sudo.
             cancellable = can_cancel(action)
             if cancellable:
@@ -9498,7 +9736,7 @@ class Window(QWidget):
         self.open_panel = ''
         self.place_live()
         if isinstance(self.active_page, AppearancePage): self.active_page.follow_operation()
-        if tile is None and not (
+        if tile is None and not alone and not (
                 self.told_in_appearance() and isinstance(self.active_page, AppearancePage)):
             # What has no button of its own is followed in the history page.
             self.show_activity()
@@ -9577,7 +9815,7 @@ class Window(QWidget):
             return
         if self.action == 'central' and code == NEEDS_SYSTEM and not PORTABLE:
             # The same answer goes on to the complete update, the only part that asks for the password.
-            self.start_update('callas')
+            self.start_update('callas', self.alone)
             return
         migration_status = read_json_file(OS_RELEASE, {}).get('status') if self.action == 'callas' else None
         if self.action == 'callas':
@@ -9712,11 +9950,12 @@ class Window(QWidget):
                  self.status.text().split('. ')[0].rstrip('.') if self.action == 'clean' and code == 0 else
                  time.strftime('Concluído às %H:%M') if code == 0 else 'Não concluído. Veja o motivo ' + ('abaixo' if self.result_area() else 'no Histórico'))
         self.sync_tile(self.live_state, short)
+        if self.alone: self.finish_alone(code)
         appearance = isinstance(self.active_page, AppearancePage) and self.told_in_appearance()
         if appearance: self.active_page.operation_finished()
         if self.pages.currentWidget() is self.activity_page:
             self.show_activity()
-        elif appearance:
+        elif appearance or self.alone:
             pass  # The result is already in the page the person is in.
         elif self.active_page is None and self.home_page.currentWidget() is self.areas.get(self.result_area()):
             if code or self.reboot_pending: self.open_panel = ''
@@ -9728,6 +9967,20 @@ class Window(QWidget):
                 # Someone is using another tab: say it without taking the page away.
                 self.show_notice(f'{self.live_title}: {self.stage.text()[:1].lower()}{self.stage.text()[1:]}', self.status.text(),
                                  (('Ver detalhes', self.show_result), ('Depois', lambda: None)))
+
+    def finish_alone(self, code):
+        """Nobody was following: success is told by KDE, and a failure leaves the version offered at the top."""
+        tray, version = load_tray(), installed_version()
+        if code == 0 and newer_version(version, self.version_before):
+            try: tray.mark_updated(self.version_before, version)
+            except OSError: return
+            command = tray.command()
+            QProcess.startDetached(command[0], [*command[1:], '--atualizada', self.version_before, version])
+            # Without a new window to open, whoever is here has already seen it.
+            if self.action == 'callas' and self.isActiveWindow() and not self.program_changed(): self.seen()
+        elif code and self.published:
+            self.alone_failed = self.published, time.monotonic() + tray.RETRY
+            announce_version(self.published, True)
 
     def defer_reboot(self):
         self.restart_panel.hide()
@@ -9762,7 +10015,7 @@ class Window(QWidget):
             event.accept()
 
 # Options of the command line and what they ask to a window that is already open.
-WINDOW_OPTIONS = {'--monitors': 'monitors', '--configuracoes': 'settings', '--atualizar': 'update'}
+WINDOW_OPTIONS = {'--monitors': 'monitors', '--configuracoes': 'settings', '--atualizar': 'update', '--novidades': 'changes'}
 
 
 def main():
@@ -9801,7 +10054,7 @@ def main():
     QLocalServer.removeServer(name)
     server = QLocalServer(); server.listen(name)
     window = Window()
-    actions = {'monitors': window.monitors, 'settings': window.settings, 'update': window.update_now}
+    actions = {'monitors': window.monitors, 'settings': window.settings, 'update': window.update_now, 'changes': window.show_changes}
     def activate():
         connection = server.nextPendingConnection()
         if connection:
@@ -9809,6 +10062,9 @@ def main():
             requested, _, token = bytes(connection.readAll()).decode(errors='replace').partition('\n')
             connection.close(); connection.deleteLater()
             if requested == 'quit' and window.close(): return
+            if requested == 'updated':
+                window.updated_outside(); return
+            if window.seen() and requested not in actions: requested = 'changes'
             if requested in actions: QTimer.singleShot(0, window, actions[requested])
             # Wayland only brings a window forward with the permission of the click.
             if token: os.environ['XDG_ACTIVATION_TOKEN'] = token
@@ -9824,6 +10080,9 @@ def main():
     {'minimized': window.showMinimized, 'maximized': window.showMaximized}.get(
         os.environ.pop(REOPENED_AS, ''), window.show)()
     QTimer.singleShot(0, window, window.preload_programs)
+    if not place and window.seen() and not any(option in sys.argv[1:] for option in WINDOW_OPTIONS):
+        # Opened for the first time after it updated itself.
+        QTimer.singleShot(0, window, window.show_changes)
     QTimer.singleShot(0, window, window.check_version)
     if WINDOWS_HELPER.is_file():
         # After an update, the script in the profile follows the new version.
@@ -9889,6 +10148,11 @@ if __name__ == '__main__':
             sys.exit(1)
         except Exception as exc:
             print('Não foi possível atualizar a Central: ' + str(exc), file=sys.stderr)
+            sys.exit(1)
+    elif '--atualizar-sozinha' in sys.argv[1:]:
+        try: sys.exit(update_alone())
+        except Exception as exc:
+            print('A atualização automática não terminou: ' + str(exc), file=sys.stderr)
             sys.exit(1)
     elif '--install-codex' in sys.argv[1:]:
         try: install_codex()

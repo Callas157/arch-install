@@ -1,6 +1,7 @@
 """Settings of the Central and its icon beside the clock, on a private D-Bus."""
 import json
 import configparser
+import fcntl
 import importlib.util
 import os
 from pathlib import Path
@@ -250,7 +251,7 @@ class IconTests(Folder):
         self.publish('3.81.0\n')
         subprocess.run(self.tray.command(), env=self.environment, timeout=5)  # What opening the Central does.
         self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON_NEW))
-        self.assertIn('Atualizar para a versão 3.81.0', self.labels())
+        self.assertIn('Ver a nova versão 3.81.0', self.labels())
         (self.app / 'portable.json').write_text('{"version": "3.81.0"}')
         subprocess.run(self.tray.command(), env=self.environment, timeout=5)
         self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON))
@@ -263,7 +264,7 @@ class IconTests(Folder):
         self.quick_start()
         self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON_NEW))
         self.message(lambda message: message['member'] == 'LayoutUpdated')
-        old = self.labels()['Atualizar para a versão 3.81.0']
+        old = self.labels()['Ver a nova versão 3.81.0']
         self.queue.clear()
         (self.app / 'portable.json').write_text('{"version": "3.81.0"}')
         for member in ('NewIcon', 'NewToolTip', 'LayoutUpdated'):
@@ -344,11 +345,11 @@ class IconTests(Folder):
         self.publish('4.0.0')
         self.quick_start()
         self.assertEqual(tuple(self.notification()[3:5]), ('Nova versão da Central Callas OS', 'A versão 4.0 já está disponível.'))
-        self.assertIn('Atualizar para a versão 4.0', self.labels())
+        self.assertIn('Ver a nova versão 4.0', self.labels())
         (self.app / 'portable.json').write_text('{"version": "4.0.0"}')
         self.publish('4.0.1')
         self.assertEqual(self.notification()[3], 'Nova atualização da Central Callas OS')
-        self.assertIn('Atualizar a Central', self.labels())
+        self.assertIn('Ver a nova atualização', self.labels())
 
     def test_pause_keeps_the_icon_quiet_and_the_end_brings_the_notice(self):
         self.client.ask('RequestName', 'su', (self.tray.NOTICES, 4))
@@ -367,13 +368,114 @@ class IconTests(Folder):
         settings = json.loads(self.tray.SETTINGS.read_text())
         self.tray.atomic(self.tray.SETTINGS, json.dumps({**settings, 'pausa_ate': time.time() + 1}))
         self.assertIn('3.82.0', self.notification()[4])
-        self.assertIn('Atualizar para a versão 3.82.0', self.labels())
+        self.assertIn('Ver a nova versão 3.82.0', self.labels())
 
     def test_notice_that_nobody_showed_is_tried_again(self):
         self.tray.claim_notice('3.81.0')
         subprocess.run([*self.tray.command(), '--avisar', '3.81.0'], env=self.environment, check=True, timeout=5)
         self.assertTrue(self.tray.claim_notice('3.81.0'))
         self.assertFalse(self.tray.claim_notice('3.81.0'))
+
+    def automatic(self, script):
+        """A false update instead of the window; it says how it was called."""
+        with patch.dict(os.environ, self.environment):
+            self.tray.set_automatic(True)
+        (self.app / 'callas-update-gui.py').write_text(
+            f'import json, sys\nfrom pathlib import Path\nopen({str(self.root / "opened")!r}, "a").write(repr(sys.argv[1:]) + "\\n")\n' + script)
+
+    def test_automatic_update_runs_alone_and_leaves_the_green_mark(self):
+        self.client.ask('RequestName', 'su', (self.tray.NOTICES, 4))
+        self.publish('3.81.0')
+        self.automatic(f'''
+Path({str(self.app / "portable.json")!r}).write_text('{{"version": "3.81.0"}}')
+mark = Path({str(self.tray.UPDATED)!r}); mark.write_text('{{"de": "3.80.0", "para": "3.81.0"}}')
+''')
+        self.quick_start()
+        self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON_UPDATED))
+        self.assertEqual(self.opened(), ["['--atualizar-sozinha']"])
+        self.assertFalse(self.notices())  # Nothing is offered before: it is told when it is ready.
+        self.assertEqual(self.item()['ToolTip'][1][3], 'Atualizada para a versão 3.81.0')
+        self.assertIn('Ver o que mudou', self.labels())
+        self.assertIn('#3ddc84', (self.root / f'data/icons/hicolor/scalable/status/{self.tray.ICON_UPDATED}.svg').read_text())
+        time.sleep(1.5)
+        self.assertEqual(len(self.opened()), 1)
+        self.choose('Ver o que mudou')
+        self.until(lambda: self.opened()[1:] == ["['--novidades']"])
+        self.tray.UPDATED.unlink()  # The person opened the Central.
+        self.until(lambda: self.item()['IconName'] == ('s', self.tray.ICON))
+
+    def test_automatic_update_that_fails_is_offered_and_not_repeated_at_once(self):
+        self.client.ask('RequestName', 'su', (self.tray.NOTICES, 4))
+        self.publish('3.81.0')
+        self.automatic('sys.exit(1)')
+        self.quick_start()
+        self.assertIn('3.81.0', self.notification()[4])
+        self.assertEqual(self.item()['IconName'], ('s', self.tray.ICON_NEW))
+        time.sleep(2.5)
+        self.assertEqual(len(self.opened()), 1)
+
+    def test_automatic_update_leaves_the_open_window_and_the_pause_alone(self):
+        self.publish('3.81.0')
+        self.automatic('')
+        with patch.dict(os.environ, self.environment):
+            self.tray.set_pause(7)
+        with open(self.tray.WINDOW_LOCK, 'a') as window:
+            self.quick_start()
+            time.sleep(2)
+            self.assertFalse(self.opened())
+            fcntl.flock(window, fcntl.LOCK_EX)
+            self.assertTrue(self.tray.held(self.tray.WINDOW_LOCK))
+            with patch.dict(os.environ, self.environment):
+                self.tray.set_pause(0)
+            time.sleep(2.5)
+            self.assertFalse(self.opened())
+        self.assertFalse(self.tray.held(self.tray.WINDOW_LOCK))
+        self.until(self.opened)
+
+    def test_notice_of_the_automatic_update_leads_to_what_changed(self):
+        self.client.ask('RequestName', 'su', (self.tray.NOTICES, 4))
+        for before, after, text in (('4.2.3', '4.2.4', 'se atualizou sozinha'), ('4.2.49', '4.3.0', 'versão 4.3.')):
+            process = subprocess.Popen([*self.tray.command(), '--atualizada', before, after], env=self.environment)
+            self.addCleanup(lambda process=process: (process.kill(), process.wait()))
+            notice = self.notification()
+            self.assertEqual(notice[3], 'Central Callas OS atualizada')
+            self.assertIn(text, notice[4])
+            self.tell('ActionInvoked', 'us', (7, 'changes'))
+            self.assertEqual(process.wait(5), 0)
+        self.until(lambda: self.opened() == ["(['--novidades'], None)"] * 2)
+
+    def whole_update(self, code, version='3.81.0'):
+        """The real window file, without a window, over a false installer."""
+        shutil.copy(ROOT / 'atualizador/callas-update-gui.py', self.app)
+        shutil.copy(ROOT / 'atualizador/callas-logs.py', self.app)
+        (self.app / 'callas-central-portable.py').write_text(
+            'import sys\nfrom pathlib import Path\nif sys.argv[1:] == ["--update-central"]:\n'
+            f'    if not {code}: Path(__file__).with_name("portable.json").write_text(\'{{"version": "{version}"}}\')\n'
+            f'    print("Central Callas OS {version} instalada para Teste." if not {code} else "Falhou"); sys.exit({code})\n'
+            'print("{}")\n')
+        return subprocess.run([sys.executable, str(self.app / 'callas-update-gui.py'), '--atualizar-sozinha'], env=self.environment,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_whole_update_without_a_window(self):
+        self.client.ask('RequestName', 'su', (self.tray.NOTICES, 4))
+        with patch.dict(os.environ, self.environment):
+            self.assertEqual(self.whole_update(0).returncode, self.tray.BUSY)  # Never without the choice of the person.
+            self.tray.set_automatic(True)
+        self.assertFalse(self.tray.updated())
+        done = self.whole_update(1)
+        self.assertEqual((done.returncode, self.tray.updated()), (1, {}), done.stderr)
+        with open(self.tray.UPDATE_LOCK, 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.whole_update(0).returncode, self.tray.BUSY)
+        done = self.whole_update(0)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.tray.updated(), {'de': '3.80.0', 'para': '3.81.0'})
+        self.assertIn('3.81.0', self.notification()[4])
+        records = [path.read_text() for path in self.root.rglob('*.log')]
+        self.assertEqual(sorted('Resultado: concluída' in text for text in records), [False, True])
+        self.assertTrue(all('Versão anterior: 3.80.0' in text for text in records))
+        self.assertEqual(self.whole_update(0).returncode, self.tray.BUSY)  # Nothing newer.
+        with patch.dict(os.environ, self.environment): self.tray.stop()
 
     def test_a_new_file_takes_over_and_the_panel_can_restart(self):
         process = self.start()
@@ -473,6 +575,18 @@ class SettingsPageTests(Folder):
             start.assert_not_called()
             gui.announce_version('3.82.0', True)
             self.assertEqual(start.call_args.args[1][-2:], ['--avisar', '3.82.0'])
+
+    def test_automatic_update_turns_on_the_icon_and_is_only_a_choice(self):
+        window = self.window()
+        window.settings()
+        page = window.active_page
+        self.assertFalse(page.automatic.isChecked())
+        QTest.mouseClick(page.automatic, Qt.LeftButton)
+        self.assertTrue(page.automatic.isChecked() and page.background.isChecked() and self.tray.automatic())
+        QTest.mouseClick(page.automatic, Qt.LeftButton)
+        self.assertFalse(page.automatic.isChecked() or self.tray.automatic())
+        self.assertTrue(page.background.isChecked())
+        self.assertTrue(any(found.title == 'Atualizar a Central automaticamente' for found in window.findings()))
 
     def test_failure_to_save_is_said_and_the_switch_tells_the_truth(self):
         window = self.window()

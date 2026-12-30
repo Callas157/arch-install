@@ -26,8 +26,11 @@ DATA = Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share')
 RUNTIME = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
 SETTINGS = STATE / 'configuracoes.json'
 ANNOUNCED = STATE / 'versao-avisada'
+UPDATED = STATE / 'atualizada-sozinha'  # The Central updated by itself and the person has not opened it since.
 AUTOSTART = CONFIG / 'autostart/io.github.Callas157.Central.Bandeja.desktop'
 LOCK = RUNTIME / 'callas-bandeja.lock'
+WINDOW_LOCK = RUNTIME / 'callas-update-gui.lock'  # Held by the open window.
+UPDATE_LOCK = RUNTIME / 'callas-atualizacao.lock'  # Held by the update made without a window.
 PORTABLE = HERE / 'portable.json'
 RELEASE = Path('/etc/callas-os/release.json')
 SYSTEM, COPY = Path('/usr/local/lib/callas-update'), DATA / 'callas-os/central'  # See central_copy() in the window.
@@ -37,7 +40,9 @@ PUBLISHED = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/program
 INTERVAL = 60
 PAUSE_DAYS = 1, 396  # Shortest and longest pause: up to the end of the same month of the next year.
 CENTRAL_PAUSE, SYSTEM_PAUSE = 'pausa_ate', 'sistema_pausado_ate'
-ICON, ICON_NEW = 'callas-central-bandeja', 'callas-central-bandeja-nova'
+RETRY = 60 * 60  # After an automatic update that failed.
+BUSY = 4  # Answer of the automatic update when there was nothing for it to do now.
+ICON, ICON_NEW, ICON_UPDATED = 'callas-central-bandeja', 'callas-central-bandeja-nova', 'callas-central-bandeja-atualizada'
 ITEM, MENU = '/StatusNotifierItem', '/MenuBar'
 WATCHER = 'org.kde.StatusNotifierWatcher'
 NOTICES, NOTICES_PATH = 'org.freedesktop.Notifications', '/org/freedesktop/Notifications'
@@ -115,6 +120,39 @@ def set_start_with_system(enabled):
     atomic(AUTOSTART, '[Desktop Entry]\nType=Application\nName=Central Callas OS\n'
            'Comment=Ícone da Central ao lado do relógio\n'
            f'Exec={program}\nIcon=callas-update\nTerminal=false\nOnlyShowIn=KDE;\nX-KDE-autostart-phase=2\n')
+
+
+def automatic():
+    return read_json(SETTINGS).get('atualizar_sozinha') is True
+
+
+def set_automatic(enabled):
+    """With the window closed, it is the icon beside the clock that updates: one choice turns on the other."""
+    settings = {**read_json(SETTINGS), 'atualizar_sozinha': bool(enabled)}
+    if enabled:
+        settings['segundo_plano'] = True
+    atomic(SETTINGS, json.dumps(settings) + '\n')
+
+
+def updated():
+    """{'de': version, 'para': version} of an automatic update not seen yet, or {}."""
+    mark = read_json(UPDATED)
+    return mark if all(isinstance(mark.get(name), str) and mark[name] for name in ('de', 'para')) else {}
+
+
+def mark_updated(before, after):
+    # Two updates before the person looks: tell from the first one.
+    atomic(UPDATED, json.dumps({'de': updated().get('de', before), 'para': after}) + '\n')
+
+
+def held(path):
+    """Whether some process holds this lock. Only looks: taking it, even for a moment, could stop its owner."""
+    try:
+        number = os.stat(path).st_ino
+        locks = Path('/proc/locks').read_text(encoding='ascii')
+    except (OSError, UnicodeError):
+        return False
+    return bool(re.search(rf'(?m)^\d+: FLOCK .*:{number} ', locks))
 
 
 def paused_until(what=CENTRAL_PAUSE):
@@ -214,8 +252,13 @@ def claim_notice(version):
 # The shield of the Central in one colour. Plasma paints it with the colour of the panel,
 # so it is white on a dark panel and dark on a light one.
 
-def drawing(new=False):
-    dot = '<circle class="ColorScheme-Highlight" fill="currentColor" cx="55" cy="54" r="11"/>' if new else ''
+DOTS = {ICON: '',
+        ICON_NEW: '<circle class="ColorScheme-Highlight" fill="currentColor" cx="55" cy="54" r="11"/>',
+        # Always green, whatever the colours of the person are: blue waits for you, green is already done.
+        ICON_UPDATED: '<circle fill="#3ddc84" cx="55" cy="54" r="11"/>'}
+
+
+def drawing(name=ICON):
     return ('<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="-4 -4 72 72">'
             '<defs><style type="text/css" id="current-color-scheme">.ColorScheme-Text{color:#fcfcfc;}'
             '.ColorScheme-Highlight{color:#57cff4;}</style></defs>'
@@ -223,19 +266,19 @@ def drawing(new=False):
             '<path d="M58 10 32 2 6 10V31C6 46 17 56.500 32 62 43 58 51.700 51.300 55.700 42.500L46.500 '
             '38.500C43.800 44.500 39.200 48.900 32 52 21.500 47.500 15.500 40.500 15.500 31V17L32 12 48.500 '
             '17V24L58 20Z"/>'
-            '<path d="M32.500 18.500 42 31.500 32.500 44.500 23 31.500Z"/></g>' + dot + '</svg>\n')
+            '<path d="M32.500 18.500 42 31.500 32.500 44.500 23 31.500Z"/></g>' + DOTS[name] + '</svg>\n')
 
 
 def write_icons():
     changed = False
-    for name, new in ((ICON, False), (ICON_NEW, True)):
+    for name in DOTS:
         path = DATA / 'icons/hicolor/scalable/status' / f'{name}.svg'
         try:
-            same = path.read_text(encoding='utf-8') == drawing(new)
+            same = path.read_text(encoding='utf-8') == drawing(name)
         except (OSError, UnicodeError):
             same = False
         if not same:
-            atomic(path, drawing(new))
+            atomic(path, drawing(name))
             changed = True
     return changed
 
@@ -243,8 +286,8 @@ def write_icons():
 def remove():
     """Used when the Central is uninstalled."""
     stop()
-    for path in (AUTOSTART, SETTINGS, ANNOUNCED, *(DATA / 'icons/hicolor/scalable/status' / f'{name}.svg'
-                                        for name in (ICON, ICON_NEW))):
+    for path in (AUTOSTART, SETTINGS, ANNOUNCED, UPDATED,
+                 *(DATA / 'icons/hicolor/scalable/status' / f'{name}.svg' for name in DOTS)):
         path.unlink(missing_ok=True)
 
 
@@ -478,6 +521,8 @@ class Tray:
         self.running = True
         self.notice_request = self.notice = None  # Question to the notification service and the notice it made.
         self.silent_until = 0
+        self.updating = None  # The automatic update that this icon started, and its version.
+        self.failed = '', 0  # Version that could not be installed alone, and when to try again.
         self.shown = self.offer()  # What the panel was last told to show.
 
     @staticmethod
@@ -494,7 +539,10 @@ class Tray:
         current, unfinished = installed()
         if unfinished:
             return self.published
-        return self.published if newer(self.published, current) and not paused_until() else ''
+        if not newer(self.published, current) or paused_until():
+            return ''
+        # What will be installed alone is told when it is ready, not before.
+        return '' if automatic() and self.failed[0] != self.published else self.published
 
     @staticmethod
     def new_name(version):
@@ -503,12 +551,14 @@ class Tray:
 
     def item(self):
         new = self.new_version()
-        text = f'{self.new_name(new)} disponível' if new else 'Clique para abrir'
+        done = updated()
+        text = (f'Atualizada para a versão {public_name(done["para"])}' if done else
+                f'{self.new_name(new)} disponível' if new else 'Clique para abrir')
         empty = ('a(iiay)', [])
         return {
             'Category': ('s', 'Hardware'), 'Id': ('s', 'callas-central'), 'Title': ('s', place_name()),
             'Status': ('s', 'Active'), 'WindowId': ('i', 0), 'IconThemePath': ('s', ''),
-            'IconName': ('s', ICON_NEW if new else ICON), 'IconPixmap': empty,
+            'IconName': ('s', ICON_UPDATED if done else ICON_NEW if new else ICON), 'IconPixmap': empty,
             'OverlayIconName': ('s', ''), 'OverlayIconPixmap': empty,
             'AttentionIconName': ('s', ''), 'AttentionIconPixmap': empty, 'AttentionMovieName': ('s', ''),
             'ToolTip': ('(sa(iiay)ss)', ('', [], 'Central Callas OS', text)),
@@ -518,13 +568,14 @@ class Tray:
     def entries(self):
         new = self.new_version()
         return {1: ('Abrir a Central', 'activate'),
-                **({2: ('Atualizar a Central' if self.new_name(new) == 'Nova atualização' else
-                        f'Atualizar para a versão {public_name(new)}', 'update')} if new else {}),
+                **({6: ('Ver o que mudou', 'changes')} if updated() else {}),
+                **({2: ('Ver a nova atualização' if self.new_name(new) == 'Nova atualização' else
+                        f'Ver a nova versão {public_name(new)}', 'update')} if new else {}),
                 3: ('Configurações', 'settings'), 4: ('', None), 5: ('Sair', 'quit')}
 
     def offer(self):
-        """The line that offers a new version; the blue mark goes with it. None when there is nothing to offer."""
-        return self.entries().get(2)
+        """The lines about versions; the marks of the icon go with them."""
+        return self.entries().get(2), updated()
 
     def properties(self, number):
         if number == 0:
@@ -565,14 +616,14 @@ class Tray:
                            if key not in ('XDG_ACTIVATION_TOKEN', 'DESKTOP_STARTUP_ID')}
             if token:
                 environment['XDG_ACTIVATION_TOKEN'] = token
-            option = {'settings': ['--configuracoes'], 'update': ['--atualizar']}.get(action, [])
+            option = {'settings': ['--configuracoes'], 'update': ['--atualizar'], 'changes': ['--novidades']}.get(action, [])
             self.children.append(subprocess.Popen(
                 [sys.executable, str(GUI), *option], env=environment, start_new_session=True,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
 
     def event(self, number, kind):
         # The offer may have left while the menu was open: the Central opens and says that it is up to date.
-        action = 'update' if number == 2 else self.entries().get(number, ('', None))[1]
+        action = {2: 'update', 6: 'changes'}.get(number) or self.entries().get(number, ('', None))[1]
         if kind == 'clicked' and action:
             self.act(action)
 
@@ -583,16 +634,28 @@ class Tray:
 
     def announce(self):
         version = self.new_version()
-        if (newer(version, installed()[0]) and not paused_until() and time.monotonic() >= self.silent_until and claim_notice(version)):
+        if (version and newer(version, installed()[0]) and not paused_until() and time.monotonic() >= self.silent_until and claim_notice(version)):
             self.notify(version)
+
+    def notify_updated(self, before, after):
+        same = public_name(before) == public_name(after)
+        self.send_notice('Central Callas OS atualizada',
+                         'Ela se atualizou sozinha. Veja o que mudou.' if same else
+                         f'Ela foi sozinha para a versão {public_name(after)}. Veja o que mudou.',
+                         'changes', 'Ver o que mudou')
+        self.offering = False
 
     def notify(self, version):
         same = self.new_name(version) == 'Nova atualização'
+        self.send_notice('Nova atualização da Central Callas OS' if same else 'Nova versão da Central Callas OS',
+                         'Há novidades para a sua Central.' if same else f'A versão {public_name(version)} já está disponível.',
+                         'update', 'Ver novidades')
+        self.offering = True
+
+    def send_notice(self, title, text, action, label):
         self.notice_request = self.bus.send(
             1, 'susssasa{sv}i',
-            ('Central Callas OS', 0, 'callas-update',
-             'Nova atualização da Central Callas OS' if same else 'Nova versão da Central Callas OS',
-             'Há novidades para a sua Central.' if same else f'A versão {public_name(version)} já está disponível.', ['default', 'Abrir a Central', 'update', 'Atualizar'],
+            ('Central Callas OS', 0, 'callas-update', title, text, ['default', 'Abrir a Central', action, label],
              {'desktop-entry': ('s', 'io.github.Callas157.AtualizadorDoSistema'), 'urgency': ('y', 1)}, -1),
             path=NOTICES_PATH, interface=NOTICES, member='Notify', destination=NOTICES)
 
@@ -604,7 +667,8 @@ class Tray:
             if message['kind'] == 2:
                 self.notice = body[0]
                 return False
-            ANNOUNCED.unlink(missing_ok=True)  # Nobody showed it: try again later.
+            if self.offering:
+                ANNOUNCED.unlink(missing_ok=True)  # Nobody showed it: try again later.
             return True
         if (message['kind'] != 4 or message['interface'] != NOTICES or len(body) < 2
                 or self.notice is None or body[0] != self.notice):
@@ -613,7 +677,7 @@ class Tray:
             self.token = body[1]
         elif member == 'ActionInvoked':
             self.notice = None
-            self.act('update' if body[1] == 'update' else 'activate')
+            self.act(body[1] if body[1] in ('update', 'changes') else 'activate')
             return True
         elif member == 'NotificationClosed' and body[1] != 1:  # 1: it left the screen, but stays in the KDE history.
             self.notice = None
@@ -692,8 +756,33 @@ class Tray:
         except OSError:
             self.query = None
 
+    def update_alone(self):
+        """Install the new version without a window. The open one does it by itself, and comes back on the screen."""
+        current, unfinished = installed()
+        if (self.updating is not None or not automatic() or unfinished or paused_until() or not newer(self.published, current)
+                or (self.failed[0] == self.published and time.monotonic() < self.failed[1])
+                or held(WINDOW_LOCK) or held(UPDATE_LOCK)):
+            return
+        try:
+            self.updating = self.published, subprocess.Popen(
+                [sys.executable, str(GUI), '--atualizar-sozinha'], start_new_session=True,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            self.update_failed(self.published)
+
+    def update_failed(self, version):
+        self.failed = version, time.monotonic() + RETRY
+        self.follow()
+        self.announce()  # From here on, it is offered as if it were not automatic.
+
     def finish_children(self):
         self.children = [child for child in self.children if child.poll() is None]
+        if self.updating is not None and self.updating[1].poll() is not None:
+            (version, child), self.updating = self.updating, None
+            if child.returncode not in (0, BUSY):
+                self.update_failed(version)
+            else:
+                self.follow()
         if self.query is not None and self.query.poll() is not None:
             query, self.query = self.query, None
             with query.stdout:
@@ -709,10 +798,12 @@ class Tray:
                 self.ask(PUBLISHED.format(self.asked), 1024)
             else:
                 self.announce()
+                self.update_alone()
             return
         self.commit, self.published = self.asked, text.strip()
         self.follow()
         self.announce()
+        self.update_alone()
 
     def renew(self):
         """The Central opened, perhaps after an update: follow the new file and look again."""
@@ -761,11 +852,15 @@ class Tray:
                 self.check()
 
 
-def show_notice(version):
-    """Notice asked by the open window. It waits for the click for some minutes and ends."""
+def show_notice(version, before=None):
+    """Notice asked by the open window, or by the end of an automatic update, which knows the version from before.
+    It waits for the click for some minutes and ends."""
     tray = Tray(Bus())
     tray.follow_notices()
-    tray.notify(version)
+    if before is None:
+        tray.notify(version)
+    else:
+        tray.notify_updated(before, version)
     end = time.monotonic() + 10 * 60
     while (left := end - time.monotonic()) > 0:
         if select.select([tray.bus.link], [], [], left)[0]:
@@ -780,6 +875,12 @@ def main(arguments):
             show_notice(arguments[1])
         except (ConnectionError, TimeoutError, FileNotFoundError):
             ANNOUNCED.unlink(missing_ok=True)
+        return 0
+    if len(arguments) == 3 and arguments[0] == '--atualizada':
+        try:
+            show_notice(arguments[2], arguments[1])
+        except (ConnectionError, TimeoutError, FileNotFoundError):
+            pass  # The green mark and the history still tell it.
         return 0
     if arguments == ['--remover']:
         remove()

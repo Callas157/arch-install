@@ -120,13 +120,21 @@ class VersionNoticeTests(unittest.TestCase):
             self.assertLessEqual(abs(centre.x() - window.frame.width() // 2), 2)
             self.assertLessEqual(abs(centre.y() - window.frame.height() // 2), 2)
 
-    def test_click_on_the_new_version_updates_and_opens_the_history(self):
+    def test_button_below_the_news_updates_and_opens_the_history(self):
         for module in (gui, portable_gui):
             window = self.window(module)
             window.show_published('3.51.0')
             with patch.object(module, 'action_command', return_value=[shutil.which('sleep'), '30']) as command, \
                     patch.object(module, 'package_state', return_value=None):
-                window.update_button.click()
+                with patch.object(module.QProcess, 'start'):
+                    window.update_button.click()
+                command.assert_not_called()  # First, what the version brings.
+                self.assertIsNone(window.process)
+                self.assertIs(window.pages.currentWidget(), window.activity_page)
+                self.assertIs(window.operation_views.currentWidget(), window.preview)
+                self.assertTrue(window.preview.install.isVisible())
+                window.preview.install.click()
+                self.assertEqual(window.update_button.text(), 'Atualizando…')
                 self.assertEqual([call.args[0] for call in command.call_args_list], ['central'])
                 self.assertIs(window.pages.currentWidget(), window.activity_page)
                 self.assertFalse(window.notice.isVisible())
@@ -226,23 +234,23 @@ class VersionNoticeTests(unittest.TestCase):
         window.show_published('3.51.0')
         with patch.object(window, 'start') as start:
             with patch.object(window, 'page_busy', return_value=True):
-                window.update_now(); window.update_now()
+                window.install_update(); window.install_update()
                 QTest.qWait(400)
                 start.assert_not_called()
             self.assertTrue(wait_for(lambda: start.called, 2000))
             QTest.qWait(400)
             start.assert_called_once_with('central', stay=True)
         with patch.object(window, 'programs_busy', return_value=True):
-            window.update_now()
+            window.install_update()
         self.assertIsNone(window.process)
         self.assertEqual(window.notice.title.text(), 'Uma coisa de cada vez')
 
-    def test_icon_updates_as_soon_as_the_version_is_known(self):
+    def test_icon_shows_the_news_as_soon_as_the_version_is_known(self):
         self.assertEqual(gui.WINDOW_OPTIONS['--atualizar'], 'update')
         with tempfile.TemporaryDirectory() as temporary:
             fake = Path(temporary) / 'curl'
             original = gui.QProcess.start
-            for script, started, title in (('echo 3.51.0', 1, None), ('echo 3.50.0', 0, 'Central atualizada'),
+            for script, news, title in (('echo 3.51.0', 1, None), ('echo 3.50.0', 0, 'Central atualizada'),
                                            ('exit 6', 0, 'Não consegui verificar')):
                 fake.write_text('#!/bin/sh\n' + script + '\n'); fake.chmod(0o755)
                 window = self.window()
@@ -252,10 +260,136 @@ class VersionNoticeTests(unittest.TestCase):
                     window.check_version()  # The one made when the window opens.
                     window.update_now()
                     self.assertTrue(wait_for(lambda: window.version_query is None, 5000))
-                self.assertEqual(window.start.call_count, started)
+                window.start.assert_not_called()
+                self.assertEqual(window.operation_views.currentWidget() is window.preview, bool(news))
                 self.assertEqual(window.notice.isVisible(), bool(title))
                 if title: self.assertEqual(window.notice.title.text(), title)
                 self.assertFalse(window.update_wanted)
+
+    CHANGES = ('# Histórico\n\n## 3.52.0 — 2026-12-30\n\n- **Botão novo**: Abre a lista. Com mais detalhe.\n\n'
+               '## 3.51.0 — 2026-12-29\n\n- **Som corrigido**: Não falha mais.\n\n## 3.50.0 — 2026-12-28\n\n- **Já instalado**: Antigo.\n')
+
+    def answering(self, module, temporary, version, notes):
+        """A false curl with the commit, the version and the list of changes."""
+        fake, commit = Path(temporary) / 'curl', version.replace('.', '').rjust(40, 'a')
+        (Path(temporary) / 'notes').write_text(notes, encoding='utf-8')
+        fake.write_text(f'''#!/bin/sh
+for url; do :; done
+case "$url" in
+  *info/refs*) printf '003d{commit} refs/heads/main\\n0000';;
+  */{commit}/*VERSION) echo {version};;
+  */{commit}/*CHANGELOG.md) [ -s "{temporary}/notes" ] || exit 6; cat "{temporary}/notes";;
+  *) exit 22;;
+esac
+''')
+        fake.chmod(0o755)
+        original = module.QProcess.start
+        return patch.object(module.QProcess, 'start', lambda process, program, arguments: original(
+            process, str(fake) if program == 'curl' else program, arguments))
+
+    def test_news_tell_everything_since_the_installed_version(self):
+        for module in (gui, portable_gui):
+            window = self.window(module)
+            with tempfile.TemporaryDirectory() as temporary, self.answering(module, temporary, '3.52.0', self.CHANGES):
+                window.update_now()  # From the icon, with the Central closed until now.
+                self.assertTrue(wait_for(lambda: window.preview.explained, 5000))
+            self.assertEqual([section['heading'] for section in window.preview.explained], ['Versão 3.52.0', 'Versão 3.51.0'])
+            self.assertEqual(window.preview.explained[0]['items'][0]['title'], 'Botão novo')
+            self.assertIn('Você está na versão 3.50.0', window.preview.status.text())
+            self.assertIsNone(window.process)
+            self.assertEqual(window.history_list.currentItem().data(Qt.UserRole), module.NEWS)
+
+    def test_news_without_internet_still_allow_the_update_and_come_back(self):
+        window = self.window()
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.answering(gui, temporary, '3.52.0', ''):
+                window.update_now()
+                self.assertTrue(wait_for(lambda: 'Não consegui' in window.preview.reading.text(), 5000))
+            self.assertTrue(window.preview.install.isEnabled())
+            with self.answering(gui, temporary, '3.52.0', self.CHANGES):
+                window.version_timer.timeout.emit()
+                self.assertTrue(wait_for(lambda: window.preview.explained, 5000))
+
+    def automatic(self, module):
+        change = patch.object(module, 'TRAY_HELPER', ROOT / 'central/callas-bandeja.py'); change.start(); self.addCleanup(change.stop)
+        tray = module.load_tray()
+        for path in (tray.ANNOUNCED, tray.SETTINGS, tray.UPDATED):
+            self.assertTrue(path.is_relative_to(STATE.name)); path.unlink(missing_ok=True)
+            self.addCleanup(path.unlink, missing_ok=True)
+        tray.set_automatic(True)
+        for name in ('start_tray', 'announce_version'):
+            change = patch.object(module, name); change.start(); self.addCleanup(change.stop)
+        return tray
+
+    def test_automatic_update_keeps_the_person_in_the_page_and_reopens(self):
+        for module in (gui, portable_gui):
+            tray = self.automatic(module)
+            window = self.window(module); window.open_area('Atualizar')
+            place = window.current_place()
+            with tempfile.TemporaryDirectory() as temporary, self.answering(module, temporary, '3.52.0', self.CHANGES), \
+                    patch.object(module, 'action_command', return_value=[shutil.which('sleep'), '0.3']), \
+                    patch.object(module, 'package_state', return_value=None), patch.object(module, 'write_log', return_value=True), \
+                    patch.object(module.QProcess, 'startDetached') as notice, patch.dict(os.environ):
+                window.version_timer.timeout.emit()
+                self.assertTrue(wait_for(lambda: window.process is not None, 5000))
+                self.assertEqual(window.current_place(), place)
+                self.assertIs(window.pages.currentWidget(), window.home_page)
+                window.version_before = '3.50.0'
+                module.installed_version.return_value = '3.52.0'
+                self.assertTrue(wait_for(lambda: window.relaunch, 5000))
+                self.assertEqual(json.loads(os.environ[module.REOPENED_AT]), place)
+            self.assertEqual(notice.call_args.args[1][-3:], ['--atualizada', '3.50.0', '3.52.0'])
+            module.announce_version.assert_not_called()
+            self.assertEqual(tray.updated(), {'de': '3.50.0', 'para': '3.52.0'})
+            after = self.window(module)
+            self.assertTrue(after.seen())
+            self.assertFalse(tray.updated() or after.seen())
+
+    def test_automatic_update_that_fails_waits_and_is_offered(self):
+        self.automatic(gui)
+        window = self.window()
+        with tempfile.TemporaryDirectory() as temporary, self.answering(gui, temporary, '3.52.0', self.CHANGES), \
+                patch.object(gui, 'action_command', return_value=[shutil.which('false')]) as command, \
+                patch.object(gui, 'package_state', return_value=None), patch.object(gui, 'write_log', return_value=True):
+            for _ in range(2):
+                window.version_timer.timeout.emit()
+                self.assertTrue(wait_for(lambda: window.version_query is None and window.process is None, 5000))
+                self.assertTrue(wait_for(lambda: window.live_state == 'failed', 5000))
+            command.assert_called_once()
+        self.assertIs(window.pages.currentWidget(), window.home_page)
+        self.assertFalse(window.notice.isVisible())
+        self.assertEqual((window.update_button.text(), window.update_button.isEnabled()), ('Nova versão 3.52.0', True))
+        gui.announce_version.assert_called_once_with('3.52.0', True)
+
+    def test_automatic_update_of_system_parts_never_asks_for_the_password(self):
+        tray = self.automatic(gui)
+        runtime = tempfile.TemporaryDirectory(); self.addCleanup(runtime.cleanup)
+        done = Mock(side_effect=[Mock(returncode=gui.NEEDS_SYSTEM, stdout=b''), Mock(returncode=0, stdout=b'')])
+        with patch.object(tray, 'UPDATE_LOCK', Path(runtime.name) / 'a'), patch.object(tray, 'WINDOW_LOCK', Path(runtime.name) / 'b'), \
+                patch.object(gui, 'load_tray', return_value=tray), patch.object(tray, 'tell_window') as window, \
+                patch.object(gui.os, 'geteuid', return_value=1000), patch.object(gui, 'unfinished_update', return_value=False), \
+                patch.object(gui, 'installed_version', side_effect=['3.50.0', '3.52.0']), patch.object(gui, 'write_log') as log, \
+                patch.object(gui.subprocess, 'run', done), patch.object(gui.subprocess, 'Popen') as popen:
+            self.assertEqual(gui.update_alone(), 0)
+        self.assertEqual(done.call_args.args[0], ['/usr/bin/sudo', '-n', '--', str(gui.RELEASE_HELPER)])
+        log.assert_not_called()  # Callas OS Update keeps its own record.
+        window.assert_called_once_with('updated')
+        self.assertEqual(popen.call_args.args[0][-3:], ['--atualizada', '3.50.0', '3.52.0'])
+        self.assertEqual(tray.updated(), {'de': '3.50.0', 'para': '3.52.0'})
+
+    def test_automatic_update_waits_for_other_work_and_for_the_pause(self):
+        tray = self.automatic(gui)
+        window = self.window()
+        window.show_published('3.52.0')
+        with patch.object(window, 'start') as start:
+            with patch.object(window, 'operation_busy', return_value=True): window.update_by_itself()
+            window.tell('Pergunta', ''); window.update_by_itself(); window.notice.hide()
+            with patch.object(gui, 'unfinished_update', return_value=True): window.update_by_itself()
+            tray.set_pause(7); window.follow_pause(); window.update_by_itself()
+            start.assert_not_called()
+            tray.set_pause(0); window.follow_pause(); window.show_published('3.52.0')
+            window.update_by_itself()
+            start.assert_called_once_with('central', stay=True, alone=True)
 
     def test_check_uses_the_published_file_and_offline_stays_silent(self):
         with tempfile.TemporaryDirectory() as temporary:

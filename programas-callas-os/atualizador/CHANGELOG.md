@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.2.21 — 2026-12-30
+
+- **Novidades antes de atualizar**: o botão de versão nova agora abre o Histórico mostrando o que vai mudar. A atualização só começa quando você clicar em Atualizar agora, logo abaixo da lista. O aviso do KDE e o menu do ícone levam ao mesmo lugar.
+- **Atualização automática**: ligue a opção Atualizar sozinha, ao lado do botão, ou em Configurações, e a Central baixa e instala sozinha cada versão nova. Fechada, ela se atualiza em segundo plano, sem abrir a janela. Aberta, reinicia e volta na mesma página. A opção vem desligada e, ao ligar, liga também o segundo plano.
+- **Bolinha verde na bandeja**: indica que a Central se atualizou sozinha, junto com um aviso do KDE. Ela some quando você abre a Central, que já mostra o que mudou. A bolinha azul continua para versão nova esperando você.
+
 ## 4.2.20 — 2026-12-30
 
 - **Ligar pela rede no automático**: com o controle pelo celular ativo, a Central prepara a placa de rede sozinha e confere a cada vez que o computador liga. Se algo desfizer a configuração, ela refaz.
