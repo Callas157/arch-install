@@ -799,11 +799,30 @@ class PageTests(unittest.TestCase):
                 plates = window.cover.plates
                 self.assertLess(max(plate.width() for plate in plates), window.width() / 2)
                 next(tile for tile in plates if tile.text() == 'Monitores e janelas').click()
+                self.assertIs(window.home_page.currentWidget(), window.areas[gui.DESK_AREA])
                 for title, kind in (('Janelas', gui.WindowsPage), ('Monitores', gui.MonitorDialog)):
-                    next(b for b in window.active_page.findChildren(gui.QPushButton) if b.text() == title).click()
+                    next(tile for tile in window.buttons if tile.text() == title).click()
                     APP.processEvents()
-                    self.assertIsInstance(window.active_page, kind)
+                    self.assertEqual(window.open_panel, kind.__name__)
+                    self.assertTrue(window.panels[window.open_panel].isVisible())
                 window.close(); window.deleteLater()
+
+    def test_nothing_is_cut_and_the_formats_stay_in_one_line(self):
+        for auto in ((), ('DP-3', 'HDMI-A-1')):
+            page = self.page(auto=auto)
+            for width in (640, 860, 1099, 1100, 1180):
+                page.resize(width, 500); page.show(); APP.processEvents()
+                with self.subTest(width=width, auto=auto):
+                    self.assertLessEqual(page.scroll.widget().minimumSizeHint().width(), page.scroll.viewport().width())
+                    self.assertEqual(page.columns, 2 if width >= 1100 else 1)
+            page.close()
+
+    def test_coming_back_reads_the_open_windows_again(self):
+        page = self.page()
+        with patch.object(page, 'refresh') as refresh:
+            page.show(); refresh.assert_not_called()
+            page.hide(); page.show(); refresh.assert_called_once_with()
+        page.close()
 
     def choice(self, page, name):
         return next(c for c in page.findChildren(gui.PlaceChoice) if c.accessibleName() == 'Onde abre: ' + name)

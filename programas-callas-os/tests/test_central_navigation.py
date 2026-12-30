@@ -107,14 +107,14 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual([tool[0] for heading, tools in groups if heading in window.areas for tool in tools],
                                  [tile.text() for tile in window.buttons])
                 self.assertTrue(all(tool[2] and callable(tool[3]) for _heading, tools in groups for tool in tools))
-                self.assertEqual([len(tools) for _heading, tools in groups], [2, 2, 4] if portable else [2, 2, 6])
+                self.assertEqual([len(tools) for _heading, tools in groups], [2, 2, 2, 4] if portable else [2, 2, 2, 6])
 
     def test_each_plate_opens_its_area_and_back_returns_to_the_first_screen(self):
         for portable in (False, True):
             with patch.object(gui, 'PORTABLE', portable), patch.object(gui, 'portable_platform', return_value={'name': 'Bazzite'}), \
                     patch.object(gui.MonitorDialog, 'detect'), patch.object(gui.AppearancePage, 'run'):
                 window = gui.Window(); window.show()
-                kinds = {'Programas': gui.NativeAppsDialog, 'Aparência': gui.AppearancePage, 'Monitores e janelas': gui.MonitorDialog}
+                kinds = {'Programas': gui.NativeAppsDialog, 'Aparência': gui.AppearancePage}
                 for plate in window.cover.plates:
                     with self.subTest(plate=plate.text(), portable=portable):
                         plate.click(); APP.processEvents()
@@ -129,7 +129,7 @@ class NavigationTests(unittest.TestCase):
         window = gui.Window(); window.show()
         for leave in (lambda: QTest.keyClick(window, gui.Qt.Key_Escape), lambda: QTest.mouseClick(window.areas['Limpeza e manutenção'], gui.Qt.BackButton)):
             window.open_area('Limpeza e manutenção')
-            window.open_page(gui.WindowsPage); window.active_page.reject()
+            window.open_page(gui.SettingsPage); window.active_page.reject()
             self.assertIs(window.home_page.currentWidget(), window.areas['Limpeza e manutenção'])
             leave()
             self.assertIs(window.home_page.currentWidget(), window.cover)
@@ -791,7 +791,7 @@ class NavigationTests(unittest.TestCase):
     def test_submenus_share_one_window_and_back_returns_home(self):
         window = gui.Window(); window.show()
         with patch.object(gui.QDialog, 'exec'), patch.object(gui.QTimer, 'singleShot'), patch.object(gui.MonitorDialog, 'detect'):
-            for open_page in (lambda: window.open_page(gui.WindowsPage), window.uninstall_apps, window.monitors):
+            for open_page in (lambda: window.open_page(gui.SettingsPage), window.uninstall_apps):
                 open_page(); APP.processEvents()
                 page = window.pages.currentWidget()
                 self.assertIsNot(page, window.home_page)
@@ -799,6 +799,30 @@ class NavigationTests(unittest.TestCase):
                 self.assertIs(page.window(), window)
                 self.assertEqual([w for w in APP.topLevelWidgets() if w.isVisible()], [window])
                 page.reject(); self.assertIs(window.pages.currentWidget(), window.home_page)
+
+    def test_monitors_and_windows_open_below_and_only_a_change_holds_the_rest(self):
+        with patch.object(gui.MonitorDialog, 'detect'), patch.object(gui.WindowsPage, 'refresh'):
+            window = gui.Window(); window.show(); window.monitors(); APP.processEvents()
+            area = window.areas[gui.DESK_AREA]
+            self.assertIs(window.home_page.currentWidget(), area)
+            page = window.panels['MonitorDialog']
+            self.assertTrue(page.isVisible() and area.results.isVisible())
+            with patch.object(gui.QProcess, 'start'):
+                page.execute(['--list-json'], lambda *_: None)
+                self.assertEqual(window.panel_busy(), ''); page.worker = None
+                page.execute(['--set-primary', 'DP-1'], lambda *_: None)
+            self.assertTrue(window.panel_busy())
+            # Another tool can be seen meanwhile, and what is being applied is not thrown away.
+            window.show_panel(gui.WindowsPage); window.monitors()
+            self.assertIs(window.panels['MonitorDialog'], page)
+            page.worker = None; self.assertEqual(window.panel_busy(), '')
+            page.accept_button.show(); page.accept_button.setEnabled(True); page.accept_button.setFocus()
+            QTest.keyClick(page.accept_button, gui.Qt.Key_Escape)
+            self.assertIs(window.home_page.currentWidget(), window.cover)
+            window.open_area(gui.DESK_AREA); self.assertTrue(area.results.isHidden())  # No empty frame.
+            for old in ('MonitorDialog', 'WindowsPage'):  # As the Central wrote it up to 4.2.4.
+                window.show_cover(); window.return_to(json.dumps({'page': old, 'category': 'home'}))
+                self.assertEqual(window.open_panel, old)
 
     def test_programs_tab_opens_catalog_directly_and_cards_reflow(self):
         window = gui.Window(); window.show()

@@ -255,8 +255,14 @@ class PageTests(unittest.TestCase):
         self.assertIn('Galaxy A32', texts); self.assertIn('Conectado agora', texts)
 
     def test_it_is_a_side_of_monitores_e_janelas(self):
-        titles = [button.text() for button in self.page.findChildren(gui.QPushButton) if button.objectName() == 'filter']
-        self.assertEqual(titles, ['Monitores', 'Janelas', 'Celular'])
+        with patch.object(gui.NativeAppsDialog, 'refresh'):
+            window = gui.Window(); self.addCleanup(window.deleteLater)
+            window.show(); window.open_area(gui.DESK_AREA)
+            self.assertEqual([tile.text() for tile in window.buttons if tile.area == gui.DESK_AREA], ['Monitores', 'Janelas', 'Celular'])
+            window.show_panel(gui.RemotePage); self.wait()
+            self.assertTrue(window.panels['RemotePage'].isVisible())
+            self.assertEqual(window.current_place(), {'area': gui.DESK_AREA, 'panel': 'RemotePage'})
+            window.close()
 
 
 if __name__ == '__main__':

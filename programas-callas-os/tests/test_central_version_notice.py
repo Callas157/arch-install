@@ -164,7 +164,7 @@ class VersionNoticeTests(unittest.TestCase):
                       programs(shown='installed', search='steam'), lambda window: window.open_updates(),
                       lambda window: window.show_panel(type(window).__init__.__globals__['SystemUpdatePanel']), settings, uninstall,
                       lambda window: window.navigate('appearance'), lambda window: window.monitors(),
-                      lambda window: window.open_page(type(window).__init__.__globals__['WindowsPage']),
+                      lambda window: window.show_panel(type(window).__init__.__globals__['WindowsPage']),
                       lambda window: window.show_panel(type(window).__init__.__globals__['GamesPage'])]
         for module in (gui, portable_gui):
             pages = everywhere + ([lambda window: window.open_area(gui.VIDEO_AREA), lambda window: window.show_panel(gui.KernelDialog),

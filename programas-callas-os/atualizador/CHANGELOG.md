@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 4.2.7 — 2026-12-29
+
+- **Monitores e janelas de cara nova**: a área agora é igual a Kernel e Driver de vídeo e a Limpeza e manutenção. São três botões no topo, Monitores, Janelas e Celular, e cada um abre no painel de baixo.
+- **Monitores**: as telas ficam em destaque, e o que acompanha a tela principal virou três opções de ligar e desligar.
+- **Janelas em quadros**: quem organiza as janelas, os formatos e onde cada programa abre ficam lado a lado em janela grande, com um resumo do que está em uso em cima.
+- **Celular em quadros**: um resumo mostra se o controle está ligado, se a conexão está pronta e qual celular está conectado agora.
+- **Esc nos painéis**: a tecla volta para a tela inicial. Antes, dentro de um painel, ela deixava um quadro vazio na tela.
+
 ## 4.2.6 — 2026-12-29
 
 - **Histórico mais limpo**: as conferências de kernel, driver e segurança feitas durante uma atualização agora aparecem dentro do registro dela, em "O que foi conferido". Se alguma encontrar problema, continua também separada na lista, para não passar despercebida.

@@ -1007,26 +1007,6 @@ def monitor_model(name, root=Path('/sys/class/drm')):
     return ''
 
 
-def desk_tabs(page, current):
-    """Monitores, Janelas and Celular are sides of one tool of the workstation."""
-    row = QHBoxLayout(); row.setSpacing(8)
-    for title in ('Monitores', 'Janelas', *(('Celular',) if REMOTE_HELPER.is_file() else ())):
-        button = QPushButton(title, objectName='filter')
-        button.setCheckable(True); button.setChecked(title == current)
-
-        def change(_checked=False, title=title, button=button):
-            button.setChecked(title == current)
-            controller = getattr(page, 'controller', None)
-            if title != current and controller is not None and page.worker is None:
-                # After this click ends, because the page of this button is closed.
-                QTimer.singleShot(0, controller, controller.monitors if title == 'Monitores' else
-                                  lambda: controller.open_page(WindowsPage if title == 'Janelas' else RemotePage))
-        button.clicked.connect(change)
-        row.addWidget(button)
-    row.addStretch()
-    return row
-
-
 def refresh_rates(monitor):
     """Rate in use and the ones the screen announces for the resolution in use, the fastest first."""
     modes = monitor.get('modes') or ()
@@ -1143,7 +1123,7 @@ class MonitorMap(QWidget):
     def __init__(self):
         super().__init__()
         self.tiles = []
-        self.setFixedHeight(182)
+        self.setFixedHeight(176)
 
     def show_tiles(self, tiles):
         for tile in self.tiles:
@@ -1173,221 +1153,6 @@ class MonitorMap(QWidget):
             tile.setGeometry(QRectF(across + (place.x() - whole.x()) * scale + 3, down + (place.y() - whole.y()) * scale + 3,
                                     place.width() * scale - 6, place.height() * scale - 6).toRect())
 
-
-class MonitorDialog(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle('Monitores')
-        self.setMinimumWidth(520)
-        self.worker = None
-        self.snapshot = []
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea(objectName='homeScroll')
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        surface = QWidget()
-        scroll.setWidget(surface)
-        outer.addWidget(scroll)
-        layout = QVBoxLayout(surface)
-        layout.setContentsMargins(26, 16, 26, 16)
-        layout.setSpacing(12)
-        self.back = back_button(self.reject)
-        page_heading(layout, 'Monitores', 'video-display', 'Escolha a tela principal, os Hz de cada uma e o que vai junto.', back=self.back)
-        layout.addLayout(desk_tabs(self, 'Monitores'))
-        panel = panel_layout(layout)
-        head = QHBoxLayout()
-        head.addWidget(QLabel('Suas telas', objectName='stage'), 1)
-        self.refresh = QPushButton('Procurar monitores', objectName='link')
-        self.refresh.setToolTip('Ler de novo os monitores ligados')
-        self.refresh.clicked.connect(lambda: self.detect())
-        head.addWidget(self.refresh)
-        settings = QPushButton('Telas no KDE', objectName='link')
-        settings.setToolTip('Resolução, frequência e posição nas Configurações do KDE')
-        settings.clicked.connect(lambda: subprocess.Popen(['systemsettings', 'kcm_kscreen']))
-        head.addWidget(settings)
-        panel.addLayout(head)
-        self.map = MonitorMap()
-        panel.addWidget(self.map)
-        # The choice is confirmed here, below the screens.
-        confirm = QHBoxLayout(); confirm.setSpacing(10)
-        words = QVBoxLayout(); words.setSpacing(2)
-        self.chosen_title = QLabel(objectName='programTitle')
-        words.addWidget(self.chosen_title)
-        self.message = QLabel('Detectando monitores…', objectName='programText')
-        self.message.setTextFormat(Qt.PlainText)
-        self.message.setWordWrap(True)
-        words.addWidget(self.message)
-        confirm.addLayout(words, 1)
-        # What was done stays on screen after the list is read again.
-        self.result = ''
-        self.previous, self.previous_rates = None, {}
-        self.undo = QPushButton('Voltar como estava', objectName='link')
-        self.undo.clicked.connect(self.take_back)
-        self.undo.hide()
-        confirm.addWidget(self.undo, alignment=Qt.AlignVCenter)
-        self.accept_button = QPushButton('Definir como principal', objectName='install')
-        self.accept_button.setMinimumWidth(180)
-        self.accept_button.clicked.connect(self.accept_choices)
-        self.accept_button.hide()
-        confirm.addWidget(self.accept_button, alignment=Qt.AlignVCenter)
-        panel.addLayout(confirm)
-        self.options = {}
-        if not PORTABLE or EXTRAS_HELPER.is_file():
-            extras = panel_layout(layout)
-            extras.addWidget(QLabel('O que acompanha a tela principal', objectName='stage'))
-            for key, text in (('painel', 'Painéis e ícones da área de trabalho'),
-                              ('overlays', 'Overlay da Steam e do GPU Screen Recorder'),
-                              *((('janelas', 'Guardar o lugar de Brave, Spotify, Discord e Steam (abra e posicione antes)'),
-                                 ('login', 'Tela de login (pede a senha)')) if PORTABLE else
-                                (('login', 'Tela de login e tela de bloqueio'),))):
-                choice = QCheckBox(text)
-                remember(choice, 'monitor_' + key, default=True)
-                extras.addWidget(choice)
-                self.options[key] = choice
-        layout.addStretch()
-        self.detect()
-
-    def execute(self, args, callback, helper=None):
-        self.refresh.setEnabled(False)
-        self.back.setEnabled(False)
-        self.accept_button.setEnabled(False)
-        self.undo.setEnabled(False)
-        for tile in self.map.tiles: tile.setEnabled(False)
-        process = QProcess(self)
-        self.worker = process
-        env = QProcessEnvironment.systemEnvironment()
-        env.insert('SUDO_ASKPASS', str(Path(__file__).resolve().with_name('callas-update-askpass')))
-        env.insert('CALLAS_MONITOR_GUI', '1')
-        env.insert('PYTHONUNBUFFERED', '1')
-        process.setProcessEnvironment(env)
-        def finished(code, *_):
-            if self.worker is not process: return
-            output = bytes(process.readAllStandardOutput()).decode(errors='replace')
-            error = bytes(process.readAllStandardError()).decode(errors='replace')
-            self.worker = None
-            self.refresh.setEnabled(True)
-            self.back.setEnabled(True)
-            callback(code, output, error)
-            process.deleteLater()
-        process.finished.connect(finished)
-        process.errorOccurred.connect(lambda error: finished(1) if error == QProcess.FailedToStart else None)
-        command = helper_command(helper or MONITORS_HELPER, *args)
-        process.start(command[0], command[1:])
-
-    def detect(self, result=''):
-        if self.worker is not None: return
-        self.result = result
-        self.undo.hide()
-        if not result:
-            self.chosen_title.clear(); self.message.setText('Detectando monitores…')
-        self.execute(['--list-json'], self.detected)
-
-    def detected(self, code, output, error):
-        self.accept_button.setEnabled(True); self.undo.setEnabled(True)
-        try:
-            if code: raise RuntimeError(error or 'Não foi possível detectar os monitores.')
-            self.snapshot = json.loads(output)
-            if not self.snapshot: raise RuntimeError('Nenhum monitor ativo encontrado.')
-            tiles = []
-            for monitor in sorted(self.snapshot, key=lambda item: (item.get('pos') or {}).get('x', 0)):
-                tile = MonitorTile(monitor, monitor_model(monitor['name']))
-                tile.clicked.connect(lambda _checked=False: self.choose())
-                if tile.hertz is not None: tile.hertz.activated.connect(lambda _index: self.choose())
-                tiles.append(tile)
-            primary = next((tile for tile in tiles if tile.primary), tiles[0])
-            primary.setChecked(True)
-            self.map.show_tiles(tiles)
-            self.show_choice()
-            names = {tile.name: tile for tile in tiles}
-            self.previous_rates = {name: rate for name, rate in self.previous_rates.items()
-                                   if name in names and rate in names[name].rates and rate != names[name].rate}
-            if self.previous == primary.name or self.previous not in names: self.previous = None
-            self.undo.setVisible(bool(self.result and (self.previous or self.previous_rates)))
-        except (ValueError, KeyError, TypeError, RuntimeError) as exc:
-            self.map.show_tiles([])
-            self.accept_button.hide(); self.chosen_title.clear()
-            self.message.setText(str(exc))
-
-    def selected(self):
-        return next((tile.name for tile in self.map.tiles if tile.isChecked()), None)
-
-    def choose(self):
-        """A click only selects; the button of the page is what applies."""
-        self.result = ''; self.undo.hide()
-        self.show_choice()
-
-    def new_rates(self):
-        return {tile.name: tile.new_rate() for tile in self.map.tiles if tile.new_rate()}
-
-    def show_choice(self):
-        tile = next((tile for tile in self.map.tiles if tile.isChecked()), None)
-        if tile is None: return
-        alone, rates = len(self.map.tiles) < 2, self.new_rates()
-        slow = next((item for item in self.map.tiles if item.hertz is not None and round(item.rate) < round(item.rates[0])), None)
-        self.chosen_title.setText(', '.join(f'{item.title} em {item.new_rate():.0f} Hz' for item in self.map.tiles if item.new_rate())
-                                  or (f'{tile.title} é a tela principal' if tile.primary else tile.title))
-        self.message.setText(self.result or (
-            f'{tile.title} também passa a ser a tela principal.' if rates and not tile.primary else
-            'Falta só aplicar.' if len(rates) == sum(item.hertz is not None for item in self.map.tiles) else
-            'Se quiser, escolha também na outra tela e aplique as duas juntas.' if rates else
-            'O que estiver marcado abaixo vai para esta tela.' if not tile.primary else
-            f'{slow.title} está em {slow.rate:.0f} Hz e aceita até {slow.rates[0]:.0f} Hz.' if slow else
-            'Só uma tela está ligada.' if alone else
-            'Se algo ainda abre na outra tela, aplique de novo.'))
-        again = tile.primary and not rates
-        self.accept_button.setVisible(bool(rates) or not alone)
-        self.accept_button.setText('Aplicar de novo' if again else 'Definir como principal' if not rates else
-                                   'Aplicar Hz' if tile.primary else 'Aplicar tudo')
-        self.accept_button.setObjectName('open' if again else 'install')
-        self.accept_button.style().unpolish(self.accept_button); self.accept_button.style().polish(self.accept_button)
-
-    def accept_choices(self):
-        rates, tile = self.new_rates(), next((tile for tile in self.map.tiles if tile.isChecked()), None)
-        if tile is not None: self.apply(None if rates and tile.primary else tile.name, rates)
-
-    def take_back(self):
-        self.apply(self.previous, self.previous_rates)
-
-    def apply(self, name, rates=None):
-        """One click: first the rates of every screen, then the main one."""
-        if self.worker is not None or not (name or rates): return
-        self.previous = next((item['name'] for item in self.snapshot if item.get('priority') == 1), None)
-        self.previous_rates = {tile.name: tile.rate for tile in self.map.tiles if tile.name in (rates or {})}
-        self.rates_done = ', '.join(f'{tile.title} em {rates[tile.name]:.0f} Hz' for tile in self.map.tiles if tile.name in (rates or {}))
-        self.undo.hide()
-        self.message.setText('Aplicando…')
-        if not rates:
-            self.set_primary(name)
-            return
-
-        def changed(code, output, error):
-            if code: self.applied(code, output, error)
-            elif name: self.set_primary(name)
-            else: self.detect(f'Pronto: {self.rates_done}.')
-        self.execute(['--hz', json.dumps(rates)], changed, EXTRAS_HELPER)
-
-    def set_primary(self, name):
-        options = ['--com-' + key for key, choice in self.options.items() if choice.isChecked()]
-        if not options and not PORTABLE: options = ['--so-principal']
-        self.execute(['--set-primary', name, '--expected', json.dumps([o['name'] for o in self.snapshot]),
-                      '--gui-auth', *options], self.applied)
-
-    def applied(self, code, output, error):
-        if code:
-            self.detect((error.strip() or output.strip() or 'Não foi possível concluir.').removeprefix('Erro: '))
-        else:
-            done = f'Pronto: {self.rates_done}.' if self.rates_done else 'Pronto.'
-            self.detect('\n'.join(filter(None, (done, output.strip()))) if PORTABLE else
-                        done + ' O login e o bloqueio já usam esta tela na próxima vez.'
-                        if self.options['login'].isChecked() else done)
-
-    def reject(self):
-        if self.worker is None: super().reject()
-
-    def closeEvent(self, event):
-        if self.worker is not None: event.ignore()
-        else: event.accept()
 
 def default_app_icon(name, fallback=True):
     try:
@@ -3774,13 +3539,24 @@ class HelperPage(QDialog):
             super().reject()
 
 
+def note_card(title=''):
+    """(card, its layout, the line of its title, where buttons go to the right)"""
+    card = QFrame(objectName='noteCard'); box = QVBoxLayout(card)
+    box.setContentsMargins(16, 14, 16, 14); box.setSpacing(8)
+    head = QHBoxLayout(); head.setSpacing(8)
+    if title:
+        name = QLabel(title, objectName='stage'); name.setTextFormat(Qt.PlainText)
+        head.addWidget(name, 1); box.addLayout(head)
+    return card, box, head
+
+
 class CardsPanel(HelperPage):
     """Cards in the panel below the tools of an area, two side by side when there is room."""
     fill = False  # The last card alone takes the whole line.
 
     def __init__(self, title, parent, description):
         super().__init__(title, parent, inside=True, description=description)
-        self.cards, self.columns = [], 0
+        self.cards, self.columns, self.seen = [], 0, False
         self.grid = QGridLayout(); self.grid.setSpacing(10); self.content.addLayout(self.grid)
 
     def add_card(self, title):
@@ -3794,17 +3570,34 @@ class CardsPanel(HelperPage):
         self.cards.append(card)
         return box, tag
 
+    def reject(self):
+        """Escape leaves the area, as outside the panel; the panel alone would leave an empty frame."""
+        if getattr(self, 'controller', None) is None: super().reject()
+        else: self.controller.show_cover()
+
+    def room(self):
+        """How many cards fit side by side."""
+        return 2 if self.width() >= 860 else 1
+
+    def refresh_shown(self):
+        """Back on screen after the person was somewhere else."""
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.seen and not event.spontaneous() and not self.working(): self.refresh_shown()
+        self.seen = True
+
     def arrange(self):
-        self.columns = 2 if self.width() >= 860 else 1
+        self.columns = self.room()
         for card in self.cards: self.grid.removeWidget(card)
         for index, card in enumerate(self.cards):
             alone = self.fill and index == len(self.cards) - 1 and not index % self.columns
             self.grid.addWidget(card, index // self.columns, index % self.columns, 1, self.columns if alone else 1)
-        for column in range(2): self.grid.setColumnStretch(column, int(column < self.columns))
+        for column in range(3): self.grid.setColumnStretch(column, int(column < self.columns))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.columns != (2 if self.width() >= 860 else 1): self.arrange()
+        if self.columns != self.room(): self.arrange()
 
 
 class DisksPanel(CardsPanel):
@@ -4204,6 +3997,7 @@ class FactRow(QFrame):
     """What the computer has now, in one line of names and values."""
     def __init__(self, *names):
         super().__init__(objectName='noteCard')
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         row = QHBoxLayout(self); row.setContentsMargins(16, 12, 16, 12); row.setSpacing(18)
         self.values = {}
         for name in names:
@@ -6586,44 +6380,243 @@ class PlaceChoice(QComboBox):
         event.ignore()
 
 
-class WindowsPage(HelperPage):
-    """Windows that fit by themselves, and where each program opens."""
+class MonitorDialog(CardsPanel):
+    """The screens of the desk: which one is the main, the rate of each and what goes along."""
     def __init__(self, parent=None):
-        super().__init__('Janelas', parent, icon='windows', description='Como as janelas se comportam e onde cada programa abre.')
-        self.content.insertLayout(1, desk_tabs(self, 'Janelas'))
+        super().__init__('Monitores', parent, 'Clique na tela que vai ser a principal e escolha os Hz de cada uma.')
+        self.changing = False
+        self.snapshot = []
+        card, panel, head = note_card('Suas telas')
+        self.content.insertWidget(self.content.indexOf(self.grid), card)
+        self.refresh = QPushButton('Procurar monitores', objectName='link')
+        self.refresh.setToolTip('Ler de novo os monitores ligados')
+        self.refresh.clicked.connect(lambda: self.detect())
+        head.addWidget(self.refresh)
+        settings = QPushButton('Telas no KDE', objectName='link')
+        settings.setToolTip('Resolução, frequência e posição nas Configurações do KDE')
+        settings.clicked.connect(lambda: subprocess.Popen(['systemsettings', 'kcm_kscreen']))
+        head.addWidget(settings)
+        self.map = MonitorMap()
+        panel.addWidget(self.map)
+        # The choice is confirmed here, below the screens.
+        confirm = QHBoxLayout(); confirm.setSpacing(10)
+        text = QVBoxLayout(); text.setSpacing(2)
+        self.chosen_title = QLabel(objectName='programTitle')
+        text.addWidget(self.chosen_title)
+        self.message = words('Detectando monitores…')
+        text.addWidget(self.message)
+        confirm.addLayout(text, 1)
+        # What was done stays on screen after the list is read again.
+        self.result = ''
+        self.previous, self.previous_rates = None, {}
+        self.undo = QPushButton('Voltar como estava', objectName='link')
+        self.undo.clicked.connect(self.take_back)
+        self.undo.hide()
+        confirm.addWidget(self.undo, alignment=Qt.AlignVCenter)
+        self.accept_button = QPushButton('Definir como principal', objectName='install')
+        self.accept_button.setMinimumWidth(180)
+        self.accept_button.setStyleSheet('padding: 10px 13px;')
+        self.accept_button.clicked.connect(self.accept_choices)
+        self.accept_button.hide()
+        confirm.addWidget(self.accept_button, alignment=Qt.AlignVCenter)
+        panel.addLayout(confirm)
+        self.options = {}
+        if not PORTABLE or EXTRAS_HELPER.is_file():
+            self.content.insertWidget(self.content.indexOf(self.grid), QLabel('O que acompanha a tela principal', objectName='groupTitle'))
+            for key, title, about in (
+                    ('painel', 'Painéis e ícones', 'A barra e os ícones da área de trabalho.'),
+                    ('overlays', 'Overlays', 'O da Steam e o do GPU Screen Recorder.'),
+                    *((('janelas', 'Lugar dos programas', 'Guarda onde estão Brave, Spotify, Discord e Steam. Abra e posicione antes.'),
+                       ('login', 'Tela de login', 'Pede a senha para mudar.')) if PORTABLE else
+                      (('login', 'Login e bloqueio', 'As telas em que você digita a senha.'),))):
+                card, box, _head = note_card(); self.cards.append(card)
+                choice = SettingsPage.option(box, title, about)
+                remember(choice, 'monitor_' + key, default=True)
+                self.options[key] = choice
+        self.arrange()
+        self.content.addStretch()
+        self.detect()
+
+    def room(self):
+        return 1 if self.width() < 860 else 3 if len(self.options) == 3 else 2
+
+    def refresh_shown(self):
+        # A choice that was not applied yet, or a result with its way back, is not lost.
+        tile = next((tile for tile in self.map.tiles if tile.isChecked()), None)
+        if not self.result and not self.new_rates() and (tile is None or tile.primary): self.detect()
+
+    def execute(self, args, callback, helper=None):
+        self.changing = args[0] != '--list-json'
+        self.refresh.setEnabled(False)
+        self.accept_button.setEnabled(False)
+        self.undo.setEnabled(False)
+        for tile in self.map.tiles: tile.setEnabled(False)
+        process = QProcess(self)
+        self.worker = process
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert('SUDO_ASKPASS', str(Path(__file__).resolve().with_name('callas-update-askpass')))
+        env.insert('CALLAS_MONITOR_GUI', '1')
+        env.insert('PYTHONUNBUFFERED', '1')
+        process.setProcessEnvironment(env)
+        def finished(code, *_):
+            if self.worker is not process: return
+            output = bytes(process.readAllStandardOutput()).decode(errors='replace')
+            error = bytes(process.readAllStandardError()).decode(errors='replace')
+            self.worker = None
+            self.refresh.setEnabled(True)
+            callback(code, output, error)
+            process.deleteLater()
+        process.finished.connect(finished)
+        process.errorOccurred.connect(lambda error: finished(1) if error == QProcess.FailedToStart else None)
+        command = helper_command(helper or MONITORS_HELPER, *args)
+        process.start(command[0], command[1:])
+
+    def detect(self, result=''):
+        if self.worker is not None: return
+        self.result = result
+        self.undo.hide()
+        if not result:
+            self.chosen_title.clear(); self.message.setText('Detectando monitores…')
+        self.execute(['--list-json'], self.detected)
+
+    def detected(self, code, output, error):
+        self.accept_button.setEnabled(True); self.undo.setEnabled(True)
+        try:
+            if code: raise RuntimeError(error or 'Não foi possível detectar os monitores.')
+            self.snapshot = json.loads(output)
+            if not self.snapshot: raise RuntimeError('Nenhum monitor ativo encontrado.')
+            tiles = []
+            for monitor in sorted(self.snapshot, key=lambda item: (item.get('pos') or {}).get('x', 0)):
+                tile = MonitorTile(monitor, monitor_model(monitor['name']))
+                tile.clicked.connect(lambda _checked=False: self.choose())
+                if tile.hertz is not None: tile.hertz.activated.connect(lambda _index: self.choose())
+                tiles.append(tile)
+            primary = next((tile for tile in tiles if tile.primary), tiles[0])
+            primary.setChecked(True)
+            self.map.show_tiles(tiles)
+            self.show_choice()
+            names = {tile.name: tile for tile in tiles}
+            self.previous_rates = {name: rate for name, rate in self.previous_rates.items()
+                                   if name in names and rate in names[name].rates and rate != names[name].rate}
+            if self.previous == primary.name or self.previous not in names: self.previous = None
+            self.undo.setVisible(bool(self.result and (self.previous or self.previous_rates)))
+        except (ValueError, KeyError, TypeError, RuntimeError) as exc:
+            self.map.show_tiles([])
+            self.accept_button.hide(); self.chosen_title.clear()
+            self.message.setText(str(exc))
+
+    def selected(self):
+        return next((tile.name for tile in self.map.tiles if tile.isChecked()), None)
+
+    def choose(self):
+        """A click only selects; the button of the page is what applies."""
+        self.result = ''; self.undo.hide()
+        self.show_choice()
+
+    def new_rates(self):
+        return {tile.name: tile.new_rate() for tile in self.map.tiles if tile.new_rate()}
+
+    def show_choice(self):
+        tile = next((tile for tile in self.map.tiles if tile.isChecked()), None)
+        if tile is None: return
+        alone, rates = len(self.map.tiles) < 2, self.new_rates()
+        slow = next((item for item in self.map.tiles if item.hertz is not None and round(item.rate) < round(item.rates[0])), None)
+        self.chosen_title.setText(', '.join(f'{item.title} em {item.new_rate():.0f} Hz' for item in self.map.tiles if item.new_rate())
+                                  or (f'{tile.title} é a tela principal' if tile.primary else tile.title))
+        self.message.setText(self.result or (
+            f'{tile.title} também passa a ser a tela principal.' if rates and not tile.primary else
+            'Falta só aplicar.' if len(rates) == sum(item.hertz is not None for item in self.map.tiles) else
+            'Se quiser, escolha também na outra tela e aplique as duas juntas.' if rates else
+            'O que estiver marcado abaixo vai para esta tela.' if not tile.primary else
+            f'{slow.title} está em {slow.rate:.0f} Hz e aceita até {slow.rates[0]:.0f} Hz.' if slow else
+            'Só uma tela está ligada.' if alone else
+            'Se algo ainda abre na outra tela, aplique de novo.'))
+        again = tile.primary and not rates
+        self.accept_button.setVisible(bool(rates) or not alone)
+        self.accept_button.setText('Aplicar de novo' if again else 'Definir como principal' if not rates else
+                                   'Aplicar Hz' if tile.primary else 'Aplicar tudo')
+        self.accept_button.setObjectName('open' if again else 'install')
+        self.accept_button.style().unpolish(self.accept_button); self.accept_button.style().polish(self.accept_button)
+
+    def accept_choices(self):
+        rates, tile = self.new_rates(), next((tile for tile in self.map.tiles if tile.isChecked()), None)
+        if tile is not None: self.apply(None if rates and tile.primary else tile.name, rates)
+
+    def take_back(self):
+        self.apply(self.previous, self.previous_rates)
+
+    def apply(self, name, rates=None):
+        """One click: first the rates of every screen, then the main one."""
+        if self.worker is not None or not (name or rates): return
+        self.previous = next((item['name'] for item in self.snapshot if item.get('priority') == 1), None)
+        self.previous_rates = {tile.name: tile.rate for tile in self.map.tiles if tile.name in (rates or {})}
+        self.rates_done = ', '.join(f'{tile.title} em {rates[tile.name]:.0f} Hz' for tile in self.map.tiles if tile.name in (rates or {}))
+        self.undo.hide()
+        self.message.setText('Aplicando…')
+        if not rates:
+            self.set_primary(name)
+            return
+
+        def changed(code, output, error):
+            if code: self.applied(code, output, error)
+            elif name: self.set_primary(name)
+            else: self.detect(f'Pronto: {self.rates_done}.')
+        self.execute(['--hz', json.dumps(rates)], changed, EXTRAS_HELPER)
+
+    def set_primary(self, name):
+        options = ['--com-' + key for key, choice in self.options.items() if choice.isChecked()]
+        if not options and not PORTABLE: options = ['--so-principal']
+        self.execute(['--set-primary', name, '--expected', json.dumps([o['name'] for o in self.snapshot]),
+                      '--gui-auth', *options], self.applied)
+
+    def applied(self, code, output, error):
+        if code:
+            self.detect((error.strip() or output.strip() or 'Não foi possível concluir.').removeprefix('Erro: '))
+        else:
+            done = f'Pronto: {self.rates_done}.' if self.rates_done else 'Pronto.'
+            self.detect('\n'.join(filter(None, (done, output.strip()))) if PORTABLE else
+                        done + ' O login e o bloqueio já usam esta tela na próxima vez.'
+                        if self.options['login'].isChecked() else done)
+
+
+class WindowsPage(CardsPanel):
+    """Windows that fit by themselves, and where each program opens."""
+    fill = True
+
+    def __init__(self, parent=None):
+        super().__init__('Janelas', parent, 'Como as janelas se comportam e onde cada programa abre.')
+        self.changing = False
         self.state = {'outputs': [], 'windows': [], 'apps': {}, 'auto': [], 'loose': [], 'fixed': [], 'remember': True, 'manager': '', 'managers': [], 'mode': 'livre'}
-        fit = panel_layout(self.content)
-        head = QHBoxLayout(); text = QVBoxLayout(); text.setSpacing(3)
-        self.fit_title = QLabel('Encaixe automático', objectName='stage'); text.addWidget(self.fit_title)
-        self.fit_text = QLabel(objectName='subtitle'); self.fit_text.setWordWrap(True); text.addWidget(self.fit_text)
-        head.addLayout(text, 1)
+        self.facts = FactRow('Em uso', 'Janelas abertas', 'Barra de formatos', 'Lembrar lugares')
+        self.content.insertWidget(self.content.indexOf(self.grid), self.facts)
+
+        now, fit, head = note_card('Agora na sua mesa')
         self.switch = QPushButton(objectName='install'); self.switch.setMinimumWidth(110)
         self.switch.clicked.connect(lambda: self.act('--modo', 'livre' if self.mode() == 'kde' else 'kde'))
-        head.addWidget(self.switch, alignment=Qt.AlignTop); fit.addLayout(head)
+        head.addWidget(self.switch)
+        self.fit_title = QLabel('Encaixe automático', objectName='programTitle'); fit.addWidget(self.fit_title)
+        self.fit_text = words(); fit.addWidget(self.fit_text)
         self.map = DeskMap(); fit.addWidget(self.map)
         self.screens = QHBoxLayout(); self.screens.setSpacing(18); fit.addLayout(self.screens)
+        fit.addStretch()
 
-        self.shapes_panel = QWidget(); outer = QVBoxLayout(self.shapes_panel); outer.setContentsMargins(0, 0, 0, 0)
-        self.content.addWidget(self.shapes_panel); shapes = panel_layout(outer)
-        shapes.addWidget(QLabel('Formatos', objectName='stage'))
-        note = QLabel('Clique em um formato para arrumar agora as janelas abertas naquele monitor. Só muda quando você clicar.', objectName='subtitle')
-        note.setWordWrap(True); shapes.addWidget(note)
+        who, engines, _head = note_card('Quem organiza as janelas')
+        engines.addWidget(words('Um de cada vez. Os da comunidade só são baixados se você quiser.'))
+        self.engines = QVBoxLayout(); self.engines.setSpacing(12); engines.addLayout(self.engines)
+        engines.addStretch()
+
+        self.shapes_panel, shapes, _head = note_card('Formatos')
+        shapes.addWidget(words('Clique em um formato para arrumar agora as janelas abertas naquele monitor. Só muda quando você clicar.'))
         self.shapes = QVBoxLayout(); self.shapes.setSpacing(12); shapes.addLayout(self.shapes)
-        self.bar = QCheckBox('Mostrar os formatos no topo da tela ao arrastar uma janela')
+        self.bar = QCheckBox('Mostrar os formatos no topo ao arrastar uma janela')
+        self.bar.setToolTip('A barra aparece no topo da tela enquanto você arrasta')
         self.bar.clicked.connect(lambda checked: self.act('--opcao', 'barra', 'sim' if checked else 'nao'))
         self.trade = QCheckBox('Soltar no meio de outra janela troca as duas de lugar')
         self.trade.clicked.connect(lambda checked: self.act('--opcao', 'troca', 'sim' if checked else 'nao'))
         shapes.addWidget(self.bar); shapes.addWidget(self.trade)
+        shapes.addStretch()
 
-        engines = panel_layout(self.content)
-        engines.addWidget(QLabel('Quem organiza as janelas', objectName='stage'))
-        note = QLabel('Um de cada vez. Os da comunidade só são baixados se você quiser.', objectName='subtitle')
-        note.setWordWrap(True); engines.addWidget(note)
-        self.engines = QVBoxLayout(); self.engines.setSpacing(8); engines.addLayout(self.engines)
-
-        places = panel_layout(self.content)
-        head = QHBoxLayout()
-        head.addWidget(QLabel('Onde cada programa abre', objectName='stage'), 1)
+        where, places, head = note_card('Onde cada programa abre')
         self.reload_button = QPushButton('Atualizar', objectName='link')
         self.reload_button.clicked.connect(lambda: self.refresh())
         head.addWidget(self.reload_button)
@@ -6632,18 +6625,27 @@ class WindowsPage(HelperPage):
         self.save_all.setToolTip('Todos os programas abertos passam a abrir onde estão')
         self.save_all.clicked.connect(lambda: self.act('--guardar'))
         head.addWidget(self.save_all)
-        places.addLayout(head)
         self.memory = QCheckBox('Lembrar sozinha onde deixei cada janela'); self.memory.setChecked(True)
         self.memory.clicked.connect(lambda checked: self.act('--lembrar', 'sim' if checked else 'nao'))
         places.addWidget(self.memory)
-        self.memory_text = QLabel('Arrastou, mudou o tamanho ou trocou de monitor: fica salvo na hora e vale ao reabrir e ao reiniciar.', objectName='subtitle')
-        self.memory_text.setWordWrap(True); places.addWidget(self.memory_text)
-        self.rows = QVBoxLayout(); self.rows.setSpacing(8); places.addLayout(self.rows)
+        self.memory_text = words('Arrastou, mudou o tamanho ou trocou de monitor: fica salvo na hora e vale ao reabrir e ao reiniciar.')
+        places.addWidget(self.memory_text)
+        self.rows = QVBoxLayout(); self.rows.setSpacing(10); places.addLayout(self.rows)
+        places.addStretch()
+        self.every_card = [now, who, self.shapes_panel, where]
+        self.cards = list(self.every_card)
+        self.arrange()
         self.content.addStretch()
         self.fixed = [self.switch, self.reload_button, self.save_all, self.memory, self.bar, self.trade]
         self.controls = list(self.fixed)
         self.show_fit()
-        QTimer.singleShot(0, self.refresh)
+        QTimer.singleShot(0, self, self.refresh)
+
+    def room(self):
+        # The formats of a screen stay in one line.
+        return 2 if self.width() >= 1100 else 1
+
+    def refresh_shown(self): self.refresh()
 
     def names(self):
         return [item['name'] for item in sorted(self.state['outputs'], key=lambda item: item['rect']['x'])]
@@ -6653,9 +6655,12 @@ class WindowsPage(HelperPage):
             self.state = json.loads(output)
             self.show_state()
             self.feedback.setText(message)
+        self.changing = False
         self.run((WINDOWS_HELPER, '--estado'), loaded)
 
     def act(self, *arguments):
+        if self.worker is not None: return
+        self.changing = True
         # The programs need a moment to accept the new size before the drawing is made again.
         self.run((WINDOWS_HELPER, *arguments),
                  lambda output: QTimer.singleShot(900, self, lambda: self.refresh(output.strip())))
@@ -6667,6 +6672,10 @@ class WindowsPage(HelperPage):
         mode = self.mode()
         used = next((item['name'] for item in self.state['managers'] if item['id'] == mode), '')
         self.fit_title.setText({'livre': 'Janelas livres', 'auto': 'Encaixe automático ligado', 'kde': 'Desativado'}.get(mode, used))
+        self.facts.show_facts(Em_uso={'livre': 'Janelas livres', 'auto': 'Encaixe da Central', 'kde': 'Padrão do KDE'}.get(mode, used) or '—',
+                              Janelas_abertas=str(len(self.state['windows'])),
+                              Barra_de_formatos='Ligada' if mode in ('livre', 'auto') and self.state.get('bar', True) else 'Desligada',
+                              Lembrar_lugares='Ligado' if self.state['remember'] else 'Desligado')
         self.fit_text.setText({
             'livre': 'Cada janela fica onde você soltar, e as outras não se mexem. Para encaixar, leve até a borda, '
                      'o canto ou a barra de formatos no topo.',
@@ -6714,9 +6723,13 @@ class WindowsPage(HelperPage):
         names = [name for name in self.names() if free or name in auto]
         self.trade.setVisible(not free)
         self.shapes_panel.setVisible(bool(names))
+        self.grid.removeWidget(self.shapes_panel)
+        self.cards = [card for card in self.every_card if names or card is not self.shapes_panel]
+        self.arrange()
         for name in names:
             box = QVBoxLayout(); box.setSpacing(6)
-            box.addWidget(QLabel(monitor_model(name) or name, objectName='programInfo'))
+            head = QHBoxLayout(); box.addLayout(head)
+            head.addWidget(QLabel(monitor_model(name) or name, objectName='programInfo'), 1)
             line = QHBoxLayout(); line.setSpacing(8); rect = outputs[name]['rect']
             for number, shape in enumerate(self.state.get('shapes', [])):
                 button = FormatButton(shape, rect['height'] > rect['width'])
@@ -6726,7 +6739,7 @@ class WindowsPage(HelperPage):
             back = QPushButton('Automático', objectName='link'); back.setToolTip('Volta ao encaixe automático')
             back.setAccessibleName('Automático: ' + (monitor_model(name) or name))
             back.clicked.connect(lambda _checked=False, name=name: self.act('--formato', name, 'livre'))
-            if not free: line.addWidget(back); self.controls.append(back)
+            if not free: head.addWidget(back); self.controls.append(back)
             else: back.deleteLater()
             line.addStretch()
             box.addLayout(line); self.shapes.addLayout(box)
@@ -6734,22 +6747,22 @@ class WindowsPage(HelperPage):
     def show_engines(self):
         used, mode = self.state['manager'], self.mode()
         about = {'krohnkite': 'Muitos formatos de divisão e atalhos de teclado', 'polonium': 'Usa a divisão de telas do próprio KDE'}
-        self.add_engine('Janelas livres', 'Como no Windows: você solta onde quiser e encaixa nas bordas ou na barra', mode == 'livre',
-                        [('Usar', 'install', ('--modo', 'livre'))])
+        self.add_engine('Janelas livres', 'Como no Windows: solte onde quiser ou encaixe nas bordas', mode == 'livre',
+                        [('Usar', 'open', ('--modo', 'livre'))])
         self.add_engine('Encaixe automático da Central', 'As janelas abertas dividem a tela sozinhas', mode == 'auto',
-                        [('Usar', 'install', ('--modo', 'auto'))])
+                        [('Usar', 'open', ('--modo', 'auto'))])
         for item in self.state['managers']:
             key, version = item['id'], item['installed']
             text = about.get(key, '') + (f' · versão {version}' if version else '')
             if not version:
-                actions = [('Baixar', 'install', ('--usar', key))]
+                actions = [('Baixar', 'open', ('--usar', key))]
             else:
-                actions = [] if key == used else [('Usar', 'install', ('--usar', key))]
+                actions = [] if key == used else [('Usar', 'open', ('--usar', key))]
                 if item['removable']:
                     if item['outdated']: actions.insert(0, ('Atualizar', 'link', ('--atualizar', key)))
                     actions.append(('Desinstalar', 'cardRemove', ('--desinstalar', key)))
             self.add_engine(item['name'], text, key == used, actions, settings=key == used)
-        self.add_engine('Desativado', 'Padrão do KDE, sem nada da Central', mode == 'kde', [('Usar', 'install', ('--modo', 'kde'))])
+        self.add_engine('Desativado', 'Padrão do KDE, sem nada da Central', mode == 'kde', [('Usar', 'open', ('--modo', 'kde'))])
 
     def add_engine(self, name, text, used, actions, settings=False):
         line = QHBoxLayout(); line.setSpacing(10)
@@ -7333,70 +7346,85 @@ class QrCode(QWidget):
                 if value == '1': painter.drawRect(QRectF(start + x * dot, start + y * dot, dot, dot))
 
 
-class RemotePage(HelperPage):
+class RemotePage(CardsPanel):
     """Callas OS on the phone: see the screen, use the mouse, and turn the computer on and off from anywhere."""
+    fill = True
+
     def __init__(self, parent=None):
-        super().__init__('Celular', parent, icon='phone', description='Veja e controle este computador pelo celular, de qualquer rede.')
-        self.content.insertLayout(1, desk_tabs(self, 'Celular'))
+        super().__init__('Celular', parent, 'Veja e controle este computador pelo celular, de qualquer rede.')
+        self.changing = False
         self.state, self.code, self.watcher = {}, None, None
-        card = panel_layout(self.content)
-        self.power = SettingsPage.option(card, 'Controlar pelo celular',
+        self.content.removeItem(self.grid)
+        self.facts = FactRow('Controle', 'Conexão', 'Celular agora', 'Ligar pela rede')
+        self.content.addWidget(self.facts)
+        card, box, _head = note_card()
+        card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self.content.addWidget(card)
+        self.power = SettingsPage.option(box, 'Controlar pelo celular',
                                          'Tela, mouse, teclado, desligar e reiniciar, no Wi-Fi ou no 4G. '
                                          'Só entra o celular que você parear, e a conexão é criptografada de ponta a ponta.')
         self.power.clicked.connect(self.turn)
-        self.status = words(); card.addWidget(self.status)
+        self.status = words(); box.addWidget(self.status)
 
-        self.active = QWidget(); outer = QVBoxLayout(self.active); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(12)
+        # The rest exists only while the control is on.
+        self.active = QWidget(); self.grid = QGridLayout(self.active)
+        self.grid.setContentsMargins(0, 0, 0, 0); self.grid.setSpacing(10)
         self.content.addWidget(self.active)
-        pair = QHBoxLayout(); pair.setSpacing(12); outer.addLayout(pair)
+
         def step(title, text):
-            box = panel_layout(pair)
-            pair.setStretch(pair.count() - 1, 1)
-            box.addWidget(QLabel(title, objectName='stage')); box.addWidget(words(text))
+            box, _tag = self.add_card(title); box.addWidget(words(text))
             place = QVBoxLayout(); place.setSpacing(9); box.addLayout(place); box.addStretch()
             return place
         self.download = step('1. Baixe o aplicativo', 'Aponte a câmera do celular. O Android vai pedir para permitir a instalação: é uma vez só.')
         self.pairing = step('2. Pareie o celular', 'Abra o Callas OS no celular e toque em Ler o código do computador.')
         self.pair_button = QPushButton('Parear celular', objectName='install'); self.pair_button.clicked.connect(self.show_code)
+        self.pair_button.setStyleSheet('padding: 10px 13px;')
         self.code_place = QVBoxLayout(); self.pairing.addLayout(self.code_place)
         self.pairing.addWidget(self.pair_button, alignment=Qt.AlignLeft)
 
-        phones = panel_layout(outer)
-        phones.addWidget(QLabel('Celulares pareados', objectName='stage'))
-        self.phones = QVBoxLayout(); self.phones.setSpacing(8); phones.addLayout(self.phones)
+        phones, _tag = self.add_card('Celulares pareados')
+        self.phones = QVBoxLayout(); self.phones.setSpacing(8); phones.addLayout(self.phones); phones.addStretch()
 
-        card = panel_layout(outer)
-        self.wake = SettingsPage.option(card, 'Ligar pelo cabo de rede',
+        card, box, _head = note_card(); self.cards.append(card)
+        self.wake = SettingsPage.option(box, 'Ligar pelo cabo de rede',
                                         'Com o computador desligado, a placa de rede continua esperando o sinal de ligar. '
                                         'Na BIOS, deixe Wake on LAN ligado e ErP desligado.')
         self.wake.clicked.connect(lambda on: self.run((EXTRAS_HELPER, '--ligar-pela-rede', self.state['placa'], 'sim' if on else 'nao'),
                                                       lambda _output: self.refresh(), failed=lambda: self.wake.setChecked(not on)))
-        line = QFrame(objectName='updateDivider'); line.setFixedHeight(1); card.addWidget(line)
-        card.addWidget(QLabel('Ligar de longe, com a Alexa', objectName='programTitle'))
-        card.addWidget(words('No Wi-Fi de casa o aplicativo liga o computador sozinho. Na rua, quem manda o sinal é o seu Echo:'))
-        for number, text in enumerate((
-                'No aplicativo da Alexa, ative a skill Wake on Lan.',
-                'Em wolskill.com, entre com a conta da Amazon e cadastre o computador com o nome PC e o endereço MAC abaixo.',
-                'Diga “Alexa, descobrir dispositivos”. Depois disso, “Alexa, ligar PC” já funciona.',
-                'Para ligar com um toque no aplicativo Callas OS: ative a skill URL Routine Trigger, crie um gatilho no site dela e, '
-                'na Alexa, uma rotina em que esse gatilho liga o PC. Cole aqui o endereço do gatilho.'), 1):
-            card.addWidget(words(f'{number}. {text}'))
-        row = QHBoxLayout(); row.setSpacing(8); card.addLayout(row)
+        row = QHBoxLayout(); row.setSpacing(8); box.addLayout(row)
         row.addWidget(QLabel('Endereço MAC', objectName='factName'))
         self.mac = QLabel(objectName='programTitle'); self.mac.setTextInteractionFlags(Qt.TextSelectableByMouse); row.addWidget(self.mac)
         self.copy = QPushButton('Copiar', objectName='link'); self.copy.clicked.connect(lambda: self.to_clipboard(self.state['mac'], 'Endereço copiado.'))
         row.addWidget(self.copy); row.addStretch()
+        box.addStretch()
+
+        card, _tag = self.add_card('Ligar de longe, com a Alexa')
+        card.addWidget(words('No Wi-Fi de casa o aplicativo liga o computador sozinho. Na rua, quem manda o sinal é o seu Echo:'))
+        for number, text in enumerate((
+                'No aplicativo da Alexa, ative a skill Wake on Lan.',
+                'Em wolskill.com, entre com a conta da Amazon e cadastre o computador com o nome PC e o endereço MAC acima.',
+                'Diga “Alexa, descobrir dispositivos”. Depois disso, “Alexa, ligar PC” já funciona.',
+                'Para ligar com um toque no aplicativo Callas OS: ative a skill URL Routine Trigger, crie um gatilho no site dela e, '
+                'na Alexa, uma rotina em que esse gatilho liga o PC. Cole aqui o endereço do gatilho.'), 1):
+            card.addWidget(words(f'{number}. {text}'))
         row = QHBoxLayout(); row.setSpacing(8); card.addLayout(row)
         self.alexa = QLineEdit(); self.alexa.setAccessibleName('Endereço do gatilho da Alexa')
         self.alexa.setPlaceholderText('https://…  (endereço do gatilho, opcional)')
         self.alexa.returnPressed.connect(self.save_alexa)
         self.save = QPushButton('Salvar', objectName='open'); self.save.clicked.connect(self.save_alexa)
         row.addWidget(self.alexa, 1); row.addWidget(self.save)
+        self.arrange()
         self.content.addStretch()
         self.active.hide()
         self.controls = self.fixed = [self.power, self.pair_button, self.wake, self.save]
         self.clock = QTimer(self); self.clock.setInterval(2000); self.clock.timeout.connect(self.look)
         QTimer.singleShot(0, self, self.refresh)
+
+    def refresh_shown(self): self.refresh()
+
+    def run(self, command, callback, **options):
+        if self.worker is None: self.changing = command[1] not in ('--estado', '--aplicativo')
+        super().run(command, callback, **options)
 
     def refresh(self, message=''):
         def loaded(output):
@@ -7418,6 +7446,10 @@ class RemotePage(HelperPage):
         known = [phone['id'] for phone in self.state.get('celulares', ())]
         self.state = state
         self.power.setChecked(state['ativo']); self.active.setVisible(state['ativo'])
+        self.facts.show_facts(Controle='Ligado' if state['ativo'] else 'Desligado',
+                              Conexão='—' if not state['ativo'] else 'Pronta' if state['rede'] else 'Conectando…' if state['funcionando'] else 'Parada',
+                              Celular_agora=next((phone['nome'] for phone in state['celulares'] if phone['conectado']), 'Nenhum conectado'),
+                              Ligar_pela_rede='Ligado' if state['liga'] else 'Desligado' if state['cabo'] else 'Sem cabo de rede')
         self.status.setVisible(state['ativo'])
         self.status.setText('Pronto. Funciona também na tela de entrada, antes de alguém digitar a senha.' if state['rede'] else
                             'Conectando à internet…' if state['funcionando'] else 'O controle está parado. Desligue e ligue a opção de novo.')
@@ -7753,6 +7785,8 @@ class Cover(QWidget):
 
 CARE_AREA = 'Limpeza e manutenção'
 VIDEO_AREA = 'Kernel e Driver de vídeo'
+DESK_AREA = 'Monitores e janelas'
+DESK_TEXT = 'Telas, encaixe e celular' if REMOTE_HELPER.is_file() else 'Tela principal, Hz e encaixe'
 PAUSE_TEXTS = {'PausePanel': ('Pausa só as atualizações da Central', 'Pausada até {}'),
                'SystemUpdatePanel': ('O sistema e os programas nativos, juntos', 'Pausado até {}')}
 
@@ -7849,7 +7883,6 @@ class Window(QWidget):
         self.pending_confirmation = None
         self.cancelling = self.attention = False
         self.process = None
-        self.monitor_dialog = None
         self.master = None
         self.notifier = None
         self.decoder = codecs.getincrementaldecoder('utf-8')('replace')
@@ -7960,7 +7993,7 @@ class Window(QWidget):
                 ('Programas', 'Instalar, abrir e desinstalar', lambda: self.navigate('apps')),
                 ('Aparência', 'Temas, ícones e wallpaper', lambda: self.navigate('appearance')),
                 (VIDEO_AREA, 'Versões em uso' if PORTABLE else 'Versões e Secure Boot', None),
-                ('Monitores e janelas', 'Tela principal, Hz e encaixe', self.monitors),
+                (DESK_AREA, DESK_TEXT, None),
                 (CARE_AREA, 'Limpeza, discos e diagnósticos', None)):
             if slot is None:
                 self.areas[title] = self.build_area(title, description, groups[title])
@@ -7984,7 +8017,7 @@ class Window(QWidget):
         page = AreaPage()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 16, 24, 16); layout.setSpacing(24)
-        page_heading(layout, title, {'Atualizar': 'system-upgrade', VIDEO_AREA: 'cpu', CARE_AREA: 'edit-clear'}.get(title, 'computer'),
+        page_heading(layout, title, {'Atualizar': 'system-upgrade', VIDEO_AREA: 'cpu', DESK_AREA: 'video-display', CARE_AREA: 'edit-clear'}.get(title, 'computer'),
                      description, back=back_button(self.show_cover))
         grid = QGridLayout(); grid.setSpacing(10)
         columns = 2 if len(tools) in (2, 4) else 3
@@ -8006,15 +8039,14 @@ class Window(QWidget):
             grid.addWidget(tile, index // columns, index % columns)
             self.buttons.append(tile)
         # On a large screen the tools stay together, not stretched from side to side.
-        tray = QWidget(); tray.setMaximumWidth(780 if title == VIDEO_AREA else 1180); tray.setLayout(grid); grid.setContentsMargins(0, 0, 0, 0)
+        tray = QWidget(); tray.setMaximumWidth(780 if title == VIDEO_AREA or title == DESK_AREA and len(tools) == 2 else 1180); tray.setLayout(grid); grid.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout(); row.addStretch(1); row.addWidget(tray, 1000); row.addStretch(1)
         layout.addLayout(row)
-        if title in ('Atualizar', CARE_AREA, VIDEO_AREA):
-            # What the tools of this area do and find is shown here, without going to the history.
-            results = page.results = QFrame(objectName='card'); results.setMaximumWidth(1180); results.hide()
-            inside = QVBoxLayout(results); inside.setContentsMargins(0, 0, 0, 0)
-            row = QHBoxLayout(); row.addStretch(1); row.addWidget(results, 1000); row.addStretch(1)
-            layout.addLayout(row, 1)
+        # What the tools of this area do and find is shown here, without going to the history.
+        results = page.results = QFrame(objectName='card'); results.setMaximumWidth(1180); results.hide()
+        inside = QVBoxLayout(results); inside.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout(); row.addStretch(1); row.addWidget(results, 1000); row.addStretch(1)
+        layout.addLayout(row, 1)
         layout.addStretch()
         self.home_page.addWidget(page)
         return page
@@ -8056,7 +8088,9 @@ class Window(QWidget):
 
     def panel_busy(self):
         """What a panel is changing in the computer now, or ''."""
-        return next((what for name, what in (('DisksPanel', 'A mudança no disco'), ('GamesPage', 'A correção dos ícones'))
+        return next((what for name, what in (('DisksPanel', 'A mudança no disco'), ('GamesPage', 'A correção dos ícones'),
+                                              ('MonitorDialog', 'A mudança nos monitores'), ('WindowsPage', 'A mudança nas janelas'),
+                                              ('RemotePage', 'A mudança em Celular'))
                      if name in self.panels and self.panels[name].working() and self.panels[name].changing), '')
 
     def place_live(self, *_):
@@ -8224,6 +8258,10 @@ class Window(QWidget):
                 *((('Pausar Central Callas OS', 'media-playback-pause', PAUSE_TEXTS['PausePanel'][0], panel(PausePanel)),)
                   if TRAY_HELPER.is_file() else ()))),
             (VIDEO_AREA, video),
+            (DESK_AREA, (
+                ('Monitores', 'video-display', 'Tela principal e Hz de cada uma', panel(MonitorDialog)),
+                ('Janelas', 'windows', 'Encaixe e onde cada programa abre', panel(WindowsPage)),
+                *((('Celular', 'phone', 'Veja e controle o PC pelo celular', panel(RemotePage)),) if REMOTE_HELPER.is_file() else ()))),
             (CARE_AREA, (
                 ('Limpeza segura', 'edit-clear', 'Libera espaço no disco', run('clean')),
                 ('Armazenamento', 'drive-harddisk', 'Espaço livre e discos extras', panel(DisksPanel, 'disks', 'hd500')),
@@ -8286,7 +8324,7 @@ class Window(QWidget):
         found = [Finding(title, f'{heading} · {description}', icon, tool(heading, title, slot), SEARCH_WORDS.get(title, ''))
                  for heading, tools in self.tool_groups for title, icon, description, slot in tools]
         found += [
-            Finding('Monitores e janelas', 'Tela principal, Hz e encaixe', 'video-display', self.monitors,
+            Finding(DESK_AREA, DESK_TEXT, 'video-display', lambda: self.open_area(DESK_AREA),
                     SEARCH_WORDS['Monitores e janelas']),
             Finding('Desinstalar aplicativos', 'Programas · Remove e mostra o que sobrou', 'edit-delete', self.uninstall_apps,
                     SEARCH_WORDS['Desinstalar aplicativos']),
@@ -8296,12 +8334,12 @@ class Window(QWidget):
             Finding('Hz dos monitores', 'Monitores e janelas', 'video-display', self.monitors,
                     'hertz frequencia taxa atualizacao 60 120 144 165 180 240 fps fluidez'),
             Finding('Encaixe automático', 'Monitores e janelas · Janelas', 'windows',
-                    lambda: self.open_page(WindowsPage), 'dividir tela tiling lado metade organizar'),
+                    lambda: self.show_panel(WindowsPage), 'dividir tela tiling lado metade organizar'),
             Finding('Onde cada programa abre', 'Monitores e janelas · Janelas', 'windows',
-                    lambda: self.open_page(WindowsPage), 'lugar posicao guardar salvar lembrar memoria reiniciar discord monitor'),
+                    lambda: self.show_panel(WindowsPage), 'lugar posicao guardar salvar lembrar memoria reiniciar discord monitor'),
             Finding('Quem organiza as janelas', 'Monitores e janelas · Janelas', 'windows',
-                    lambda: self.open_page(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe formatos layout snap empilhar metade dividir barra trocar desativar livre livres windows'),
-            *([Finding('Callas OS no celular', 'Monitores e janelas · Celular', 'phone', lambda: self.open_page(RemotePage),
+                    lambda: self.show_panel(WindowsPage), 'krohnkite polonium tiling gerenciador extensao encaixe formatos layout snap empilhar metade dividir barra trocar desativar livre livres windows'),
+            *([Finding('Callas OS no celular', 'Monitores e janelas · Celular', 'phone', lambda: self.show_panel(RemotePage),
                        'android aplicativo app apk remoto distancia controlar controle acesso tela mouse ligar desligar wake on lan alexa parear qr')]
               if REMOTE_HELPER.is_file() else []),
             Finding('Ícones dos jogos da Steam', 'Corrige os atalhos na área de trabalho e no menu', 'input-gaming',
@@ -9072,7 +9110,7 @@ class Window(QWidget):
         # Up to 4.0.16, the disks had a mark of their own and the other panels were pages.
         panel = 'DisksPanel' if place.get('storage') else place.get('panel') or name
         panel = next((kind for kind in (KernelDialog, NvidiaDialog, AmdDialog, IntelDialog, MesaDialog, SystemKernel,
-                                        SystemDriver, DisksPanel, GamesPage, PausePanel, SystemUpdatePanel,
+                                        SystemDriver, DisksPanel, GamesPage, MonitorDialog, WindowsPage, RemotePage, PausePanel, SystemUpdatePanel,
                                         ProgramsUpdatePanel) if kind.__name__ == panel), None)
         if panel is not None:
             self.show_panel(panel)
@@ -9089,15 +9127,11 @@ class Window(QWidget):
             elif place.get('config'): self.return_to_config(place['config'])
         elif name == AppearancePage.__name__:
             self.navigate('appearance')
-        elif name == MonitorDialog.__name__:
-            self.monitors()
         elif name == SettingsPage.__name__:
             if self.open_page(SettingsPage) is not None and place.get('origin') in ('home', 'apps', 'appearance'):
                 self.settings_from = place['origin']
         elif name:
-            page_type = next((kind for kind in (WindowsPage, RemotePage, UninstallDialog) if kind.__name__ == name), None)
-            if page_type is None: return
-            self.open_page(page_type)
+            if name == UninstallDialog.__name__: self.open_page(UninstallDialog)
         elif place.get('area') in self.areas:
             self.open_area(place['area'])
         elif str(place.get('area')).startswith(('Jogos e vídeo', 'Kernel e Driver')):  # Its names up to 4.0.17.
@@ -9200,7 +9234,6 @@ class Window(QWidget):
         page = self.active_page
         self.pages.setCurrentWidget(self.home_page); self.active_page = None
         self.show_version()
-        self.monitor_dialog = None
         if page is not None and page is not self.programs_page:
             self.pages.removeWidget(page); page.deleteLater()
 
@@ -9228,8 +9261,7 @@ class Window(QWidget):
             self.settings_from = origin
 
     def monitors(self):
-        page = self.open_page(MonitorDialog)
-        if page is not None: self.monitor_dialog = page
+        self.show_panel(MonitorDialog)
 
     def preload_programs(self):
         if self.programs_page is None:
