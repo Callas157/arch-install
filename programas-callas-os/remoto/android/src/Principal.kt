@@ -259,9 +259,20 @@ class Principal : Activity(), Ligacao.Ouvinte {
     /** Uma vez só, na primeira abertura; depois, em Configurações. */
     private fun pedirNotificacao() {
         val opcoes = Opcoes(this)
-        if (android.os.Build.VERSION.SDK_INT < 33 || opcoes.perguntou || !opcoes.avisar || senha != null) return
+        if (!opcoes.avisar || senha != null || Ligacao.estado == Estado.SEM_PC) return
+        if (android.os.Build.VERSION.SDK_INT < 33 || opcoes.perguntou) { pedirLivre(); return }
         opcoes.perguntou = true
         requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), NOTIFICAR)
+    }
+
+    override fun onRequestPermissionsResult(pedido: Int, nomes: Array<out String>, respostas: IntArray) { if (pedido == NOTIFICAR) pedirLivre() }
+
+    /** Também uma vez só: sem isso, o aviso com o aplicativo fechado pode demorar. */
+    private fun pedirLivre() {
+        val opcoes = Opcoes(this)
+        if (opcoes.pediuLivre || Despertador.livre(this) || !getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) return
+        opcoes.pediuLivre = true
+        Despertador.pedirLivre(this)
     }
 
     private fun mostrar(titulo: String, frase: String) {

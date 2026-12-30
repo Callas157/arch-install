@@ -16,7 +16,7 @@ import kotlin.concurrent.thread
 import org.json.JSONObject
 
 /** Versão que está no repositório e ainda não está neste celular. */
-class Nova(val numero: Int, val nome: String, val novidades: String, val resumo: String, val tamanho: Long)
+class Nova(val numero: Int, val nome: String, val novidades: String, val resumo: String, val tamanho: Long, val entrega: String)
 
 enum class Etapa { PARADO, BAIXANDO, PRONTO, INSTALANDO }
 
@@ -25,10 +25,12 @@ enum class Etapa { PARADO, BAIXANDO, PRONTO, INSTALANDO }
  * O Android recusa por conta própria um arquivo que não tenha a mesma assinatura do aplicativo instalado.
  */
 object Atualizador {
-    internal var pasta = "https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/"
+    // O endereço da main fica guardado cinco minutos no GitHub. O da última entrega ({}) não atrasa nem mistura versões.
+    internal var pasta = "https://github.com/Callas157/arch-install/raw/{}/programas-callas-os/remoto/"
+    internal var entregas = "https://github.com/Callas157/arch-install/info/refs?service=git-upload-pack"
     private val principal = Handler(Looper.getMainLooper())
     private const val MAIOR = 100L * 1024 * 1024
-    private const val DE_NOVO = 5 * 60_000L  // o GitHub guarda a mesma resposta por cinco minutos
+    private const val DE_NOVO = 60_000L
     val ouvintes = LinkedHashSet<() -> Unit>()
     var nova: Nova? = null; private set
     var etapa = Etapa.PARADO; private set
@@ -55,18 +57,22 @@ object Atualizador {
         val app = contexto.applicationContext
         val vez = object : Runnable { override fun run() { procurar(app); principal.postDelayed(this, DE_NOVO) } }
         ronda = vez
-        principal.postDelayed(vez, if (System.currentTimeMillis() - conferido > 60_000) 0 else DE_NOVO)
+        principal.postDelayed(vez, if (System.currentTimeMillis() - conferido > 20_000) 0 else DE_NOVO)
     }
 
     fun parou() { naTela--; if (naTela == 0) ronda?.let { principal.removeCallbacks(it) } }
 
     fun procurar(contexto: Context, pronto: () -> Unit = {}) {
-        val atual = versao(contexto)
+        val atual = versao(contexto); val opcoes = Opcoes(contexto)
         conferido = System.currentTimeMillis(); procurando = true; contar()
         thread {
             val achada = runCatching {
-                val ficha = abrir("versao.json").use { it.inputStream.readNBytesAte(16 * 1024) }.let { JSONObject(String(it)) }
-                Nova(ficha.getInt("versao"), ficha.getString("nome"), ficha.optString("novidades"), ficha.getString("sha256"), ficha.getLong("tamanho"))
+                val entrega = ultima()
+                // Nada entrou no repositório desde a última olhada: é só isto, uns 2 KB.
+                if (entrega != "main" && opcoes.entrega == "$entrega $atual") return@runCatching Nova(atual, "", "", "", 0, entrega)
+                val ficha = abrir("versao.json", entrega).use { it.inputStream.readNBytesAte(16 * 1024) }.let { JSONObject(String(it)) }
+                Nova(ficha.getInt("versao"), ficha.getString("nome"), ficha.optString("novidades"), ficha.getString("sha256"), ficha.getLong("tamanho"), entrega)
+                    .also { if (it.numero <= atual) opcoes.entrega = "$entrega $atual" }
             }.getOrNull()
             principal.post {
                 procurando = false; semResposta = achada == null
@@ -94,7 +100,7 @@ object Atualizador {
         thread {
             val falha = runCatching {
                 val conta = MessageDigest.getInstance("SHA-256")
-                abrir("callas-os.apk").use { conexao ->
+                abrir("callas-os.apk", alvo.entrega).use { conexao ->
                     meio.outputStream().use { saida ->
                         val pedaco = ByteArray(1 shl 16); var visto = 0L; var antes = -1
                         while (true) {
@@ -171,7 +177,15 @@ object Atualizador {
         if (Build.VERSION.SDK_INT >= 28) it.longVersionCode.toInt() else @Suppress("DEPRECATION") it.versionCode
     }
 
-    private fun abrir(nome: String) = (URL(pasta + nome).openConnection() as HttpURLConnection).apply {
+    /** O número da última entrega da main; se o GitHub não disser, a própria main serve. */
+    private fun ultima() = runCatching {
+        val lista = conectar(entregas).use { String(it.inputStream.readNBytesAte(512 * 1024)) }
+        Regex("([0-9a-f]{40}) refs/heads/main\\b").find(lista)!!.groupValues[1]
+    }.getOrDefault("main")
+
+    private fun abrir(nome: String, entrega: String) = conectar(pasta.replace("{}", entrega) + nome)
+
+    private fun conectar(endereco: String) = (URL(endereco).openConnection() as HttpURLConnection).apply {
         connectTimeout = 10_000; readTimeout = 20_000; useCaches = false
         if (responseCode != 200) { disconnect(); error("resposta $responseCode") }
     }
@@ -184,7 +198,7 @@ object Atualizador {
         error("ficha grande demais")
     }
 
-    private const val DIFERENTE = "O arquivo veio diferente do publicado. Se a versão acabou de sair, tente de novo em alguns minutos."
+    private const val DIFERENTE = "O arquivo veio diferente do publicado. Tente de novo."
 }
 
 /** Só o sistema chega aqui: não é exportado. */

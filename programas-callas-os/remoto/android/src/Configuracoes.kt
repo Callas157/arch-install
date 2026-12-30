@@ -25,6 +25,7 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
     private lateinit var situacao: TextView
     private lateinit var procurar: TextView
     private lateinit var avisar: Switch
+    private lateinit var livre: View
     private lateinit var computador: TextView
     private lateinit var trocar: View
     private val olhar: () -> Unit = { mudou() }
@@ -41,6 +42,12 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
             procurar = botao("Procurar atualização") { startActivity(Intent(this@Configuracoes, Atualizacao::class.java).putExtra(Atualizacao.BAIXAR, Atualizador.nova != null)); Atualizador.procurar(this@Configuracoes) }
             addView(procurar, margem(12))
             avisar = chave("Avisar nas notificações", "Quando sair versão nova, mesmo com o aplicativo fechado. Nada é instalado sem você pedir.", false) { ligar -> escolherAviso(ligar) }
+            livre = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(texto("O Android está economizando a bateria deste aplicativo, e o aviso pode demorar.", 13, CINZA))
+                addView(botao("Avisar sem demora") { Despertador.pedirLivre(this@Configuracoes) }, margem(8))
+            }
+            addView(livre, margem(12))
         }
         lista.cartao("Controle") {
             escolha("Qualidade da imagem", Opcoes.QUALIDADES, { opcoes.qualidade + 1 }) { opcoes.qualidade = it - 1 }
@@ -76,7 +83,7 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
 
     override fun onStart() {
         super.onStart(); Ligacao.ouvintes += this; Ligacao.visivel(true)
-        avisar.isChecked = opcoes.avisar && podeNotificar()
+        avisar.isChecked = opcoes.avisar && podeNotificar(); mostrarLivre(); Vigia.combinar(this)
         Atualizador.ouvintes += olhar; Atualizador.comecou(this); mudou()
     }
     override fun onStop() { super.onStop(); Ligacao.ouvintes -= this; Ligacao.visivel(false); Atualizador.ouvintes -= olhar; Atualizador.parou() }
@@ -93,8 +100,13 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
 
     private fun podeNotificar() = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
 
+    private fun mostrarLivre() { livre.visibility = if (avisar.isChecked && !Despertador.livre(this)) View.VISIBLE else View.GONE }
+
+    override fun onResume() { super.onResume(); mostrarLivre() }
+
     private fun escolherAviso(ligar: Boolean) {
         opcoes.avisar = ligar; Vigia.combinar(this)
+        mostrarLivre()
         if (!ligar) { Aviso.tirar(this); return }
         if (podeNotificar()) return
         if (Build.VERSION.SDK_INT >= 33 && (!opcoes.perguntou || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
@@ -103,7 +115,7 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
     }
 
     override fun onRequestPermissionsResult(pedido: Int, nomes: Array<out String>, respostas: IntArray) {
-        avisar.isChecked = opcoes.avisar && respostas.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        avisar.isChecked = opcoes.avisar && respostas.firstOrNull() == PackageManager.PERMISSION_GRANTED; mostrarLivre()
     }
 
     // --- As peças da lista ---

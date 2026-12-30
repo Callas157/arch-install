@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.18 — 2026-12-30
+
+- **Aviso rápido de versão nova no celular**: com o celular em uso, o aplicativo olha a cada minuto no Wi-Fi e a cada três minutos nos dados móveis, mesmo fechado ou controlando o computador. Com a tela apagada, o aviso chega ao acender. Na primeira vez, o Android pergunta se o aplicativo pode funcionar em segundo plano.
+- **Atualização sem esperar o GitHub**: o aplicativo baixa direto da última entrega, sem os minutos de atraso.
+
 ## 4.2.17 — 2026-12-30
 
 - **Rolar a página pelo celular**: o aplicativo ganhou o botão Rolar, com duas setas. Ligado, um dedo rola qualquer página, conversa ou loja. Desligado, o dedo continua sendo o mouse, igual a antes.

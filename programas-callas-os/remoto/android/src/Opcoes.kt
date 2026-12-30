@@ -20,6 +20,11 @@ class Opcoes(contexto: Context) {
     /** A dica de como rolar aparece até a pessoa rolar a primeira vez. */
     var rolou: Boolean get() = guardado.getBoolean("rolou", false); set(v) = guardado.edit().putBoolean("rolou", v).apply()
 
+    /** A entrega do repositório que já foi olhada e não trazia aplicativo novo. */
+    var entrega: String get() = guardado.getString("entrega", "")!!; set(v) = guardado.edit().putString("entrega", v).apply()
+    var olhou: Long get() = guardado.getLong("olhou", 0); set(v) = guardado.edit().putLong("olhou", v).apply()
+    var pediuLivre: Boolean get() = guardado.getBoolean("pediuLivre", false); set(v) = guardado.edit().putBoolean("pediuLivre", v).apply()
+
     /** O último monitor visto. */
     var monitor: String get() = guardado.getString("monitor", "")!!; set(v) = guardado.edit().putString("monitor", v).apply()
 

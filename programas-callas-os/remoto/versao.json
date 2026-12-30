@@ -1,7 +1,7 @@
 {
- "versao": 5,
- "nome": "1.4",
- "novidades": "Role a página com dois dedos, ou com um só pelo novo botão Rolar. O mouse continua igual.",
- "sha256": "85cc314b6ecf6705cd33208308c104c994b5676d0650e3df1e2a6fba43449d1d",
+ "versao": 6,
+ "nome": "1.5",
+ "novidades": "O aviso de versão nova chega em cerca de um minuto, mesmo com o aplicativo fechado.",
+ "sha256": "d5b30f755a32311c1da1ee4b2d6546d35cead9b98128db0cf1f6febd95813997",
  "tamanho": 11511124
 }

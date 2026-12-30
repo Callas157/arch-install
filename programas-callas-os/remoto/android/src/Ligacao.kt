@@ -91,7 +91,6 @@ object Ligacao {
 
     fun preparar(contexto: Context) {
         app = contexto
-        IrohAndroid.installAndroidContext(contexto)
         guardado.getString("dados", null)?.let { pc = Computador(JSONObject(it)) }
         if (guardado.contains("id")) estado = Estado.PROCURANDO
     }
@@ -109,7 +108,11 @@ object Ligacao {
         if (guardado.contains("id")) mudar(Estado.PROCURANDO)
     }
 
+    /** Só com uma tela à vista: o aviso de versão nova abre o aplicativo a cada minuto e não precisa da conexão. */
+    private val biblioteca by lazy { IrohAndroid.installAndroidContext(app) }
+
     private fun comecar() {
+        biblioteca
         if (laco?.isActive == true || !guardado.contains("id")) return
         laco = trabalho.launch {
             var falhas = 0
