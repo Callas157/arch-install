@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.30 — 2026-12-30
+
+- **Janelas pelo celular**: aplicativo Callas OS 1.8. Um botão embaixo dos monitores mostra tudo que está aberto no PC, e a janela escolhida vem para o monitor que você está vendo.
+- **Atualização do aplicativo em um toque**: nada baixa sozinho. Tocar em Atualizar baixa e já instala.
+
 ## 4.2.29 — 2026-12-30
 
 - **Tela ao desligar e reiniciar**: a tela do dragão espera a área de trabalho soltar o vídeo antes de aparecer e fica uns 4 segundos na tela. Antes as duas disputavam a placa de vídeo e só dava para ver piscadas.

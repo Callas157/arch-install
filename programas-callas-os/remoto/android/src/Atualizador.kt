@@ -92,6 +92,7 @@ object Atualizador {
 
     fun cancelar() { if (etapa == Etapa.BAIXANDO) { volta++; etapa = Etapa.PARADO; contar() } }
 
+    /** Baixa e, conferido o arquivo, já instala: foi isso que a pessoa pediu ao tocar em Atualizar. */
     fun baixar(contexto: Context) {
         val alvo = nova ?: return
         if (etapa != Etapa.PARADO) return
@@ -116,7 +117,7 @@ object Atualizador {
             }.exceptionOrNull()
             principal.post {
                 if (volta != minha) { meio.delete(); return@post }
-                if (falha == null && meio.renameTo(arquivo)) { baixado = alvo; etapa = Etapa.PRONTO }
+                if (falha == null && meio.renameTo(arquivo)) { baixado = alvo; etapa = Etapa.PRONTO; instalar(contexto); return@post }
                 else {
                     meio.delete(); etapa = Etapa.PARADO
                     erro = if (falha is IllegalStateException && falha.message == DIFERENTE) DIFERENTE else "Não consegui baixar. Confira a internet e tente de novo."

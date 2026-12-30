@@ -114,7 +114,7 @@ object Aviso {
         if (!quadro.areNotificationsEnabled()) return false
         // A aba da atualização por cima da primeira tela: voltar cai nela.
         val telas = arrayOf(Intent(contexto, Principal::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) +
-            if (atualizar) arrayOf(Intent(contexto, Atualizacao::class.java).putExtra(Atualizacao.BAIXAR, true)) else emptyArray()
+            if (atualizar) arrayOf(Intent(contexto, Atualizacao::class.java)) else emptyArray()
         quadro.notify(NUMERO, Notification.Builder(contexto, CANAL).setSmallIcon(R.drawable.sino).setColor(AZUL).setContentTitle(titulo).setContentText(frase)
             .setStyle(Notification.BigTextStyle().bigText(frase)).setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivities(contexto, NUMERO, telas, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build())

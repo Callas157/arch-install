@@ -47,7 +47,7 @@ class Principal : Activity(), Ligacao.Ouvinte {
         // No canto, como na Central: só aparece quando saiu versão nova.
         novo = texto("Nova atualização", 13, AZUL, true).apply {
             background = fundo(0xFF0B2230.toInt(), AZUL, 18); setPadding(dp(16), dp(9), dp(16), dp(9)); isClickable = true
-            setOnClickListener { startActivity(Intent(context, Atualizacao::class.java).putExtra(Atualizacao.BAIXAR, true)) }
+            setOnClickListener { startActivity(Intent(context, Atualizacao::class.java)) }
         }
         val topo = FrameLayout(this)
         topo.addView(novo, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL))

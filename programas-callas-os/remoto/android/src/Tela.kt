@@ -185,13 +185,13 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
         else if (texto.isNotEmpty()) { soltar(); Ligacao.dizer("texto", "s" to texto) }
     }
 
-    /** Com um monitor só não aparece nada; com dois ou mais, todos ficam à vista, o atual em azul. */
+    /** Com dois ou mais monitores, todos ficam à vista, o atual em azul. Embaixo deles, as janelas abertas. */
     private fun mostrarMonitores() {
         val lista = Ligacao.pc.monitores
-        ladoMonitores.visibility = if (lista.size > 1 && barra.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        ladoMonitores.visibility = if ((lista.size > 1 || Ligacao.pc.puxaJanela) && barra.visibility == View.VISIBLE) View.VISIBLE else View.GONE
         val atual = lista.indexOfFirst { it.nome == monitor }.coerceAtLeast(0)
         monitores.removeAllViews()
-        for ((lugar, um) in lista.withIndex()) {
+        if (lista.size > 1) for ((lugar, um) in lista.withIndex()) {
             val este = lugar == atual
             monitores.addView(texto("${lugar + 1}", 17, if (este) 0xFF031419.toInt() else CLARO, true).apply {
                 gravity = Gravity.CENTER; background = fundo(if (este) AZUL else 0, 0, 11); isClickable = true
@@ -200,6 +200,53 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
                 setOnClickListener { if (um.nome != monitor) { levar(); monitor = um.nome; Opcoes(context).monitor = monitor; mostrarMonitores(); ver() } }
             }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { if (lugar > 0) topMargin = dp(3) })
         }
+        if (Ligacao.pc.puxaJanela) monitores.addView(Icone(this, Traco.JANELAS).apply {
+            setPadding(dp(9), dp(9), dp(9), dp(9)); background = fundo(0, 0, 11); isClickable = true; contentDescription = "Trazer uma janela para cá"
+            if (Build.VERSION.SDK_INT >= 26) tooltipText = contentDescription
+            setOnClickListener { pedirJanelas() }
+        }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { if (lista.size > 1) topMargin = dp(3) })
+    }
+
+    // --- Janelas abertas no computador ---
+
+    private var pediuJanelas = false
+    private var escolha: AlertDialog? = null
+    private val semLista = Runnable { if (pediuJanelas) { pediuJanelas = false; explicar("O computador não respondeu com as janelas. Tente de novo.") } }
+
+    /** A lista é lida na hora: ela muda o tempo todo. */
+    private fun pedirJanelas() {
+        if (pediuJanelas || escolha?.isShowing == true) return
+        pediuJanelas = true; toque.removeCallbacks(semLista); toque.postDelayed(semLista, 4000)
+        Ligacao.dizer("janelas")
+    }
+
+    private fun escolherJanela(lista: JSONArray?) {
+        if (!pediuJanelas || isFinishing) return
+        if (lista == null) { semLista.run(); return }
+        pediuJanelas = false
+        val todos = Ligacao.pc.monitores; val varios = todos.size > 1
+        fun aqui(uma: JSONObject) = !varios || uma.optString("monitor") == monitor
+        // Primeiro as que estão no outro monitor: são as que a pessoa veio buscar.
+        val janelas = (0 until lista.length()).map { lista.getJSONObject(it) }.sortedBy { aqui(it) && !it.optBoolean("minimizada") }
+        if (janelas.isEmpty()) { explicar("Nenhuma janela aberta no computador."); return }
+        val coluna = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(4), dp(10), dp(4)) }
+        for (uma in janelas) {
+            val nomes = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            fun linha(frase: String, tamanho: Int, cor: Int, forte: Boolean) = nomes.addView(texto(frase, tamanho, cor, forte).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            linha(uma.optString("programa"), 16, CLARO, true)
+            if (uma.optString("titulo").let { it.isNotEmpty() && it != uma.optString("programa") }) linha(uma.optString("titulo"), 13, CINZA, false)
+            val onde = todos.indexOfFirst { it.nome == uma.optString("monitor") }
+            val lugar = when { uma.optBoolean("minimizada") -> "Minimizada"; !varios || onde < 0 -> ""; aqui(uma) -> "Já está aqui"; else -> "Monitor ${onde + 1}" }
+            coluna.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; background = fundo(0, 0, 10); isClickable = true; setPadding(dp(14), dp(9), dp(14), dp(9)); minimumHeight = dp(50)
+                addView(nomes, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(texto(lugar, 13, if (lugar == "Já está aqui") CINZA else AZUL), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { leftMargin = dp(14) })
+                setOnClickListener { escolha?.dismiss(); Ligacao.dizer("puxar", "id" to uma.optString("id")) }
+            })
+        }
+        val aberto = todos.indexOfFirst { it.nome == monitor }
+        escolha = AlertDialog.Builder(this).setTitle(if (varios && aberto >= 0) "Trazer para o monitor ${aberto + 1}" else "Trazer para a frente")
+            .setView(ScrollView(this).apply { addView(coluna) }).setNegativeButton("Fechar", null).show()
     }
 
     /** Com Mover ligado, a janela embaixo do ponteiro vai junto para o monitor escolhido. */
@@ -232,7 +279,7 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
 
     override fun onStop() {
         super.onStop()
-        levando = false; toque.largar()
+        levando = false; toque.largar(); pediuJanelas = false; escolha?.dismiss()
         Ligacao.dizer("parar")
         Ligacao.imagens = null
         Ligacao.ouvintes -= this; Ligacao.visivel(false)
@@ -272,6 +319,8 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
                 toque.medir(larguraPc, alturaPc); mostrarMonitores()
                 if (levando) { levando = false; toque.removeCallbacks(desistir); toque.pousar() }
             }
+            "janelas" -> escolherJanela(mensagem.optJSONArray("janelas"))
+            "puxada" -> if (!mensagem.optBoolean("certa")) explicar("Não consegui trazer essa janela. Ela pode ter sido fechada.")
             "erro" -> { aviso.text = mensagem.optString("texto"); aviso.visibility = View.VISIBLE }
             "parou" -> { aviso.text = "A imagem parou. Tentando de novo…"; aviso.visibility = View.VISIBLE; toque.postDelayed({ if (ligado) ver() }, 2500) }
             "sem-sessao" -> { aviso.text = "O computador está na tela de login. Volte e digite a senha do Linux."; aviso.visibility = View.VISIBLE }

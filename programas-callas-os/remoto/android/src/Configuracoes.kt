@@ -39,7 +39,7 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
         lista.cartao("Atualização") {
             linha("Versão instalada", versaoInstalada())
             situacao = texto("", 14, CINZA); addView(situacao, margem(4))
-            procurar = botao("Procurar atualização") { startActivity(Intent(this@Configuracoes, Atualizacao::class.java).putExtra(Atualizacao.BAIXAR, Atualizador.nova != null)); Atualizador.procurar(this@Configuracoes) }
+            procurar = botao("Procurar atualização") { startActivity(Intent(this@Configuracoes, Atualizacao::class.java)); Atualizador.procurar(this@Configuracoes) }
             addView(procurar, margem(12))
             avisar = chave("Avisar nas notificações", "Quando sair versão nova, mesmo com o aplicativo fechado. Nada é instalado sem você pedir.", false) { ligar -> escolherAviso(ligar) }
             livre = LinearLayout(context).apply {
@@ -58,7 +58,7 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
         lista.cartao("Gestos na tela do computador") {
             for ((gesto, faz) in listOf("Deslizar um dedo" to "move o mouse", "Tocar" to "clica", "Segurar" to "botão direito",
                     "Segurar e deslizar" to "arrasta", "Deslizar dois dedos" to "rola a página", "Abrir dois dedos" to "aproxima a imagem")) linha(gesto, faz)
-            addView(texto("Botões na barra ao lado da tela: as duas setas fazem um dedo rolar a página, e as quatro setas fazem um dedo mover a janela que está embaixo do ponteiro.", 13, CINZA), margem(10))
+            addView(texto("Botões na barra ao lado da tela: as duas setas fazem um dedo rolar a página, e as quatro setas fazem um dedo mover a janela que está embaixo do ponteiro. O botão das duas janelas, embaixo dos monitores, traz qualquer janela aberta para o monitor que você está vendo.", 13, CINZA), margem(10))
         }
         lista.cartao("Computador") {
             computador = linha("Pareado com", "")

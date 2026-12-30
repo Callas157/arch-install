@@ -70,7 +70,7 @@ class Fundo(contexto: Context) : FrameLayout(contexto) {
     }
 }
 
-enum class Traco { TECLADO, TECLAS, MONITOR, QUALIDADE, VOLTAR, MENOS, DIREITO, LIGAR, REINICIAR, DORMIR, MOSTRAR, AJUSTES, ROLAR, MOVER }
+enum class Traco { TECLADO, TECLAS, MONITOR, QUALIDADE, VOLTAR, MENOS, DIREITO, LIGAR, REINICIAR, DORMIR, MOSTRAR, AJUSTES, ROLAR, MOVER, JANELAS }
 
 /** Ícones de linha, no mesmo traço dos da Central. */
 class Icone(contexto: Context, private val traco: Traco, cor: Int = CLARO) : View(contexto) {
@@ -95,6 +95,7 @@ class Icone(contexto: Context, private val traco: Traco, cor: Int = CLARO) : Vie
             Traco.MENOS -> { linha(9f, 6f, 15f, 12f, 9f, 18f) }
             Traco.AJUSTES -> { linha(4f, 7f, 12f, 7f); linha(18f, 7f, 20f, 7f); tela.drawCircle(15f, 7f, 2.6f, tinta)
                 linha(4f, 17f, 6f, 17f); linha(12f, 17f, 20f, 17f); tela.drawCircle(9f, 17f, 2.6f, tinta) }
+            Traco.JANELAS -> { linha(7f, 8f, 7f, 4.5f, 21f, 4.5f, 21f, 15f, 17f, 15f); caixa(3f, 8f, 17f, 19.5f, 1.8f); linha(3f, 11.5f, 17f, 11.5f) }
             Traco.MOVER -> { linha(12f, 3f, 12f, 21f); linha(3f, 12f, 21f, 12f); linha(9f, 6f, 12f, 3f, 15f, 6f); linha(9f, 18f, 12f, 21f, 15f, 18f)
                 linha(6f, 9f, 3f, 12f, 6f, 15f); linha(18f, 9f, 21f, 12f, 18f, 15f) }
             Traco.ROLAR -> { linha(12f, 3.5f, 12f, 20.5f); linha(7.5f, 8f, 12f, 3.5f, 16.5f, 8f); linha(7.5f, 16f, 12f, 20.5f, 16.5f, 16f) }

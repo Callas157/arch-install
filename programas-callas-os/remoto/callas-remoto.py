@@ -10,6 +10,7 @@ import contextlib
 import ctypes
 import ctypes.util
 import fcntl
+import functools
 import hashlib
 import hmac
 import importlib.util
@@ -53,7 +54,7 @@ WHEELS = {
     'aarch64': ('https://files.pythonhosted.org/packages/87/ce/f8bfcbffdda7a7d5d2aaf19839fcbeac5414b934b82c627add3875b22a96/iroh-2.0.0-py3-none-manylinux_2_28_aarch64.whl', '42489fbe94793e2b68cc941338a87504a682435ab0602882503e340fcf3aeb20'),
 }
 ALPN = b'callas-os/remoto/1'
-APP_VERSION = 8  # versionCode of callas-os.apk in this same folder of the repository
+APP_VERSION = 9  # versionCode of callas-os.apk in this same folder of the repository
 APP_URL = 'https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk'
 APP_NAME = 'io.github.callas157.remoto'
 # Only when the system has no adb. From Google, which publishes this SHA-1 in its own list (repository2-3.xml).
@@ -445,6 +446,26 @@ class Typist:
         return None
 
 
+@functools.lru_cache(maxsize=200)
+def program_name(entry, kind=''):
+    """The name of a program as the menu shows it."""
+    folders = [DATA, *map(Path, (os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share').split(':')),
+               DATA / 'flatpak/exports/share', Path('/var/lib/flatpak/exports/share')]
+    for name in dict.fromkeys(Path(name).name.removesuffix('.desktop') for name in (entry, kind, kind.lower()) if name):
+        for folder in folders:
+            found = {}
+            for line in read_text(folder / 'applications' / f'{name}.desktop').splitlines():
+                if line.startswith('[') and found:
+                    break  # the actions have names too
+                key, equal, value = line.partition('=')
+                if equal and key.strip() in ('Name', 'Name[pt_BR]', 'Name[pt]'):
+                    found.setdefault(key.strip(), value.strip())
+            if found:
+                return next(found[key] for key in ('Name[pt_BR]', 'Name[pt]', 'Name') if key in found)[:60]
+    plain = (kind or entry).rpartition('.')[2] or 'Programa'
+    return (plain[:1].upper() + plain[1:])[:60]
+
+
 class Windows:
     """Where the windows are. Only a script of KWin knows it: this one runs, answers through D-Bus and leaves."""
     SCRIPT = """
@@ -458,6 +479,30 @@ callDBus("%s", "/", "io.github.callas157.remoto", "Janelas", JSON.stringify({
     janelas: list.filter(here).map(w => ({lugar: area(w), ativa: w === active, comum: w.normalWindow || w.dialog,
         menu: !!w.popupWindow, cheia: !!w.fullScreen}))}));
 """
+    # The ones a person knows: with a button in the task bar, minimized or on another desktop too. The last used comes first.
+    LIST = """
+const list = Array.prototype.slice.call(workspace.windowList ? workspace.windowList() : workspace.clientList());
+const active = workspace.activeWindow || workspace.activeClient;
+callDBus("%s", "/", "io.github.callas157.remoto", "Janelas", JSON.stringify(list
+    .filter(w => (w.normalWindow || w.dialog) && !w.skipTaskbar && !w.deleted && !w.transient)
+    .sort((a, b) => (b === active) - (a === active) || b.stackingOrder - a.stackingOrder).slice(0, 60)
+    .map(w => ({id: String(w.internalId), titulo: String(w.captionNormal || w.caption || ""), classe: String(w.resourceClass || ""),
+        arquivo: String(w.desktopFileName || ""), monitor: String((w.output && w.output.name) || ""), minimizada: !!w.minimized}))));
+"""
+    PULL = """
+const wanted = %s, list = workspace.windowList ? workspace.windowList() : workspace.clientList();
+const w = Array.prototype.find.call(list, w => String(w.internalId) === wanted.id);
+const screen = Array.prototype.find.call(workspace.screens || [], o => String(o.name) === wanted.monitor);
+if (w) {
+    if (w.minimized) w.minimized = false;
+    if (!w.onAllDesktops && w.desktops && w.desktops.length && !w.desktops.some(d => d.id === workspace.currentDesktop.id))
+        w.desktops = [workspace.currentDesktop];
+    if (screen && w.output !== screen) workspace.sendClientToScreen(w, screen);
+    if ("activeWindow" in workspace) workspace.activeWindow = w; else workspace.activeClient = w;
+    if (workspace.raiseWindow) workspace.raiseWindow(w);
+}
+callDBus("%s", "/", "io.github.callas157.remoto", "Janelas", JSON.stringify({veio: !!w && (!screen || w.output === screen)}));
+"""
 
     def __init__(self):
         self.bus = tray_module().Bus()
@@ -467,14 +512,32 @@ callDBus("%s", "/", "io.github.callas157.remoto", "Janelas", JSON.stringify({
             self.name = next((message['body'][0] for message in self.bus.receive() if message['member'] == 'NameAcquired'), '')
         self.plugin = f'callas-remoto-{os.getpid()}'
         self.script = LIVE / f'janelas-{os.getpid()}.js'
-        write(self.script, self.SCRIPT % self.name)
 
     def ask(self, member, *values):
         return self.bus.send(1, 's' * len(values), values, path='/Scripting', interface='org.kde.kwin.Scripting',
                              member=member, destination='org.kde.KWin')
 
-    def look(self, patience=.4):
+    def look(self):
         """(pointer, windows from the back to the front), or None when KWin does not answer in time."""
+        found = self.run(self.SCRIPT % self.name, .4)
+        return found and (found['ponteiro'], found['janelas'])
+
+    def open(self):
+        """The open windows, of every monitor, as the phone shows them."""
+        found = self.run(self.LIST % self.name)
+        return None if found is None else [
+            {'id': window['id'], 'programa': program_name(window['arquivo'], window['classe']), 'titulo': window['titulo'][:100],
+             'monitor': window['monitor'], 'minimizada': window['minimizada']} for window in found]
+
+    def pull(self, window, monitor):
+        """Brings a window to a monitor, in front and in use. False when it was already closed."""
+        found = self.run(self.PULL % (json.dumps({'id': window, 'monitor': monitor}), self.name))
+        return bool(found and found['veio'])
+
+    def run(self, source, patience=2):
+        """What a script answered, or None when KWin does not answer in time."""
+        if read_text(self.script) != source:
+            write(self.script, source)
         self.ask('loadScript', str(self.script), self.plugin)
         self.ask('start')
         end, found = time.monotonic() + patience, None
@@ -490,7 +553,7 @@ callDBus("%s", "/", "io.github.callas157.remoto", "Janelas", JSON.stringify({
         finally:
             self.bus.link.settimeout(1)
             self.ask('unloadScript', self.plugin)
-        return found and (found['ponteiro'], found['janelas'])
+        return found
 
     def close(self):
         self.script.unlink(missing_ok=True)
@@ -531,7 +594,7 @@ def scroll_place(pointer, windows, screen, click=None):
 class Hands:
     """Does on the screen what the phone asks. One line of JSON for each thing."""
     CARRY = {(2, BUTTONS[1]), (10, KEYS['super']), (10, KEYS['alt'])}
-    windows = place = click = None
+    windows = place = click = monitor = None
     wheel = silences = 0
 
     def __init__(self):
@@ -555,6 +618,20 @@ class Hands:
         except (OSError, ValueError, KeyError, TypeError, IndexError):
             self.windows = None  # as before: it scrolls what is under the pointer
         self.wheel = time.monotonic()
+
+    def ask_windows(self, order):
+        """The list for the phone, or the window that it chose. The answer goes out as one line."""
+        try:
+            self.windows = self.windows or Windows()
+            if order['t'] == 'puxar':
+                self.click = None  # it was on another window
+                answer = {'t': 'puxada', 'certa': self.windows.pull(str(order['id'])[:60], self.monitor or '')}
+            else:
+                answer = {'t': 'janelas', 'janelas': self.windows.open()}
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            self.windows = None
+            answer = {'t': 'janelas', 'janelas': None}
+        print(json.dumps(answer), flush=True)
 
     def tap(self, code, held=()):
         for key in held:
@@ -609,7 +686,9 @@ class Hands:
     def do(self, order):
         match order.get('t'):
             case 'tela':
-                self.screen = tuple(order['lugar'])
+                self.screen, self.monitor = tuple(order['lugar']), order.get('nome')
+            case 'janelas' | 'puxar':
+                self.ask_windows(order)
             case 'mouse':
                 x, y, width, height = self.screen
                 self.place = x + min(max(float(order['x']), 0), 1) * (width - 1), y + min(max(float(order['y']), 0), 1) * (height - 1)
@@ -969,7 +1048,8 @@ class Visit:
     async def start_hands(self):
         command, extra = screen_command('--maos')
         self.hands = await asyncio.create_subprocess_exec(
-            *command, env={**os.environ, **self.environment, **extra}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            *command, env={**os.environ, **self.environment, **extra}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            limit=1 << 20)
         try:
             ready = await asyncio.wait_for(self.hands.stdout.readline(), 15)
         except asyncio.TimeoutError:
@@ -979,6 +1059,14 @@ class Visit:
             error = (await self.hands.stderr.read()).decode(errors='replace').strip().splitlines()
             self.hands = None
             raise RuntimeError(error[-1].partition(': ')[2] or error[-1] if error else 'O mouse e o teclado não responderam.')
+
+        self.answers = asyncio.create_task(self.relay(self.hands.stdout))
+
+    async def relay(self, answers):
+        """What the process of the screen answers goes to the phone."""
+        with contextlib.suppress(Exception):  # the connection ended; the main loop sees it too
+            while line := await answers.readline():
+                await self.tell(**json.loads(line))
 
     async def act(self, order):
         if self.hands is None or self.hands.returncode is not None:
@@ -1008,7 +1096,7 @@ class Visit:
         try:
             if self.hands is None or self.hands.returncode is not None:
                 await self.start_hands()
-            await self.act({'t': 'tela', 'lugar': [screen[name] for name in ('x', 'y', 'largura', 'altura')]})
+            await self.act({'t': 'tela', 'nome': screen['nome'], 'lugar': [screen[name] for name in ('x', 'y', 'largura', 'altura')]})
         except RuntimeError as error:
             await self.tell(t='erro', texto=str(error))
         self.watch = Watch(self, screen, level, fixed)
@@ -1041,6 +1129,10 @@ class Visit:
             order = await asyncio.wait_for(self.hear(), 16)
             match order.get('t'):
                 case 'mouse' | 'botao' | 'mover' | 'soltar' | 'roda' | 'tecla' | 'texto':
+                    await self.act(order)
+                case 'janelas' | 'puxar':
+                    if self.hands is None or self.hands.returncode is not None:
+                        await self.tell(t='janelas', janelas=None)
                     await self.act(order)
                 case 'recebi':
                     if self.watch is not None and order['v'] == self.watch.number:

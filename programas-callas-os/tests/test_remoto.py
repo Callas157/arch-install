@@ -291,6 +291,54 @@ class ScrollTests(unittest.TestCase):
         self.assertEqual((hands.windows.look.call_count, hands.input.scroll.call_count), (3, 5)); hands.input.move.assert_not_called()
 
 
+class WindowTests(unittest.TestCase):
+    """The phone sees the open windows and brings one of them to the monitor that it is showing."""
+    def setUp(self):
+        self.x = load('remoto_janelas', HELPER)
+
+    def hands(self, windows):
+        hands = self.x.Hands.__new__(self.x.Hands)
+        hands.input, hands.windows = Mock(held=set()), windows
+        return hands
+
+    def answer(self, hands, order):
+        with patch('builtins.print') as out:
+            hands.do(order)
+        return json.loads(out.call_args.args[0])
+
+    def test_the_window_comes_to_the_monitor_on_the_phone(self):
+        windows = Mock(pull=Mock(return_value=True), open=Mock(return_value=[{'id': '{a}'}]))
+        hands = self.hands(windows)
+        hands.do({'t': 'tela', 'nome': 'DP-2', 'lugar': [0, 0, 10, 10]})
+        hands.click = 5, 5
+        self.assertEqual(self.answer(hands, {'t': 'janelas'}), {'t': 'janelas', 'janelas': [{'id': '{a}'}]})
+        self.assertEqual(self.answer(hands, {'t': 'puxar', 'id': '{a}'}), {'t': 'puxada', 'certa': True})
+        windows.pull.assert_called_once_with('{a}', 'DP-2')
+        self.assertIsNone(hands.click)  # the wheel goes to the new one
+
+    def test_without_kwin_the_phone_still_gets_an_answer(self):
+        hands = self.hands(Mock(open=Mock(side_effect=OSError)))
+        self.assertEqual(self.answer(hands, {'t': 'janelas'}), {'t': 'janelas', 'janelas': None})
+        self.assertIsNone(hands.windows)  # the next time it opens the bus again
+
+    def test_what_the_phone_sends_is_only_text_in_the_script(self):
+        windows = self.x.Windows.__new__(self.x.Windows)
+        windows.name, windows.run = ':1.5', Mock(return_value={'veio': False})
+        self.assertFalse(windows.pull('"}; quit(); "', 'DP-1'))
+        self.assertIn(json.dumps({'id': '"}; quit(); "', 'monitor': 'DP-1'}), windows.run.call_args.args[0])
+
+    def test_the_program_has_the_name_of_the_menu(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'applications').mkdir()
+            (Path(folder) / 'applications/org.kde.x.desktop').write_text(
+                '[Desktop Entry]\nName=Files\nName[pt_BR]=Arquivos\n[Desktop Action a]\nName[pt]=Outro\n')
+            with patch.object(self.x, 'DATA', Path(folder)):
+                self.assertEqual(self.x.program_name('org.kde.x', 'x'), 'Arquivos')
+                self.assertEqual(self.x.program_name('../../org.kde.x'), 'Arquivos')
+                self.assertEqual(self.x.program_name('', 'steam_app_0nada'), 'Steam_app_0nada')
+                self.assertEqual(self.x.program_name('', ''), 'Programa')
+
+
 class AdministratorTests(unittest.TestCase):
     def setUp(self):
         self.x = load('remoto_extras', ROOT / 'central/callas-extras.py')

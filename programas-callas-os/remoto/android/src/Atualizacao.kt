@@ -18,7 +18,7 @@ import android.widget.ProgressBar
 import android.widget.Space
 import android.widget.TextView
 
-/** A aba da atualização: baixa mostrando a barra e, no fim, espera a pessoa tocar em Atualizar. */
+/** A aba da atualização: mostra o que muda e espera. Um toque em Atualizar baixa, com a barra, e já instala. */
 class Atualizacao : Activity() {
     private lateinit var titulo: TextView
     private lateinit var detalhe: TextView
@@ -28,7 +28,6 @@ class Atualizacao : Activity() {
     private val olhar: () -> Unit = { mudou() }
     private var permitindo = false   // foi às configurações liberar a instalação
     private var perguntado = false   // a pergunta do Android já apareceu
-    private var pediu = false        // chegou aqui pelo aviso: tocar nele já é pedir para baixar
 
     override fun onCreate(antes: Bundle?) {
         super.onCreate(antes)
@@ -55,16 +54,13 @@ class Atualizacao : Activity() {
         raiz.addView(coluna, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         margens(raiz)
         setContentView(raiz)
-        if (antes == null) pediu = intent.getBooleanExtra(BAIXAR, false)
     }
-
-    override fun onNewIntent(novo: Intent) { super.onNewIntent(novo); if (novo.getBooleanExtra(BAIXAR, false)) { pediu = true; mudou() } }
 
     override fun onStart() {
         super.onStart(); Ligacao.visivel(true)
         Atualizador.ouvintes += olhar
         Atualizador.comecou(this); Atualizador.dona = this
-        if (permitindo) { permitindo = false; if (packageManager.canRequestPackageInstalls()) Atualizador.instalar(this) else mostrar(SEM_PERMISSAO) }
+        if (permitindo) { permitindo = false; if (packageManager.canRequestPackageInstalls()) seguir() else mostrar(SEM_PERMISSAO) }
         // Voltou sem responder à pergunta do Android: depois de um tempo, o botão volta a valer.
         if (perguntado) { perguntado = false; grande.postDelayed({ if (Atualizador.etapa == Etapa.INSTALANDO) Atualizador.respondeu(PackageInstaller.STATUS_FAILURE_ABORTED, null) }, 20_000) }
         Aviso.tirar(this)
@@ -79,7 +75,6 @@ class Atualizacao : Activity() {
 
     private fun mudou() {
         val nova = Atualizador.nova; val etapa = Atualizador.etapa
-        if (pediu && nova != null) { pediu = false; if (etapa == Etapa.PARADO) { Atualizador.baixar(this); return } }
         titulo.text = when {
             nova != null -> "Callas OS ${nova.nome}"
             Atualizador.procurando -> "Procurando…"
@@ -100,14 +95,13 @@ class Atualizacao : Activity() {
         barra.progress = if (etapa == Etapa.BAIXANDO) Atualizador.parte else 100
         andamento.text = when (etapa) {
             Etapa.BAIXANDO -> "Baixando… ${Atualizador.parte}%  ·  ${mega(nova, Atualizador.parte)} de ${mega(nova, 100)} MB"
-            Etapa.PRONTO -> "Baixado. Ao atualizar, o Android fecha o aplicativo. Depois é só abrir de novo."
+            Etapa.PRONTO -> "Já está baixado. Falta instalar."
             Etapa.INSTALANDO -> "Instalando…"
-            Etapa.PARADO -> ""
+            Etapa.PARADO -> if (nova == null) "" else "${mega(nova, 100)} MB. Baixa e instala de uma vez. No fim, o Android fecha o aplicativo: é só abrir de novo."
         }
         grande.text = when {
             etapa == Etapa.BAIXANDO -> "Cancelar"
-            etapa == Etapa.PRONTO || etapa == Etapa.INSTALANDO -> "Atualizar"
-            nova != null -> if (Atualizador.erro.isEmpty()) "Baixar" else "Tentar de novo"
+            nova != null -> if (Atualizador.erro.isEmpty()) "Atualizar" else "Tentar de novo"
             else -> "Procurar atualização"
         }
         val livre = etapa != Etapa.INSTALANDO && !(nova == null && Atualizador.procurando)
@@ -119,14 +113,17 @@ class Atualizacao : Activity() {
     private fun tocar() {
         when {
             Atualizador.etapa == Etapa.BAIXANDO -> Atualizador.cancelar()
-            Atualizador.etapa == Etapa.PRONTO -> instalar()
-            Atualizador.nova != null -> Atualizador.baixar(this)
+            Atualizador.nova != null -> atualizar()
             else -> Atualizador.procurar(this)
         }
     }
 
-    private fun instalar() {
-        if (packageManager.canRequestPackageInstalls()) { Atualizador.instalar(this); return }
+    /** O que falta: baixar e instalar, ou só instalar o que já está aqui. */
+    private fun seguir() { if (Atualizador.etapa == Etapa.PRONTO) Atualizador.instalar(this) else Atualizador.baixar(this) }
+
+    /** A permissão vem antes de baixar: depois do toque nada mais fica esperando, a não ser a pergunta do Android. */
+    private fun atualizar() {
+        if (packageManager.canRequestPackageInstalls()) { seguir(); return }
         AlertDialog.Builder(this).setTitle("Uma permissão, uma vez só")
             .setMessage("O Android precisa que você permita que o Callas OS se atualize. Ligue a chave na próxima tela e volte para cá.")
             .setNegativeButton("Agora não", null).setPositiveButton("Continuar") { _, _ ->
@@ -144,7 +141,6 @@ class Atualizacao : Activity() {
     private fun mostrar(frase: String) { AlertDialog.Builder(this).setTitle("Não atualizou").setMessage(frase).setPositiveButton("Entendi", null).show() }
 
     companion object {
-        const val BAIXAR = "baixar"
         const val SEM_PERMISSAO = "Sem essa permissão o Android não deixa o aplicativo se atualizar. Você pode tentar de novo quando quiser."
         const val REPOSITORIO = "https://github.com/Callas157/arch-install"
         const val DOWNLOAD = "$REPOSITORIO/tree/main/programas-callas-os/remoto#readme"

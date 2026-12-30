@@ -13,8 +13,8 @@
 4. `construir.sh` também escreve `versao.json` (número, novidades e SHA-256). Publicar os dois arquivos **no mesmo commit** (há teste).
 5. A partir da 1.3, o aplicativo lê essa ficha ao abrir e a cada minuto (`Despertador`; 3 minutos nos dados móveis; tarefa de
    15 minutos como garantia). Antes pergunta a última entrega em `info/refs` e lê a ficha e o APK por ela: a `main` atrasa. Mostra um
-   botão no canto e uma notificação por versão, nunca um aviso no meio da tela. O toque abre a aba Atualização, que baixa com a
-   barra e espera a pessoa tocar em Atualizar. Nunca instalar sem esse toque (pedido do usuário).
+   botão no canto e uma notificação por versão, nunca um aviso no meio da tela. O toque neles só abre a aba Atualização: **nada
+   baixa sozinho**. Um toque em Atualizar, lá, baixa com a barra e já instala, sem segundo botão (pedido do usuário).
 6. `README.md` é a página de download que o aplicativo abre: não mudar de lugar.
 
 ## Instalar pelo cabo USB

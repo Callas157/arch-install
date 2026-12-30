@@ -1,7 +1,7 @@
 {
- "versao": 8,
- "nome": "1.7",
- "novidades": "Ligar o computador funciona também em Wi-Fi de fora parecido com o da sua casa: a Alexa é chamada junto.",
- "sha256": "b3009ac67db975a6cd7dd486bac27ee7c1e38045194db507b2a01c4f3062393a",
+ "versao": 9,
+ "nome": "1.8",
+ "novidades": "Botão Janelas ao lado dos monitores: escolha uma janela aberta e ela vem para o monitor que você está vendo. E a atualização agora é um toque só: baixa e já instala.",
+ "sha256": "a5c65fbdd0ad1a951b33cf9b3210795e1e9d75ff08b86b241bf0bacc588bc4c1",
  "tamanho": 11515220
 }
