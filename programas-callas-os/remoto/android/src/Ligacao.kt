@@ -283,6 +283,14 @@ object Ligacao {
         return ByteArray(6) { -1 } + ByteArray(96) { placa[it % 6] }
     }
 
+    private fun chamarAlexa() {
+        val pedido = URL(pc.alexa).openConnection() as HttpURLConnection
+        pedido.connectTimeout = 15_000; pedido.readTimeout = 15_000
+        try {
+            if (pedido.responseCode !in 200..299) throw IllegalStateException("código ${pedido.responseCode}")
+        } finally { pedido.disconnect() }
+    }
+
     /** Manda o sinal e responde, na linha principal, com o erro ou com vazio. */
     fun ligar(caminho: Caminho, pronto: (String) -> Unit) {
         trabalho.launch {
@@ -297,13 +305,9 @@ object Ligacao {
                             delay(250)
                         }
                     }
-                } else {
-                    val pedido = URL(pc.alexa).openConnection() as HttpURLConnection
-                    pedido.connectTimeout = 15_000; pedido.readTimeout = 15_000
-                    try {
-                        if (pedido.responseCode !in 200..299) throw IllegalStateException("código ${pedido.responseCode}")
-                    } finally { pedido.disconnect() }
-                }
+                    // Outro Wi-Fi pode ter os mesmos números do de casa: a Alexa também é chamada. Ligar duas vezes não muda nada.
+                    if (pc.alexa.isNotEmpty()) runCatching { chamarAlexa() }
+                } else chamarAlexa()
             }.exceptionOrNull()
             principal.post { pronto(if (erro == null) "" else "O pedido não chegou à Alexa (${erro.message ?: "sem internet"}).") }
         }

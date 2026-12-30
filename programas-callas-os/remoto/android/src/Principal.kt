@@ -220,7 +220,11 @@ class Principal : Activity(), Ligacao.Ouvinte {
             return
         }
         esperar(LIGANDO, 180)
-        detalhe.text = if (caminho == Ligacao.Caminho.CASA) "Sinal enviado pela rede de casa." else "Pedido enviado para a Alexa."
+        detalhe.text = when {
+            caminho == Ligacao.Caminho.ALEXA -> "Pedido enviado para a Alexa."
+            Ligacao.pc.alexa.isNotEmpty() -> "Sinal enviado pela rede e pela Alexa."
+            else -> "Sinal enviado pela rede de casa."
+        }
         Ligacao.ligar(caminho) { erro -> if (erro.isNotEmpty()) { espera = ""; detalhe.text = ""; mudou(); mostrar("Não deu certo", erro) } }
     }
 

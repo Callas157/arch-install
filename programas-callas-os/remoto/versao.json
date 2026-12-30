@@ -1,7 +1,7 @@
 {
- "versao": 7,
- "nome": "1.6",
- "novidades": "Mova as janelas com o dedo, pelo novo botão das quatro setas, até para o outro monitor.",
- "sha256": "b6bea3de5787191cd1e9fcc2e2712057896f709ceac951825316f85b10c4fdce",
+ "versao": 8,
+ "nome": "1.7",
+ "novidades": "Ligar o computador funciona também em Wi-Fi de fora parecido com o da sua casa: a Alexa é chamada junto.",
+ "sha256": "b3009ac67db975a6cd7dd486bac27ee7c1e38045194db507b2a01c4f3062393a",
  "tamanho": 11515220
 }

@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.27 — 2026-12-30
+
+- **Ligar o PC de qualquer Wi-Fi**: aplicativo Callas OS 1.7. Se o Wi-Fi da rua usar os mesmos números do da sua casa, o aplicativo chama também a Alexa.
+
 ## 4.2.26 — 2026-12-30
 
 - **Aviso ao lado do botão**: em Celular, o Salvo e os outros avisos aparecem perto do que você clicou, e a página não pula mais.
