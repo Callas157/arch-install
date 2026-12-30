@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.28 — 2026-12-30
+
+- **Placa-mãe no NekoFetch**: o terminal mostra o nome da sua placa-mãe em cima do processador, na atualização e na instalação limpa.
+
 ## 4.2.27 — 2026-12-30
 
 - **Ligar o PC de qualquer Wi-Fi**: aplicativo Callas OS 1.7. Se o Wi-Fi da rua usar os mesmos números do da sua casa, o aplicativo chama também a Alexa.

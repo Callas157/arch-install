@@ -90,6 +90,21 @@ def splash_version(version, theme=Path('/usr/share/plymouth/themes/callas')):
     temporary.chmod(0o644)
     os.replace(temporary, theme / 'versao.png')
 
+def configure_board_row(modules):
+    # Fastfetch hides the row by itself when the firmware does not name the board.
+    if any(row == 'board' or isinstance(row, dict) and row.get('type') == 'board' for row in modules):
+        return
+    for index, row in enumerate(modules):
+        if isinstance(row, dict) and row.get('type') == 'cpu':
+            modules.insert(index, {
+                'key': f'  {chr(0xF0697)} Board'.ljust(len(row.get('key', ''))),
+                'keyColor': row.get('keyColor', '38;2;255;121;198'),
+                'type': 'board',
+                'format': '{name} {#38;2;98;114;164}{vendor}',
+            })
+            return
+
+
 def configure_hardware_rows(modules):
     vram = next((row for row in modules if isinstance(row, dict)
                  and row.get('type') == 'gpu' and 'VRAM' in row.get('key', '').split()), None)
@@ -140,6 +155,7 @@ def configure_neko(path):
             row.update(type='command', text=COMMAND)
             layout['modules'][index] = row; found = True
     if not found: raise ValueError('Nekofetch: linha OS não encontrada; layout preservado')
+    configure_board_row(layout['modules'])
     configure_hardware_rows(layout['modules'])
     output = json.dumps(layout, ensure_ascii=False, indent=2) + '\n'
     if output == path.read_text(): return True

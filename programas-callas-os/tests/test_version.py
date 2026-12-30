@@ -127,14 +127,22 @@ class VersionTests(unittest.TestCase):
         first = path.read_text()
         version.configure_neko(path)
         self.assertEqual(path.read_text(), first)
-        rows = json.loads(first)['modules'][1:6]
+        rows = json.loads(first)['modules'][1:7]
         self.assertEqual([row['key'][4:].strip() for row in rows],
-                         ['CPU', 'TPM 2.0', 'Secure Boot', 'Display', 'VRAM'])
+                         ['Board', 'CPU', 'TPM 2.0', 'Secure Boot', 'Display', 'VRAM'])
         self.assertEqual({len(row['key']) for row in rows}, {15})
-        for row, flag in zip(rows[1:3], ('tpm2', 'secure-boot')):
+        for row, flag in zip(rows[2:4], ('tpm2', 'secure-boot')):
             self.assertEqual(row['text'], version.HARDWARE_COMMAND + flag)
             self.assertEqual(row['keyColor'], 'magenta')
-        self.assertEqual(rows[3]['format'], '{width}')
+        self.assertEqual(rows[4]['format'], '{width}')
+    def test_neko_keeps_a_board_row_the_person_already_has(self):
+        for board in ('board', {'type': 'board', 'key': 'Minha placa', 'format': '{name}'}):
+            path = self.base / 'layout.jsonc'
+            path.write_text(json.dumps({'modules': [dict(type='os'), dict(type='cpu', key='  x CPU'), board]}))
+            version.configure_neko(path)
+            modules = json.loads(path.read_text())['modules']
+            self.assertEqual(modules[2], board)
+            self.assertEqual(len(modules), 3)
     def test_embedded_neko_matches_staged_helper(self):
         installer = (ROOT / 'instalar-arch.sh').read_text()
         body = installer.split("<<'CALLAS_NEKO'\n", 1)[1].split('\nCALLAS_NEKO\n', 1)[0]
