@@ -14,7 +14,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
-from . import LOGS, PROGRAM, VERSION, copia, ias, local, novidade, save_key, settle, topo
+from . import LOGS, PROGRAM, VERSION, copia, ias, local, novidade, save_key, settle, topo, vivo
 
 SOCKET = f'callas-ultron-{os.getuid()}'
 AUTOSTART = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'autostart/callas-ultron.desktop'
@@ -916,6 +916,19 @@ class Window(QWidget):
             action.setChecked(name == current)
             group.addAction(action)
             action.triggered.connect(lambda _=False, name=name: self.pick_voice(name))
+        live = menu.addMenu('Conversa ao vivo')
+        action = live.addAction('Responder na hora, pelo Gemini')
+        action.setCheckable(True)
+        action.setChecked(self.engine.s.get('ao_vivo', True))
+        action.triggered.connect(lambda on: self.engine.keep('ao_vivo', on))
+        live.addSeparator()
+        tones = QActionGroup(live)
+        for name, title in vivo.VOICES.items():
+            action = live.addAction(f'{title} ({name})')
+            action.setCheckable(True)
+            action.setChecked(name == self.engine.s.get('voz_ao_vivo'))
+            tones.addAction(action)
+            action.triggered.connect(lambda _=False, name=name: self.engine.keep('voz_ao_vivo', name))
         menu.addSeparator()
         menu.addAction('O Ultron imita um áudio ou vídeo...', lambda: self.new_voice('Fala com essa voz'))
         menu.addAction('O Ultron copia a minha voz', lambda: self.reply('Copia a minha voz'))

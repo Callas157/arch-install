@@ -98,7 +98,7 @@ class Top(QDBusVirtualObject):
 
     def mode(self):
         mouth, state = self.engine.mouth, self.engine.state
-        now = ('ouvindo' if state == 'hearing' else 'falando' if mouth.busy else
+        now = ('ouvindo' if state == 'hearing' else 'falando' if mouth.busy or self.engine.live.speaking else
                'pensando' if state == 'thinking' or self.engine.turn.locked() or mouth.speaking else '')
         if now:
             self.shown, self.until = now, time.monotonic() + HOLD
@@ -109,8 +109,9 @@ class Top(QDBusVirtualObject):
     def levels(self, mode):
         if mode == 'ouvindo':
             return [self.engine.ears.level] * 2
-        if mode == 'falando' and self.engine.mouth.busy:
-            start, wave = self.engine.mouth.wave
+        voice = self.engine.live.speaker if self.engine.live.speaking else self.engine.mouth
+        if mode == 'falando' and (voice is not self.engine.mouth or voice.busy):
+            start, wave = voice.wave
             place = max(0, int((time.monotonic() - start) / STEP))
             return wave[place:place + 4]
         return []

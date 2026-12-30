@@ -1,9 +1,11 @@
 """Som do Ultron: microfone, fala e troca da saída, pelos comandos do PipeWire e do PulseAudio."""
 
 import json
+import queue
 import re
 import subprocess
 import tempfile
+import threading
 import time
 import unicodedata
 
@@ -76,6 +78,88 @@ class Player:
     def stop(self):
         if self.process and self.process.poll() is None:
             self.process.terminate()
+
+
+class Stream:
+    """Toca uma fala que ainda está chegando, e cala na hora."""
+
+    def __init__(self, output=lambda: '', rate=24000):
+        self.output, self.rate = output, rate
+        self.pieces, self.process, self.sink = queue.Queue(), None, ''
+        self.ends = self.ended = self.used = 0.0
+        self.wave, self.peak = (0.0, []), .05  # quando começou a tocar e a força da voz desde então
+        self.gen, self.lock = 0, threading.Lock()
+        threading.Thread(target=self._work, daemon=True, name='ultron-fala-ao-vivo').start()
+
+    @property
+    def speaking(self):
+        return time.monotonic() < self.ends or not self.pieces.empty()
+
+    def feed(self, sound):
+        self.pieces.put((self.gen, sound))
+
+    def flush(self):
+        with self.lock:
+            self.gen += 1
+            self._drop()
+            if self.ends > time.monotonic():
+                self.ends = self.ended = time.monotonic()
+
+    def _drop(self):
+        process, self.process = self.process, None
+        if process:
+            process.kill()
+            process.wait()
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
+
+    def _ready(self):
+        sink = self.output()
+        with self.lock:
+            if self.process and (self.process.poll() is not None or sink != self.sink):
+                self._drop()
+            if not self.process:
+                self.sink = sink
+                self.process = subprocess.Popen(
+                    ['pacat', '--playback', '--raw', '--format=s16le', '--channels=1', f'--rate={self.rate}', '--latency-msec=100',
+                     '--client-name=Ultron', '--stream-name=Falando', *(['--device=' + sink] if sink else [])],
+                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _work(self):
+        while True:
+            try:
+                gen, sound = self.pieces.get(timeout=5)
+            except queue.Empty:
+                if self.process and time.monotonic() > self.ends + 5:
+                    with self.lock:
+                        self._drop()
+                continue
+            if gen != self.gen:
+                continue
+            try:
+                now = time.monotonic()
+                if now >= self.ends:
+                    self._ready()
+                    now = time.monotonic()
+                    self.wave, self.ends = (now + .1, []), now + .1
+                size = max(1, int(self.rate * STEP))
+                level = [float(np.sqrt(np.mean(sound[at:at + size] ** 2))) for at in range(0, len(sound), size)]
+                self.peak = max([self.peak * .98, *level])
+                self.wave[1].extend(round(min(1.0, value / self.peak), 2) for value in level)
+                self.ends += len(sound) / self.rate
+                self.ended = self.ends
+                data = (np.clip(sound, -1, 1) * 32767).astype(np.int16).tobytes()
+                for at in range(0, len(data), 9600):  # aos poucos: calar no meio não espera a fala inteira
+                    process = self.process
+                    if gen != self.gen or not process:
+                        break
+                    process.stdin.write(data[at:at + 9600])
+                    process.stdin.flush()
+            except (OSError, ValueError):
+                with self.lock:
+                    self._drop()
 
 
 # --- saídas ----------------------------------------------------------------
@@ -175,6 +259,17 @@ def find_output(wanted):
                 return chosen
     useful = [word for word in words.split() if (len(word) > 2 or word == 'p2') and word not in ('som', 'audio', 'saida', 'para', 'placa', 'mae')]
     return [item for item in options if useful and any(word in plain(item['title']) for word in useful)]
+
+
+def private(sink):
+    """O som desta saída só chega ao ouvido da pessoa? Na caixa de som, o microfone também escuta o Ultron."""
+    sink = sink or pactl('get-default-sink')
+    item = next((item for item in pactl('list', 'sinks', data=True) if item['name'] == sink), None) or {}
+    details = item.get('properties') or {}
+    port = next((port for port in item.get('ports') or [] if port['name'] == item.get('active_port')), {})
+    words = ' '.join(str(part) for part in (item.get('description'), details.get('device.form_factor'), details.get('device.product.name'), port.get('type'),
+                                             port.get('name'), port.get('description')))
+    return bool(re.search(r'head(set|phones?)|fones? de|earbud|airpods|buds|hands-free|\bg ?733\b', words, re.I))
 
 
 def ready(item):

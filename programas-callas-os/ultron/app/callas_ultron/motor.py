@@ -19,14 +19,14 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, baixados, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, som
+from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, baixados, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, som, vivo
 from . import audio as audio_pc
 
 desktop = cerebro.desktop
 log = logging.getLogger('ultron.callas')
 SETTINGS = CONFIG / 'app.json'
 DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.6,
-            'topo': True, 'cerebro': 'auto', 'preferida': ''}
+            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'voz_ao_vivo': 'Charon'}
 PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
@@ -258,13 +258,15 @@ class Mouth:
     def stop(self):
         self.gen += 1
         self.player.stop()
+        if self.app.live:
+            self.app.live.stop()
 
     def echo(self, heard):
         return desktop.is_echo(heard, [text for at, text in self.said if time.time() - at < 20])
 
     @property
     def speaking(self):
-        return self.busy or self.making or not self.words.empty() or not self.ready.empty()
+        return self.busy or self.making or not self.words.empty() or not self.ready.empty() or bool(self.app.live and self.app.live.speaking)
 
     def _voice(self, text):
         name = self.app.s.get('voz')
@@ -374,6 +376,10 @@ class Ears(desktop.Ears):
         if wake_word and self.prior is not None:
             frames = [(self.prior * 32767).astype(np.int16), *frames]
         self.prior = None
+        if self.app.live.usable():
+            frames = self.app.live.talk(stream, frames, noise)
+            if frames is None:
+                return
         frames, quiet, voiced, recent = list(frames), 0.0, bool(frames), collections.deque(maxlen=3)
         job, text, began = None, None, len(frames)
         while (len(frames) - began) * chunk < 25:
@@ -481,6 +487,8 @@ class Ears(desktop.Ears):
 class Engine:
     """O que a janela usa. Os avisos saem por `emit(tipo, valor)`, chamado de qualquer thread."""
 
+    live, hushed = None, False
+
     def __init__(self, emit):
         self.emit = emit
         self.s = load_settings()
@@ -497,6 +505,7 @@ class Engine:
         local.notify = lambda text: emit('andamento', text)
         self.brain = self  # os ouvidos chamam app.brain.ask(texto)
         ferramentas.app = audio_pc.app = self
+        self.live = vivo.Live(self)
         self.studio = microfone.Studio(self)
         self.call = chamada.Call(self)
         self.ears = Ears(self)
@@ -518,6 +527,7 @@ class Engine:
             self.quietly(audio_pc.unmute_microphone)
         self.call.stop()
         self.quietly(self.studio.close)
+        self.live.close()
         self.mouth.stop()
         self.imitator.stop()
         local.stop()
@@ -531,11 +541,12 @@ class Engine:
             state = 'gravando'
         if state == 'idle' and self.call.mode:
             state = 'na call'
-        if state == 'hearing':
+        if state == 'hearing' and not self.live.usable():
             threading.Thread(target=ias.wake_local, daemon=True).start()  # carrega enquanto a pessoa ainda fala
         if state != self.state:
-            if 'hearing' in (state, self.state):
-                self.studio.hush(state == 'hearing')
+            if (hush := state == 'hearing' or self.live.talking) != self.hushed:  # na conversa ao vivo, os amigos não ouvem nenhuma parte
+                self.hushed = hush
+                self.studio.hush(hush)
             self.state = state
             self.emit('estado', state)
 
@@ -577,11 +588,16 @@ class Engine:
             local.wake()
         self.emit('modo', mode)
         if first:
-            return f'Certo, agora a {ias.title(first)} responde primeiro. As outras só entram se ela chegar no limite.'
+            return f'Certo, agora a {ias.title(first)} responde primeiro. As outras só entram se ela chegar no limite.' + (
+                '' if first == 'gemini' else ' A conversa ao vivo é do Gemini, então assim eu demoro mais para responder.' if ias.usable('gemini') else '')
         if mode == 'nuvem':
             return 'Certo, agora só uso a nuvem' + (', até para entender a sua fala.' if ias.usable('groq') else
                                                    '. Com a chave da Groq, eu também entenderia a sua fala por lá.')
         return 'Certo, agora penso só neste computador.' if mode == 'local' else 'Certo, voltei para o automático.'
+
+    def keep(self, name, value):
+        self.s[name] = value
+        save_settings(self.s)
 
     def save(self):
         save_settings(self.s)
@@ -718,6 +734,15 @@ class Engine:
     def set_voice_output(self, identity):
         self.s['saida_voz'] = identity
         save_settings(self.s)
+
+    def in_call(self):
+        return bool(self.quietly(lambda: microfone.in_calls('source-outputs')))
+
+    def private_sound(self):
+        try:
+            return som.private(self.voice_sink())
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            return False
 
     def voice_sink(self):
         """A saída escolhida para a voz, enquanto ela estiver ligada; senão, a do sistema."""

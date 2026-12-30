@@ -27,7 +27,7 @@ PROVIDERS = {
              'effort': 'low', 'about': 'Muito rápida, com limite pequeno por dia. Diz que não treina com o que você manda.'},
     'gemini': {'title': 'Google Gemini', 'of': 'do Google Gemini', 'key': 'GEMINI_API_KEY', 'starts': '', 'site': 'https://aistudio.google.com/api-keys',
                'base': 'https://generativelanguage.googleapis.com/v1beta/openai', 'models': ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemma-4-31b-it'],
-               'effort': 'low', 'about': 'No plano gratuito, o Google pode ler e usar o que você manda.'},
+               'effort': 'low', 'about': 'Faz a conversa ao vivo. No plano gratuito, o Google pode ouvir, ler e usar o que você manda.'},
     'openrouter': {'title': 'OpenRouter', 'of': 'da OpenRouter', 'key': 'OPENROUTER_API_KEY', 'starts': 'sk-or-', 'site': 'https://openrouter.ai/settings/keys',
                    'base': 'https://openrouter.ai/api/v1', 'models': ['nvidia/nemotron-3-ultra-550b-a55b:free', 'z-ai/glm-5.3:free',
                                                                     'google/gemma-4-31b-it:free'],
