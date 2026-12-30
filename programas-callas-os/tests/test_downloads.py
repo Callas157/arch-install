@@ -24,6 +24,9 @@ gui = load('callas_downloads_gui', ROOT / 'atualizador/callas-update-gui.py')
 logs = load('callas_downloads_logs', ROOT / 'atualizador/callas-logs.py')
 baixados = load('callas_downloads_ultron', ROOT / 'ultron/app/callas_ultron/baixados.py')
 
+from PySide6.QtWidgets import QApplication
+APP = QApplication.instance() or QApplication([])
+
 
 class ProgressTests(unittest.TestCase):
     def read(self, text):
@@ -83,6 +86,38 @@ class RecordTests(unittest.TestCase):
                 self.assertLessEqual(path.stat().st_size, logs.MAX_FILE)
                 self.assertTrue(gui.read_record(path)['sorted'])
                 self.assertNotIn('Histórico: ', gui.read_record(path)['text'])
+
+
+class ChecksTests(unittest.TestCase):
+    def test_the_checks_of_an_update_are_told_inside_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            def save(name, text):
+                path = folder / name; path.parent.mkdir(exist_ok=True); path.write_text('Histórico: 2\n' + text); return path
+            def check(second, end='Kernels padrão e LTS, initramfs e boot verificados.'):
+                return f'Verificação de kernel/boot: 2026-12-29T22:17:{second}-03:00\nNVIDIA instalada: 610.1\nlinux: 7.1-arch1\nlinux-lts: 6.18-lts\n{end}\n'
+            one, two, bad = check(24), check(50), check(55, 'ERRO: Initramfs ausente.')
+            for name in ('Kernel Linux', 'Driver NVIDIA'):
+                save(name + '/2026-12-29_22h17m24s.log', one); save(name + '/2026-12-29_22h17m50s.log', two)
+            save('Kernel Linux/2026-12-29_22h17m55s.log', bad)  # A problem is never hidden.
+            save('Kernel Linux/2026-12-29_22h17m58s.log', check(58))  # From something else that ran at the same time.
+            save('Seguranca e Firewall/2026-12-29_22h17m10s.log', 'Firewall ativo\n')
+            save('Kernel Linux/2026-12-29_23h30m00s.log', check('00'))  # After the update.
+            save('Callas OS Update/2026-12-29_22h18m34s.log', 'Firewall ativo\n' + one + two + bad
+                 + 'Configurações atualizadas: Callas OS v4.1.5 (Arch Linux)\n')
+            with patch.object(gui, 'logs_folder', return_value=folder):
+                window = gui.Window(); window.show(); window.show_activity()
+                def shown(): return [window.history_list.item(row).text().split('\n')[0] for row in range(window.history_list.count())]
+                self.assertEqual(shown(), ['Kernel Linux', 'Atualizar Callas OS', 'Kernel Linux', 'Kernel Linux'])
+                window.history_list.setCurrentRow(1)
+                card = window.record.explained[-1]
+                self.assertEqual(card['heading'], 'O que foi conferido')
+                self.assertEqual([(item['title'], item['text']) for item in card['items']], [
+                    ('Kernel e inicialização', 'Conferido 2 vezes, sem problemas.'), ('Driver NVIDIA', 'Conferido 2 vezes, sem problemas.'),
+                    ('Segurança e Firewall', 'Conferido, sem problemas.')])
+                self.assertIn('Padrão: 7.1-arch1. LTS: 6.18-lts. Horário: 22:17:24, 22:17:50.', card['items'][0]['whole'])
+                self.assertIn('Verificação de kernel/boot', window.record.details.toPlainText())
+                self.assertEqual(len(list(folder.glob('*/*.log'))), 9)
 
 
 class UltronTests(unittest.TestCase):

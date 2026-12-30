@@ -6197,6 +6197,62 @@ def saved_records(folder, limit=40, pattern='*/*.log'):
     return sorted(found, reverse=True)[:limit]
 
 
+# What an update of Callas OS checks on the way also has files of its own.
+CHECKS = {'Kernel Linux': 'Kernel e inicialização', 'Driver NVIDIA': 'Driver NVIDIA', 'Seguranca e Firewall': 'Segurança e Firewall'}
+UPDATES = ('Atualizar Callas OS', 'Atualizar a Central', 'Atualizar sistema')
+
+
+def check_problem(text):
+    """What a check found wrong, '' when everything was right."""
+    return next(iter(re.findall(r'^\s*(?:ERRO|FALHA): (.+)', text, re.MULTILINE)), '')
+
+
+def joined_checks(records, known):
+    """{update: [its checks, the oldest first]}. A check belongs to the next update saved, and only when that one has its whole text.
+
+    The ones with a problem stay out of here, so they are never hidden. `known` keeps the answers: the files do not change.
+    """
+    texts, found, update = {}, {}, None
+
+    def text(path):
+        if path not in texts: texts[path] = read_record(path)['text']
+        return texts[path]
+    for saved, path, record, *_rest in records:
+        if record['title'] in UPDATES:
+            update = saved, path; continue
+        if path.parent.name not in CHECKS or record['title'] != FOLDER_NAMES.get(path.parent.name, path.parent.name): continue
+        if update is None or update[0] - saved > 7200: continue
+        pair = str(path), str(update[1])
+        if pair not in known:
+            try: known[pair] = bool(text(path)) and not check_problem(text(path)) and text(path) in text(update[1])
+            except OSError: continue
+        if known[pair]: found.setdefault(update[1], []).insert(0, path)
+    return found
+
+
+def explain_checks(paths):
+    """The checks of an update, in one card. The complete text of each one is already in the text of the update."""
+    groups = {}
+    for path in paths:
+        try: record = read_record(path)
+        except OSError: continue
+        groups.setdefault(path.parent.name, []).append(record)
+    items = []
+    for name, title in CHECKS.items():
+        if name not in groups: continue
+        times = [time.strftime('%H:%M:%S', time.localtime(record['saved'])) for record in groups[name]]
+        text, details = groups[name][-1]['text'], []
+        if name == 'Kernel Linux':
+            details = [f'{"LTS" if kernel.endswith("lts") else "Padrão"}: {version}.' for kernel, version in
+                       re.findall(r'^(linux(?:-lts)?): (\S+)$', text, re.MULTILINE)]
+        elif name == 'Driver NVIDIA':
+            version = re.search(r'^NVIDIA instalada: (\S+)', text, re.MULTILINE)
+            details = [f'Versão {version[1]}.'] if version else []
+        said = 'Conferido, sem problemas.' if len(times) == 1 else f'Conferido {len(times)} vezes, sem problemas.'
+        items.append({'title': title, 'text': said, 'whole': ' '.join([said, *details, 'Horário: ' + ', '.join(times) + '.'])})
+    return [{'heading': 'O que foi conferido', 'items': items}] if items else []
+
+
 def text_blocks(text, failed=False):
     """Steps, results and facts found in the output of a program."""
     lines = [line.rstrip() for line in text.splitlines()]
@@ -6403,7 +6459,7 @@ class OperationView(QWidget):
         """The finished operation in simple words; what the program printed stays one click away."""
         self.refresh(record['state'] == 'failed')
         headline, sections = explain(record, folder)
-        self.show_sections(headline, sections)
+        self.show_sections(headline, [*sections, *explain_checks(record.get('checks', ()))])
         self.reading.setVisible(not sections)
         self.reading_area.verticalScrollBar().setValue(0)
 
@@ -8572,6 +8628,7 @@ class Window(QWidget):
         self.live.choice.clicked.connect(lambda: self.start('orphans', remove=self.unused))
         self.unused = self.removing = ()
         self.guest_meters, self.read_before = {}, {}
+        self.checks, self.known_checks, self.live_checks = {}, {}, ()  # The checks of each update, told inside it.
         self.history_filters[OLD_KIND].hide()
         self.guest_timer = QTimer(self); self.guest_timer.setInterval(1000); self.guest_timer.timeout.connect(self.follow_guests)
         self.guest_timer.start()
@@ -8677,6 +8734,9 @@ class Window(QWidget):
             try: record = self.known_record(path)
             except OSError: continue
             records.append((saved, path, record, shown_kind(record, path, self.history_folder, separated)))
+        self.checks, self.live_checks = joined_checks(records, self.known_checks), ()
+        inside = {path for paths in self.checks.values() for path in paths}
+        records = [record for record in records if record[1] not in inside]
         waiting = any(kind == OLD_KIND for *_rest, kind in records)
         self.history_filters[OLD_KIND].setVisible(waiting)
         if self.history_kind == OLD_KIND and not waiting:
@@ -8697,6 +8757,7 @@ class Window(QWidget):
             # The operation of this session is already the first one.
             if self.live_title and started <= saved <= (finished or time.time()) + 2 and (
                     record_kind(record['title'], path.parent.name) == self.live_kind()):
+                self.live_checks = self.live_checks or self.checks.get(path, ())
                 continue
             if kind in ('Tudo', place):
                 self.add_record(record['title'], record['when'] + also(place), record['state'], path)
@@ -8741,14 +8802,14 @@ class Window(QWidget):
         self.record.status.setText(f"{result} · {record['when']}" if result else record['when'])
         self.record.details.setPlainText(record['text'])
         self.record.show_complete(False)
-        self.record.explain(record, self.history_folder)
+        self.record.explain({**record, 'checks': self.checks.get(Path(path), ())}, self.history_folder)
         self.operation_views.setCurrentWidget(self.record)
 
     def explain_live(self):
         if self.history_folder is None: self.history_folder = logs_folder()
         self.live.explain({'title': self.live_title, 'state': self.live_state, 'summary': self.status.text(),
                            'text': self.details.toPlainText().strip(), 'saved': self.live_time[0] or time.time(),
-                           'previous': self.version_before}, self.history_folder)
+                           'previous': self.version_before, 'checks': self.live_checks}, self.history_folder)
 
     def sync_tile(self, state, message, percent=None):
         tile = self.tile_of(self.action)

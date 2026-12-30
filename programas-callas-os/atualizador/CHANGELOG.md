@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.6 — 2026-12-29
+
+- **Histórico mais limpo**: as conferências de kernel, driver e segurança feitas durante uma atualização agora aparecem dentro do registro dela, em "O que foi conferido". Se alguma encontrar problema, continua também separada na lista, para não passar despercebida.
+
 ## 4.2.5 — 2026-12-29
 
 - **Ultron fala sem internet**: a instalação agora inclui uma voz simples, usada quando a internet cai. Antes, nessa hora, ele só respondia por escrito.
