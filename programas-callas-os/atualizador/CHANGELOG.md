@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.25 — 2026-12-30
+
+- **Colar o endereço da Voice Monkey ficou mais fácil**: em Celular, o campo da Alexa aceita também o comando que começa com curl, do jeito que o site mostra. A Central tira dele só o que precisa.
+
 ## 4.2.24 — 2026-12-30
 
 - **Rolar pelo celular na janela em uso**: a rolagem funciona mesmo com o ponteiro na barra do topo do navegador ou fora da janela. Com duas áreas lado a lado, vale a coluna em que o ponteiro está ou a do último clique. Não precisa atualizar o aplicativo.

@@ -1569,8 +1569,19 @@ def pair():
     return f'callasos://parear?id={public_key()}&s={secret}'
 
 
+def monkey_address(text):
+    """The site shows the request in many shapes, a command of the terminal first. Whatever was copied, the address comes out."""
+    found = re.search(r'https://api-v\d+\.voicemonkey\.io/trigger\b', text)
+    if not found:
+        return text
+    text = text.replace('\\"', '"')
+    token = re.search(r'(?:\btoken["\']?\s*[:=]\s*["\']?|Bearer\s+)([\w.~-]+)', text)
+    device = re.search(r'\bdevice["\']?\s*[:=]\s*\[?\s*["\']?([\w.~-]+)', text)
+    return f'{found[0]}?token={token[1]}&device={device[1]}' if token and device else text
+
+
 def set_alexa(address):
-    address = address.strip()
+    address = monkey_address(address.strip())
     if address and not re.fullmatch(r'https://[A-Za-z0-9.-]+(:\d+)?/\S{1,1900}', address):
         raise ValueError('Cole o endereço completo, começando com https://')
     # Another page of the same site answers "ok" without waking anything, and the phone would believe it.

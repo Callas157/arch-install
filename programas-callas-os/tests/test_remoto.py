@@ -60,6 +60,14 @@ class ServiceTests(unittest.TestCase):
                       'https://api-v3.voicemonkey.io/trigger?token=1'):
             with self.assertRaises(ValueError): self.x.set_alexa(wrong)
         self.assertEqual(self.x.options()['alexa'], monkey)
+        place = 'https://api-v3.voicemonkey.io/trigger'
+        for copied in (f'curl "{place}?token=ab_1-c&device=ligar-pc-3f"', f"curl -X GET '{place}?device=ligar-pc-3f&token=ab_1-c'",
+                       f'curl -X POST {place} -H "Content-Type: application/json" -d \'{{"token": "ab_1-c", "device": "ligar-pc-3f"}}\'',
+                       f'curl -X POST {place} \\  -H "Authorization: Bearer ab_1-c" \\  -d "{{\\"device\\":[\\"ligar-pc-3f\\"]}}"',
+                       f'curl -G {place} -d token=ab_1-c -d device=ligar-pc-3f'):
+            with self.subTest(copied):
+                self.x.set_alexa(copied)
+                self.assertEqual(self.x.options()['alexa'], place + '?token=ab_1-c&device=ligar-pc-3f')
         self.x.set_alexa('https://x.com/gatilho?token=1')
         self.assertEqual(self.x.OPTIONS.stat().st_mode & 0o777, 0o600)
         self.x.set_alexa('')

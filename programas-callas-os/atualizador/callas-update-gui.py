@@ -7516,7 +7516,7 @@ class RemotePage(CardsPanel):
                 'Diga “Alexa, descobrir dispositivos”. Depois clique em Testar o sinal, nesta página, e diga “Alexa, ligar PC”.',
                 'Para o botão do aplicativo Callas OS ligar o computador da rua: ative na Alexa a skill Voice Monkey (grátis) e crie um gatilho no site dela. '
                 'Depois, na Alexa, crie uma rotina: quando esse gatilho tocar, ligar o PC.',
-                'No Playground do site, escolha Routine Trigger e copie o GET URL. Cole aqui e clique em Salvar. Esse endereço funciona como uma senha: não mostre a ninguém.'), 1):
+                'No Playground do site, escolha Routine Trigger, o token e o gatilho. Copie o endereço ou o comando que começa com curl, cole aqui e clique em Salvar. Esse endereço funciona como uma senha: não mostre a ninguém.'), 1):
             card.addWidget(words(f'{number}. {text}'))
             if number == 1:
                 self.relay = self.site_button(card, 'Abrir o RemoteRelay', self.open_relay, 'install')
