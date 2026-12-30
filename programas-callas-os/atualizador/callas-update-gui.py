@@ -156,7 +156,7 @@ from shiboken6 import isValid
 from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QDate, QDateTime, QLocale, QFileSystemWatcher, QProcess, QProcessEnvironment, QVariantAnimation, QEasingCurve, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QBrush, QImage, QRadialGradient, QRegion, QTextCursor
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
+from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
     QGridLayout, QPushButton, QComboBox, QLabel, QProgressBar, QPlainTextEdit, QFrame,
     QLineEdit, QMessageBox, QStyle, QStyleOptionButton, QStylePainter, QDialog, QCheckBox,
     QBoxLayout, QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QScrollArea, QStackedWidget, QToolButton, QButtonGroup, QSizePolicy)
@@ -8185,6 +8185,18 @@ class Window(QWidget):
 
         self.timer = QTimer(self); self.timer.setInterval(150); self.timer.timeout.connect(self.poll)
         QApplication.instance().installEventFilter(self)
+
+    rolling = False
+
+    def wheelEvent(self, event):
+        """The wheel over the heading or the buttons, where nothing rolls, moves the page that is open."""
+        event.ignore()
+        pages = [area for area in self.findChildren(QAbstractScrollArea) if area.isVisible() and area.verticalScrollBar().maximum()]
+        if pages and not self.rolling and not event.modifiers():
+            self.rolling = True  # at the end of the page the bar gives the event back
+            try: QApplication.sendEvent(max(pages, key=lambda area: area.width() * area.height()).verticalScrollBar(), event)
+            finally: self.rolling = False
+            event.accept()
 
     def build_area(self, title, description, tools):
         """Page with the tools of one area. It stays built, so the progress of a tool is never lost."""

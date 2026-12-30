@@ -445,13 +445,116 @@ class Typist:
         return None
 
 
+class Windows:
+    """Where the windows are. Only a script of KWin knows it: this one runs, answers through D-Bus and leaves."""
+    SCRIPT = """
+const list = workspace.stackingOrder || workspace.clientList().slice().sort((a, b) => a.stackingOrder - b.stackingOrder);
+const active = workspace.activeWindow || workspace.activeClient;
+const area = w => { const g = w.frameGeometry; return [g.x, g.y, g.width, g.height]; };
+const here = w => !w.minimized && !w.hidden && w.managed !== false && (w.onAllDesktops || !w.desktops || !w.desktops.length
+    || w.desktops.some(d => d === workspace.currentDesktop || d.id === workspace.currentDesktop.id));
+callDBus("%s", "/", "io.github.callas157.remoto", "Janelas", JSON.stringify({
+    ponteiro: [workspace.cursorPos.x, workspace.cursorPos.y],
+    janelas: list.filter(here).map(w => ({lugar: area(w), ativa: w === active, comum: w.normalWindow || w.dialog,
+        menu: !!w.popupWindow, cheia: !!w.fullScreen}))}));
+"""
+
+    def __init__(self):
+        self.bus = tray_module().Bus()
+        self.bus.link.settimeout(1)
+        self.name = ''
+        while not self.name:  # the bus says it as soon as the connection opens
+            self.name = next((message['body'][0] for message in self.bus.receive() if message['member'] == 'NameAcquired'), '')
+        self.plugin = f'callas-remoto-{os.getpid()}'
+        self.script = LIVE / f'janelas-{os.getpid()}.js'
+        write(self.script, self.SCRIPT % self.name)
+
+    def ask(self, member, *values):
+        return self.bus.send(1, 's' * len(values), values, path='/Scripting', interface='org.kde.kwin.Scripting',
+                             member=member, destination='org.kde.KWin')
+
+    def look(self, patience=.4):
+        """(pointer, windows from the back to the front), or None when KWin does not answer in time."""
+        self.ask('loadScript', str(self.script), self.plugin)
+        self.ask('start')
+        end, found = time.monotonic() + patience, None
+        try:
+            while found is None and (left := end - time.monotonic()) > 0:
+                self.bus.link.settimeout(left)
+                for message in self.bus.receive():
+                    if message['member'] == 'Janelas':
+                        self.bus.reply(message)
+                        found = json.loads(message['body'][0])
+        except TimeoutError:
+            pass
+        finally:
+            self.bus.link.settimeout(1)
+            self.ask('unloadScript', self.plugin)
+        return found and (found['ponteiro'], found['janelas'])
+
+    def close(self):
+        self.script.unlink(missing_ok=True)
+
+
+BAR = 140  # title, tabs, address and favorites of a browser: there the wheel turns and nothing moves
+
+
+def scroll_place(pointer, windows, screen, click=None):
+    """Where the pointer has to be for the wheel to reach the window in use, or None when it already is there."""
+    def inside(place, area):
+        return area[0] <= place[0] < area[0] + area[2] and area[1] <= place[1] < area[1] + area[3]
+
+    def above(place):
+        return next((window for window in reversed(windows) if inside(place, window['lugar'])), None)
+    active = next((window for window in windows if window['ativa'] and window['comum']), None)
+    under = above(pointer)
+    if active is None or under is not None and under['menu']:
+        return None
+    x, y, width, height = active['lugar']
+    left, top = max(x, screen[0]), max(y, screen[1])
+    right, bottom = min(x + width, screen[0] + screen[2]), min(y + height, screen[1] + screen[3])
+    if right - left < 40 or bottom - top < 40:
+        return None  # on another screen, which the phone is not showing
+    bar = 0 if active['cheia'] else min(BAR, height // 4)
+    page = left, max(top, y + bar), right - left, bottom - max(top, y + bar)
+    if page[3] < 20 or under is active and inside(pointer, page):
+        return None
+    middle = page[0] + page[2] / 2, page[1] + page[3] / 2
+    # From the bar it goes straight down: with two pages side by side, that is the one of the same column.
+    tries = [(pointer[0], middle[1])] if under is active else []
+    if click is not None:
+        tries.append(click)
+    tries += [middle, *((page[0] + page[2] * a, page[1] + page[3] * b) for b in (.25, .75) for a in (.25, .75))]
+    return next((place for place in tries if inside(place, page) and above(place) is active), None)
+
+
 class Hands:
     """Does on the screen what the phone asks. One line of JSON for each thing."""
     CARRY = {(2, BUTTONS[1]), (10, KEYS['super']), (10, KEYS['alt'])}
+    windows = place = click = None
+    wheel = silences = 0
 
     def __init__(self):
         self.input, self.typist, self.layout = Input(), None, None
         self.screen = 0, 0, 1, 1
+
+    def aim(self):
+        """When a scroll begins, the wheel goes to the window in use, even with the pointer on its bar or out of it."""
+        now, before = time.monotonic(), self.wheel
+        self.wheel = now
+        if now - before < .3 or self.input.held or self.silences > 2:
+            return
+        try:
+            self.windows = self.windows or Windows()
+            if seen := self.windows.look():
+                self.silences = 0
+                if place := scroll_place(*seen, self.screen, self.click):
+                    self.input.move(*place)
+            else:
+                self.silences += 1
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            self.windows = None  # as before: it scrolls what is under the pointer
+        self.wheel = time.monotonic()
 
     def tap(self, code, held=()):
         for key in held:
@@ -509,14 +612,19 @@ class Hands:
                 self.screen = tuple(order['lugar'])
             case 'mouse':
                 x, y, width, height = self.screen
-                self.input.move(x + min(max(float(order['x']), 0), 1) * (width - 1), y + min(max(float(order['y']), 0), 1) * (height - 1))
+                self.place = x + min(max(float(order['x']), 0), 1) * (width - 1), y + min(max(float(order['y']), 0), 1) * (height - 1)
+                self.input.move(*self.place)
+                self.wheel = 0
             case 'botao':
+                self.click, self.wheel = self.place, 0
                 self.input.press(2, BUTTONS[order['b']], bool(order['d']))
             case 'mover':
                 self.carry(bool(order['d']))
             case 'soltar':
                 self.input.release()
             case 'roda':
+                if order.get('y'):
+                    self.aim()
                 for axis, name in enumerate(('y', 'x')):
                     if amount := min(max(float(order.get(name, 0)), -200), 200):
                         self.input.scroll(axis, amount)
@@ -536,6 +644,8 @@ class Hands:
                     continue  # a strange order is ignored, not a reason to let go of the screen
         finally:
             self.input.release()
+            if self.windows:
+                self.windows.close()
 
 
 class Photos:

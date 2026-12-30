@@ -232,6 +232,57 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse([path for path in ROOT.joinpath('remoto').rglob('*') if path.suffix in ('.jks', '.keystore', '.p12')])
 
 
+class ScrollTests(unittest.TestCase):
+    """The wheel goes to the window in use, wherever the pointer was left."""
+    SCREEN = 0, 0, 1920, 1080
+
+    def setUp(self):
+        self.x = load('remoto_roda', HELPER)
+
+    def window(self, *area, active=False, **more):
+        return {'lugar': list(area), 'ativa': active, 'comum': True, 'menu': False, 'cheia': False, **more}
+
+    def place(self, pointer, *windows, click=None, screen=SCREEN):
+        return self.x.scroll_place(pointer, windows, screen, click)
+
+    def test_the_bar_of_a_browser_goes_straight_down_to_the_page(self):
+        browser = self.window(0, 0, 1920, 1040, active=True)
+        self.assertEqual(self.place((300, 60), browser), (300, 590))
+        self.assertIsNone(self.place((300, 500), browser))
+        self.assertIsNone(self.place((300, 60), {**browser, 'cheia': True}))
+
+    def test_out_of_the_window_the_last_click_chooses(self):
+        back, front = self.window(0, 0, 1920, 1080), self.window(1000, 100, 800, 800, active=True)
+        self.assertEqual(self.place((50, 50), back, front, click=(1100, 700)), (1100, 700))
+        for click in (None, (50, 50), (1100, 120)):  # none, in another window, or on the bar
+            self.assertEqual(self.place((50, 50), back, front, click=click), (1400, 570))
+        cover = self.window(1300, 400, 200, 300)
+        x, y = self.place((50, 50), back, front, cover)
+        self.assertFalse(1300 <= x < 1500 and 400 <= y < 700)
+
+    def test_a_menu_and_the_other_screen_are_left_alone(self):
+        front = self.window(100, 100, 800, 800, active=True)
+        self.assertIsNone(self.place((50, 50), front, self.window(0, 0, 200, 300, menu=True)))
+        self.assertIsNone(self.place((2000, 50), front, screen=(1920, 0, 1920, 1080)))
+        self.assertIsNone(self.place((50, 50), self.window(0, 0, 1920, 1080)))
+
+    def test_it_asks_once_for_each_scroll_and_never_while_dragging(self):
+        hands = self.x.Hands.__new__(self.x.Hands)
+        hands.input, hands.screen, asked = Mock(held=set()), self.SCREEN, []
+        hands.windows = Mock(look=lambda: asked.append(1) or ((5, 5), [self.window(0, 0, 1920, 1080, active=True)]))
+        for _ in range(5): hands.do({'t': 'roda', 'x': 0, 'y': 3})
+        self.assertEqual((len(asked), hands.input.move.call_count, hands.input.scroll.call_count), (1, 1, 5))
+        hands.do({'t': 'mouse', 'x': .5, 'y': 0}); hands.do({'t': 'roda', 'y': 3}); self.assertEqual(len(asked), 2)
+        hands.input.held = {(2, 272)}; hands.wheel = 0
+        hands.do({'t': 'roda', 'y': 3}); self.assertEqual(len(asked), 2)
+
+    def test_without_an_answer_it_scrolls_as_before(self):
+        hands = self.x.Hands.__new__(self.x.Hands)
+        hands.input, hands.screen, hands.windows = Mock(held=set()), self.SCREEN, Mock(look=Mock(return_value=None))
+        for _ in range(5): hands.wheel = 0; hands.do({'t': 'roda', 'y': 3})
+        self.assertEqual((hands.windows.look.call_count, hands.input.scroll.call_count), (3, 5)); hands.input.move.assert_not_called()
+
+
 class AdministratorTests(unittest.TestCase):
     def setUp(self):
         self.x = load('remoto_extras', ROOT / 'central/callas-extras.py')
@@ -406,6 +457,19 @@ class PageTests(unittest.TestCase):
         self.assertIn(('--instalar-pelo-cabo',), self.asked)
         self.assertIn('Galaxy A32', self.page.cable_status.text()); self.assertFalse(self.page.cable_status.isHidden())
         self.assertEqual(self.page.feedback.text(), '')
+
+    def test_the_wheel_over_the_heading_moves_the_open_page(self):
+        from PySide6.QtCore import QPoint, QPointF
+        from PySide6.QtGui import QWheelEvent
+        with patch.object(gui.NativeAppsDialog, 'refresh'):
+            window = gui.Window(); self.addCleanup(window.deleteLater)
+            window.resize(1000, 700); window.show(); window.open_area(gui.DESK_AREA); window.show_panel(gui.RemotePage); self.wait()
+            page = window.panels['RemotePage']; page.power.click(); self.wait()
+            bar = page.scroll.verticalScrollBar(); self.assertGreater(bar.maximum(), 0)
+            for _ in range(200):  # more than the page has: the end is only the end
+                APP.sendEvent(window, QWheelEvent(QPointF(20, 20), QPointF(20, 20), QPoint(), QPoint(0, -120),
+                                                  gui.Qt.NoButton, gui.Qt.NoModifier, gui.Qt.NoScrollPhase, False))
+            self.assertEqual(bar.value(), bar.maximum())
 
     def test_it_is_a_side_of_monitores_e_janelas(self):
         with patch.object(gui.NativeAppsDialog, 'refresh'):

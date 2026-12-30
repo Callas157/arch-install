@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.24 — 2026-12-30
+
+- **Rolar pelo celular na janela em uso**: a rolagem funciona mesmo com o ponteiro na barra do topo do navegador ou fora da janela. Com duas áreas lado a lado, vale a coluna em que o ponteiro está ou a do último clique. Não precisa atualizar o aplicativo.
+- **Rolagem na Central**: girar a roda do mouse em cima do título ou dos botões também move a página aberta.
+
 ## 4.2.23 — 2026-12-30
 
 - **Ligar o PC da rua com a Voice Monkey**: a skill indicada antes não apareceu na busca da Alexa no Brasil. Em Celular, os passos agora usam a Voice Monkey, que é grátis, com botões para cada página. A Central também avisa se o endereço colado for o errado e deixa ele escondido na tela.
