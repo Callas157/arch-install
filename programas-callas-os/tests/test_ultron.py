@@ -832,6 +832,14 @@ class ProgrammingTests(unittest.TestCase):
         self.assertEqual((3, ['Pronto.']), (len(self.asked), self.said))
         self.assertEqual('oi', (self.home / 'Documentos/Ultron/Projetos/bloco-notas/a.txt').read_text())
 
+    def test_who_takes_too_long_goes_to_the_end_of_the_line(self):
+        used = []
+        with patch.object(self.job, 'SLOW', .05), patch.object(self.job.ias, 'step', lambda who, *_: used.append(who) or (time.sleep(.1) if who == 'gemini' else None) or {
+                'role': 'assistant', 'content': '', 'tool_calls': [{'id': 'a', 'function': {'name': 'terminar' if len(used) > 2 else 'listar', 'arguments': '{"resumo": "Pronto."}'}}]}):
+            self.job.start('cria um relógio', '')
+            self.finish()
+        self.assertEqual(['gemini', 'zai', 'zai'], used)
+
     def test_which_folder(self):
         (self.home / 'Documentos/Meu Jogo').mkdir(parents=True)
         self.assertEqual(self.home / 'Documentos/Meu Jogo', self.job.folder_of('meu jogo', 'muda a cor'))

@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.2.15 — 2026-12-30
+
+- **Janelinha do Ultron volta a aparecer**: depois de uma atualização ela sumia até a próxima vez que você entrasse no sistema. A causa: o KDE guarda a lista de arquivos de cada pasta e não enxergava o desenho novo. Agora cada versão tem a sua pasta.
+- **Ultron programa**: peça um site, um jogo, um script ou uma mudança em um projeto seu. Ele trabalha sozinho na pasta, testa o que der e avisa quando terminar. Dá para perguntar como está, mandar parar, abrir o resultado ou voltar o projeto ao que era. Projetos novos ficam em Documentos/Ultron/Projetos.
+- **Programando, ele fica preso ao projeto**: os comandos não enxergam os seus outros arquivos nem as chaves. Precisa da chave do Gemini, Z.ai, NVIDIA, OpenRouter ou DeepSeek.
+
 ## 4.2.14 — 2026-12-29
 
 - **O aplicativo do celular avisa quando há versão nova**: ao abrir o Callas OS no Android aparece "Deseja atualizar?", com Sim e Mais tarde. Com o Sim ele baixa e se atualiza ali mesmo, sem cabo, sem desinstalar e sem parear de novo. Para receber este aplicativo novo, use uma vez o cabo USB em Monitores e janelas, Celular.

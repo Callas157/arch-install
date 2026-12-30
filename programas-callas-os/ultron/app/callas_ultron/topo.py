@@ -85,11 +85,12 @@ class Top(QDBusVirtualObject):
 
     @staticmethod
     def drawing():
-        # O KWin guarda os arquivos que já leu: cada versão do desenho tem o seu nome.
+        # O KWin guarda o que já leu, inclusive a lista de cada pasta: um arquivo novo em uma pasta que ele já olhou não existe
+        # para ele até a sessão recomeçar. Por isso cada versão do desenho tem a sua pasta.
         data = Path(__file__).with_name('topo.qml').read_bytes()
-        file = PROGRAM / 'topo' / (hashlib.sha256(data).hexdigest()[:12] + '.qml')
+        file = PROGRAM / 'topo' / hashlib.sha256(data).hexdigest()[:12] / 'topo.qml'
         if not file.is_file():
-            shutil.rmtree(file.parent, ignore_errors=True)
+            shutil.rmtree(file.parent.parent, ignore_errors=True)
             file.parent.mkdir(parents=True)
             file.write_bytes(data)
         return file

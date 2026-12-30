@@ -374,7 +374,7 @@ def step(who, model, messages, tools):
     """Uma volta de um trabalho longo: a mensagem inteira, com as ferramentas que ela quer usar."""
     url, headers, name = target(who, model)
     body = dress(who, {'model': name, 'messages': tidy(messages), 'tools': tools, 'max_tokens': 16000, 'temperature': .3, 'reasoning_effort': 'medium'})
-    wait = httpx.Timeout(240, connect=6)
+    wait = httpx.Timeout(90, connect=6)
     answer = httpx.post(url, json=body, headers=headers, timeout=wait)
     if answer.status_code == 400 and body.pop('reasoning_effort', None):
         answer = httpx.post(url, json=body, headers=headers, timeout=wait)

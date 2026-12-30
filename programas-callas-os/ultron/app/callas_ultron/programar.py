@@ -24,7 +24,7 @@ log = logging.getLogger('ultron.callas')
 PROJECTS = FOLDER / 'Projetos'
 STATE = PROJECTS / '.ultron.json'
 COPIES = PROJECTS / '.copias'
-STEPS, LONGEST, COMMAND = 80, 45 * 60, 240
+STEPS, LONGEST, COMMAND, SLOW = 80, 45 * 60, 240, 40
 HEAVY = {'node_modules', '.venv', 'venv', '__pycache__', '.git', 'target', '.next', '.cache', '.gradle'}
 WIDE = {'documentos', 'documents', 'downloads', 'area de trabalho', 'desktop', 'imagens', 'pictures', 'videos', 'musicas', 'music', 'publico', 'modelos'}
 
@@ -62,7 +62,7 @@ class Job:
         self.folder, self.request = folder, request
         self.more, self.stop, self.process = [], threading.Event(), None
         self.doing, self.began, self.changed = 'começando', time.time(), set()
-        self.copy = ''
+        self.copy, self.model, self.slow = '', ('', ''), set()
 
 
 _job = None
@@ -317,16 +317,24 @@ def think(job, messages):
     began = time.time()
     while not job.stop.is_set():
         candidates = [item for item in ias.order(hard=True) if item[0] != ias.LOCAL and item[0] not in ias.ROOM]
-        same = [item for item in candidates if item == job.__dict__.get('model')]
-        for who, model in same + [item for item in candidates if item not in same]:
-            mine = messages if job.__dict__.get('model', ('',))[0] == who else ias.unsigned(messages)
+        # Quem já está no trabalho continua, menos quando demora demais: aí vai para o fim da fila.
+        candidates.sort(key=lambda item: (item in job.slow, item != job.model))
+        for who, model in candidates:
+            if job.stop.is_set():
+                break
+            mine, asked = messages if job.model[0] == who else ias.unsigned(messages), time.monotonic()
             try:
                 answer = ias.step(who, model, mine, TOOLS)
             except (httpx.HTTPError, ValueError, KeyError, IndexError) as error:
+                if isinstance(error, httpx.TimeoutException):
+                    job.slow.add((who, model))
                 ias.failed(who, model, error)
                 continue
             ias.answered(who, model)
-            job.model = (who, model)
+            job.model, took = (who, model), time.monotonic() - asked
+            log.info('Programar: %s respondeu em %.0f s', model, took)
+            if took > SLOW:
+                job.slow.add(job.model)
             return answer
         if not any(ias.usable(who) for who in ias.PROVIDERS if who not in ias.ROOM):
             raise RuntimeError('para programar eu preciso da chave do Gemini, da Z.ai, da NVIDIA, da OpenRouter ou da DeepSeek. A Groq não aguenta textos desse tamanho.')

@@ -3,6 +3,8 @@
 Uso, com o Python do Ultron: python ultron_programar.py [pasta do OpenUltron/src]
 """
 
+import builtins
+import functools
 import logging
 import os
 import shutil
@@ -12,6 +14,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+print = functools.partial(builtins.print, flush=True)
 folder = tempfile.mkdtemp(prefix='ultron-programar-')
 os.environ['ULTRON_PASTA'] = folder
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / 'ultron/app'), *sys.argv[1:]]
@@ -20,7 +23,7 @@ logging.getLogger('httpx').setLevel(logging.WARNING)
 from callas_ultron import cerebro, ias, programar  # noqa: E402, F401
 
 start, said = time.monotonic(), []
-programar.app = SimpleNamespace(emit=lambda kind, value: print(f'{time.monotonic() - start:6.1f} {value}', flush=True), tell_later=said.append)
+programar.app = SimpleNamespace(emit=lambda kind, value: print(f'{time.monotonic() - start:6.1f} {value}'), tell_later=said.append)
 job = programar.Job(programar.folder_of('caixa', 'cria'), 'x')
 job.folder.mkdir(parents=True)
 print('com caixa:', bool(programar.box(job.folder)))
@@ -35,7 +38,7 @@ for request in ('Cria um jogo da velha para o navegador: index.html, estilo e l√
     if programar.working():
         programar.stop()
         time.sleep(3)
-    print(f'{time.monotonic() - start:6.1f} FIM', said[-1:], getattr(job, 'model', ''), ias.LAST)
+    print(f'{time.monotonic() - start:6.1f} FIM', said[-1:], )
 place = programar.PROJECTS / 'jogo-da-velha'
 for path in programar.files(place):
     print(path.relative_to(place), path.stat().st_size)
