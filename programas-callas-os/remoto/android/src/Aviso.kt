@@ -106,7 +106,7 @@ object Aviso {
     fun versaoNova(contexto: Context) {
         val nova = Atualizador.nova; val opcoes = Opcoes(contexto)
         if (nova == null || !opcoes.avisar || Atualizador.naTela > 0 || opcoes.avisada >= nova.numero) return
-        if (mostrar(contexto, "Nova atualização do Callas OS", "Versão ${nova.nome}. " + nova.novidades, true)) opcoes.avisada = nova.numero
+        if (mostrar(contexto, "Nova atualização do Callas OS", (if (nova.nome == contexto.packageManager.getPackageInfo(contexto.packageName, 0).versionName) "" else "Versão ${nova.nome}. ") + nova.novidades, true)) opcoes.avisada = nova.numero
     }
 
     /** Falso quando a pessoa não deixou: assim a mesma versão ainda avisa depois que ela permitir. */
@@ -142,8 +142,7 @@ object Aviso {
         Andamento.tirar(contexto)
         opcoes.tempos = if (opcoes.entregou > 0 && levou in 0..600_000) "Baixou em ${tempo(opcoes.baixou)}, instalou em ${tempo(levou)}" else ""
         opcoes.entregou = 0
-        val nome = contexto.packageManager.getPackageInfo(contexto.packageName, 0).versionName
-        if (opcoes.avisar) mostrar(contexto, "Callas OS atualizado", "Versão $nome instalada. Toque para abrir." + opcoes.tempos.let { if (it.isEmpty()) "" else "\n$it." }, false, PRONTO)
+        if (opcoes.avisar) mostrar(contexto, "Callas OS atualizado", "Atualização instalada. Toque para abrir." + opcoes.tempos.let { if (it.isEmpty()) "" else "\n$it." }, false, PRONTO)
     }
 
     private fun tempo(ms: Long) = (ms / 1000).coerceAtLeast(1).let { if (it < 60) "$it s" else "${it / 60} min ${it % 60} s" }
@@ -205,7 +204,7 @@ class Andamento : Service() {
         private fun desenho(contexto: Context, preso: Boolean): Notification {
             val baixando = Atualizador.etapa == Etapa.BAIXANDO
             return Notification.Builder(contexto, CANAL).setSmallIcon(R.drawable.sino).setColor(AZUL).setOnlyAlertOnce(true).setOngoing(preso)
-                .setContentTitle(if (baixando) "Baixando o Callas OS ${Atualizador.nova?.nome ?: ""}" else "Instalando o Callas OS ${Atualizador.nova?.nome ?: ""}")
+                .setContentTitle(if (baixando) "Baixando a atualização do Callas OS" else "Instalando a atualização do Callas OS")
                 .setContentText(if (baixando) "${Atualizador.parte}%" else "O Android está conferindo e instalando.")
                 .setProgress(100, Atualizador.parte, !baixando).setContentIntent(Aviso.abrir(contexto, true)).apply { if (!preso) setTimeoutAfter(5 * 60_000L) }.build()
         }

@@ -80,7 +80,7 @@ class Atualizacao : Activity() {
     private fun mudou() {
         val nova = Atualizador.nova; val etapa = Atualizador.etapa
         titulo.text = when {
-            nova != null -> "Callas OS ${nova.nome}"
+            nova != null -> if (nova.nome == versaoInstalada()) "Nova atualização" else "Callas OS ${nova.nome}"
             Atualizador.procurando -> "Procurando…"
             Atualizador.semResposta -> "Não consegui conferir"
             else -> "Tudo em dia"

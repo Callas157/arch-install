@@ -33,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -61,6 +62,8 @@ class Computador(val dados: JSONObject) {
     /** Desde a 9, o computador conta as janelas abertas e traz a escolhida. */
     val puxaJanela get() = dados.optInt("app") >= 9
     val alexa: String get() = dados.optString("alexa")
+    /** O programa do Linux não manda este campo; o do Windows precisa mandar "windows". */
+    val sistema: String get() = if (dados.optString("sistema").equals("windows", true)) "Windows" else "Callas OS · Linux"
     /** Onde ele estava na última conversa. Com isso a conexão não espera a internet dizer onde ele está. */
     val rele: String? get() = dados.optString("rele").ifEmpty { null }
     val enderecos: List<String> get() = dados.optJSONArray("enderecos")?.let { lista -> (0 until lista.length()).map { lista.getString(it) } } ?: emptyList()
@@ -70,88 +73,167 @@ class Computador(val dados: JSONObject) {
         } ?: emptyList()
 }
 
-/** A conversa com o computador. Uma só para o aplicativo todo; as telas olham para ela. */
+/** Um computador pareado e a conversa com ele. Cada um tem a sua chave: remover um não mexe nos outros. */
+class Pc internal constructor(val ref: String) {
+    var estado = Estado.PROCURANDO
+        internal set
+    var dados = Computador(JSONObject())
+        internal set
+    /** O nome que a pessoa deu; vazio, vale o que o computador conta. */
+    var apelido = ""
+        internal set
+    var id = ""
+        internal set
+    val nome: String get() = apelido.ifEmpty { dados.nome }
+    /** Como ele estava da última vez. Enquanto a resposta não vem, o botão já oferece o mais provável. */
+    var estavaLigado = true
+        internal set
+    internal var laco: Job? = null
+    internal var ponto: Endpoint? = null
+    @Volatile internal var saida: Channel<JSONObject>? = null
+    @Volatile internal var conexao: Connection? = null
+    @Volatile internal var removido = false
+    internal var visto = -1
+    internal var recebidos = 0L
+}
+
+enum class Pareado { SIM, CODIGO_ERRADO, CHEIO }
+
+/** A conversa com os computadores. Uma só para o aplicativo todo; as telas olham para ela. */
 object Ligacao {
     interface Ouvinte {
         fun mudou() {}
-        fun chegou(mensagem: JSONObject) {}
+        /** `de` é o computador que mandou. */
+        fun chegou(de: Pc, mensagem: JSONObject) {}
     }
 
+    const val MAXIMO = 3
     private val PROTOCOLO = "callas-os/remoto/1".toByteArray()
     private const val DEMORA = 6000L
     private const val MAIOR = 16 * 1024 * 1024
     private val principal = Handler(Looper.getMainLooper())
     private val trabalho = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var app: Context
-    private val guardado get() = app.getSharedPreferences("computador", Context.MODE_PRIVATE)
+    private val guardado get() = app.getSharedPreferences("computadores", Context.MODE_PRIVATE)
 
     val ouvintes = LinkedHashSet<Ouvinte>()
-    var estado = Estado.SEM_PC
+    var pcs: List<Pc> = emptyList()
         private set
-    var pc = Computador(JSONObject())
+    /** O computador que está sendo controlado: senha, tela e botões falam só com ele. */
+    var atual: Pc? = null
         private set
-    /** Como ele estava da última vez. Enquanto a resposta não vem, o botão já oferece o mais provável. */
-    val estavaLigado get() = guardado.getBoolean("ligado", true)
+    val estado get() = atual?.estado ?: Estado.SEM_PC
+    val pc get() = atual?.dados ?: Computador(JSONObject())
+    val estavaLigado get() = atual?.estavaLigado ?: true
     /** Recebe as imagens da tela: (tipo, é inteira, dados). Chamado fora da linha principal. */
     @Volatile var imagens: ((Int, Boolean, ByteArray) -> Unit)? = null
 
     private var visiveis = 0
-    private var laco: Job? = null
-    private var ponto: Endpoint? = null
-    @Volatile private var saida: Channel<JSONObject>? = null
-    @Volatile private var conexao: Connection? = null
+    private var sozinho: Pc? = null  // com a tela de um aberta, os outros não ficam conectados
+    private var telaAberta: Any? = null
 
     fun preparar(contexto: Context) {
         app = contexto
-        guardado.getString("dados", null)?.let { pc = Computador(JSONObject(it)) }
-        if (guardado.contains("id")) estado = Estado.PROCURANDO
+        migrar()
+        pcs = guardado.getString("ordem", "")!!.split(",").filter { it.isNotEmpty() }.map { ref ->
+            Pc(ref).apply {
+                id = guardado.getString("$ref.id", "")!!
+                apelido = guardado.getString("$ref.apelido", "")!!
+                estavaLigado = guardado.getBoolean("$ref.ligado", true)
+                guardado.getString("$ref.dados", null)?.let { texto -> runCatching { dados = Computador(JSONObject(texto)) } }
+            }
+        }
+        atual = pcs.firstOrNull()
     }
+
+    /** Até a 2.2 o aplicativo guardava um computador só: ele vira o primeiro da lista, sem parear de novo. */
+    private fun migrar() {
+        val antigo = app.getSharedPreferences("computador", Context.MODE_PRIVATE)
+        val id = antigo.getString("id", null) ?: return
+        if (!guardado.contains("ordem")) {
+            val novo = guardado.edit().putString("ordem", "1").putString("1.id", id).putBoolean("1.ligado", antigo.getBoolean("ligado", true))
+            for (campo in listOf("segredo", "endereco", "dados", "chave")) antigo.getString(campo, null)?.let { novo.putString("1.$campo", it) }
+            if (!novo.commit()) return
+        }
+        antigo.edit().clear().apply()
+    }
+
+    fun escolher(novo: Pc) { if (atual !== novo && novo in pcs) { atual = novo; contar() } }
 
     /** Uma tela do aplicativo apareceu ou saiu. Sem nenhuma, a conexão termina e não gasta bateria. */
     fun visivel(sim: Boolean) {
         visiveis += if (sim) 1 else -1
         principal.removeCallbacks(encerrar)
-        if (visiveis > 0) comecar() else principal.postDelayed(encerrar, 20_000)
+        if (visiveis > 0) ajustar() else principal.postDelayed(encerrar, 20_000)
     }
 
-    private val encerrar = Runnable {
-        laco?.cancel(); laco = null
-        conexao?.let { runCatching { it.close(0, ByteArray(0)) } }
-        if (guardado.contains("id")) mudar(Estado.PROCURANDO)
+    /** A tela de um computador abriu (ou fechou): enquanto ela está aberta, só ele fica conectado. */
+    fun exclusivo(tela: Any, um: Pc) {
+        telaAberta = tela; sozinho = um
+        ajustar()
+    }
+
+    /** Só quem pediu solta: a tela antiga pode parar depois de a nova já ter começado. */
+    fun soltar(tela: Any) {
+        if (telaAberta !== tela) return
+        telaAberta = null; sozinho = null
+        ajustar()
+    }
+
+    private fun ajustar() {
+        if (visiveis <= 0) return
+        for (um in pcs) if (sozinho == null || sozinho === um) comecar(um) else parar(um)
+    }
+
+    private val encerrar = Runnable { pcs.forEach { parar(it) } }
+
+    private fun parar(um: Pc) {
+        um.laco?.cancel(); um.laco = null
+        um.saida = null
+        um.conexao?.let { runCatching { it.close(0, ByteArray(0)) } }
+        um.conexao = null
+        mudar(um, Estado.PROCURANDO)
     }
 
     /** Só com uma tela à vista: o aviso de versão nova abre o aplicativo a cada minuto e não precisa da conexão. */
     private val biblioteca by lazy { IrohAndroid.installAndroidContext(app) }
 
-    private fun comecar() {
-        if (laco?.isActive == true || !guardado.contains("id")) return
-        saida = null; conexao = null
-        laco = trabalho.launch {
+    private fun comecar(um: Pc) {
+        if (um.laco?.isActive == true || um.removido) return
+        um.saida = null; um.conexao = null
+        um.laco = trabalho.launch {
             var falhas = 0
             var comecou = SystemClock.elapsedRealtime()
+            val meu = coroutineContext[Job]
             while (true) {
                 // Sem resposta logo, já dá para ligar. A procura continua por trás.
-                val demora = launch { delay(DEMORA); principal.post { if (conexao == null && estado == Estado.PROCURANDO) { estado = Estado.DESLIGADO; ouvintes.toList().forEach { it.mudou() } } } }
+                val demora = launch { delay(DEMORA); principal.post { if (um.laco === meu && um.conexao == null && um.estado == Estado.PROCURANDO) { um.estado = Estado.DESLIGADO; contar() } } }
                 try {
                     biblioteca
-                    conversar {
+                    conversar(um, meu) {
                         demora.cancel(); falhas = 0
                         if (comecou > 0) Opcoes(app).conexao = SystemClock.elapsedRealtime() - comecou
                         comecou = 0
                     }
                 } catch (fim: CancellationException) {
-                    if (laco?.isCancelled != false) throw fim
+                    if (meu?.isCancelled != false) throw fim
                 } catch (erro: Recusado) {
-                    avisar(JSONObject().put("t", "recusado").put("texto", erro.message))
-                    esquecer(); return@launch
+                    principal.post {
+                        if (um.laco !== meu) return@post
+                        val nome = um.nome
+                        remover(um)
+                        avisar(um, JSONObject().put("t", "recusado").put("nome", nome).put("texto", erro.message))
+                    }
+                    return@launch
                 } catch (_: Exception) {
                 }
                 demora.cancel()
-                saida = null; conexao = null
+                if (meu?.isActive != true) return@launch
+                um.saida = null; um.conexao = null
                 falhas++
-                if (falhas > 1) lembrar(false)
+                if (falhas > 1) lembrar(um, false)
                 // Uma queda rápida da rede ainda não quer dizer que o computador desligou.
-                mudar(if (falhas == 1 && estado == Estado.LIGADO) Estado.PROCURANDO else Estado.DESLIGADO)
+                mudar(um, if (falhas == 1 && um.estado == Estado.LIGADO) Estado.PROCURANDO else Estado.DESLIGADO)
                 delay(if (falhas < 3) 800 else 3000)
             }
         }
@@ -159,39 +241,40 @@ object Ligacao {
 
     private class Recusado(texto: String) : Exception(texto)
 
-    private suspend fun conversar(entrou: () -> Unit) = coroutineScope {
-        val meu = ponto ?: withTimeout(20_000) {
-            Endpoint.bind(EndpointOptions(preset = presetN0(), secretKey = chave()))
-        }.also { ponto = it }
-        val id = EndpointId.fromString(guardado.getString("id", "")!!)
-        val diretos = guardado.getString("endereco", "")!!.split(",").filter { it.isNotEmpty() }
+    private suspend fun conversar(um: Pc, laco: Job?, entrou: () -> Unit) = coroutineScope {
+        val meu = um.ponto ?: withTimeout(20_000) {
+            Endpoint.bind(EndpointOptions(preset = presetN0(), secretKey = chave(um)))
+        }.also { um.ponto = it }
+        val id = EndpointId.fromString(um.id)
+        val diretos = guardado.getString("${um.ref}.endereco", "")!!.split(",").filter { it.isNotEmpty() }
         // Se ele mudou de lugar, a biblioteca descobre ao mesmo tempo: o lugar antigo nunca atrapalha.
-        val endereco = runCatching { EndpointAddr(id, pc.rele, (diretos + pc.enderecos).distinct()) }.getOrElse { EndpointAddr(id, null, diretos) }
+        val endereco = runCatching { EndpointAddr(id, um.dados.rele, (diretos + um.dados.enderecos).distinct()) }.getOrElse { EndpointAddr(id, null, diretos) }
         val nova = withTimeout(12_000) { meu.connect(endereco, PROTOCOLO) }
         try {
             // Pouca coisa a caminho: melhor pular uma imagem do que mostrar o passado.
             nova.setReceiveWindow(1_500_000uL)
             val canal: BiStream = nova.openBi()
             val fila = Channel<JSONObject>(Channel.UNLIMITED)
-            fila.trySend(JSONObject().put("t", "ola").put("nome", aparelho()).put("segredo", guardado.getString("segredo", "")))
+            fila.trySend(JSONObject().put("t", "ola").put("nome", aparelho()).put("segredo", guardado.getString("${um.ref}.segredo", "")))
             launch { for (mensagem in fila) canal.send().writeAll(embrulhar(mensagem)) }
             val ola = withTimeout(20_000) { ouvir(canal.recv()) }
             if (ola.optString("t") == "recusado") throw Recusado(ola.optString("texto"))
-            conhecer(ola)
-            guardado.edit().remove("segredo").apply()
-            saida = fila; conexao = nova
+            ensureActive()
+            conhecer(um, ola)
+            guardado.edit().remove("${um.ref}.segredo").apply()
+            um.saida = fila; um.conexao = nova
             entrou()
-            lembrar(true)
-            mudar(Estado.LIGADO)
-            launch { while (true) { val video = nova.acceptUni(); launch { runCatching { assistir(video, fila) } } } }
+            lembrar(um, true)
+            principal.post { if (um.laco === laco && um in pcs) { um.estado = Estado.LIGADO; contar() } }
+            launch { while (true) { val video = nova.acceptUni(); launch { runCatching { assistir(um, video, fila) } } } }
             launch { while (true) { delay(5000); fila.trySend(JSONObject().put("t", "ping")) } }
             while (true) {
                 val mensagem = withTimeout(20_000) { ouvir(canal.recv()) }
                 when (mensagem.optString("t")) {
                     "pong" -> continue
-                    "ola" -> { conhecer(mensagem); mudar(Estado.LIGADO) }
+                    "ola" -> { conhecer(um, mensagem); mudar(um, Estado.LIGADO) }
                 }
-                avisar(mensagem)
+                principal.post { if (um in pcs) avisar(um, mensagem) }
             }
         } finally {
             runCatching { nova.close(0, ByteArray(0)) }
@@ -209,7 +292,7 @@ object Ligacao {
         return ByteBuffer.allocate(4 + dados.size).putInt(dados.size).put(dados).array()
     }
 
-    private suspend fun assistir(video: RecvStream, fila: Channel<JSONObject>) {
+    private suspend fun assistir(um: Pc, video: RecvStream, fila: Channel<JSONObject>) {
         val numero = ByteBuffer.wrap(video.readExact(4u)).int
         while (true) {
             val cabeca = ByteBuffer.wrap(video.readExact(6u))
@@ -217,83 +300,112 @@ object Ligacao {
             if (tamanho !in 0..MAIOR) return
             val tipo = cabeca.get().toInt(); val inteira = cabeca.get().toInt() == 1
             val dados = video.readExact(tamanho.toUInt())
-            if (numero != visto) { visto = numero; recebidos = 0 }
-            recebidos += 6L + tamanho
-            fila.trySend(JSONObject().put("t", "recebi").put("v", numero).put("n", recebidos))
-            imagens?.invoke(tipo, inteira, dados)
+            if (numero != um.visto) { um.visto = numero; um.recebidos = 0 }
+            um.recebidos += 6L + tamanho
+            fila.trySend(JSONObject().put("t", "recebi").put("v", numero).put("n", um.recebidos))
+            if (atual === um) imagens?.invoke(tipo, inteira, dados)
         }
     }
 
-    private var visto = -1
-    private var recebidos = 0L
+    fun dizer(mensagem: JSONObject) { atual?.saida?.trySend(mensagem) }
 
-    fun dizer(mensagem: JSONObject) { saida?.trySend(mensagem) }
+    /** Para um computador certo, seja qual for o escolhido agora. */
+    fun dizerA(um: Pc, tipo: String, vararg partes: Pair<String, Any>) {
+        um.saida?.trySend(JSONObject().put("t", tipo).apply { partes.forEach { (nome, valor) -> put(nome, valor) } })
+    }
 
     fun dizer(tipo: String, vararg partes: Pair<String, Any>) =
         dizer(JSONObject().put("t", tipo).apply { partes.forEach { (nome, valor) -> put(nome, valor) } })
 
-    /** O código que a Central mostra: a chave do computador e um segredo que vale uma vez. */
-    fun parear(codigo: String): Boolean {
-        val lido = runCatching { Uri.parse(codigo.trim()) }.getOrNull() ?: return false
-        if (lido.scheme != "callasos" || lido.host != "parear") return false
-        val id = lido.getQueryParameter("id") ?: return false
-        val segredo = lido.getQueryParameter("s") ?: return false
-        if (!Regex("[0-9a-f]{64}").matches(id) || segredo.length < 16) return false
-        laco?.cancel(); laco = null
-        conexao?.let { runCatching { it.close(0, ByteArray(0)) } }
-        guardado.edit().putString("id", id).putString("segredo", segredo).remove("dados")
-            .putString("endereco", lido.getQueryParameter("e") ?: "").apply()
-        pc = Computador(JSONObject())
-        mudar(Estado.PROCURANDO)
-        comecar()
-        return true
+    /**
+     * O código que a Central mostra: a chave do computador e um segredo que vale uma vez. Um computador novo entra na
+     * lista; o código de um que já está nela só atualiza os dados dele.
+     */
+    fun parear(codigo: String): Pareado {
+        val lido = runCatching { Uri.parse(codigo.trim()) }.getOrNull() ?: return Pareado.CODIGO_ERRADO
+        if (lido.scheme != "callasos" || lido.host != "parear") return Pareado.CODIGO_ERRADO
+        val id = runCatching { lido.getQueryParameter("id") }.getOrNull() ?: return Pareado.CODIGO_ERRADO
+        val segredo = lido.getQueryParameter("s") ?: return Pareado.CODIGO_ERRADO
+        if (!Regex("[0-9a-f]{64}").matches(id) || segredo.length < 16) return Pareado.CODIGO_ERRADO
+        var um = pcs.find { it.id == id }
+        if (um != null) parar(um) else {
+            if (pcs.size >= MAXIMO) return Pareado.CHEIO
+            val ref = guardado.getInt("proximo", 2).coerceAtLeast((pcs.maxOfOrNull { it.ref.toInt() } ?: 0) + 1)
+            guardado.edit().putInt("proximo", ref + 1).apply()
+            um = Pc(ref.toString()).also { it.id = id }
+            pcs = pcs + um
+        }
+        guardado.edit().putString("ordem", pcs.joinToString(",") { it.ref }).putString("${um.ref}.id", id)
+            .putString("${um.ref}.segredo", segredo).putString("${um.ref}.endereco", lido.getQueryParameter("e") ?: "").apply()
+        atual = um
+        ajustar()
+        contar()
+        return Pareado.SIM
     }
 
-    fun esquecer() {
-        guardado.edit().clear().apply()
-        laco?.cancel(); laco = null
-        conexao?.let { runCatching { it.close(0, ByteArray(0)) } }
-        pc = Computador(JSONObject())
-        // Uma chave nova: o computador esquecido não reconhece mais este celular.
-        ponto?.let { antigo -> trabalho.launch { runCatching { antigo.shutdown() } } }
-        ponto = null
-        mudar(Estado.SEM_PC)
+    fun renomear(um: Pc, nome: String) {
+        um.apelido = nome.trim().take(40)
+        guardado.edit().putString("${um.ref}.apelido", um.apelido).apply()
+        contar()
     }
 
-    /** O pedido de desligar ou suspender também conta: na próxima abertura o botão já é o de ligar. */
-    fun lembrar(ligado: Boolean) = guardado.edit().putBoolean("ligado", ligado).apply()
-
-    private fun conhecer(ola: JSONObject) {
-        pc = Computador(ola)
-        guardado.edit().putString("dados", ola.toString()).apply()
+    /** Tira da lista e apaga a chave dele: o computador removido não reconhece mais este celular. */
+    fun remover(um: Pc) {
+        if (um !in pcs) return
+        um.removido = true
+        parar(um)
+        pcs = pcs - um
+        if (sozinho === um) sozinho = null
+        if (atual === um) atual = pcs.firstOrNull()
+        val apagar = guardado.edit().putString("ordem", pcs.joinToString(",") { it.ref })
+        for (campo in listOf("id", "segredo", "endereco", "dados", "chave", "ligado", "apelido")) apagar.remove("${um.ref}.$campo")
+        apagar.apply()
+        um.ponto?.let { antigo -> trabalho.launch { runCatching { antigo.shutdown() } } }
+        um.ponto = null
+        contar()
     }
 
-    private fun chave(): ByteArray {
-        guardado.getString("chave", null)?.let { return android.util.Base64.decode(it, 0) }
+    /** O pedido de desligar também conta: na próxima abertura o botão já é o de ligar. */
+    fun lembrar(um: Pc, ligado: Boolean) {
+        if (um.removido) return
+        um.estavaLigado = ligado
+        guardado.edit().putBoolean("${um.ref}.ligado", ligado).apply()
+    }
+
+    private fun conhecer(um: Pc, ola: JSONObject) {
+        if (um.removido) return
+        um.dados = Computador(ola)
+        guardado.edit().putString("${um.ref}.dados", ola.toString()).apply()
+    }
+
+    private fun chave(um: Pc): ByteArray {
+        guardado.getString("${um.ref}.chave", null)?.let { return android.util.Base64.decode(it, 0) }
         val nova = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        guardado.edit().putString("chave", android.util.Base64.encodeToString(nova, 0)).commit()
+        guardado.edit().putString("${um.ref}.chave", android.util.Base64.encodeToString(nova, 0)).commit()
         return nova
     }
 
     private fun aparelho(): String =
         android.provider.Settings.Global.getString(app.contentResolver, "device_name") ?: "${Build.MANUFACTURER} ${Build.MODEL}"
 
-    private fun mudar(novo: Estado) = principal.post { estado = novo; ouvintes.toList().forEach { it.mudou() } }
+    private fun contar() = ouvintes.toList().forEach { it.mudou() }
 
-    private fun avisar(mensagem: JSONObject) = principal.post { ouvintes.toList().forEach { it.chegou(mensagem) } }
+    private fun mudar(um: Pc, novo: Estado) = principal.post { if (um in pcs) { um.estado = novo; contar() } }
+
+    private fun avisar(de: Pc, mensagem: JSONObject) = ouvintes.toList().forEach { it.chegou(de, mensagem) }
 
     // --- Ligar o computador -------------------------------------------------
 
     enum class Caminho { CASA, ALEXA, NENHUM }
 
     /** Na rede de casa o sinal vai direto; de fora, quem o manda é a Alexa. */
-    fun caminho(): Caminho = when {
-        pc.mac.isNotEmpty() && emCasa() -> Caminho.CASA
+    fun caminho(pc: Computador): Caminho = when {
+        pc.mac.isNotEmpty() && emCasa(pc) -> Caminho.CASA
         pc.alexa.isNotEmpty() -> Caminho.ALEXA
         else -> Caminho.NENHUM
     }
 
-    private fun emCasa(): Boolean {
+    private fun emCasa(pc: Computador): Boolean {
         val redes = app.getSystemService(ConnectivityManager::class.java)
         val enderecos = redes.getLinkProperties(redes.activeNetwork)?.linkAddresses ?: return false
         return enderecos.any { it.address is Inet4Address && difusao(it.address.address, it.prefixLength) == pc.rede }
@@ -309,7 +421,7 @@ object Ligacao {
         return ByteArray(6) { -1 } + ByteArray(96) { placa[it % 6] }
     }
 
-    private fun chamarAlexa() {
+    private fun chamarAlexa(pc: Computador) {
         val pedido = URL(pc.alexa).openConnection() as HttpURLConnection
         pedido.connectTimeout = 15_000; pedido.readTimeout = 15_000
         try {
@@ -318,7 +430,7 @@ object Ligacao {
     }
 
     /** Manda o sinal e responde, na linha principal, com o erro ou com vazio. */
-    fun ligar(caminho: Caminho, pronto: (String) -> Unit) {
+    fun ligar(pc: Computador, caminho: Caminho, pronto: (String) -> Unit) {
         trabalho.launch {
             val erro = runCatching {
                 if (caminho == Caminho.CASA) {
@@ -332,8 +444,8 @@ object Ligacao {
                         }
                     }
                     // Outro Wi-Fi pode ter os mesmos números do de casa: a Alexa também é chamada. Ligar duas vezes não muda nada.
-                    if (pc.alexa.isNotEmpty()) runCatching { chamarAlexa() }
-                } else chamarAlexa()
+                    if (pc.alexa.isNotEmpty()) runCatching { chamarAlexa(pc) }
+                } else chamarAlexa(pc)
             }.exceptionOrNull()
             principal.post { pronto(if (erro == null) "" else "O pedido não chegou à Alexa (${erro.message ?: "sem internet"}).") }
         }

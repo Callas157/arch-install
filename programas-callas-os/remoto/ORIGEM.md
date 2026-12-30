@@ -23,6 +23,12 @@
    `callas-os-64.apk` é o mesmo aplicativo só para celulares de 64 bits (campo `arm64` da ficha): quase metade do tamanho.
 6. `README.md` é a página de download que o aplicativo abre: não mudar de lugar.
 
+## Vários computadores
+O aplicativo guarda até 3 (preferências `computadores`; a antiga `computador` é migrada na primeira abertura, com a mesma
+chave). Cada um tem a própria chave de celular: remover um não mexe nos outros. Ler o código de um já salvo só atualiza os
+dados dele. Na primeira tela todos ficam conectados; com a tela de um aberta, só ele. O protocolo não mudou. O `ola` de um
+computador com Windows precisa mandar `sistema: "windows"` para o quadro dizer Windows; sem o campo, o aplicativo diz Linux.
+
 ## Instalar pelo cabo USB
 `--instalar-pelo-cabo` baixa o APK da `main` e instala com o `adb` do sistema. Sem ele, baixa o do Google na pasta da pessoa,
 conferido pelo SHA-1 que o próprio Google publica, sem senha. O acesso ao USB vem das regras do systemd (`ID_DEBUG_APPLIANCE`).

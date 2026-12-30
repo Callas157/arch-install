@@ -1,1 +1,1 @@
-A atualização não fica mais presa: se o Android demorar, o botão volta e dá para tentar de outro jeito.
+Agora cabem até 3 computadores: cada um no seu quadro, com o botão de ligar verde (ligado) ou vermelho (desligado). Para renomear ou remover, toque nos três pontinhos.

@@ -47,6 +47,8 @@ import kotlin.math.hypot
 
 /** A tela do computador. O dedo é o mouse, como no touchpad de um notebook. */
 class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
+    private lateinit var dono: Pc                             // o computador desta tela
+    private val recebe: (Int, Boolean, ByteArray) -> Unit = ::chegouImagem
     private lateinit var imagem: TextureView
     private lateinit var toque: Toque
     private lateinit var barra: LinearLayout
@@ -69,6 +71,11 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
 
     override fun onCreate(antes: Bundle?) {
         super.onCreate(antes)
+        // O Android pode recriar esta tela depois de fechar o aplicativo: ela volta para o mesmo computador, nunca para outro.
+        val ref = intent.getStringExtra(PC)
+        val meu = Ligacao.pcs.find { it.ref == ref }
+        if (meu == null) { finish(); return }
+        dono = meu; Ligacao.escolher(meu)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         nivel = Opcoes(this).qualidade; monitor = Opcoes(this).monitor
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
@@ -251,24 +258,27 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
 
     override fun onStart() {
         super.onStart()
-        Ligacao.ouvintes += this; Ligacao.visivel(true)
-        Ligacao.imagens = ::chegouImagem
+        if (!::dono.isInitialized) return
+        Ligacao.escolher(dono)
+        Ligacao.ouvintes += this; Ligacao.exclusivo(this, dono); Ligacao.visivel(true)
+        Ligacao.imagens = recebe
         if (superficie != null) mudou()
     }
 
     override fun onStop() {
         super.onStop()
+        if (!::dono.isInitialized) return
         levando = false; toque.largar(); pediuJanelas = false; escolha?.dismiss()
-        Ligacao.dizer("parar")
-        Ligacao.imagens = null
-        Ligacao.ouvintes -= this; Ligacao.visivel(false)
+        Ligacao.dizerA(dono, "parar")
+        if (Ligacao.imagens === recebe) Ligacao.imagens = null
+        Ligacao.ouvintes -= this; Ligacao.visivel(false); Ligacao.soltar(this)
         ligado = false
         video?.parar(); video = null
     }
 
     override fun onWindowFocusChanged(foco: Boolean) {
         super.onWindowFocusChanged(foco)
-        if (!foco) return
+        if (!foco || !::dono.isInitialized) return
         if (Build.VERSION.SDK_INT >= 30) window.insetsController?.run {
             systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; hide(WindowInsets.Type.systemBars())
         } else @Suppress("DEPRECATION") {
@@ -298,7 +308,8 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
         }
     }
 
-    override fun chegou(mensagem: JSONObject) {
+    override fun chegou(de: Pc, mensagem: JSONObject) {
+        if (de !== dono) return
         when (mensagem.optString("t")) {
             "tela" -> {
                 monitor = mensagem.optString("nome")
@@ -341,7 +352,7 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
     override fun onSurfaceTextureUpdated(textura: SurfaceTexture) {}
     override fun onSurfaceTextureDestroyed(textura: SurfaceTexture): Boolean { video?.parar(); video = null; superficie = null; return true }
 
-    companion object { const val VIDEO = 1 }
+    companion object { const val VIDEO = 1; const val PC = "pc" }
 }
 
 /** O que um dedo faz ao deslizar. */

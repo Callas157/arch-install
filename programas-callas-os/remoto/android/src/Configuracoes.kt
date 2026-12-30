@@ -26,8 +26,7 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
     private lateinit var procurar: TextView
     private lateinit var avisar: Switch
     private lateinit var livre: View
-    private lateinit var computador: TextView
-    private lateinit var trocar: View
+    private lateinit var computadores: LinearLayout
     private val olhar: () -> Unit = { mudou() }
 
     override fun onCreate(antes: Bundle?) {
@@ -62,16 +61,14 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
                     "Segurar e deslizar" to "arrasta", "Deslizar dois dedos" to "rola a página", "Abrir dois dedos" to "aproxima a imagem")) linha(gesto, faz)
             addView(texto("Botões na barra ao lado da tela: as duas setas fazem um dedo rolar a página, e as quatro setas fazem um dedo mover a janela que está embaixo do ponteiro. O botão das duas janelas, embaixo dos monitores, traz qualquer janela aberta para o monitor que você está vendo.", 13, CINZA), margem(10))
         }
-        lista.cartao("Computador") {
-            computador = linha("Pareado com", "")
-            trocar = botao("Trocar de computador") {
-                AlertDialog.Builder(this@Configuracoes).setTitle("Trocar de computador?").setMessage("Este celular deixa de controlar o computador de agora. Para voltar, leia o código dele de novo.")
-                    .setNegativeButton("Cancelar", null).setPositiveButton("Trocar") { _, _ -> Ligacao.esquecer(); finish() }.show()
-            }
-            addView(trocar, margem(12))
+        lista.cartao("Computadores") {
+            computadores = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            addView(computadores, margem(0))
+            addView(texto("Toque em um para renomear ou remover. Cabem ${Ligacao.MAXIMO}.", 13, CINZA), margem(10))
         }
         lista.cartao("Sobre o aplicativo") {
             addView(texto("Callas OS para Android ${versaoInstalada()}", 16, CLARO, true))
+            addView(texto("Número interno ${Atualizador.versao(context)}", 13, CINZA), margem(2))
             addView(texto("Veja e controle o seu computador pelo celular. A conexão é direta e criptografada entre os dois.", 14, CINZA), margem(4))
             addView(botao("Baixar o APK no GitHub") { abrirPagina(Atualizacao.DOWNLOAD) }, margem(12))
             addView(texto("Se a atualização por aqui falhar, baixe por essa página e instale por cima. O pareamento continua.", 13, CINZA), margem(6))
@@ -92,12 +89,25 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
 
     override fun mudou() {
         val nova = Atualizador.nova
-        situacao.text = if (nova != null) "Saiu a versão ${nova.nome}. ${nova.novidades}" else ""
+        val mesma = nova?.nome == versaoInstalada()
+        situacao.text = when { nova == null -> ""; mesma -> "Nova atualização. ${nova.novidades}"; else -> "Saiu a versão ${nova.nome}. ${nova.novidades}" }
         situacao.setTextColor(AZUL); situacao.visibility = if (nova != null) View.VISIBLE else View.GONE
-        procurar.text = when { nova == null -> "Procurar atualização"; Atualizador.etapa == Etapa.BAIXANDO -> "Baixando ${Atualizador.parte}%"; else -> "Atualizar para ${nova.nome}" }
-        val pareado = Ligacao.estado != Estado.SEM_PC
-        computador.text = if (pareado) Ligacao.pc.nome else "Nenhum"
-        trocar.visibility = if (pareado) View.VISIBLE else View.GONE
+        procurar.text = when { nova == null -> "Procurar atualização"; Atualizador.etapa == Etapa.BAIXANDO -> "Baixando ${Atualizador.parte}%"; else -> if (mesma) "Atualizar" else "Atualizar para ${nova.nome}" }
+        listar()
+    }
+
+    private var listados = ""
+
+    private fun listar() {
+        val agora = Ligacao.pcs.joinToString("|") { "${it.ref}:${it.nome}:${it.dados.sistema}" }
+        if (agora == listados && computadores.childCount > 0) return
+        listados = agora
+        computadores.removeAllViews()
+        if (Ligacao.pcs.isEmpty()) computadores.addView(texto("Nenhum", 15, CINZA))
+        for (um in Ligacao.pcs) {
+            val valor = computadores.linha(um.nome, um.dados.sistema)
+            (valor.parent as View).apply { minimumHeight = dp(40); isClickable = true; setOnClickListener { opcoesDoPc(um) } }
+        }
     }
 
     private fun podeNotificar() = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
