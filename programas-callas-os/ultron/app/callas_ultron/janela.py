@@ -393,7 +393,7 @@ class Window(QWidget):
         back.clicked.connect(self.leave_minds)
         head.addWidget(back)
         box.addLayout(head)
-        box.addWidget(QLabel('Cole a chave de API na linha de cada uma. Quando uma chega no limite, a próxima continua a conversa. São todas gratuitas, e você não precisa de todas.',
+        box.addWidget(QLabel('Cole a chave de API na linha de cada uma. Quando uma chega no limite, a próxima continua a conversa. Todas têm plano gratuito, menos a DeepSeek, e você não precisa de todas.',
                              objectName='situacao', wordWrap=True))
         line = QHBoxLayout()
         line.setSpacing(8)
@@ -474,9 +474,9 @@ class Window(QWidget):
     def show_mode(self):
         self.modes.button(list(ias.MODES).index(ias.MODE['now'])).setChecked(True)
         self.mode_text.setText({
-            'auto': 'O papo simples fica neste computador, se a IA daqui estiver instalada. O resto vai para a nuvem.',
+            'auto': 'O papo simples fica neste computador, se a IA daqui estiver instalada. O resto vai para a nuvem. Com a chave do Gemini, a conversa é ao vivo.',
             'nuvem': (f"Começa pela {ias.title(ias.MODE['first'])}. " if ias.MODE['first'] else '') + 'Costuma ser o mais rápido. Com a chave da Groq, o áudio do que você fala com o Ultron também vai para ela virar texto.',
-            'local': 'Funciona sem internet e nada do que você pede vai para as IAs da nuvem.'}[ias.MODE['now']])
+            'local': 'Funciona sem internet e nada do que você pede vai para as IAs da nuvem. É mais lento e sabe menos: a conversa ao vivo fica desligada.'}[ias.MODE['now']])
 
     def show_minds(self):
         self.show_mode()

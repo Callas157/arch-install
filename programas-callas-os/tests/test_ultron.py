@@ -450,6 +450,32 @@ class MindTests(unittest.TestCase):
             self.keys.pop('GROQ_API_KEY')
             self.assertEqual('', self.minds.hear(sound, 16000, ''))
 
+    def test_deepseek_and_zai_get_a_body_they_accept(self):
+        for who, model in (('deepseek', 'deepseek-flash'), ('zai', 'glm-4.7-flash')):
+            with patch.dict(self.minds.MODE, now='nuvem', first=who):
+                self.bodies.clear()
+                self.assertEqual(f'Oi de {who}.', self.say('e aí, beleza contigo?'))
+                self.assertEqual((model, {'type': 'disabled'}), (self.bodies[-1]['model'], self.bodies[-1]['thinking']))
+                self.assertNotIn('reasoning_effort', self.bodies[-1])
+        self.say('e aí, beleza contigo?')
+        self.assertNotIn('thinking', self.bodies[-1])
+
+    def test_deepseek_without_money_says_so_and_the_next_one_answers(self):
+        self.answers['deepseek'] = [(402, 'Insufficient Balance', {})]
+        with patch.dict(self.minds.MODE, now='nuvem', first='deepseek'):
+            self.assertNotIn('deepseek', self.say('e aí, beleza contigo?'))
+            self.assertNotIn('deepseek', self.say('e agora, beleza?'))
+        self.assertEqual(['A DeepSeek está sem saldo. Continuo com as outras.'], self.told)
+
+    def test_the_local_mode_chosen_by_accident_goes_back_to_automatic_once(self):
+        from callas_ultron import motor
+        with tempfile.TemporaryDirectory() as folder, patch.object(motor, 'SETTINGS', Path(folder) / 'app.json'), patch.object(motor, 'CONFIG', Path(folder)):
+            motor.SETTINGS.write_text('{"cerebro": "local", "voz_volume": 120}')
+            settings = motor.load_settings()
+            self.assertEqual(('auto', 120), (settings['cerebro'], settings['voz_volume']))
+            motor.save_settings({**settings, 'cerebro': 'local'})  # agora foi a pessoa
+            self.assertEqual('local', motor.load_settings()['cerebro'])
+
     def test_one_ai_by_name_answers_first(self):
         with patch.dict(self.minds.MODE, now='nuvem', first='gemini'):
             self.assertEqual('Oi de gemini.', self.say('e aí, beleza contigo?'))
