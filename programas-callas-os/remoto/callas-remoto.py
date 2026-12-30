@@ -1463,6 +1463,10 @@ def set_alexa(address):
     address = address.strip()
     if address and not re.fullmatch(r'https://[A-Za-z0-9.-]+(:\d+)?/\S{1,1900}', address):
         raise ValueError('Cole o endereço completo, começando com https://')
+    # Another page of the same site answers "ok" without waking anything, and the phone would believe it.
+    if 'voicemonkey.io' in address and not (re.match(r'https://api-v\d+\.voicemonkey\.io/trigger\?', address)
+                                            and 'token=' in address and 'device=' in address):
+        raise ValueError('Esse não é o endereço do gatilho. No Playground da Voice Monkey, escolha Routine Trigger e copie o GET URL.')
     write(OPTIONS, json.dumps({**options(), 'alexa': address}) + '\n')
 
 

@@ -54,6 +54,13 @@ class ServiceTests(unittest.TestCase):
                 self.x.set_alexa(wrong)
         self.x.set_alexa(' https://x.com/gatilho?token=1 ')
         self.assertEqual(self.x.options()['alexa'], 'https://x.com/gatilho?token=1')
+        monkey = 'https://api-v3.voicemonkey.io/trigger?token=1&device=ligar-pc'
+        self.x.set_alexa(monkey); self.assertEqual(self.x.options()['alexa'], monkey)
+        for wrong in ('https://app.voicemonkey.io/routines', 'https://api-v3.voicemonkey.io/webhooks/1?token=1&device=2',
+                      'https://api-v3.voicemonkey.io/trigger?token=1'):
+            with self.assertRaises(ValueError): self.x.set_alexa(wrong)
+        self.assertEqual(self.x.options()['alexa'], monkey)
+        self.x.set_alexa('https://x.com/gatilho?token=1')
         self.assertEqual(self.x.OPTIONS.stat().st_mode & 0o777, 0o600)
         self.x.set_alexa('')
         self.assertEqual(self.x.options()['alexa'], '')
@@ -377,9 +384,9 @@ class PageTests(unittest.TestCase):
     def test_each_site_opens_from_its_own_button(self):
         self.page.power.click(); self.wait()
         with patch.object(gui.QDesktopServices, 'openUrl', return_value=True) as opened:
-            for button in (self.page.relay, self.page.skill, self.page.trigger): button.click()
+            for button in (self.page.relay, self.page.skill, self.page.trigger, self.page.playground): button.click()
         self.assertEqual([call.args[0].host() for call in opened.call_args_list],
-                         ['getremoterelay.com', 'www.amazon.com.br', 'www.virtualsmarthome.xyz'])
+                         ['getremoterelay.com', 'www.amazon.com.br', 'app.voicemonkey.io', 'app.voicemonkey.io'])
         self.assertEqual(gui.QApplication.clipboard().text(), '02:AA:BB:CC:DD:EE')
         with patch.object(gui.QDesktopServices, 'openUrl', return_value=False): self.page.relay.click()
         self.assertIn('getremoterelay.com', self.page.feedback.text())

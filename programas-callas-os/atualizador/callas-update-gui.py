@@ -7514,18 +7514,21 @@ class RemotePage(CardsPanel):
                 'Abra o RemoteRelay, crie a conta grátis e cadastre o computador com o nome PC. O botão já copia o endereço MAC: é só colar lá.',
                 'Ative a skill RemoteRelay e entre com essa mesma conta. No celular ela fica no aplicativo da Alexa, em Mais, Skills e jogos.',
                 'Diga “Alexa, descobrir dispositivos”. Depois clique em Testar o sinal, nesta página, e diga “Alexa, ligar PC”.',
-                'Para ligar com um toque no aplicativo Callas OS: ative a skill URL Routine Trigger, crie um gatilho no site dela e, '
-                'na Alexa, uma rotina em que esse gatilho liga o PC. Cole aqui o endereço do gatilho.'), 1):
+                'Para o botão do aplicativo Callas OS ligar o computador da rua: ative na Alexa a skill Voice Monkey (grátis) e crie um gatilho no site dela. '
+                'Depois, na Alexa, crie uma rotina: quando esse gatilho tocar, ligar o PC.',
+                'No Playground do site, escolha Routine Trigger e copie o GET URL. Cole aqui e clique em Salvar. Esse endereço funciona como uma senha: não mostre a ninguém.'), 1):
             card.addWidget(words(f'{number}. {text}'))
             if number == 1:
                 self.relay = self.site_button(card, 'Abrir o RemoteRelay', self.open_relay, 'install')
             elif number == 2:
                 self.skill = self.site_button(card, 'Abrir a skill na Amazon', lambda: self.open_site(self.SKILL_SITE))
             elif number == 4:
-                self.trigger = self.site_button(card, 'Abrir o site do gatilho', lambda: self.open_site(self.TRIGGER_SITE))
+                self.trigger = self.site_button(card, 'Abrir a Voice Monkey', lambda: self.open_site(self.TRIGGER_SITE))
+            elif number == 5:
+                self.playground = self.site_button(card, 'Abrir o Playground', lambda: self.open_site(self.ADDRESS_SITE))
         row = QHBoxLayout(); row.setSpacing(8); card.addLayout(row)
-        self.alexa = QLineEdit(); self.alexa.setAccessibleName('Endereço do gatilho da Alexa')
-        self.alexa.setPlaceholderText('https://…  (endereço do gatilho, opcional)')
+        self.alexa = QLineEdit(); self.alexa.setAccessibleName('Endereço do gatilho da Alexa'); self.alexa.setEchoMode(QLineEdit.Password)
+        self.alexa.setPlaceholderText('https://…  (endereço do gatilho)')
         self.alexa.returnPressed.connect(self.save_alexa)
         self.save = QPushButton('Salvar', objectName='open'); self.save.clicked.connect(self.save_alexa)
         row.addWidget(self.alexa, 1); row.addWidget(self.save)
@@ -7672,7 +7675,8 @@ class RemotePage(CardsPanel):
 
     RELAY_SITE = 'https://getremoterelay.com/account?locale=pt'
     SKILL_SITE = 'https://www.amazon.com.br/s?k=RemoteRelay&i=alexa-skills'
-    TRIGGER_SITE = 'https://www.virtualsmarthome.xyz/url_routine_trigger/'
+    TRIGGER_SITE = 'https://app.voicemonkey.io/routines'
+    ADDRESS_SITE = 'https://app.voicemonkey.io/playground'
 
     @staticmethod
     def site_button(card, text, action, look='open'):

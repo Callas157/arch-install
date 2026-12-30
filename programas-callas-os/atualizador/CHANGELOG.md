@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.23 — 2026-12-30
+
+- **Ligar o PC da rua com a Voice Monkey**: a skill indicada antes não apareceu na busca da Alexa no Brasil. Em Celular, os passos agora usam a Voice Monkey, que é grátis, com botões para cada página. A Central também avisa se o endereço colado for o errado e deixa ele escondido na tela.
+
 ## 4.2.22 — 2026-12-30
 
 - **Botões para os sites da Alexa**: em Celular, cada passo que usa um site agora tem um botão que abre a página no navegador. O do RemoteRelay já copia o endereço MAC, é só colar.
