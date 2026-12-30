@@ -275,7 +275,7 @@ class RuleTests(unittest.TestCase):
         extras = self.extras()
         with patch.object(extras, 'run') as run, patch.object(extras, 'query', return_value=''), \
              patch.dict(os.environ, {'SUDO_UID': str(os.getuid())}):
-            for action, name in (('instalar', 'openssh'), ('remover', 'pyside6'), ('remover', 'sudo'), ('instalar', '--config')):
+            for action, name in (('instalar', 'openssh'), ('remover', 'pyside6'), ('remover', 'espeak-ng'), ('remover', 'sudo'), ('instalar', '--config')):
                 with self.assertRaises(ValueError):
                     extras.root_package(action, name)
             run.assert_not_called()

@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.5 — 2026-12-29
+
+- **Ultron fala sem internet**: a instalação agora inclui uma voz simples, usada quando a internet cai. Antes, nessa hora, ele só respondia por escrito.
+
 ## 4.2.4 — 2026-12-29
 
 - **Cartão da Central nas cores do tema**: no login e no bloqueio ele acompanha o tema em uso. No Black Glass fica preto, com o escudo em prata; nos outros, puxa para a cor de cada um.

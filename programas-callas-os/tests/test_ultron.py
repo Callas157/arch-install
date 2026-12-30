@@ -590,7 +590,7 @@ class InstallTests(unittest.TestCase):
             python.touch()
 
     def test_install_update_and_remove_never_ask_for_a_password(self):
-        self.x.install_ultron()
+        self.x.install_ultron({})
         self.assertEqual(self.x.ultron_version(), self.x.packaged_ultron())
         self.assertFalse([command for command in self.commands if 'sudo' in command[0]])
         self.assertIn('Documentos/Ultron/Programa/ultron"', self.x.ULTRON_ENTRY.read_text())
@@ -602,7 +602,7 @@ class InstallTests(unittest.TestCase):
             (self.x.ULTRON / name).mkdir()
         self.commands.clear()
         with patch.object(self.x, 'query', return_value=''):
-            self.x.install_ultron()
+            self.x.install_ultron({})
         self.assertEqual([command[-1] for command in self.commands], ['--preparar'])
         self.assertTrue((self.x.ULTRON / 'Troca-de-voz').is_dir())
 
@@ -615,6 +615,18 @@ class InstallTests(unittest.TestCase):
         self.assertFalse( self.x.ULTRON_ENTRY.exists() or self.x.ULTRON_ICON.exists())
         self.assertTrue(key.is_file())
 
+    def test_callas_os_receives_the_voice_for_when_the_internet_is_down(self):
+        with patch.object(self.x, 'dependency_present', return_value=False), \
+             patch.object(self.x, 'install_package', side_effect=RuntimeError('sem internet')) as package:
+            self.x.install_ultron({'native': True})
+            package.assert_called_once_with('espeak-ng', {'native': True})
+            self.assertTrue(self.x.ultron_version())
+            self.x.install_ultron({'manager': 'dnf'})
+            package.assert_called_once()
+            row = {'name': 'ultron', 'version': self.x.packaged_ultron()}
+            self.assertFalse(self.x.already_current(row, {'native': True}))
+            self.assertTrue(self.x.already_current(row, {}))
+
     def test_the_folder_follows_the_documents_of_the_person(self):
         (self.home / 'config').mkdir(exist_ok=True)
         (self.home / 'config/user-dirs.dirs').write_text('XDG_DOCUMENTS_DIR="$HOME/Meus Documentos"\n')
@@ -625,13 +637,13 @@ class InstallTests(unittest.TestCase):
     def test_what_an_older_version_left_moves_to_the_folder(self):
         old = self.x.ULTRON_OLD
         (old / 'modelos').mkdir(parents=True)
-        self.x.install_ultron()
+        self.x.install_ultron({})
         self.assertTrue((self.x.ULTRON / 'Reconhecimento-de-voz').is_dir())
         self.assertFalse(old.exists())
 
     def test_a_failed_download_leaves_no_half_installed_program(self):
         with patch.object(self.x, 'measured', side_effect=RuntimeError('sem internet')), self.assertRaises(RuntimeError):
-            self.x.install_ultron()
+            self.x.install_ultron({})
         self.assertEqual(self.x.ultron_version(), '')
         self.assertFalse(self.x.ULTRON_ENTRY.exists())
 

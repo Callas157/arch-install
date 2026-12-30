@@ -486,6 +486,8 @@ DEPENDENCIES = {
              {'pacman': 'gtk3', 'dnf': 'gtk3', 'apt': 'libgtk-3-0', 'zypper': 'libgtk-3-0'}),
     'som': ('PulseAudio Utils', 'Faltam os comandos de som que o Ultron usa para ouvir e falar.',
             {'pacman': 'libpulse', 'dnf': 'pulseaudio-utils', 'apt': 'pulseaudio-utils', 'zypper': 'pulseaudio-utils'}),
+    'voz-reserva': ('eSpeak NG', 'Falta a voz que o Ultron usa quando a internet cai.',
+                    dict.fromkeys(('pacman', 'dnf', 'apt', 'zypper'), 'espeak-ng')),
     'pkexec': ('pkexec', 'Falta o componente que pede a senha ao abrir este programa.',
                {'pacman': 'polkit', 'dnf': 'polkit', 'apt': 'pkexec', 'zypper': 'pkexec'}),
 }
@@ -509,6 +511,8 @@ def dependency_present(key):
         return has_qt(system_python())
     if key == 'som':
         return all(map(shutil.which, ('pactl', 'parec', 'paplay')))
+    if key == 'voz-reserva':
+        return any(map(shutil.which, ('espeak-ng', 'espeak')))
     if key == 'gtk3':
         ldconfig = shutil.which('ldconfig', path='/usr/sbin:/sbin:/usr/bin')
         return ldconfig is not None and 'libgtk-3.so.0' in query([ldconfig, '-p'], optional=True)
@@ -599,7 +603,7 @@ def remove_package(name):
 
 def root_package(action, name):
     """On Callas OS these need no password, so only the packages of the Central are accepted."""
-    if name not in (NVIBRANT_PACKAGE, *VENTOY_PACKAGES, 'pyside6') or action == 'remover' and name == 'pyside6':
+    if name not in (NVIBRANT_PACKAGE, *VENTOY_PACKAGES, 'pyside6', 'espeak-ng') or action == 'remover' and name in ('pyside6', 'espeak-ng'):
         raise ValueError('Este pacote não faz parte da Central.')
     if action == 'remover':
         run(['/usr/bin/pacman', '-R', '--noconfirm', name])
@@ -2032,7 +2036,17 @@ def ultron_python(requirements, meter):
     write(mark, digest)
 
 
-def install_ultron():
+def ultron_spare_voice(platform):
+    """Without internet Ultron speaks with eSpeak NG. The other systems ask for it before installing."""
+    if not platform.get('native') or dependency_present('voz-reserva'):
+        return
+    try:
+        install_package('espeak-ng', platform)
+    except (OSError, RuntimeError) as error:
+        print(f'A voz para quando faltar internet não foi instalada: {error} O resto do Ultron funciona.', file=sys.stderr, flush=True)
+
+
+def install_ultron(platform):
     if not ULTRON_PACKAGE.is_file():
         raise RuntimeError('Atualize a Central para instalar o Ultron.')
     first, launcher = not ultron_version(), ULTRON_PROGRAM / 'ultron'
@@ -2067,6 +2081,7 @@ def install_ultron():
         text = ULTRON_AUTOSTART.read_text(encoding='utf-8')
         write(ULTRON_AUTOSTART, re.sub(r'^Exec="[^"]+"', lambda _: f'Exec="{launcher}"', text, flags=re.M))
     shutil.rmtree(ULTRON_OLD, ignore_errors=True)
+    ultron_spare_voice(platform)
     refresh_menu()
     print('Ultron instalado. Abra e cole a chave gratuita de uma das IAs para começar.' if first else 'Ultron atualizado. Abra de novo para usar.')
 
@@ -2161,7 +2176,7 @@ def rows(platform):
     if x86:
         version = ultron_version()
         add('ultron', 'Ultron', 'callas-ultron', 'Assistente de voz com IA: chame pelo nome, peça e envie arquivos', bool(version), version,
-            origin='Callas OS', desktop=str(ULTRON_ENTRY), needs=[] if version else ['venv', 'som'])
+            origin='Callas OS', desktop=str(ULTRON_ENTRY), needs=[] if version else ['venv', 'som', 'voz-reserva'])
     if NVIDIA.exists() and x86 or NVIBRANT.exists():
         packaged = family == 'arch' and not native and query(['pacman', '-Si', '--', NVIBRANT_PACKAGE], optional=True)
         add('nvibrant', 'Digital Vibrance (NVIDIA)', 'nvibrant', 'Cores mais vivas na tela, aplicadas a cada início',
@@ -2196,7 +2211,7 @@ def rows(platform):
 def installers(platform):
     return {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'cursor-rgb': install_cursor,
             'relogio-jogos': install_corner,
-            'ultron': install_ultron, 'discord': install_discord,
+            'ultron': lambda: install_ultron(platform), 'discord': install_discord,
             'nvibrant': lambda: install_nvibrant(platform), 'perifericos': lambda: install_peripherals(platform),
             'epic': install_epic, 'risemode': lambda: install_rise(platform),
             'ventoy': lambda: install_ventoy(platform)}
@@ -2216,7 +2231,8 @@ def already_current(row, platform):
         case 'cursor-rgb':
             return row['version'] == packaged_cursor()
         case 'ultron':
-            return row['version'] == packaged_ultron()
+            # Who installed it before the spare voice existed receives the voice here.
+            return row['version'] == packaged_ultron() and (not platform.get('native') or dependency_present('voz-reserva'))
         case 'perifericos':
             return peripherals_current()
         case 'risemode':
