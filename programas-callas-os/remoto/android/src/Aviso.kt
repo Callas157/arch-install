@@ -138,7 +138,9 @@ object Aviso {
         if (antes == atual || antes == 0 && !trocou) return
         opcoes.vista = atual
         val levou = System.currentTimeMillis() - opcoes.entregou
-        opcoes.tempos = if (opcoes.entregou > 0 && levou in 0..3_600_000) "Baixou em ${tempo(opcoes.baixou)}, instalou em ${tempo(levou)}" else ""
+        if (opcoes.entregou > 0 && levou > 2 * 60_000) opcoes.perguntar = true
+        Andamento.tirar(contexto)
+        opcoes.tempos = if (opcoes.entregou > 0 && levou in 0..600_000) "Baixou em ${tempo(opcoes.baixou)}, instalou em ${tempo(levou)}" else ""
         opcoes.entregou = 0
         val nome = contexto.packageManager.getPackageInfo(contexto.packageName, 0).versionName
         if (opcoes.avisar) mostrar(contexto, "Callas OS atualizado", "Versão $nome instalada. Toque para abrir." + opcoes.tempos.let { if (it.isEmpty()) "" else "\n$it." }, false, PRONTO)
@@ -163,7 +165,6 @@ object Aviso {
  */
 class Andamento : Service() {
     private val olhar: () -> Unit = { mudou() }
-    private var falta = false
 
     override fun onBind(pedido: Intent?): IBinder? = null
 
@@ -172,7 +173,8 @@ class Andamento : Service() {
         val preso = runCatching {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NUMERO, quadro(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(NUMERO, quadro())
         }.isSuccess
-        if (preso) { Atualizador.ouvintes += olhar; mudou() } else stopSelf()
+        ultima = vez
+        if (preso) { Atualizador.ouvintes += olhar; mudou() } else stopSelf(vez)
         return START_NOT_STICKY
     }
 
@@ -180,34 +182,40 @@ class Andamento : Service() {
 
     override fun onDestroy() { Atualizador.ouvintes -= olhar; super.onDestroy() }
 
-    private fun quadro(): Notification {
-        val baixando = Atualizador.etapa == Etapa.BAIXANDO
-        return Notification.Builder(this, CANAL).setSmallIcon(R.drawable.sino).setColor(AZUL).setOnlyAlertOnce(true).setOngoing(true)
-            .setContentTitle(if (baixando) "Baixando o Callas OS ${Atualizador.nova?.nome ?: ""}" else "Instalando o Callas OS ${Atualizador.nova?.nome ?: ""}")
-            .setContentText(if (baixando) "${Atualizador.parte}%" else "O Android está conferindo e instalando.")
-            .setProgress(100, Atualizador.parte, !baixando).setContentIntent(Aviso.abrir(this, true)).build()
-    }
+    private var ultima = 0  // parar com um pedido de início a caminho derruba o aplicativo: só o último pedido para
+    private fun quadro(): Notification = desenho(this, true)
 
     private var antes = ""
     private fun mudou() {
         val etapa = Atualizador.etapa
-        if (etapa == Etapa.BAIXANDO || etapa == Etapa.INSTALANDO) {
-            if (Atualizador.perguntando && !falta) {
-                falta = true
-                Aviso.mostrar(this, "Falta confirmar a atualização", "O Android quer a sua confirmação para instalar. Toque aqui.", true, Aviso.FALTA)
-            } else if (!Atualizador.perguntando) falta = false
+        if (etapa == Etapa.BAIXANDO || etapa == Etapa.INSTALANDO && !Atualizador.entregue) {
             // De dez em dez por cento: o Android descarta avisos que mudam depressa demais.
             val agora = "$etapa${Atualizador.parte / 10}"
             if (agora != antes) { antes = agora; getSystemService(NotificationManager::class.java).notify(NUMERO, quadro()) }
             return
         }
-        if (Atualizador.erro.isNotEmpty() && Atualizador.naTela == 0) Aviso.mostrar(this, "A atualização não terminou", Atualizador.erro, true)
-        stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
+        if (etapa == Etapa.PARADO && Atualizador.erro.isNotEmpty() && Atualizador.naTela == 0) Aviso.mostrar(this, "A atualização não terminou", Atualizador.erro, true)
+        stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(ultima)
     }
 
     companion object {
         private const val CANAL = "andamento"
         private const val NUMERO = 2
+        private const val ENTREGUE = 5
+        private fun desenho(contexto: Context, preso: Boolean): Notification {
+            val baixando = Atualizador.etapa == Etapa.BAIXANDO
+            return Notification.Builder(contexto, CANAL).setSmallIcon(R.drawable.sino).setColor(AZUL).setOnlyAlertOnce(true).setOngoing(preso)
+                .setContentTitle(if (baixando) "Baixando o Callas OS ${Atualizador.nova?.nome ?: ""}" else "Instalando o Callas OS ${Atualizador.nova?.nome ?: ""}")
+                .setContentText(if (baixando) "${Atualizador.parte}%" else "O Android está conferindo e instalando.")
+                .setProgress(100, Atualizador.parte, !baixando).setContentIntent(Aviso.abrir(contexto, true)).apply { if (!preso) setTimeoutAfter(5 * 60_000L) }.build()
+        }
+
+        /** Com o arquivo já entregue ao Android, fica um aviso comum, que some sozinho mesmo se ninguém responder. */
+        fun entregue(contexto: Context) {
+            contexto.getSystemService(NotificationManager::class.java).notify(ENTREGUE, desenho(contexto, false))
+        }
+        fun tirar(contexto: Context) = contexto.getSystemService(NotificationManager::class.java).cancel(ENTREGUE)
+
         /** Se o Android não deixar, a atualização segue como antes, com o aplicativo aberto. */
         fun comecar(contexto: Context) { runCatching { contexto.startForegroundService(Intent(contexto, Andamento::class.java)) } }
     }

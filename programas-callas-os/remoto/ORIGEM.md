@@ -17,6 +17,9 @@
    baixa sozinho**. Um toque em Atualizar, lá, baixa com a barra e já instala, sem segundo botão (pedido do usuário).
    O serviço `Andamento` segura o aplicativo acordado enquanto baixa e instala, mostra o andamento e avisa quando falta a
    confirmação do Android. `Aviso.terminou` avisa que acabou, seja qual for o primeiro despertar da versão nova.
+   **Nada espera o Android para sempre** (na 2.0 a tela ficou presa no celular do usuário, sem resposta do sistema): entregue o
+   arquivo, o serviço termina; em 45 segundos o botão volta, em 5 minutos a espera acaba, e a tentativa seguinte pede a janela do
+   Android (`perguntar`), que fica valendo naquele celular. A resposta de uma sessão antiga é ignorada pelo número.
    `callas-os-64.apk` é o mesmo aplicativo só para celulares de 64 bits (campo `arm64` da ficha): quase metade do tamanho.
 6. `README.md` é a página de download que o aplicativo abre: não mudar de lugar.
 

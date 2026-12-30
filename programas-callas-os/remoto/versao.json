@@ -1,11 +1,11 @@
 {
- "versao": 12,
- "nome": "2.1",
- "novidades": "O aplicativo abre com o botão pronto, sem esperar a procura do computador, e a conexão ficou mais rápida.",
- "sha256": "a877fd913e529b284633e5927c0dde3f18d60d954564208430341a088a4ba046",
- "tamanho": 11523412,
+ "versao": 13,
+ "nome": "2.2",
+ "novidades": "A atualização não fica mais presa: se o Android demorar, o botão volta e dá para tentar de outro jeito.",
+ "sha256": "c49617d9ae172b27f7a38002fe158a5425adfe673327f852a5da9be09c1845d2",
+ "tamanho": 11527508,
  "arm64": {
-  "sha256": "348fa69520fbf7139590414362a0e07de61e40f402857de6735c76680570fadc",
-  "tamanho": 6227081
+  "sha256": "215d0a770ff816dc84472673b0becaea9d3d98154d3382e970583332e34627a7",
+  "tamanho": 6231177
  }
 }

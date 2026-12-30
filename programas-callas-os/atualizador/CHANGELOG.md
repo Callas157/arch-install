@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.35 — 2026-12-30
+
+- **Atualização do Callas OS no celular não fica mais presa** (aplicativo 2.2): se o Android demorar, o botão volta e dá para tentar de outro jeito.
+
 ## 4.2.34 — 2026-12-30
 
 - **Callas OS no celular abre sem espera** (aplicativo 2.1): o botão de ver a tela, ou de ligar, já vale assim que ele abre.

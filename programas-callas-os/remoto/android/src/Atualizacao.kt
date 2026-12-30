@@ -61,10 +61,14 @@ class Atualizacao : Activity() {
         Atualizador.ouvintes += olhar
         Atualizador.comecou(this); Atualizador.dona = this
         if (permitindo) { permitindo = false; if (packageManager.canRequestPackageInstalls()) seguir() else mostrar(SEM_PERMISSAO) }
-        // Voltou sem responder à pergunta do Android: depois de um tempo, o botão volta a valer.
-        if (perguntado) { perguntado = false; grande.postDelayed({ if (Atualizador.etapa == Etapa.INSTALANDO) Atualizador.respondeu(PackageInstaller.STATUS_FAILURE_ABORTED, null) }, 20_000) }
         Aviso.tirar(this)
         mudou()
+    }
+
+    /** A janela do Android não cobre a tela toda: ao fechar, só isto é chamado, e não onStart. */
+    override fun onResume() {
+        super.onResume()
+        if (perguntado) { perguntado = false; Atualizador.voltou() }
     }
 
     override fun onStop() {
@@ -96,15 +100,17 @@ class Atualizacao : Activity() {
         andamento.text = when (etapa) {
             Etapa.BAIXANDO -> "Baixando… ${Atualizador.parte}%  ·  ${mega(nova, Atualizador.parte)} de ${mega(nova, 100)} MB"
             Etapa.PRONTO -> "Já está baixado. Falta instalar."
-            Etapa.INSTALANDO -> "O Android está conferindo e instalando. Pode sair desta tela: aviso quando terminar."
+            Etapa.INSTALANDO -> if (Atualizador.demorou) "Está demorando mais do que devia. Veja se há uma pergunta do Android ou do Play Protect esperando, ou toque em Tentar de outro jeito. O aplicativo continua funcionando."
+                else "O Android está conferindo e instalando. Pode sair desta tela: aviso quando terminar."
             Etapa.PARADO -> if (nova == null) "" else "${mega(nova, 100)} MB. Baixa e instala de uma vez. No fim, o Android fecha o aplicativo: é só abrir de novo."
         }
         grande.text = when {
             etapa == Etapa.BAIXANDO -> "Cancelar"
+            etapa == Etapa.INSTALANDO && Atualizador.demorou -> "Tentar de outro jeito"
             nova != null -> if (Atualizador.erro.isEmpty()) "Atualizar" else "Tentar de novo"
             else -> "Procurar atualização"
         }
-        val livre = etapa != Etapa.INSTALANDO && !(nova == null && Atualizador.procurando)
+        val livre = (etapa != Etapa.INSTALANDO || Atualizador.demorou) && !(nova == null && Atualizador.procurando)
         grande.isEnabled = livre; grande.alpha = if (livre) 1f else .4f
     }
 
@@ -119,7 +125,7 @@ class Atualizacao : Activity() {
     }
 
     /** O que falta: baixar e instalar, ou só instalar o que já está aqui. */
-    private fun seguir() { if (Atualizador.etapa == Etapa.PRONTO) Atualizador.instalar(this) else Atualizador.baixar(this) }
+    private fun seguir() { if (Atualizador.etapa == Etapa.PRONTO || Atualizador.etapa == Etapa.INSTALANDO) Atualizador.instalar(this) else Atualizador.baixar(this) }
 
     /** A permissão vem antes de baixar: depois do toque nada mais fica esperando, a não ser a pergunta do Android. */
     private fun atualizar() {
@@ -135,7 +141,7 @@ class Atualizacao : Activity() {
     /** A pergunta que é do próprio Android. */
     fun confirmar(pedido: Intent) {
         perguntado = runCatching { startActivity(pedido) }.isSuccess
-        if (!perguntado) Atualizador.respondeu(PackageInstaller.STATUS_FAILURE, null)
+        if (!perguntado) Atualizador.respondeu(applicationContext, PackageInstaller.STATUS_FAILURE, null)
     }
 
     private fun mostrar(frase: String) { AlertDialog.Builder(this).setTitle("Não atualizou").setMessage(frase).setPositiveButton("Entendi", null).show() }

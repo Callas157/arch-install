@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -42,7 +41,8 @@ object Atualizador {
     var naTela = 0; private set  // telas à vista: com alguma, a notificação não precisa aparecer
     var dona: Atualizacao? = null
         set(tela) { field = tela; val pedido = espera; if (tela != null && pedido != null) { espera = null; tela.confirmar(pedido) } }
-    val perguntando get() = espera != null
+    /** O arquivo já está com o Android. */
+    var entregue = false; private set
     private var espera: Intent? = null  // a pergunta do Android que chegou com a aba fora da tela
     private var baixado: Nova? = null
     private var conferido = 0L
@@ -93,6 +93,15 @@ object Atualizador {
         }
     }
 
+    /** O Android não respondeu logo: a pessoa pode tentar de outro jeito, e nada fica preso esperando por ele. */
+    var demorou = false; private set
+    private var sessao = -1  // a resposta de uma instalação antiga não vale para a de agora
+    private val demora = Runnable { if (etapa == Etapa.INSTALANDO && !demorou) { demorou = true; contar() } }
+    private val chega = Runnable { if (etapa == Etapa.INSTALANDO) { sessao = -1; espera = null; etapa = Etapa.PRONTO; erro = SEM_FIM; contar() } }
+
+    /** A pergunta do Android fechou: se nada acontecer logo, o botão volta. */
+    fun voltou() { principal.removeCallbacks(demora); principal.postDelayed(demora, 10_000) }
+
     private fun lugar(contexto: Context) = File(contexto.cacheDir, "callas-os.apk")
 
     fun cancelar() { if (etapa == Etapa.BAIXANDO) { volta++; etapa = Etapa.PARADO; contar() } }
@@ -133,44 +142,63 @@ object Atualizador {
         }
     }
 
-    /** O sistema mostra a pergunta dele quando precisa; a resposta chega em Recibo. */
+    /**
+     * O sistema mostra a pergunta dele quando precisa; a resposta chega em Recibo. Se uma instalação sem pergunta já ficou
+     * parada neste celular, ele passa a perguntar sempre: com a janela do Android à vista, dá para ver o que falta.
+     */
     fun instalar(contexto: Context) {
-        if (etapa != Etapa.PRONTO) return
-        val app = contexto.applicationContext; val arquivo = lugar(app)
+        if (etapa != Etapa.PRONTO && !(etapa == Etapa.INSTALANDO && demorou)) return
+        val app = contexto.applicationContext; val arquivo = lugar(app); val opcoes = Opcoes(app)
+        if (opcoes.entregou > 0) opcoes.perguntar = true  // a anterior foi entregue e nunca teve resposta
+        val perguntar = opcoes.perguntar
+        sessao = -2; espera = null; demorou = false; entregue = false  // -2: nenhuma resposta de antes vale
         etapa = Etapa.INSTALANDO; erro = ""; Andamento.comecar(app); contar()
+        principal.removeCallbacks(demora); principal.removeCallbacks(chega)
+        principal.postDelayed(demora, 45_000); principal.postDelayed(chega, LIMITE)
         thread {
             val falha = runCatching {
                 val oficina = app.packageManager.packageInstaller
                 for (velha in oficina.mySessions) runCatching { oficina.abandonSession(velha.sessionId) }
                 val pedido = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                     setAppPackageName(app.packageName); setSize(arquivo.length())
-                    // A pessoa está esperando: o Android instala logo e deixa para otimizar depois.
-                    if (Build.VERSION.SDK_INT >= 31) { setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED); setInstallScenario(PackageManager.INSTALL_SCENARIO_FAST) }
+                    if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(if (perguntar) PackageInstaller.SessionParams.USER_ACTION_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 }
-                val numero = oficina.createSession(pedido)
+                val numero = oficina.createSession(pedido); sessao = numero
                 oficina.openSession(numero).use { sessao ->
                     sessao.openWrite("callas-os.apk", 0, arquivo.length()).use { saida ->
                         arquivo.inputStream().use { it.copyTo(saida) }; sessao.fsync(saida)
                     }
                     // O sistema preenche a resposta: por isso mutável, e com destino certo.
-                    Opcoes(app).entregou = System.currentTimeMillis()
+                    opcoes.entregou = System.currentTimeMillis()
                     val marcas = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                     sessao.commit(PendingIntent.getBroadcast(app, numero, Intent(app, Recibo::class.java), marcas).intentSender)
                 }
             }.exceptionOrNull()
-            if (falha != null) principal.post { respondeu(PackageInstaller.STATUS_FAILURE, null) }
+            // Entregue, o resto é do Android: o serviço não precisa mais segurar o aplicativo acordado.
+            principal.post { if (falha != null) respondeu(app, PackageInstaller.STATUS_FAILURE, null) else if (etapa == Etapa.INSTALANDO && sessao >= 0) { entregue = true; Andamento.entregue(app); contar() } }
         }
     }
 
     /** O que o Android disse. Quando dá certo, ele fecha o aplicativo antes de chegar aqui. */
-    internal fun respondeu(codigo: Int, pedido: Intent?) {
+    internal fun respondeu(contexto: Context, codigo: Int, pedido: Intent?, numero: Int = -1) {
+        // Se o Android fechou o aplicativo enquanto isso, não há sessão guardada, e a resposta vale.
+        if (numero >= 0 && sessao != -1 && numero != sessao) return
         if (codigo == PackageInstaller.STATUS_PENDING_USER_ACTION && pedido != null) {
             // Com o aplicativo fora da tela, a pergunta do Android não aparece sozinha: sem aviso, ficaria parada até a pessoa voltar.
-            dona?.confirmar(pedido) ?: run { espera = pedido; contar() }
+            dona?.confirmar(pedido) ?: run {
+                espera = pedido; contar()
+                Aviso.mostrar(contexto, "Falta confirmar a atualização", "O Android quer a sua confirmação para instalar. Toque aqui.", true, Aviso.FALTA)
+            }
             return
         }
         // O arquivo continua aqui: tentar de novo não baixa outra vez.
-        espera = null; erro = if (codigo == PackageInstaller.STATUS_SUCCESS) "" else frase(codigo)
+        principal.removeCallbacks(demora); principal.removeCallbacks(chega)
+        Opcoes(contexto).entregou = 0; Andamento.tirar(contexto)
+        espera = null; sessao = -1; demorou = false
+        val falhou = codigo != PackageInstaller.STATUS_SUCCESS && codigo != PackageInstaller.STATUS_FAILURE_ABORTED
+        if (falhou && naTela == 0) Aviso.mostrar(contexto, "A atualização não terminou", frase(codigo), true)
+        if (etapa == Etapa.PARADO) return  // o aplicativo acabou de acordar só para ouvir isto
+        erro = if (codigo == PackageInstaller.STATUS_SUCCESS) "" else frase(codigo)
         etapa = if (codigo == PackageInstaller.STATUS_SUCCESS) Etapa.PARADO else Etapa.PRONTO
         contar()
     }
@@ -208,6 +236,8 @@ object Atualizador {
         error("ficha grande demais")
     }
 
+    private const val LIMITE = 5 * 60_000L
+    private const val SEM_FIM = "O Android não respondeu. Toque em Tentar de novo: desta vez ele vai mostrar a janela dele. O aplicativo continua funcionando."
     private const val DIFERENTE = "O arquivo veio diferente do publicado. Tente de novo."
 }
 
@@ -217,6 +247,7 @@ class Recibo : BroadcastReceiver() {
         if (!resposta.hasExtra(PackageInstaller.EXTRA_STATUS)) return
         val pedido = if (Build.VERSION.SDK_INT >= 33) resposta.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
             else @Suppress("DEPRECATION") resposta.getParcelableExtra(Intent.EXTRA_INTENT)
-        Atualizador.respondeu(resposta.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE), pedido)
+        Atualizador.respondeu(contexto.applicationContext, resposta.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE), pedido,
+            resposta.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1))
     }
 }

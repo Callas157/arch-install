@@ -1,1 +1,1 @@
-O aplicativo abre com o botão pronto, sem esperar a procura do computador, e a conexão ficou mais rápida.
+A atualização não fica mais presa: se o Android demorar, o botão volta e dá para tentar de outro jeito.

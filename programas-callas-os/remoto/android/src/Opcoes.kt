@@ -35,6 +35,8 @@ class Opcoes(contexto: Context) {
     /** Quanto a última atualização demorou para baixar, e quando o arquivo foi entregue ao Android. Gravado na hora: ele fecha o aplicativo. */
     var baixou: Long get() = guardado.getLong("baixou", 0); set(v) { guardado.edit().putLong("baixou", v).commit() }
     var entregou: Long get() = guardado.getLong("entregou", 0); set(v) { guardado.edit().putLong("entregou", v).commit() }
+    /** Uma instalação sem pergunta já ficou parada neste celular: as próximas mostram a janela do Android. */
+    var perguntar: Boolean get() = guardado.getBoolean("perguntar", false); set(v) = guardado.edit().putBoolean("perguntar", v).apply()
     var tempos: String get() = guardado.getString("tempos", "")!!; set(v) = guardado.edit().putString("tempos", v).apply()
 
     /** Quanto a última conexão demorou, desde abrir o aplicativo, em milésimos de segundo. */
