@@ -104,6 +104,19 @@ class ServiceTests(unittest.TestCase):
         hands.do({'t': 'soltar'})
         self.assertFalse(hands.input.held)
 
+    def test_the_signal_is_put_back_unless_the_person_turned_it_off(self):
+        card = {'placa': 'enp5s0', 'mac': '02:AA:BB:CC:DD:EE', 'cabo': True}
+        for wakes, listens, wanted, times in ((True, True, None, 0), (True, None, None, 0), (False, True, None, 1), (True, False, True, 1), (False, False, False, 0)):
+            self.x.write(self.x.OPTIONS, json.dumps({} if wanted is None else {'acordar': wanted}))
+            with patch.object(self.x, 'network', return_value=card), patch.object(self.x, 'wakes', return_value=wakes), \
+                    patch.object(self.x, 'listening', return_value=listens), patch.object(self.x, 'administrator', return_value='') as asked:
+                self.x.keep_waking()
+            self.assertEqual(asked.call_count, times, (wakes, listens, wanted))
+        with patch.object(self.x.subprocess, 'run', return_value=Mock(returncode=1, stderr='Esta placa não liga.')):
+            with self.assertRaisesRegex(RuntimeError, 'não liga'):
+                self.x.set_waking('enp5s0', True)
+        self.assertIs(self.x.options()['acordar'], False)
+
     def test_the_picture_is_not_asked_without_a_video_card(self):
         # KWin 6.8 closes, with the whole session, when it draws without one.
         self.assertIn("glob('renderD*')", HELPER.read_text().partition('async def photographed')[2][:200])
@@ -221,9 +234,9 @@ class AdministratorTests(unittest.TestCase):
         line = next(line for line in rules.splitlines() if '--root-remoto' in line)
         rule = re.compile(line.strip().removesuffix(', \\').partition(' ')[2])
         start = '-I /usr/local/lib/callas-update/callas-extras.py --root-remoto '
-        for good in ('senha', 'desligar', 'reiniciar', 'suspender', 'acordar enp5s0', 'padrao enp5s0'):
+        for good in ('senha', 'desligar', 'reiniciar', 'suspender', 'acordar enp5s0', 'padrao enp5s0', 'ouvir enp5s0'):
             self.assertTrue(rule.search(start + good), good)
-        for bad in ('entrar', 'senha x', 'acordar', 'acordar a b', 'acordar ../x', 'desligar; id', 'acordar ' + 'a' * 16):
+        for bad in ('entrar', 'senha x', 'acordar', 'ouvir', 'ouvir a b', 'acordar a b', 'acordar ../x', 'desligar; id', 'acordar ' + 'a' * 16):
             self.assertFalse(rule.search(start + bad), bad)
 
     def test_a_strange_card_is_refused_before_anything(self):
@@ -231,7 +244,19 @@ class AdministratorTests(unittest.TestCase):
             for card in ('../../etc', 'nao-existe', '', 'a b'):
                 with self.subTest(card), self.assertRaises(ValueError):
                     self.x.wake_on_lan(card, True)
+                with self.assertRaises(ValueError):
+                    self.x.hear_wake_signal(card)
         query.assert_not_called()
+
+    def test_the_signal_of_turning_on_is_known_by_its_shape(self):
+        address = bytes.fromhex('02aabbccddee')
+        signal = b'\xff' * 6 + address * 16
+        head = b'\xff' * 6 + bytes(6)
+        udp = head + b'\x08\x00' + bytes(12) + bytes([192, 168, 1, 20]) + bytes(4) + bytes(8)
+        self.assertEqual(self.x.wake_signal(udp + signal), ('02:AA:BB:CC:DD:EE', '192.168.1.20'))
+        self.assertEqual(self.x.wake_signal(head + b'\x08\x42' + signal), ('02:AA:BB:CC:DD:EE', ''))
+        for other in (udp, udp + signal[:-1], head + b'\x08\x06' + bytes(46), b'', udp + b'\xff' * 102):
+            self.assertIsNone(self.x.wake_signal(other))
 
     def test_nothing_opens_the_session_without_the_password(self):
         with patch.object(self.x.os, 'geteuid', return_value=0), self.assertRaisesRegex(ValueError, 'inválida'):
@@ -311,7 +336,8 @@ class PageTests(unittest.TestCase):
                 case '--aplicativo' | '--parear': callback(drawing)
                 case '--instalar-pelo-cabo': callback('{"celular": "Galaxy A32"}')
                 case '--ativar': self.state.update(ativo=True, funcionando=True, rede=True); callback('Ativado.')
-                case '--ligar-pela-rede': self.state['liga'] = command[3] == 'sim'; callback('')
+                case '--acordar': self.state['liga'] = command[3] == 'sim'; callback('')
+                case '--ouvir-sinal': page.worker = object(); self.answer = callback
                 case '--desativar': self.state['ativo'] = False; callback('Desativado.')
                 case _: callback('')
         for name, value in (('REMOTE_HELPER', HELPER), ('PORTABLE', False)):
@@ -330,11 +356,23 @@ class PageTests(unittest.TestCase):
         self.page.power.click(); self.wait()
         self.assertFalse(self.page.active.isHidden())
         # On Callas OS the network card is prepared together, without asking for anything.
-        self.assertIn(('--ligar-pela-rede', 'enp5s0', 'sim'), self.asked)
+        self.assertIn(('--acordar', 'enp5s0', 'sim'), self.asked)
         self.assertTrue(self.page.wake.isChecked()); self.assertEqual(self.page.mac.text(), '02:AA:BB:CC:DD:EE')
         self.assertEqual(self.page.download.count(), 2)
         self.page.power.click(); self.wait()
         self.assertTrue(self.page.active.isHidden())
+
+    def test_the_alexa_is_tried_with_the_computer_on(self):
+        self.page.power.click(); self.wait()
+        self.assertIn('Tudo pronto', self.page.wake_status.text())
+        for heard, said in (({'chegou': True, 'de': '192.168.1.20'}, 'O sinal chegou do aparelho 192.168.1.20'),
+                            ({'chegou': False, 'outro': '02:00:00:00:00:01', 'de': ''}, 'para outro computador (02:00:00:00:00:01)'),
+                            ({'chegou': False}, 'Nenhum sinal')):
+            self.page.test.click()
+            self.assertEqual(self.asked[-1], ('--ouvir-sinal', 'enp5s0')); self.assertIn('Alexa, ligar PC', self.page.test_status.text())
+            self.page.worker = None
+            self.answer('$ sudo\n' + json.dumps(heard) + '\n')
+            self.assertIn(said, self.page.test_status.text())
 
     def test_the_code_leaves_the_screen_when_the_phone_arrives(self):
         self.page.power.click(); self.page.pair_button.click(); self.wait()

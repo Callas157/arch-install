@@ -200,6 +200,14 @@ def wakes(name):
         ['nmcli', '-g', '802-3-ethernet.wake-on-lan', 'connection', 'show', connection])
 
 
+def listening(name):
+    """What the card itself says, or None where it does not say."""
+    try:
+        return Path('/sys/class/net', name, 'device/power/wakeup').read_text().strip() == 'enabled'
+    except OSError:
+        return None
+
+
 # --- Choices -----------------------------------------------------------------
 
 def phones():
@@ -971,10 +979,10 @@ class Visit:
                     self.hands.kill()
 
 
-def administrator(action, typed=''):
+def administrator(action, typed='', card=()):
     """Part of Callas OS that may do it without a password. '' when it worked."""
     try:
-        done = subprocess.run(['sudo', '-n', '--', '/usr/bin/python3', '-I', str(EXTRAS.resolve()), '--root-remoto', action],
+        done = subprocess.run(['sudo', '-n', '--', '/usr/bin/python3', '-I', str(EXTRAS.resolve()), '--root-remoto', action, *card],
                               input=typed, capture_output=True, text=True, timeout=18)
     except (OSError, subprocess.SubprocessError):
         return 'O computador não respondeu a tempo.'
@@ -998,6 +1006,16 @@ def power(action, environment):
     return administrator(action) if failed else ''
 
 
+def keep_waking():
+    """A new cable, another connection or a program that saves energy takes the signal away: the Central puts it back."""
+    card = network()
+    if (HERE / 'portable.json').is_file() or not card.get('cabo') or not options().get('acordar', True):
+        return ''
+    if wakes(card['placa']) and listening(card['placa']) is not False:
+        return ''
+    return administrator('acordar', card=(card['placa'],))
+
+
 class Service:
     def __init__(self):
         self.visits, self.online, self.endpoint, self.news = set(), False, None, ''
@@ -1019,6 +1037,16 @@ class Service:
                         f'ligado={int(time.time() - time.clock_gettime(time.CLOCK_BOOTTIME))}\nnovidades={self.news}\n', 0o644)
         except OSError:
             pass  # of another person of this computer
+
+    async def waking(self):
+        """After each start, and from time to time. A card that refuses is not asked again until the next start."""
+        await asyncio.sleep(20)
+        while True:
+            error = await asyncio.to_thread(keep_waking)
+            if error:
+                print('Ligar pela rede:', error, flush=True)
+                return
+            await asyncio.sleep(600)
 
     async def updates(self):
         """How many programs of the system have a new version: every six hours, and after each change in them."""
@@ -1108,12 +1136,13 @@ class Service:
         looking = asyncio.create_task(self.look(file_mark()))
         accepting = asyncio.create_task(self.accept(tasks))
         counting = asyncio.create_task(self.updates())
+        waking = asyncio.create_task(self.waking())
         ending = asyncio.Event()
         for number in (signal.SIGTERM, signal.SIGINT):
             asyncio.get_running_loop().add_signal_handler(number, ending.set)
         waiting = asyncio.create_task(ending.wait())
         await asyncio.wait({looking, accepting, waiting}, return_when=asyncio.FIRST_COMPLETED)
-        for task in (looking, accepting, waiting, counting, *tasks):
+        for task in (looking, accepting, waiting, counting, waking, *tasks):
             task.cancel()
         await asyncio.gather(looking, accepting, waiting, counting, *tasks, return_exceptions=True)
         STATUS.unlink(missing_ok=True)
@@ -1371,7 +1400,8 @@ def state():
     return {'ativo': UNIT_FILE.is_file(), 'funcionando': bool(live), 'rede': live.get('rede', False),
             'celulares': [{**phone, 'conectado': phone['id'] in [visit['id'] for visit in live.get('conectados', [])]} for phone in phones()],
             'pareando': pairing.get('ate', 0) > time.time(), 'computador': socket.gethostname(),
-            **({**card, 'liga': wakes(card['placa'])} if card else {'placa': '', 'mac': '', 'cabo': False, 'liga': False}),
+            **({**card, 'liga': wakes(card['placa']), 'escuta': listening(card['placa'])} if card else
+               {'placa': '', 'mac': '', 'cabo': False, 'liga': False, 'escuta': None}),
             'alexa': options().get('alexa', ''), 'baixar': APP_URL}
 
 
@@ -1436,6 +1466,17 @@ def set_alexa(address):
     write(OPTIONS, json.dumps({**options(), 'alexa': address}) + '\n')
 
 
+def set_waking(card, on):
+    """The choice stays: turned off by the person, the service does not turn it on again."""
+    before = options()
+    write(OPTIONS, json.dumps({**before, 'acordar': on}) + '\n')
+    done = subprocess.run([sys.executable, str(EXTRAS), '--ligar-pela-rede', card, 'sim' if on else 'nao'], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if done.returncode:
+        write(OPTIONS, json.dumps(before) + '\n')
+        raise RuntimeError((done.stderr.strip().splitlines() or ['Não foi possível.'])[-1])
+
+
 def main(arguments):
     if os.geteuid() == 0 and not os.environ.get('CALLAS_REMOTO_SESSAO'):
         raise ValueError('Execute como o usuário da sessão gráfica.')
@@ -1465,6 +1506,8 @@ def main(arguments):
             print(json.dumps({'codigo': code, 'segundos': PAIRING_TIME, 'desenho': qr(code)}))
         case ['--esquecer', phone]:
             write(PHONES, json.dumps([known for known in phones() if known['id'] != phone], ensure_ascii=False) + '\n')
+        case ['--acordar', card, ('sim' | 'nao') as wanted]:
+            set_waking(card, wanted == 'sim')
         case ['--alexa', address]:
             set_alexa(address)
         case _:

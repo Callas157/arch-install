@@ -153,8 +153,8 @@ if __name__ == '__main__' and __spec__ is None:
                               str(compiled_folder()), *sys.argv[1:]])
 
 from shiboken6 import isValid
-from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QDate, QDateTime, QLocale, QFileSystemWatcher, QProcess, QProcessEnvironment, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QBrush, QImage, QRadialGradient, QRegion, QTextCursor
+from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QDate, QDateTime, QLocale, QFileSystemWatcher, QProcess, QProcessEnvironment, QVariantAnimation, QEasingCurve, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QBrush, QImage, QRadialGradient, QRegion, QTextCursor
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
     QGridLayout, QPushButton, QComboBox, QLabel, QProgressBar, QPlainTextEdit, QFrame,
@@ -7400,15 +7400,23 @@ class RemotePage(CardsPanel):
 
         card, box, _head = note_card(); self.cards.append(card)
         self.wake = SettingsPage.option(box, 'Ligar pelo cabo de rede',
-                                        'Com o computador desligado, a placa de rede continua esperando o sinal de ligar. '
-                                        'Na BIOS, deixe Wake on LAN ligado (nas placas ASUS, Power On By PCI-E) e ErP desligado.')
-        self.wake.clicked.connect(lambda on: self.run((EXTRAS_HELPER, '--ligar-pela-rede', self.state['placa'], 'sim' if on else 'nao'),
+                                        'A Central deixa a placa de rede esperando o sinal com o computador desligado'
+                                        + (' e confere de novo a cada vez que ele liga. ' if not PORTABLE else '. ') +
+                                        'Só a BIOS é com você: Wake on LAN ligado (nas placas ASUS, Power On By PCI-E) e ErP desligado.')
+        self.wake.clicked.connect(lambda on: self.run((REMOTE_HELPER, '--acordar', self.state['placa'], 'sim' if on else 'nao'),
                                                       lambda _output: self.refresh(), failed=lambda: self.wake.setChecked(not on)))
+        self.wake_status = words(); box.addWidget(self.wake_status)
         row = QHBoxLayout(); row.setSpacing(8); box.addLayout(row)
         row.addWidget(QLabel('Endereço MAC', objectName='factName'))
         self.mac = QLabel(objectName='programTitle'); self.mac.setTextInteractionFlags(Qt.TextSelectableByMouse); row.addWidget(self.mac)
         self.copy = QPushButton('Copiar', objectName='link'); self.copy.clicked.connect(lambda: self.to_clipboard(self.state['mac'], 'Endereço copiado.'))
         row.addWidget(self.copy); row.addStretch()
+        self.test = QPushButton('Testar o sinal', objectName='open'); self.test.clicked.connect(self.hear)
+        self.test.setStyleSheet('padding: 8px 14px;')
+        self.test.setToolTip('Confere se o sinal da Alexa chega, sem desligar o computador')
+        box.addWidget(self.test, alignment=Qt.AlignLeft)
+        self.test_status = Feedback(); self.test_status.setTextFormat(Qt.PlainText); self.test_status.setWordWrap(True)
+        box.addWidget(self.test_status)
         box.addStretch()
 
         card, _tag = self.add_card('Ligar de longe, com a Alexa')
@@ -7416,10 +7424,13 @@ class RemotePage(CardsPanel):
         for number, text in enumerate((
                 'Crie a conta grátis em getremoterelay.com e cadastre o computador com o nome PC e o endereço MAC desta página. Não precisa instalar nada no computador.',
                 'No aplicativo da Alexa, em Mais, Skills e jogos, ative a skill RemoteRelay e entre com essa conta.',
-                'Diga “Alexa, descobrir dispositivos”. Depois disso, “Alexa, ligar PC” já funciona.',
+                'Diga “Alexa, descobrir dispositivos”. Depois clique em Testar o sinal, nesta página, e diga “Alexa, ligar PC”.',
                 'Para ligar com um toque no aplicativo Callas OS: ative a skill URL Routine Trigger, crie um gatilho no site dela e, '
                 'na Alexa, uma rotina em que esse gatilho liga o PC. Cole aqui o endereço do gatilho.'), 1):
             card.addWidget(words(f'{number}. {text}'))
+            if number == 1:
+                site = QPushButton('Copiar o MAC e abrir o site', objectName='link'); card.addWidget(site, alignment=Qt.AlignLeft)
+                site.clicked.connect(self.open_relay)
         row = QHBoxLayout(); row.setSpacing(8); card.addLayout(row)
         self.alexa = QLineEdit(); self.alexa.setAccessibleName('Endereço do gatilho da Alexa')
         self.alexa.setPlaceholderText('https://…  (endereço do gatilho, opcional)')
@@ -7429,14 +7440,14 @@ class RemotePage(CardsPanel):
         self.arrange()
         self.content.addStretch()
         self.active.hide()
-        self.controls = self.fixed = [self.power, self.pair_button, self.cable_button, self.wake, self.save]
+        self.controls = self.fixed = [self.power, self.pair_button, self.cable_button, self.wake, self.test, self.save]
         self.clock = QTimer(self); self.clock.setInterval(2000); self.clock.timeout.connect(self.look)
         QTimer.singleShot(0, self, self.refresh)
 
     def refresh_shown(self): self.refresh()
 
     def run(self, command, callback, **options):
-        if self.worker is None: self.changing = command[1] not in ('--estado', '--aplicativo')
+        if self.worker is None: self.changing = command[1] not in ('--estado', '--aplicativo', '--ouvir-sinal')
         super().run(command, callback, **options)
 
     def refresh(self, message=''):
@@ -7448,7 +7459,7 @@ class RemotePage(CardsPanel):
         def done(output):
             if on and not PORTABLE and self.state.get('cabo') and not self.state.get('liga'):
                 # On Callas OS nothing asks for a password; a card that refuses does not undo the rest.
-                self.run((EXTRAS_HELPER, '--ligar-pela-rede', self.state['placa'], 'sim'), lambda _output: self.refresh(output.strip()),
+                self.run((REMOTE_HELPER, '--acordar', self.state['placa'], 'sim'), lambda _output: self.refresh(output.strip()),
                          failed=lambda: QTimer.singleShot(0, self, lambda: self.refresh(output.strip())))
             else:
                 self.refresh(output.strip())
@@ -7486,6 +7497,11 @@ class RemotePage(CardsPanel):
         if not state['celulares']: self.phones.addWidget(words('Nenhum ainda.'))
         self.controls = [*self.fixed, *removers]
         self.wake.setChecked(state['liga']); self.wake.setEnabled(state['cabo'])
+        self.test.setEnabled(state['cabo'])
+        self.wake_status.setText('O computador está no Wi-Fi. Para ligar à distância, ele precisa do cabo de rede.' if not state['cabo'] else
+                                 'Desligado. O computador não acorda pela rede.' if not state['liga'] else
+                                 'Configurado, mas a placa ainda não está esperando. Desligue e ligue esta opção.' if state.get('escuta') is False else
+                                 'Tudo pronto no Linux: a placa está esperando o sinal.')
         self.mac.setText(state['mac'] or 'não encontrado'); self.copy.setEnabled(bool(state['mac']))
         if not self.alexa.hasFocus(): self.alexa.setText(state['alexa'])
         if state['ativo'] and (self.code is not None or not state['rede']): self.clock.start()
@@ -7545,6 +7561,26 @@ class RemotePage(CardsPanel):
         watcher.errorOccurred.connect(lambda error: finish() if error == QProcess.FailedToStart else None)
         command = helper_command(REMOTE_HELPER, '--estado')
         watcher.start(command[0], command[1:])
+
+    def hear(self):
+        """Listens for a minute, with the computer on. The answer stays beside the button."""
+        def say(text): self.feedback.clear(); self.test_status.setText(text)
+        def done(output):
+            heard = json.loads(output.strip().splitlines()[-1])
+            sender = f' do aparelho {heard["de"]}' if heard.get('de') else ''
+            if heard['chegou']:
+                say(f'O sinal chegou{sender}. Agora desligue o computador e peça de novo: se ele não ligar, falta algo na BIOS.')
+            elif heard.get('outro'):
+                say(f'Chegou um sinal{sender}, mas para outro computador ({heard["outro"]}). Corrija o endereço MAC no cadastro: o deste é {self.state["mac"]}.')
+            else:
+                say('Nenhum sinal chegou em um minuto. Confira o endereço MAC no cadastro e se o Echo está na mesma rede deste computador.')
+        if self.worker is not None: return
+        self.run((EXTRAS_HELPER, '--ouvir-sinal', self.state['placa']), done, failed=lambda: say(self.feedback.text()))
+        if self.worker is not None: say('Ouvindo por um minuto… Diga agora: “Alexa, ligar PC”.')
+
+    def open_relay(self):
+        self.to_clipboard(self.state['mac'], 'Endereço MAC copiado. Cole no cadastro do computador.')
+        QDesktopServices.openUrl(QUrl('https://getremoterelay.com'))
 
     def save_alexa(self):
         address = self.alexa.text().strip()

@@ -43,5 +43,9 @@ O serviço escreve `/run/callas-remoto/estado.ini` a cada 5 segundos; a pasta ve
 desenho está em `temas/sddm/Main.qml` e em `LOCK_HORIZON_QML` (há teste). Só o celular em uso aparece. Sem o arquivo, ou com
 ele parado há 30 segundos, o cartão some. O bloqueio do KDE não deixa o QML usar a rede: por isso arquivo, lido com `Settings`.
 
+## Ligar pela rede
+O serviço confere a placa 20 segundos depois de iniciar e a cada 10 minutos (`keep_waking`) e refaz o que se perdeu, salvo se a
+pessoa desligou a opção (`acordar` nas escolhas). `--ouvir-sinal` escuta a placa por um minuto e reconhece o sinal pelo formato.
+
 ## Licenças
 iroh e iroh-ffi (MIT ou Apache 2.0), JNA (Apache 2.0 ou LGPL 2.1), Kotlin e kotlinx.coroutines (Apache 2.0), ZXing (Apache 2.0).

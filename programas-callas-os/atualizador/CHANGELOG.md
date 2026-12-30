@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.20 — 2026-12-30
+
+- **Ligar pela rede no automático**: com o controle pelo celular ativo, a Central prepara a placa de rede sozinha e confere a cada vez que o computador liga. Se algo desfizer a configuração, ela refaz.
+- **Teste do sinal da Alexa**: em Celular, o botão Testar o sinal confere se o pedido da Alexa chega ao computador, sem precisar desligar. Também avisa quando o endereço cadastrado é o de outro computador.
+
 ## 4.2.19 — 2026-12-30
 
 - **Mover janelas pelo celular**: o aplicativo ganhou o botão Mover, com quatro setas. Ligado, o dedo leva a janela que está embaixo do ponteiro, por qualquer ponto dela.

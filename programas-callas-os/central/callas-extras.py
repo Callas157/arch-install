@@ -2795,12 +2795,16 @@ def root_risemode(action):
 
 # --- Callas OS on the phone (remoto/callas-remoto.py) --------------------------
 
-def wake_on_lan(card, on):
-    """The network card keeps listening with the computer off, now and after each start."""
+def cable_card(card):
     if not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', card) or not Path('/sys/class/net', card, 'device').exists():
         raise ValueError('Placa de rede inválida.')
     if Path('/sys/class/net', card, 'wireless').exists():
         raise ValueError('O computador está no Wi-Fi. Para ligar à distância ele precisa estar no cabo de rede.')
+
+
+def wake_on_lan(card, on):
+    """The network card keeps listening with the computer off, now and after each start."""
+    cable_card(card)
     connection = query(['nmcli', '-g', 'GENERAL.CON-UUID', 'device', 'show', card], optional=True).strip()
     if not connection:
         raise RuntimeError('Esta conexão não é controlada pelo NetworkManager.')
@@ -2814,6 +2818,40 @@ def wake_on_lan(card, on):
         except OSError:
             if on:
                 raise RuntimeError('Esta placa de rede não liga o computador pelo cabo.') from None
+
+
+def wake_signal(frame):
+    """(address it calls, who sent it) when the frame is the signal that turns a computer on, or None."""
+    place = frame.find(b'\xff' * 6, 14)
+    while place >= 0:
+        address = frame[place + 6:place + 12]
+        if address != b'\xff' * 6 and len(address) == 6 and frame[place + 6:place + 102] == address * 16:
+            sender = '.'.join(map(str, frame[26:30])) if frame[12:14] == b'\x08\x00' else ''
+            return ':'.join(f'{byte:02X}' for byte in address), sender
+        place = frame.find(b'\xff' * 6, place + 1)
+    return None
+
+
+def hear_wake_signal(card, seconds=60):
+    """With the computer on, sees the signal arrive: that way the Alexa is checked without turning anything off."""
+    import socket
+    cable_card(card)
+    mine = Path('/sys/class/net', card, 'address').read_text().strip().upper()
+    other, end = {}, time.monotonic() + seconds
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)) as ears:  # ETH_P_ALL: before any firewall
+        ears.bind((card, 0))
+        while (left := end - time.monotonic()) > 0:
+            ears.settimeout(left)
+            try:
+                frame, origin = ears.recvfrom(2048)
+            except TimeoutError:
+                break
+            found = wake_signal(frame) if origin[2] != socket.PACKET_OUTGOING else None
+            if found and found[0] == mine:
+                return {'chegou': True, 'de': found[1]}
+            if found:
+                other = {'outro': found[0], 'de': found[1]}
+    return {'chegou': False, **other}
 
 
 class WrongPassword(ValueError):
@@ -2888,7 +2926,9 @@ def root_login_session():
 
 
 def root_remote(action, card=''):
-    if action in ('acordar', 'padrao'):
+    if action == 'ouvir':
+        print(json.dumps(hear_wake_signal(card)), flush=True)
+    elif action in ('acordar', 'padrao'):
         wake_on_lan(card, action == 'acordar')
     else:
         query(['systemctl', {'desligar': 'poweroff', 'reiniciar': 'reboot', 'suspender': 'suspend'}[action], '--ignore-inhibitors'])
@@ -2923,7 +2963,7 @@ def main(arguments):
                 root_package(action, name)
             case ['--root-perifericos', ('on' | 'off') as action]:
                 root_peripherals(action)
-            case ['--root-remoto', ('acordar' | 'padrao') as action, card]:
+            case ['--root-remoto', ('acordar' | 'padrao' | 'ouvir') as action, card]:
                 root_remote(action, card)
             case ['--root-remoto', 'senha']:
                 root_login_session()
@@ -2991,6 +3031,8 @@ def main(arguments):
             root('--root-mount', uuid, name, str(os.getuid()))
         case ['--ligar-pela-rede', card, ('sim' | 'nao') as state]:
             root('--root-remoto', 'acordar' if state == 'sim' else 'padrao', card)
+        case ['--ouvir-sinal', card]:
+            root('--root-remoto', 'ouvir', card)
         case ['--unmount', uuid]:
             root('--root-unmount', uuid)
         case _:
