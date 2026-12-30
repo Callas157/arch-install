@@ -110,6 +110,7 @@ class ServiceTests(unittest.TestCase):
         def drawing(path):
             return path.read_text().split('// Callas Cartão: what')[1].split('// Callas Cartão: end.')[0]
         self.assertEqual(drawing(ROOT / 'temas/sddm/Main.qml'), drawing(ROOT / 'atualizador/callas-appearance.py'))
+        self.assertIn('Qt.darker(root.surface', drawing(ROOT / 'temas/sddm/Main.qml'))  # the colour is of the theme
 
     def test_the_program_of_the_repository_is_the_one_the_central_offers(self):
         manifest = (ROOT / 'remoto/android/AndroidManifest.xml').read_text()

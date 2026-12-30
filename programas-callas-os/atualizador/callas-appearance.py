@@ -236,6 +236,7 @@ Item {
         height / 2 + 0.1965 * Math.max(height, width * 941 / 1671), height - 250 * unit)
     readonly property real promptTop: horizon + 108 * unit
     readonly property color accent: Kirigami.Theme.highlightColor
+    readonly property color surface: Kirigami.Theme.backgroundColor
     readonly property color ink: "#f5f5f5"
     readonly property string face: montserrat.status === FontLoader.Ready ? montserrat.name : Kirigami.Theme.defaultFont.family
     readonly property bool graphicsEffects: GraphicsInfo.api !== GraphicsInfo.Software
@@ -301,7 +302,7 @@ Item {
         property string title
         property string value
         spacing: 3 * root.unit
-        CardWords { text: parent.title; color: "#aeb9c4"; font.pixelSize: 14 * root.unit }
+        CardWords { text: parent.title; color: "#b4b4b8"; font.pixelSize: 14 * root.unit }
         CardWords { text: parent.value; font.weight: Font.DemiBold }
     }
 
@@ -311,7 +312,10 @@ Item {
         readonly property bool alive: Math.abs(Date.now() / 1000 - Number(says.batida || 0)) < 30
         readonly property bool joined: says.estado === "conectado"
         readonly property bool found: joined || says.estado === "senha"
-        readonly property color soft: "#aeb9c4"
+        readonly property color soft: "#b4b4b8"
+        readonly property color ground: Qt.darker(root.surface, 2)  // of the theme: Black is black
+        // Without a colour in the theme, the shield has none either.
+        readonly property bool grey: root.accent.hsvSaturation < 0.1
 
         function age(since) {
             const minutes = Math.max(0, Math.floor((Date.now() / 1000 - since) / 60)), hours = Math.floor(minutes / 60)
@@ -330,7 +334,7 @@ Item {
         width: 392 * root.unit
         height: lines.height + 34 * root.unit
         radius: 16 * root.unit
-        color: "#d40a121c"
+        color: Qt.rgba(ground.r, ground.g, ground.b, 0.83)
         border.width: Math.max(1, root.unit)
         border.color: "#22ffffff"
         opacity: alive ? 1 : 0
@@ -365,16 +369,16 @@ Item {
                         strokeColor: "transparent"
                         fillGradient: LinearGradient {
                             x1: 10; y1: 6; x2: 50; y2: 60
-                            GradientStop { position: 0; color: "#7df0ff" }
-                            GradientStop { position: 0.45; color: "#3f9dff" }
-                            GradientStop { position: 1; color: "#8a4dff" }
+                            GradientStop { position: 0; color: card.grey ? "#ffffff" : "#7df0ff" }
+                            GradientStop { position: 0.45; color: card.grey ? "#b4b4b8" : "#3f9dff" }
+                            GradientStop { position: 1; color: card.grey ? "#6e6e73" : "#8a4dff" }
                         }
                         PathSvg { path: "M58 10 L32 2 L6 10 V31 C6 46 17 56.5 32 62 C43 58 51.7 51.3 55.7 42.5 L46.5 38.5 C43.8 44.5 39.2 48.9 32 52 C21.5 47.5 15.5 40.5 15.5 31 V17 L32 12 L48.5 17 V24 L58 20 Z" }
                     }
-                    ShapePath { strokeColor: "transparent"; fillColor: "#d5fbff"; PathSvg { path: "M33 18.5 V31.5 H24 Z" } }
-                    ShapePath { strokeColor: "transparent"; fillColor: "#62c9ff"; PathSvg { path: "M33 18.5 V31.5 H42 Z" } }
-                    ShapePath { strokeColor: "transparent"; fillColor: "#4b8dff"; PathSvg { path: "M33 44.5 V31.5 H24 Z" } }
-                    ShapePath { strokeColor: "transparent"; fillColor: "#7a45f0"; PathSvg { path: "M33 44.5 V31.5 H42 Z" } }
+                    ShapePath { strokeColor: "transparent"; fillColor: card.grey ? "#ffffff" : "#d5fbff"; PathSvg { path: "M33 18.5 V31.5 H24 Z" } }
+                    ShapePath { strokeColor: "transparent"; fillColor: card.grey ? "#c8c8cc" : "#62c9ff"; PathSvg { path: "M33 18.5 V31.5 H42 Z" } }
+                    ShapePath { strokeColor: "transparent"; fillColor: card.grey ? "#97979c" : "#4b8dff"; PathSvg { path: "M33 44.5 V31.5 H24 Z" } }
+                    ShapePath { strokeColor: "transparent"; fillColor: card.grey ? "#5f5f64" : "#7a45f0"; PathSvg { path: "M33 44.5 V31.5 H42 Z" } }
                 }
                 CardWords {
                     x: 44 * root.unit
@@ -389,7 +393,7 @@ Item {
                     height: 32 * root.unit
                     verticalAlignment: Text.AlignVCenter
                     text: "ativa"
-                    color: "#cfd5db"
+                    color: "#d3d3d6"
                 }
             }
 
@@ -401,7 +405,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 24 * root.unit
                     height: width
-                    color: card.found ? root.accent : "#9fb0c0"
+                    color: card.found ? root.accent : "#a5a5aa"
                     path: "M8.9 2.5 H15.1 Q17.5 2.5 17.5 4.9 V19.1 Q17.5 21.5 15.1 21.5 H8.9 Q6.5 21.5 6.5 19.1 V4.9 Q6.5 2.5 8.9 2.5 Z M10.6 18.8 H13.4"
                 }
                 CardWords {
@@ -422,7 +426,7 @@ Item {
                     verticalAlignment: Text.AlignVCenter
                     visible: card.found
                     text: card.joined ? "conectado" : "falta a senha"
-                    color: card.joined ? root.accent : "#f2b84b"
+                    color: !card.joined ? "#f2b84b" : card.grey ? root.ink : root.accent
                 }
             }
 

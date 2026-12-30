@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.4 — 2026-12-29
+
+- **Cartão da Central nas cores do tema**: no login e no bloqueio ele acompanha o tema em uso. No Black Glass fica preto, com o escudo em prata; nos outros, puxa para a cor de cada um.
+
 ## 4.2.3 — 2026-12-29
 
 - **Central na tela de login e na de bloqueio**: um cartão no canto superior esquerdo mostra que a Central está ativa e o celular conectado, pelo nome. Sem celular, mostra que está aguardando.
