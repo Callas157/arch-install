@@ -439,6 +439,8 @@ def program_target(name):
 def change_volume(text, arguments):
     action, wanted, level = text.get('acao', ''), som.plain(text.get('alvo', '')), arguments.get('nivel')
     level = int(level) if str(level or '').strip().lstrip('-').isdigit() else None
+    if action in ('aumentar', 'diminuir') and level and ASKED and audio.level_in(audio.plain(ASKED[-1])) == level:
+        action = 'definir'  # "aumenta para 30" diz onde parar, não quanto somar
     mute = {'mudo': True, 'com som': False}.get(action)
     step = (level or 20) * (-1 if action == 'diminuir' else 1)
     if wanted in ('ultron', 'voz', 'sua voz', 'minha voz'):

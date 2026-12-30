@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.2.12 — 2026-12-29
+
+- **Ultron conversa ao vivo**: com a chave do Gemini, a sua voz vai direto e a resposta já volta falada, em cerca de um segundo. Dá para interromper no meio e continuar sem repetir o nome. A causa da demora: ele transformava fala em texto, pensava, e só depois pedia a voz a outro serviço. Se o Gemini chegar no limite, ele volta ao jeito de antes. No botão de voz, em Conversa ao vivo, dá para trocar a voz ou desligar.
+- **O que o Google ouve**: o seu microfone só é enviado depois que você chama o Ultron, e para quando a conversa acaba. No plano gratuito, o Google pode usar o que é enviado.
+- **Volume no ponto pedido**: "aumenta para 30" agora para em 30, em vez de somar 30.
+
 ## 4.2.11 — 2026-12-29
 
 - **Aplicativo do celular pelo cabo USB**: em Monitores e janelas, Celular, a própria Central baixa o Callas OS e instala no Android, sem os avisos de baixar pelo navegador. O passo a passo do modo desenvolvedor e da Depuração USB está ao lado do botão. O QR Code continua.

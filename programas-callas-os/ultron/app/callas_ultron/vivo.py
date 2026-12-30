@@ -338,6 +338,10 @@ class Live:
 
     def _finish(self):
         heard, said = self.heard.strip(), self.said.strip()
+        if self.asked_now:
+            self.asked_now = False
+        elif heard and brain._DRAFTS.pop(CONVERSATION, None):  # respondeu outra coisa: um "beleza" de daqui a pouco não pode valer como sim
+            self.app.emit('pergunta', '')
         if heard or said:
             if said and not self.shown:
                 self.shown = True
@@ -392,7 +396,7 @@ class Live:
         brain._DRAFTS.pop(CONVERSATION, None)
         result = brain._run_tool(CONVERSATION, name, arguments, said)
         if draft := brain._DRAFTS.get(CONVERSATION):
-            question = brain._announce(draft)
+            question, self.asked_now = brain._announce(draft), True
             self.app.emit('lembrete', question)  # um comando ou uma mudança se lê na tela
             self.app.emit('pergunta', draft.get('action', ''))
             return 'PRECISA DE UM SIM. Ainda não foi feito. Pergunte com as suas palavras, sem ler código: ' + question
@@ -414,7 +418,7 @@ class Live:
 
     # --- a conversa --------------------------------------------------------------------
 
-    busy = answered_once = False
+    busy = answered_once = asked_now = False
     heard_at = finished = last = 0.0
     tokens = 0
 

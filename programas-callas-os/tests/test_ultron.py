@@ -615,6 +615,28 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(['energia'], done)
             self.assertIn('Não há nada', self.live._confirm('Sim'))
 
+    def test_an_unanswered_question_does_not_wait_for_a_later_yes(self):
+        brain = self.vivo.brain
+        brain._DRAFTS['callas'] = {'ts': time.time(), 'kind': 'pc', 'say': 'Desligar?', 'action': 'energia', 'args': {}}
+        self.live.asked_now = True
+        self.words('input', 'Desliga o computador')
+        self.words('output', 'Tem certeza?')
+        self.finish()
+        self.assertIn('callas', brain._DRAFTS)
+        self.words('input', 'Não, deixa ligado')
+        self.words('output', 'Certo.')
+        self.finish()
+        self.assertNotIn('callas', brain._DRAFTS)
+        self.assertIn('Não há nada', self.live._confirm('Beleza'))
+
+    def test_raise_to_a_level_is_not_raise_by(self):
+        tools, done = self.tools, []
+        with patch.object(tools.som, 'volume', lambda level=None, change=None, mute=None: done.append((level, change)) or 30):
+            for said in ('Aumenta o volume para 30', 'Aumenta o volume mais 30'):
+                with patch.object(tools, 'ASKED', [said]):
+                    tools.change_volume({'acao': 'aumentar', 'alvo': 'pc'}, {'nivel': 30})
+        self.assertEqual([(30, None), (None, 30)], done)
+
     def test_interrupting_silences_him(self):
         self.live.speaker.ends = time.monotonic() + 9
         self.live._receive({'serverContent': {'interrupted': True}})
