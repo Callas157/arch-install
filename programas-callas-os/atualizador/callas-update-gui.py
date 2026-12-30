@@ -7375,7 +7375,20 @@ class RemotePage(CardsPanel):
             box, _tag = self.add_card(title); box.addWidget(words(text))
             place = QVBoxLayout(); place.setSpacing(9); box.addLayout(place); box.addStretch()
             return place
-        self.download = step('1. Baixe o aplicativo', 'Aponte a câmera do celular. O Android vai pedir para permitir a instalação: é uma vez só.')
+        self.download = step('1. Instale pelo QR Code', 'Aponte a câmera do celular. O Android vai pedir para permitir a instalação: é uma vez só.')
+        cable = step('1. Ou instale pelo cabo USB', 'A Central baixa o aplicativo e instala no celular, sem os avisos do Android sobre baixar de fora da loja.')
+        for number, text in enumerate((
+                'No celular: Configurações, Sobre o telefone, Informações do software. Toque 7 vezes em Número de compilação. Isso ativa o modo desenvolvedor.',
+                'Volte às Configurações, abra Opções do desenvolvedor, no fim da lista, e ligue Depuração USB.',
+                'Espete o cabo e clique no botão abaixo. Se o celular perguntar pela depuração USB, toque em Permitir.',
+                'Quando terminar, desligue a Depuração USB.'), 1):
+            cable.addWidget(words(f'{number}. {text}'))
+        cable.addWidget(words('A opção está apagada ou o celular recusou? Em Segurança e privacidade, desligue o Bloqueador automático e ligue de novo no fim.'))
+        self.cable_button = QPushButton('Instalar no celular', objectName='install'); self.cable_button.clicked.connect(self.install_by_cable)
+        self.cable_button.setStyleSheet('padding: 10px 13px;')
+        cable.addWidget(self.cable_button, alignment=Qt.AlignLeft)
+        self.cable_status = Feedback(); self.cable_status.setTextFormat(Qt.PlainText); self.cable_status.setWordWrap(True)
+        cable.addWidget(self.cable_status)
         self.pairing = step('2. Pareie o celular', 'Abra o Callas OS no celular e toque em Ler o código do computador.')
         self.pair_button = QPushButton('Parear celular', objectName='install'); self.pair_button.clicked.connect(self.show_code)
         self.pair_button.setStyleSheet('padding: 10px 13px;')
@@ -7388,7 +7401,7 @@ class RemotePage(CardsPanel):
         card, box, _head = note_card(); self.cards.append(card)
         self.wake = SettingsPage.option(box, 'Ligar pelo cabo de rede',
                                         'Com o computador desligado, a placa de rede continua esperando o sinal de ligar. '
-                                        'Na BIOS, deixe Wake on LAN ligado e ErP desligado.')
+                                        'Na BIOS, deixe Wake on LAN ligado (nas placas ASUS, Power On By PCI-E) e ErP desligado.')
         self.wake.clicked.connect(lambda on: self.run((EXTRAS_HELPER, '--ligar-pela-rede', self.state['placa'], 'sim' if on else 'nao'),
                                                       lambda _output: self.refresh(), failed=lambda: self.wake.setChecked(not on)))
         row = QHBoxLayout(); row.setSpacing(8); box.addLayout(row)
@@ -7401,8 +7414,8 @@ class RemotePage(CardsPanel):
         card, _tag = self.add_card('Ligar de longe, com a Alexa')
         card.addWidget(words('No Wi-Fi de casa o aplicativo liga o computador sozinho. Na rua, quem manda o sinal é o seu Echo:'))
         for number, text in enumerate((
-                'No aplicativo da Alexa, ative a skill Wake on Lan.',
-                'Em wolskill.com, entre com a conta da Amazon e cadastre o computador com o nome PC e o endereço MAC acima.',
+                'Crie a conta grátis em getremoterelay.com e cadastre o computador com o nome PC e o endereço MAC desta página. Não precisa instalar nada no computador.',
+                'No aplicativo da Alexa, em Mais, Skills e jogos, ative a skill RemoteRelay e entre com essa conta.',
                 'Diga “Alexa, descobrir dispositivos”. Depois disso, “Alexa, ligar PC” já funciona.',
                 'Para ligar com um toque no aplicativo Callas OS: ative a skill URL Routine Trigger, crie um gatilho no site dela e, '
                 'na Alexa, uma rotina em que esse gatilho liga o PC. Cole aqui o endereço do gatilho.'), 1):
@@ -7416,7 +7429,7 @@ class RemotePage(CardsPanel):
         self.arrange()
         self.content.addStretch()
         self.active.hide()
-        self.controls = self.fixed = [self.power, self.pair_button, self.wake, self.save]
+        self.controls = self.fixed = [self.power, self.pair_button, self.cable_button, self.wake, self.save]
         self.clock = QTimer(self); self.clock.setInterval(2000); self.clock.timeout.connect(self.look)
         QTimer.singleShot(0, self, self.refresh)
 
@@ -7486,6 +7499,16 @@ class RemotePage(CardsPanel):
             link.clicked.connect(lambda: self.to_clipboard(facts['endereco'], 'Link copiado.'))
             self.download.addWidget(link, alignment=Qt.AlignLeft)
         QTimer.singleShot(0, self, lambda: self.run((REMOTE_HELPER, '--aplicativo'), loaded))
+
+    def install_by_cable(self):
+        """The answer stays beside the button: the top of the page may be out of sight."""
+        def say(text): self.feedback.clear(); self.cable_status.setText(text)
+        def done(output):
+            phone = json.loads(output)['celular']
+            say(f'Pronto, o Callas OS está no celular{f" ({phone})" if phone else ""}. Agora pareie, no passo 2, e desligue a Depuração USB.')
+        if self.worker is not None: return
+        self.run((REMOTE_HELPER, '--instalar-pelo-cabo'), done, failed=lambda: say(self.feedback.text()))
+        if self.worker is not None: say('Instalando… Olhe o celular: se ele perguntar, toque em Permitir.')
 
     def show_code(self):
         def loaded(output):

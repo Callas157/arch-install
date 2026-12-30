@@ -55,6 +55,11 @@ WHEELS = {
 ALPN = b'callas-os/remoto/1'
 APP_VERSION = 2  # versionCode of callas-os.apk in this same folder of the repository
 APP_URL = 'https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk'
+APP_NAME = 'io.github.callas157.remoto'
+# Only when the system has no adb. From Google, which publishes this SHA-1 in its own list (repository2-3.xml).
+ADB_FILES = FILES / 'adb-37.0.3'
+ADB_URL = 'https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip'
+ADB_SHA1 = 'e1579b288a7ae4e9bc28dedec6a154d78b3c04ed'
 PAIRING_TIME = 10 * 60
 LARGEST = 64 * 1024  # of one message of the phone
 # Width, frames per second and kbps. Automatic goes down by itself when the network cannot follow.
@@ -226,6 +231,20 @@ def iroh():
     return module
 
 
+def download(address, place, check=None, digest=None):
+    seen = 0
+    with urllib.request.urlopen(address, timeout=30) as answer, place.open('wb') as out:
+        while piece := answer.read(1 << 16):
+            seen += len(piece)
+            if seen > 40 * 1024 * 1024:
+                raise RuntimeError('O download veio maior que o esperado.')
+            if check:
+                check.update(piece)
+            out.write(piece)
+    if check and check.hexdigest() != digest:
+        raise RuntimeError('O download veio diferente do original. Tente de novo.')
+
+
 def install_library():
     if (LIBRARY / 'iroh/libiroh_ffi.so').is_file():
         return
@@ -236,16 +255,7 @@ def install_library():
     FILES.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.baixando-', dir=FILES) as scratch:
         package = Path(scratch) / 'iroh.whl'
-        total, seen = hashlib.sha256(), 0
-        with urllib.request.urlopen(address, timeout=30) as answer, package.open('wb') as out:
-            while piece := answer.read(1 << 16):
-                seen += len(piece)
-                if seen > 40 * 1024 * 1024:
-                    raise RuntimeError('O download veio maior que o esperado.')
-                total.update(piece)
-                out.write(piece)
-        if total.hexdigest() != digest:
-            raise RuntimeError('O download veio diferente do original. Tente de novo.')
+        download(address, package, hashlib.sha256(), digest)
         new = Path(scratch) / 'nova'
         with zipfile.ZipFile(package) as archive:
             archive.extractall(new)
@@ -1201,6 +1211,125 @@ def qr(text):
     return [''.join(map(str, row)) for row in grid]
 
 
+# --- The application by the USB cable -------------------------------------------
+
+def adb_program():
+    """The one of the system; without it, the one of Google in the folder of the person, without a password."""
+    if found := shutil.which('adb'):
+        return found
+    program = ADB_FILES / 'platform-tools/adb'
+    if program.is_file():
+        return str(program)
+    if os.uname().machine != 'x86_64':
+        raise RuntimeError('Instale o adb pelo seu sistema (pacote android-tools ou adb) e tente de novo.')
+    FILES.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.baixando-', dir=FILES) as scratch:
+        package, new = Path(scratch) / 'adb.zip', Path(scratch) / 'nova'
+        try:
+            download(ADB_URL, package, hashlib.sha1(), ADB_SHA1)
+        except OSError as error:
+            raise RuntimeError('Não consegui baixar a ferramenta do cabo USB. Confira a internet e tente de novo.') from error
+        with zipfile.ZipFile(package) as archive:
+            archive.extractall(new)
+        (new / 'platform-tools/adb').chmod(0o755)  # a zip opened by Python loses the permissions
+        shutil.rmtree(ADB_FILES, ignore_errors=True)
+        new.rename(ADB_FILES)
+    return str(program)
+
+
+def adb_running():
+    with socket.socket() as link:
+        link.settimeout(1)
+        return link.connect_ex(('127.0.0.1', int(os.environ.get('ANDROID_ADB_SERVER_PORT') or 5037))) == 0
+
+
+def adb(program, *arguments, wait=20):
+    try:
+        done = subprocess.run([program, *arguments], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=wait)
+    except subprocess.TimeoutExpired:
+        return 1, 'timeout'
+    return done.returncode, done.stdout + done.stderr
+
+
+def cable_phones(text):
+    """(serial, state, model) of what 'adb devices -l' found by cable, without emulators and Wi-Fi."""
+    found = []
+    for line in text.splitlines():
+        if match := re.match(r'(\S+)\s+(device|unauthorized|authorizing|connecting|offline|no permissions)\b(.*)', line):
+            if ' usb:' in line:
+                model = re.search(r' model:(\S+)', line)
+                found.append((match[1], match[2], model[1].replace('_', ' ') if model else ''))
+    return found
+
+
+def samsung_on_the_cable(root=Path('/sys/bus/usb/devices')):
+    for path in root.glob('*/idVendor'):
+        with contextlib.suppress(OSError):
+            if path.read_text().strip() == '04e8':
+                return True
+    return False
+
+
+def cable_phone(program, patience=60):
+    """Waits while the person answers the question that the phone makes."""
+    end, quiet = time.monotonic() + patience, time.monotonic() + min(patience, 8)
+    while True:
+        code, text = adb(program, 'devices', '-l')
+        if code:
+            raise RuntimeError('A ferramenta do cabo USB não abriu. Tente de novo.')
+        found = cable_phones(text)
+        if len(found) > 1:
+            raise RuntimeError('Há mais de um celular no cabo. Deixe só um e tente de novo.')
+        state = found[0][1] if found else ''
+        if state == 'device':
+            return found[0][0], found[0][2]
+        if time.monotonic() >= (end if state else quiet):
+            break
+        time.sleep(1)
+    if state == 'no permissions':
+        raise RuntimeError('O computador não teve acesso ao celular. Tire o cabo, espete de novo e tente outra vez.')
+    if state in ('unauthorized', 'authorizing'):
+        raise RuntimeError('Falta a sua permissão. Desbloqueie o celular, toque em Permitir na pergunta sobre a depuração USB e tente de novo.')
+    if state:
+        raise RuntimeError('O celular não respondeu. Tire o cabo, espete de novo e tente outra vez.')
+    if samsung_on_the_cable():
+        raise RuntimeError('O celular está no cabo, mas a Depuração USB está desligada. Siga os passos 1 e 2 e tente de novo.')
+    raise RuntimeError('Nenhum celular no cabo. Confira se a Depuração USB está ligada e se o cabo também passa dados: alguns só carregam.')
+
+
+REFUSALS = {
+    'UPDATE_INCOMPATIBLE': 'O celular tem um Callas OS com outra assinatura. Apague o aplicativo dele e tente de novo.',
+    'VERSION_DOWNGRADE': 'O celular já tem uma versão mais nova do Callas OS.',
+    'INSUFFICIENT_STORAGE': 'Falta espaço no celular.',
+    'OLDER_SDK': 'Este Android é antigo demais. O aplicativo precisa do Android 8 ou mais novo.',
+    'USER_RESTRICTED': 'O celular recusou a instalação. Desligue o Bloqueador automático dele, em Segurança e privacidade, e tente de novo.',
+    'VERIFICATION': 'A proteção do celular recusou o aplicativo. Desligue o Bloqueador automático, em Segurança e privacidade, e tente de novo.',
+    'ABORTED': 'A instalação foi recusada no celular. Tente de novo e aceite a pergunta que aparecer nele.',
+}
+
+
+def install_by_cable():
+    program, before = adb_program(), adb_running()
+    try:
+        serial, model = cable_phone(program)
+        with tempfile.TemporaryDirectory(prefix='callas-os-') as scratch:
+            package = Path(scratch) / 'callas-os.apk'
+            try:
+                download(APP_URL, package)
+            except OSError as error:
+                raise RuntimeError('Não consegui baixar o aplicativo. Confira a internet e tente de novo.') from error
+            code, text = adb(program, '-s', serial, 'install', '-r', str(package), wait=180)
+        if code or 'Success' not in text:
+            reason = re.search(r'INSTALL_[A-Z_]+', text)
+            raise RuntimeError(next((words for name, words in REFUSALS.items() if reason and name in reason[0]),
+                                    'O celular não aceitou a instalação' + (f' ({reason[0]}).' if reason else '. Confira o cabo e tente de novo.')))
+        adb(program, '-s', serial, 'shell', 'am', 'start', '-n', APP_NAME + '/.Principal')  # opens it, ready to read the code
+        return model
+    finally:
+        if not before:
+            adb(program, 'kill-server')
+
+
 # --- What the Central asks ---------------------------------------------------
 
 def running():
@@ -1297,6 +1426,8 @@ def main(arguments):
             print(json.dumps(state(), ensure_ascii=False))
         case ['--aplicativo']:
             print(json.dumps({'endereco': APP_URL, 'desenho': qr(APP_URL)}))
+        case ['--instalar-pelo-cabo']:
+            print(json.dumps({'celular': install_by_cable()}, ensure_ascii=False))
         case ['--ativar']:
             enable()
         case ['--desativar']:

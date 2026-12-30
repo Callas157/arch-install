@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.11 — 2026-12-29
+
+- **Aplicativo do celular pelo cabo USB**: em Monitores e janelas, Celular, a própria Central baixa o Callas OS e instala no Android, sem os avisos de baixar pelo navegador. O passo a passo do modo desenvolvedor e da Depuração USB está ao lado do botão. O QR Code continua.
+- **Ligar o PC pela Alexa, com os passos certos**: o serviço indicado antes foi encerrado. Agora a Central ensina com o RemoteRelay, grátis para um computador e sem instalar nada nele.
+
 ## 4.2.10 — 2026-12-29
 
 - **Ultron se atualiza sozinho**: ao abrir, ele instala a versão nova que veio com a Central e continua de onde estava, com as chaves, a memória e as vozes. Se já estiver aberto, mostra o botão Atualizar e reabrir.

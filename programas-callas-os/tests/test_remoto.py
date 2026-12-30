@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,6 +112,68 @@ class ServiceTests(unittest.TestCase):
             return path.read_text().split('// Callas Cartão: what')[1].split('// Callas Cartão: end.')[0]
         self.assertEqual(drawing(ROOT / 'temas/sddm/Main.qml'), drawing(ROOT / 'atualizador/callas-appearance.py'))
         self.assertIn('Qt.darker(root.surface', drawing(ROOT / 'temas/sddm/Main.qml'))  # the colour is of the theme
+
+    def cable(self, devices, install='Success', code=0, running=False):
+        """Installs through an adb that answers what the test says; returns the outcome and what was asked of it."""
+        asked = []
+
+        def adb(_program, *arguments, wait=20):
+            asked.append(arguments)
+            if arguments[0] == 'devices':
+                return 0, 'List of devices attached\n' + (devices.pop(0) if len(devices) > 1 else devices[0]) + '\n'
+            return (code, install) if 'install' in arguments else (0, '')
+        with patch.object(self.x, 'adb', adb), patch.object(self.x, 'adb_program', return_value='adb'), \
+                patch.object(self.x, 'adb_running', return_value=running), patch.object(self.x, 'download') as download, \
+                patch.object(self.x.time, 'sleep'), patch.object(self.x.time, 'monotonic', side_effect=iter(range(0, 9000, 4))), \
+                patch.object(self.x, 'samsung_on_the_cable', return_value=False):
+            try:
+                outcome = self.x.install_by_cable()
+            except RuntimeError as error:
+                outcome = str(error)
+        self.assertEqual(download.called, any('install' in line for line in asked))
+        return outcome, asked
+
+    def test_the_cable_installs_after_the_person_allows_on_the_phone(self):
+        ready = 'R58N device usb:1-4 product:a32 model:SM_A325M device:a32 transport_id:1'
+        outcome, asked = self.cable(['R58N unauthorized usb:1-4 transport_id:1', ready])
+        self.assertEqual(outcome, 'SM A325M')
+        self.assertIn(('-s', 'R58N', 'shell', 'am', 'start', '-n', 'io.github.callas157.remoto/.Principal'), asked)
+        self.assertEqual(asked[-1], ('kill-server',))
+        # Whoever already uses adb keeps it open.
+        self.assertNotIn(('kill-server',), self.cable([ready], running=True)[1])
+
+    def test_the_cable_says_what_to_do_when_it_does_not_install(self):
+        ready = 'R58N device usb:1-4 model:SM_A325M'
+        for devices, words in (('', 'Nenhum celular'), ('emulator-5554 device model:x', 'Nenhum celular'),
+                               ('192.168.0.9:5555 device product:a model:x', 'Nenhum celular'),
+                               ('R58N unauthorized usb:1-4', 'toque em Permitir'), ('R58N offline usb:1-4', 'não respondeu'),
+                               ('R58N no permissions (missing udev rules?); see [http://x] usb:1-4', 'espete de novo'),
+                               (ready + '\nR9 device usb:1-5', 'mais de um')):
+            with self.subTest(devices):
+                self.assertIn(words, self.cable([devices])[0])
+        for reason, words in (('INSTALL_FAILED_UPDATE_INCOMPATIBLE: x', 'outra assinatura'), ('INSTALL_FAILED_VERSION_DOWNGRADE', 'mais nova'),
+                              ('INSTALL_FAILED_USER_RESTRICTED: x', 'Bloqueador'), ('INSTALL_FAILED_VERIFICATION_FAILURE', 'Bloqueador'),
+                              ('INSTALL_FAILED_OUTRO', 'INSTALL_FAILED_OUTRO'), ('closed', 'Confira o cabo')):
+            with self.subTest(reason):
+                self.assertIn(words, self.cable([ready], 'Failure [' + reason + ']', 1)[0])
+
+    def test_adb_comes_whole_and_without_a_password(self):
+        source = self.home / 'adb.zip'
+        with zipfile.ZipFile(source, 'w') as archive:
+            archive.writestr('platform-tools/adb', '#!/bin/sh\necho adb\n'); archive.writestr('platform-tools/lib64/x.so', 'x')
+        digest = hashlib.sha1(source.read_bytes()).hexdigest()
+        with patch.object(self.x.shutil, 'which', return_value='/usr/bin/adb'):
+            self.assertEqual(self.x.adb_program(), '/usr/bin/adb')
+        with patch.object(self.x.shutil, 'which', return_value=None), patch.object(self.x.os, 'uname', return_value=Mock(machine='x86_64')), \
+                patch.object(self.x, 'ADB_URL', source.as_uri()):
+            with self.assertRaisesRegex(RuntimeError, 'diferente do original'):
+                self.x.adb_program()
+            self.assertFalse(self.x.ADB_FILES.exists())
+            with patch.object(self.x, 'ADB_SHA1', digest):
+                program = self.x.adb_program()
+            self.assertEqual(self.x.adb(program), (0, 'adb\n'))
+            self.assertEqual(self.x.adb_program(), program)  # the second time it does not download
+        self.assertEqual([path.name for path in self.x.FILES.iterdir()], [self.x.ADB_FILES.name])
 
     def test_the_program_of_the_repository_is_the_one_the_central_offers(self):
         manifest = (ROOT / 'remoto/android/AndroidManifest.xml').read_text()
@@ -219,6 +282,7 @@ class PageTests(unittest.TestCase):
             match command[1]:
                 case '--estado': callback(json.dumps(self.state))
                 case '--aplicativo' | '--parear': callback(drawing)
+                case '--instalar-pelo-cabo': callback('{"celular": "Galaxy A32"}')
                 case '--ativar': self.state.update(ativo=True, funcionando=True, rede=True); callback('Ativado.')
                 case '--ligar-pela-rede': self.state['liga'] = command[3] == 'sim'; callback('')
                 case '--desativar': self.state['ativo'] = False; callback('Desativado.')
@@ -253,6 +317,13 @@ class PageTests(unittest.TestCase):
         self.assertFalse(self.page.clock.isActive())
         texts = [label.text() for label in self.page.findChildren(gui.QLabel)]
         self.assertIn('Galaxy A32', texts); self.assertIn('Conectado agora', texts)
+
+    def test_the_cable_answers_beside_its_button(self):
+        self.page.power.click(); self.wait()
+        self.page.cable_button.click()
+        self.assertIn(('--instalar-pelo-cabo',), self.asked)
+        self.assertIn('Galaxy A32', self.page.cable_status.text()); self.assertFalse(self.page.cable_status.isHidden())
+        self.assertEqual(self.page.feedback.text(), '')
 
     def test_it_is_a_side_of_monitores_e_janelas(self):
         with patch.object(gui.NativeAppsDialog, 'refresh'):

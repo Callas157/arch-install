@@ -11,6 +11,11 @@
    desinstalar e instalar de novo.
 3. O aplicativo instalado mostra sozinho o botão de atualizar.
 
+## Instalar pelo cabo USB
+`--instalar-pelo-cabo` baixa o APK da `main` e instala com o `adb` do sistema. Sem ele, baixa o do Google na pasta da pessoa,
+conferido pelo SHA-1 que o próprio Google publica, sem senha. O acesso ao USB vem das regras do systemd (`ID_DEBUG_APPLIANCE`).
+Fecha no fim só o servidor do adb que ele abriu.
+
 ## Conversa entre os dois
 Ponto a ponto por QUIC (iroh), criptografado de ponta a ponta. Quando a rede não deixa ligar os dois direto, passa pelos
 retransmissores públicos da n0, que não leem o conteúdo e têm limite de velocidade. Não abre porta no roteador.
