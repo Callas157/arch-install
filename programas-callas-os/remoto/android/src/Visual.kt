@@ -70,10 +70,11 @@ class Fundo(contexto: Context) : FrameLayout(contexto) {
     }
 }
 
-enum class Traco { TECLADO, TECLAS, MONITOR, QUALIDADE, VOLTAR, MENOS, DIREITO, LIGAR, REINICIAR, DORMIR, MOSTRAR, AJUSTES }
+enum class Traco { TECLADO, TECLAS, MONITOR, QUALIDADE, VOLTAR, MENOS, DIREITO, LIGAR, REINICIAR, DORMIR, MOSTRAR, AJUSTES, ROLAR }
 
 /** Ícones de linha, no mesmo traço dos da Central. */
-class Icone(contexto: Context, private val traco: Traco, private val cor: Int = CLARO) : View(contexto) {
+class Icone(contexto: Context, private val traco: Traco, cor: Int = CLARO) : View(contexto) {
+    var cor = cor; set(nova) { field = nova; invalidate() }
     private val tinta = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
@@ -94,6 +95,7 @@ class Icone(contexto: Context, private val traco: Traco, private val cor: Int = 
             Traco.MENOS -> { linha(9f, 6f, 15f, 12f, 9f, 18f) }
             Traco.AJUSTES -> { linha(4f, 7f, 12f, 7f); linha(18f, 7f, 20f, 7f); tela.drawCircle(15f, 7f, 2.6f, tinta)
                 linha(4f, 17f, 6f, 17f); linha(12f, 17f, 20f, 17f); tela.drawCircle(9f, 17f, 2.6f, tinta) }
+            Traco.ROLAR -> { linha(12f, 3.5f, 12f, 20.5f); linha(7.5f, 8f, 12f, 3.5f, 16.5f, 8f); linha(7.5f, 16f, 12f, 20.5f, 16.5f, 16f) }
             Traco.MOSTRAR -> { linha(15f, 6f, 9f, 12f, 15f, 18f) }
             Traco.DIREITO -> { caixa(6f, 3f, 18f, 21f, 6f); linha(12f, 3f, 12f, 10f); linha(6f, 10f, 18f, 10f); tinta.style = Paint.Style.FILL
                 tela.drawCircle(15f, 6.8f, 1.5f, tinta); tinta.style = Paint.Style.STROKE }

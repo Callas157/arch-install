@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.2.17 — 2026-12-30
+
+- **Rolar a página pelo celular**: o aplicativo ganhou o botão Rolar, com duas setas. Ligado, um dedo rola qualquer página, conversa ou loja. Desligado, o dedo continua sendo o mouse, igual a antes.
+- **Rolagem com dois dedos mais natural**: a página acompanha os dedos e continua um pouco depois de soltar. Um toque segura.
+- **Gestos explicados**: Configurações do aplicativo mostra o que cada gesto faz e permite escolher a velocidade da rolagem.
+
 ## 4.2.16 — 2026-12-30
 
 - **Aplicativo do celular com aba de atualização**: quando sai versão nova, aparece um botão no canto do aplicativo e uma notificação no celular. O toque abre a aba que baixa, com a barra andando, e no fim mostra o botão Atualizar.

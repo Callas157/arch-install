@@ -16,10 +16,17 @@ class Opcoes(contexto: Context) {
     /** Cada versão nova vira uma notificação só. */
     var avisada: Int get() = guardado.getInt("avisada", 0); set(v) = guardado.edit().putInt("avisada", v).apply()
 
+    var rolagem: Int get() = guardado.getInt("rolagem", 1).coerceIn(0, 2); set(v) = guardado.edit().putInt("rolagem", v).apply()
+    /** A dica de como rolar aparece até a pessoa rolar a primeira vez. */
+    var rolou: Boolean get() = guardado.getBoolean("rolou", false); set(v) = guardado.edit().putBoolean("rolou", v).apply()
+
     /** O último monitor visto. */
     var monitor: String get() = guardado.getString("monitor", "")!!; set(v) = guardado.edit().putString("monitor", v).apply()
 
     val passo get() = floatArrayOf(.65f, 1f, 1.5f)[velocidade]
+
+    /** 1 é a página grudada no dedo. */
+    val giro get() = floatArrayOf(1f, 1.7f, 3f)[rolagem]
 
     companion object {
         val QUALIDADES = arrayOf("Automática", "Alta (1080p)", "Média (720p)", "Econômica (540p)", "Mínima, para sinal fraco")

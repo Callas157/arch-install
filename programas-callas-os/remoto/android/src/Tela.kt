@@ -22,7 +22,9 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
@@ -35,6 +37,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.OverScroller
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
@@ -50,6 +53,8 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
     private lateinit var teclas: HorizontalScrollView
     private lateinit var aviso: TextView
     private lateinit var voltar: View
+    private lateinit var rolar: Icone
+    private lateinit var dica: TextView
     private lateinit var monitores: LinearLayout             // um botão para cada monitor do computador
     private lateinit var ladoMonitores: View
     private val presas = LinkedHashMap<String, TextView>()   // Ctrl, Alt… esperando a próxima tecla
@@ -85,6 +90,7 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
         opcao(Traco.VOLTAR, "Sair da tela") { finish() }
         opcao(Traco.TECLADO, "Teclado") { toque.teclado() }
         opcao(Traco.TECLAS, "Teclas do computador") { teclas.visibility = if (teclas.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
+        rolar = opcao(Traco.ROLAR, "Rolar com um dedo") { ligarRolar(!toque.rolando) }
         opcao(Traco.DIREITO, "Botão direito") { toque.clicar(2) }
         opcao(Traco.QUALIDADE, "Qualidade da imagem") { escolherQualidade() }
         opcao(Traco.MENOS, "Esconder a barra") { mostrarBarra(false) }
@@ -99,6 +105,11 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
         area.addView(ladoMonitores, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dp(8) })
         area.addView(voltar, FrameLayout.LayoutParams(dp(30), dp(56), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(4) })
         area.addView(teclas, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = dp(6); rightMargin = dp(66); leftMargin = dp(8) })
+        dica = texto("Para rolar a página, deslize com dois dedos. Com um dedo só, ligue o botão das duas setas, ao lado.", 14, CLARO).apply {
+            gravity = Gravity.CENTER; background = fundo(0xE60E141B.toInt(), BORDA, 12); setPadding(dp(14), dp(9), dp(14), dp(9)); visibility = View.GONE
+            setOnClickListener { visibility = View.GONE }
+        }
+        area.addView(dica, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10); leftMargin = dp(66); rightMargin = dp(66) })
         raiz.addView(area, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         margens(raiz, true) { aberto -> toque.escrevendo = aberto; toque.arrumar() }
         setContentView(raiz)
@@ -110,6 +121,17 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
         mostrarMonitores()
         if (!sim) teclas.visibility = View.GONE
     }
+
+    /** Ligado, um dedo rola a página. Desligado, um dedo é o mouse, como sempre. */
+    private fun ligarRolar(sim: Boolean) {
+        toque.rolando = sim
+        rolar.background = fundo(if (sim) AZUL else 0, 0, 10); rolar.cor = if (sim) 0xFF031419.toInt() else CLARO
+        rolar.contentDescription = if (sim) "Voltar a mover o mouse com um dedo" else "Rolar com um dedo"
+        if (Build.VERSION.SDK_INT >= 26) rolar.tooltipText = rolar.contentDescription
+        dica.visibility = View.GONE
+    }
+
+    fun rolou() { if (dica.visibility == View.VISIBLE) dica.visibility = View.GONE; Opcoes(this).run { if (!rolou) rolou = true } }
 
     private fun fazerTeclas() = LinearLayout(this).apply {
         val nomes = listOf("Esc" to "esc", "Tab" to "tab", "Ctrl" to "ctrl", "Alt" to "alt", "Shift" to "shift", "Super" to "super",
@@ -242,7 +264,13 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
         }
     }
 
-    private fun apareceu() { if (aviso.visibility == View.VISIBLE) aviso.post { aviso.visibility = View.GONE } }
+    private fun apareceu() { if (aviso.visibility == View.VISIBLE) aviso.post { aviso.visibility = View.GONE; ensinar() } }
+
+    private var ensinou = false
+    private fun ensinar() {
+        if (ensinou || Opcoes(this).rolou) return
+        ensinou = true; dica.visibility = View.VISIBLE; dica.postDelayed({ dica.visibility = View.GONE }, 12_000)
+    }
 
     override fun onSurfaceTextureAvailable(textura: SurfaceTexture, largura: Int, altura: Int) { superficie = Surface(textura); mudou() }
     override fun onSurfaceTextureSizeChanged(textura: SurfaceTexture, largura: Int, altura: Int) {}
@@ -258,6 +286,7 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
     private val pequeno = dona.dp(9).toFloat()
     private val vibrar = Opcoes(dona).vibrar
     private val velocidade = Opcoes(dona).passo
+    private val giro = Opcoes(dona).giro
     private var larguraPc = 1920f
     private var alturaPc = 1080f
     private var escala = 1f
@@ -332,6 +361,8 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
     private var abertura = 0f; private var instante = 0L; private var ultimoToque = 0L
     private var dedos = 0; private var andou = false; private var arrastando = false; private var segurou = false
     private var modo = 0                     // com dois dedos: 1 rola, 2 aproxima
+    var rolando = false                      // o botão Rolar: um dedo rola em vez de mover o mouse
+        set(sim) { field = sim; pararEmbalo() }
     private val segurar = Runnable { if (!andou && dedos == 1) { segurou = true; clicar(2) } }
 
     private fun meioX(e: MotionEvent) = (0 until e.pointerCount).sumOf { e.getX(it).toDouble() }.toFloat() / e.pointerCount
@@ -339,8 +370,11 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
     private fun distancia(e: MotionEvent) = if (e.pointerCount < 2) 0f else hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        rapidez.addMovement(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                freou = pararEmbalo()        // encostar o dedo segura a página; esse toque não clica
+                rapidez.clear(); embaloX = 0f; embaloY = 0f; deitado = false
                 dedos = 1; andou = false; segurou = false; arrastando = false; modo = 0; instante = e.eventTime
                 inicioX = e.x; inicioY = e.y; antesX = e.x; antesY = e.y
                 relogio.postDelayed(segurar, 480)
@@ -351,10 +385,14 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
                 inicioX = meioX(e); inicioY = meioY(e); antesX = inicioX; antesY = inicioY; abertura = distancia(e)
             }
             MotionEvent.ACTION_MOVE -> if (e.pointerCount >= 2) doisDedos(e) else if (dedos == 1 && !segurou) umDedo(e)
-            MotionEvent.ACTION_POINTER_UP -> { antesX = meioX(e); antesY = meioY(e) }
+            MotionEvent.ACTION_POINTER_UP -> { antesX = meioX(e); antesY = meioY(e); if (modo == 1) medirEmbalo(e) }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 relogio.removeCallbacks(segurar)
-                val rapido = e.eventTime - instante < 300 && !andou && !segurou && e.actionMasked == MotionEvent.ACTION_UP
+                if (modo == 1 && e.actionMasked == MotionEvent.ACTION_UP) {
+                    if (dedos == 1) medirEmbalo(e)
+                    if (e.eventTime - soltou < 150) embalar()
+                }
+                val rapido = !freou && e.eventTime - instante < 300 && !andou && !segurou && e.actionMasked == MotionEvent.ACTION_UP
                 if (arrastando) apertar(1, false)
                 else if (rapido && dedos == 1) { clicar(1); ultimoToque = e.eventTime }
                 else if (rapido && dedos == 2 && modo == 0) clicar(2)
@@ -369,11 +407,13 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
             if (hypot(e.x - inicioX, e.y - inicioY) < pequeno) return
             andou = true
             relogio.removeCallbacks(segurar)
+            if (rolando) { comecarRolar(e.x, e.y); return }
             // Toque e, em seguida, deslize: arrasta, como no touchpad.
             if (instante - ultimoToque < 260) { arrastando = true; apertar(1, true) }
             antesX = e.x; antesY = e.y
             return
         }
+        if (modo == 1) { rolarAte(e.x, e.y); return }
         val dx = e.x - antesX; val dy = e.y - antesY
         antesX = e.x; antesY = e.y
         val passo = hypot(dx, dy) / resources.displayMetrics.density
@@ -386,20 +426,71 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
     private fun doisDedos(e: MotionEvent) {
         val cx = meioX(e); val cy = meioY(e); val agora = distancia(e)
         if (modo == 0) {
-            if (abs(agora - abertura) > pequeno * 2.4f) modo = 2
-            else if (hypot(cx - inicioX, cy - inicioY) > pequeno) modo = 1
+            val abriu = abs(agora - abertura); val foi = hypot(cx - inicioX, cy - inicioY)
+            // Quem desliza os dois dedos também os afasta um pouco: vale o movimento maior.
+            if (abriu > pequeno * 2.4f && abriu > foi) modo = 2
+            else if (foi > pequeno && foi > abriu * .6f) { comecarRolar(cx, cy); andou = true; return }
             else return
             andou = true; antesX = cx; antesY = cy; abertura = agora
         }
-        if (modo == 1) {
-            val densidade = resources.displayMetrics.density
-            Ligacao.dizer("roda", "x" to (antesX - cx) / densidade * .9, "y" to (antesY - cy) / densidade * .9)
-        } else {
-            zoom = (zoom * agora / abertura.coerceAtLeast(1f)).coerceIn(1f, 6f); abertura = agora
-            arrumar()
-        }
+        if (modo == 1) { rolarAte(cx, cy); return }
+        zoom = (zoom * agora / abertura.coerceAtLeast(1f)).coerceIn(1f, 6f); abertura = agora
+        arrumar()
         antesX = cx; antesY = cy
     }
+
+    // --- Rolar: a roda do mouse, onde o ponteiro está ---
+
+    private val rapidez = VelocityTracker.obtain()
+    private val embalo = OverScroller(dona)
+    private var embaloX = 0f; private var embaloY = 0f; private var soltou = 0L; private var freou = false
+    private var deitado = false              // rola de lado; senão, só para cima e para baixo
+    private var faltaX = 0f; private var faltaY = 0f; private var rodaMarcada = false
+    private val envioRoda = Runnable {
+        rodaMarcada = false
+        // Um passo da roda anda 12 pontos da página para cada unidade: assim ela acompanha o dedo, com ou sem zoom.
+        val unidade = giro / escala / 12f
+        Ligacao.dizer("roda", "x" to (faltaX * unidade).toDouble(), "y" to (faltaY * unidade).toDouble()); faltaX = 0f; faltaY = 0f
+    }
+
+    private fun rodar(dx: Float, dy: Float) {
+        if (deitado) faltaX += dx else faltaY += dy
+        if (!rodaMarcada) { rodaMarcada = true; relogio.postDelayed(envioRoda, 12) }
+    }
+
+    private fun comecarRolar(cx: Float, cy: Float) {
+        modo = 1; deitado = abs(cx - inicioX) > abs(cy - inicioY) * 1.5f
+        antesX = cx; antesY = cy
+        dona.rolou()
+    }
+
+    private fun rolarAte(cx: Float, cy: Float) { rodar(antesX - cx, antesY - cy); antesX = cx; antesY = cy }
+
+    private fun medirEmbalo(e: MotionEvent) {
+        rapidez.computeCurrentVelocity(1000, ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat())
+        embaloX = 0f; embaloY = 0f; soltou = e.eventTime
+        for (i in 0 until e.pointerCount) { embaloX += rapidez.getXVelocity(e.getPointerId(i)) / e.pointerCount; embaloY += rapidez.getYVelocity(e.getPointerId(i)) / e.pointerCount }
+    }
+
+    private var andouX = 0; private var andouY = 0
+    private val continuar = object : Runnable {
+        override fun run() {
+            if (!embalo.computeScrollOffset()) return
+            rodar((embalo.currX - andouX).toFloat(), (embalo.currY - andouY).toFloat()); andouX = embalo.currX; andouY = embalo.currY
+            postOnAnimation(this)
+        }
+    }
+
+    private fun embalar() {
+        if (abs(if (deitado) embaloX else embaloY) < ViewConfiguration.get(context).scaledMinimumFlingVelocity * 2) return
+        andouX = 0; andouY = 0
+        embalo.fling(0, 0, -embaloX.toInt(), -embaloY.toInt(), -LONGE, LONGE, -LONGE, LONGE)
+        postOnAnimation(continuar)
+    }
+
+    private fun pararEmbalo(): Boolean { val andava = !embalo.isFinished; embalo.forceFinished(true); removeCallbacks(continuar); return andava }
+
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); pararEmbalo() }
 
     // --- Mouse e teclado ligados no celular ---
 
@@ -447,6 +538,7 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
     }
 
     companion object {
+        private const val LONGE = 200_000
         val TECLAS = mapOf(KeyEvent.KEYCODE_DEL to "apagar", KeyEvent.KEYCODE_ENTER to "enter", KeyEvent.KEYCODE_NUMPAD_ENTER to "enter", KeyEvent.KEYCODE_TAB to "tab",
             KeyEvent.KEYCODE_FORWARD_DEL to "delete", KeyEvent.KEYCODE_ESCAPE to "esc", KeyEvent.KEYCODE_DPAD_LEFT to "esquerda", KeyEvent.KEYCODE_DPAD_RIGHT to "direita",
             KeyEvent.KEYCODE_DPAD_UP to "cima", KeyEvent.KEYCODE_DPAD_DOWN to "baixo", KeyEvent.KEYCODE_MOVE_HOME to "home", KeyEvent.KEYCODE_MOVE_END to "end",

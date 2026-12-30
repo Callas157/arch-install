@@ -45,7 +45,13 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
         lista.cartao("Controle") {
             escolha("Qualidade da imagem", Opcoes.QUALIDADES, { opcoes.qualidade + 1 }) { opcoes.qualidade = it - 1 }
             escolha("Velocidade do ponteiro", Opcoes.VELOCIDADES, { opcoes.velocidade }) { opcoes.velocidade = it }
+            escolha("Velocidade da rolagem", Opcoes.VELOCIDADES, { opcoes.rolagem }) { opcoes.rolagem = it }
             chave("Vibrar ao clicar", "", opcoes.vibrar) { opcoes.vibrar = it }
+        }
+        lista.cartao("Gestos na tela do computador") {
+            for ((gesto, faz) in listOf("Deslizar um dedo" to "move o mouse", "Tocar" to "clica", "Segurar" to "botão direito",
+                    "Tocar e deslizar" to "arrasta", "Deslizar dois dedos" to "rola a página", "Abrir dois dedos" to "aproxima a imagem")) linha(gesto, faz)
+            addView(texto("Para rolar com um dedo só, ligue o botão Rolar, com as duas setas, na barra ao lado da tela.", 13, CINZA), margem(10))
         }
         lista.cartao("Computador") {
             computador = linha("Pareado com", "")
