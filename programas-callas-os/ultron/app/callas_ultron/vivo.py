@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import aprender, cerebro, ferramentas, ias, som
+from . import aprender, automatico, cerebro, ferramentas, ias, som
 
 log = logging.getLogger('ultron.callas')
 brain, desktop = cerebro.brain, cerebro.desktop
@@ -392,6 +392,8 @@ class Live:
     def _finish(self):
         self._speak(True)
         heard, said = self.heard.strip(), self.said.strip()
+        if heard and automatico.active() and automatico.orders_stop(heard):
+            automatico.stop()  # mesmo que a IA não chame a ferramenta
         if heard and (said or self.acted):
             self.app.learn_about(heard)
             if not self.closing:

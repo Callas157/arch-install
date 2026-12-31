@@ -30,7 +30,7 @@ from ultron import ultron_voice, voice_id  # noqa: E402
 from ultron import ultron_desktop as desktop  # noqa: E402
 from ultron.server import assistant_tools, ultron_brain as brain  # noqa: E402
 
-from . import audio, ferramentas, ias, local, microfone  # noqa: E402
+from . import audio, automatico, ferramentas, ias, local, microfone  # noqa: E402
 
 ultron_voice.is_hindi = lambda text: False  # "se" e "ne" também são palavras do hindi em letras latinas
 
@@ -296,6 +296,8 @@ def ask(history, conversation='callas'):
     request = next((str(item['content']) for item in reversed(history) if item['role'] == 'user'), '')
     _FIXING['pedido'] = request
     ferramentas.ASKED[:] = [str(item['content'])[:500] for item in history if item['role'] == 'user'][-2:]
+    if automatico.active() and automatico.orders_stop(request):
+        automatico.stop()
     waiting = brain._DRAFTS.get(conversation, {}).get('action') in ('comando', 'corrigir')
     _FIXING['on'] = bool(_PROBLEM.search(request)) or waiting and _FIXING['on']
     # Um arquivo enviado vai como contexto ao lado do pedido: aí a conversa já não é simples.

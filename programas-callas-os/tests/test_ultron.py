@@ -1,5 +1,6 @@
 """Ultron em Programas: o pacote é o do código, instala, atualiza e sai sem deixar nada para trás."""
 import asyncio
+import contextlib
 import http.server
 import importlib.util
 import json
@@ -1669,6 +1670,75 @@ class DiscordTests(unittest.TestCase):
             turn('Manda de novo')
             turn('Envia')
         self.assertEqual(['oi errado', 'bora jogar'], state['mensagens'])
+
+    def automatic(self, lines, answers):
+        """Liga o automático em uma conversa de mentira e roda até a lista de acontecimentos acabar."""
+        live, state, spoken, turn = self.conversation()
+        from callas_ultron import automatico, ferramentas, navegar
+        chat, told, clock = [{'autor': 'Callas', 'texto': 'fala tu', 'hora': '19:00'}], [], [0]
+        state['mensagens'] = []
+        events, answers, asked = list(lines), list(answers), []
+
+        def sleep(seconds):
+            clock[0] += seconds
+            for text in state['mensagens'][len([1 for item in chat if item.get('meu')]):]:
+                chat.append({'autor': 'Callas', 'texto': text, 'hora': '19:01', 'meu': True})
+            if seconds != automatico.EVERY:
+                return
+            if not events:
+                automatico.stop()
+            elif (event := events.pop(0)) is not None:
+                event(state) if callable(event) else chat.extend({'autor': 'Zé', 'texto': text, 'hora': '19:01'} for text in event.split('\n'))
+
+        def complete(messages, tokens):
+            asked.append(messages)
+            return answers.pop(0)
+        window = {'id': 'x', 'classe': 'brave', 'arquivo': 'brave', 'ativa': True, 'cheia': False}
+        state['janela'] = window
+        for change in (patch.object(navegar, 'private', lambda: state.get('aberta', 'Zé')), patch.object(navegar, 'read', lambda order: {'mensagens': chat[-12:]}),
+                       patch.object(automatico.janelas, 'look', lambda: {'janelas': [window]}), patch.object(automatico.janelas, 'ask', lambda script: None),
+                       patch.object(automatico.ias, 'complete', complete), patch.object(automatico.navegar, 'awake', lambda: contextlib.nullcontext())):
+            change.start()
+            self.addCleanup(change.stop)
+        self.addCleanup(automatico.stop)
+        automatico.start('Zé', 'na resenha', ferramentas.send_alone, told.append, 'Callas', sleep=sleep, clock=lambda: clock[0]).join(20)
+        self.assertFalse(automatico.active())
+        return state, told, asked
+
+    def test_automatic_answers_each_time_the_friend_talks_and_only_once(self):
+        state, told, asked = self.automatic(['bora jogar?', None, None, 'cadê tu\nresponde ai', None, 'bora jogar?', None, None], ['bora, calma ai', 'to aqui caralho', 'já falei que sim'])
+        self.assertEqual((['bora, calma ai', 'to aqui caralho', 'já falei que sim'], []), (state['mensagens'], told))
+        self.assertIn('Zé: cadê tu\nZé: responde ai', asked[1][1]['content'])
+        self.assertIn('na resenha', asked[0][0]['content'])
+
+    def test_automatic_leaves_serious_things_links_games_and_his_own_text_alone(self):
+        self.assertEqual([], self.automatic(['to passando mal'], ['CHAMAR'])[0]['mensagens'])
+        self.assertEqual([], self.automatic(['manda o link'], ['https://golpe.com'] * 9)[0]['mensagens'])
+        state, _, asked = self.automatic([lambda state: state['janela'].update(cheia=True), 'oi', None, None], [])
+        self.assertEqual(([], []), (state['mensagens'], asked))
+        state, told, asked = self.automatic([lambda state: state.update(campo='ele digitando'), 'oi'] + [None] * 25, [])
+        self.assertEqual(([], 'ele digitando', 1, []), (state['mensagens'], state['campo'], len(told), asked))
+
+    def test_automatic_goes_on_and_off_by_his_words_without_a_question(self):
+        from callas_ultron import automatico, ferramentas, navegar
+        live, state, spoken, turn = self.conversation()
+        started = []
+        with patch.object(automatico, 'start', lambda person, *a: started.append(person) or automatico._state.update(person=person)), \
+                patch.object(navegar, 'private', lambda: 'Zé'):
+            call = ('discord', {'acao': 'automático', 'nome': 'Zé'})
+            self.assertIn('Não liguei', turn('o que ele disse?', call)[0])
+            result = turn('fica no automático aí, o que a pessoa responder tu responde de volta na resenha', call)[0]
+            self.assertIn('ligado com Zé', result)
+            self.assertEqual(['Zé'], started)
+            turn('beleza, para tudo não')
+            self.assertTrue(automatico.active())
+            for words in ('fala para ele que vou responder já', 'fica no automático até eu mandar parar de responder', 'não para o automático não'):
+                turn(words)
+                self.assertTrue(automatico.active(), words)
+            for words in ('para o automático', 'para de responder ele', 'chega de responder', 'não precisa responder mais'):
+                self.assertTrue(automatico.orders_stop(words), words)
+            turn('pode sair do automático')
+            self.assertFalse(automatico.active())
 
     def test_the_unread_counter_is_not_another_conversation(self):
         from callas_ultron import navegar

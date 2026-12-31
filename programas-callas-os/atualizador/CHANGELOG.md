@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.3.24 — 2026-12-31
+
+- **Ultron no automático no Discord**: diga "fica no automático" em uma conversa privada e ele responde sozinho, na resenha, tudo o que a pessoa mandar, sem pedir confirmação. Para desligar, diga "para o automático".
+
 ## 4.3.23 — 2026-12-31
 
 - **Uma pergunta e um sim**: o Ultron escreve no Discord, pergunta uma vez, e o seu "pode" aperta Enter na hora, sem esperar a inteligência responder.

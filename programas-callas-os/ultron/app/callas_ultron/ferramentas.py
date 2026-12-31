@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -18,7 +19,7 @@ from urllib.parse import quote_plus
 import httpx
 from ultron.server import assistant_tools, pc_control
 
-from . import acessivel, arquivo, central, navegar, CONFIG, FOLDER, VOICES, audio, controle, copia, ias, janelas, local, notas, programar, sistema, som
+from . import acessivel, arquivo, automatico, central, navegar, CONFIG, FOLDER, VOICES, audio, controle, copia, ias, janelas, local, notas, programar, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida-nuvem'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
@@ -81,12 +82,12 @@ TOOLS = [
           'alvo': 'string', 'texto': 'string', 'teclas': 'string', 'monitor': 'integer'}, ['acao']),
     tool('discord', 'Anda pelo Discord da pessoa pelo NOME, quando ela pede: ir a um servidor, abrir um chat de texto, entrar em uma call (canal de voz), '
          'abrir a conversa com alguém, sair da call, listar os servidores, as calls ou os chats, ou escrever uma mensagem (ela confirma antes de enviar). Usa o teclado e o mouse da pessoa. O Discord não bloqueia nada: se algo falhar, diga o motivo que a ferramenta deu, sem inventar outro. É o certo para tudo '
-         'do Discord; não use mouse_e_teclado para isso. nome: do servidor, canal ou pessoa. servidor: quando ela disser em qual servidor está o chat ou a '
+         'do Discord; não use mouse_e_teclado para isso. Se ela pedir para você ficar no automático, responder sozinho ou conversar com alguém por ela: acao automático (nome: com quem, vazio é a conversa aberta; texto: o jeito que ela pediu), sem perguntar nada; daí as respostas saem sozinhas. Para desligar, parar automático. nome: do servidor, canal ou pessoa. servidor: quando ela disser em qual servidor está o chat ou a '
          'call. Em nome e servidor mande só o nome, curto, como está escrito ("Callzinha", "Call SUB", "Casa do Neto"), sem "primeira" nem "de 10 pessoas". '
          'texto: a mensagem a enviar no chat ou para a pessoa. ler mensagens: lê a conversa privada (nome: com quem; vazio é a que está aberta); para responder, acao pessoa com texto. Texto ainda não enviado que ela quer mudar: acao pessoa com o texto novo inteiro (o rascunho é trocado) '
          'ou apagar rascunho (também quando ela recusar o envio). Se ela disser que pode enviar, acao enviar, sem escrever de novo. Mudar ou completar o que ainda não foi enviado é acao pessoa, nunca editar última. Para responder a uma mensagem específica (o Responder do Discord), acao responder com texto, e em responder_a o autor ou um trecho dela (vazio é a última). O que escrever vai SEMPRE em texto. Mensagem JÁ enviada: editar última (texto: como deve ficar, inteiro) ou apagar última. Mensagem no privado é acao pessoa, com o nome de usuário ou o apelido que ela disser. Se ela pedir "alguma call" sem dizer qual, use listar calls e pergunte. Nunca diga '
          'que fez, que vai fazer ou que o Discord falhou sem ter chamado esta ferramenta agora.',
-         {'acao': choice('servidor', 'chat', 'call', 'pessoa', 'sair da call', 'listar servidores', 'listar calls', 'listar chats', 'ler mensagens', 'ler rascunho', 'apagar rascunho', 'responder', 'enviar', 'editar última', 'apagar última'), 'nome': 'string', 'servidor': 'string', 'texto': 'string', 'responder_a': 'string'},
+         {'acao': choice('servidor', 'chat', 'call', 'pessoa', 'sair da call', 'listar servidores', 'listar calls', 'listar chats', 'ler mensagens', 'ler rascunho', 'apagar rascunho', 'responder', 'enviar', 'editar última', 'apagar última', 'automático', 'parar automático'), 'nome': 'string', 'servidor': 'string', 'texto': 'string', 'responder_a': 'string'},
          ['acao']),
     tool('gerar_audio', 'Cria um ARQUIVO de áudio com uma voz falando um texto, quando a pessoa pede um áudio. Você escreve o texto inteiro em texto; para a '
          'duração pedida use umas 2,5 palavras por segundo (20 segundos são umas 50 palavras). voz: o nome de uma voz aprendida, "ultron" para a sua voz '
@@ -843,7 +844,15 @@ def read_messages(name, stopped, asked):
             f'palavras o que {person} disse por último. {lines}')
 
 
+HANDS = threading.RLock()  # um pedido e o modo automático não escrevem ao mesmo tempo
+
+
 def use_discord(arguments):
+    with HANDS:
+        return _use_discord_awake(arguments)
+
+
+def _use_discord_awake(arguments):
     try:
         with navegar.awake():  # uma vez só para o pedido inteiro
             return _use_discord(arguments)
@@ -865,6 +874,11 @@ def _use_discord(arguments):
         action = 'enviar'
     if action in ('pessoa', 'chat') and message and just_sent(message) and not re.search(r'de novo|outra vez|novamente|repet|mais uma', asked, re.I):
         return 'Essa mensagem JÁ FOI ENVIADA agora há pouco. Não escrevi de novo. Não pergunte mais sobre ela.'
+    if action == 'parar automático':
+        person = automatico.stop()
+        return f'Parei. Não respondo mais {person} sozinho.' if person else 'O automático já estava desligado.'
+    if action == 'automático' and ASKED and not any(automatico.ASK.search(words) for words in ASKED[-2:]):
+        return 'Só ligo o automático quando a pessoa pedir com as palavras dela. Não liguei.'
     stopped = lambda: bool(asked) and _count['stopped'] == asked  # noqa: E731
     open_app = lambda: run('abrir_programa', {'nome': 'Discord'}, asked)  # noqa: E731
     try:
@@ -888,6 +902,8 @@ def _use_discord(arguments):
             action, name = 'pessoa' if navegar.private() else 'chat', navegar.private() or name
         if action == 'pessoa' and not name:
             name = navegar.private()
+        if action == 'automático':
+            return go_automatic(name, message, stopped)
         if action == 'ler mensagens':
             return read_messages(name, stopped, asked)
         if action == 'responder':
@@ -932,6 +948,60 @@ def _use_discord(arguments):
                        {'acao': 'tecla', 'teclas': 'enter', 'janela': 'discord', 'titulo': where, **written})
     except RuntimeError as error:
         return str(error)
+
+
+def go_automatic(name, manner, stopped):
+    from .chamada import owner
+    if name and not navegar.go('pessoa', name, '', stopped)[1]:
+        return 'Não consegui confirmar que abri essa conversa, então não liguei o automático.'
+    person = navegar.private()
+    if not person:
+        return 'O automático funciona em uma conversa privada. Pergunte com quem é.'
+
+    def tell(text):
+        app.tell_later(text)
+    automatico.start(person, manner, send_alone, tell, owner())
+    return (f'Automático ligado com {person}. Vou responder sozinho enquanto essa conversa estiver aberta no Discord, até a pessoa mandar parar. '
+            'Diga isso em uma frase curta e não pergunte nada.')
+
+
+def send_alone(person, text):
+    """Uma resposta do modo automático: escreve, envia e devolve a janela que a pessoa usava. '' quando saiu; senão, o motivo."""
+    from . import cerebro
+    with HANDS:
+        if not automatico.active():
+            return 'Parei.'
+        if _SECRET.search(text) or assistant_tools.looks_secret(text) or re.search(r'https?://|www[.]', text, re.I):
+            return 'A resposta tinha algo que eu não mando sozinho.'
+        text = cerebro.brain.redact(text)
+        blocked, front = automatico.busy()
+        if blocked:
+            return 'Há um programa em tela cheia.'
+        try:
+            with navegar.awake():
+                if navegar.private() != person:
+                    return 'A conversa mudou.'
+                if navegar.written() != '':
+                    return 'O campo tem um texto seu.'  # inclui a mensagem que espera o sim: não se mexe
+                controle._open()
+                navegar.focus(lambda: None, lambda: False)
+                write_draft(text, lambda: False)
+                if navegar.private() != person or not navegar.in_front() or not _same(navegar.written(), text):
+                    return 'O campo mudou enquanto eu escrevia.'  # a pessoa digitou junto: não vai nada
+                sent = press_send(text)
+                if sent is False:
+                    return 'O Discord não enviou.'
+                SENT.update(at=time.monotonic(), texto=text)
+                set_draft('')
+                if app:
+                    app.emit('lembrete', f'Respondi {person}: {text}')
+                return ''
+        except RuntimeError as error:
+            return str(error)
+        finally:
+            if front and not navegar._is_it(front):
+                with contextlib.suppress(RuntimeError, OSError):
+                    janelas.ask(janelas.ACT % json.dumps([{'id': front['id'], 'acao': 'mostrar'}]) + janelas.LIST + janelas.SEND)
 
 
 def write_here(message):
@@ -1010,7 +1080,7 @@ def use_controls(arguments, approved=False):
                 said = navegar.read({'tipo': 'mensagens'}).get('mensagens') or []
                 if not any(item.get('resposta') and _same(item['texto'], arguments['texto']) for item in said[-4:]):
                     return 'Enviei, mas não consegui confirmar que saiu como resposta àquela mensagem. Confira no Discord.'
-        if app and (person := navegar.private()):
+        if app and (person := navegar.private()) and not automatico.active():
             navegar.watch(person, lambda text: app.tell_later(f'{person} respondeu: {text}. Quer que eu responda?'))
             return 'Enviei.'
         return 'Enviei.'
@@ -1450,7 +1520,8 @@ def execute(action, arguments):
         case 'discord_mensagem':
             return change_message(arguments)
         case 'controle':
-            return use_controls(arguments, approved=True)
+            with HANDS:
+                return use_controls(arguments, approved=True)
         case 'desfazer':
             return sistema.undo(arguments)
         case 'desfazer_projeto':
