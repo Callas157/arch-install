@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.3.4 — 2026-12-31
+
+- **Voz copiada mais rápida no Ultron**: a conversa ao vivo continua ligada com ela, e ela fala no ritmo de conversa. Diga Fala mais rápido ou Fala mais devagar para ajustar.
+- **Áudio em arquivo**: peça um áudio de tantos segundos com uma voz e ele salva em Downloads ou na pasta que você disser.
+
 ## 4.3.3 — 2026-12-31
 
 - **Ultron volta a enxergar a tela, só no seu computador**: a foto vai apenas para a IA local, que baixa mais uns 670 MB na primeira vez. Com jogo pesado aberto ele não olha a tela.
