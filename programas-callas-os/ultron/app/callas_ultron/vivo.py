@@ -375,6 +375,8 @@ class Live:
     def _finish(self):
         self._speak(True)
         heard, said = self.heard.strip(), self.said.strip()
+        if heard and (said or self.acted):
+            self.app.learn_about(heard)
         if self.asked_now:
             self.asked_now = False
         elif heard and brain._DRAFTS.pop(CONVERSATION, None):  # respondeu outra coisa: um "beleza" de daqui a pouco não pode valer como sim

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ultron.server import assistant_tools, pc_control
 
-from . import CONFIG, FOLDER, VOICES, audio, controle, copia, ias, janelas, programar, sistema, som
+from . import CONFIG, FOLDER, VOICES, audio, controle, copia, ias, janelas, notas, programar, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida-nuvem'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
@@ -123,6 +123,8 @@ TOOLS = [
          {'acao': choice('fazer', 'situacao', 'parar', 'abrir', 'desfazer'), 'pedido': 'string', 'pasta': 'string'}, ['acao']),
     tool('desfazer_correcao', 'Desfaz a última mudança que o Ultron fez em um arquivo.'),
     tool('bloquear_pc', 'Bloqueia a tela.'),
+    tool('anotacoes', 'Liga ou desliga o aprendizado: enquanto ligado, você anota no computador gostos e correções da pessoa. Para ler as notas '
+         'use recall, para apagar uma use forget.', {'ligado': 'boolean'}, ['ligado']),
     tool('reiniciar_ultron', 'Fecha e abre só o Ultron, você mesmo. É o certo para "reinicia", "se reinicia" ou "fecha e abre de novo".'),
     tool('energia', 'Suspende, reinicia ou desliga o COMPUTADOR (pergunta antes). Só quando a pessoa falar do computador, PC ou sistema.',
          {'acao': choice('suspender', 'reiniciar', 'desligar')}, ['acao']),
@@ -688,6 +690,8 @@ def run(name, arguments, said):
 
 
 def _run(name, arguments, said):
+    if name == 'forget':
+        notas.drop()
     if name in _BORROWED:
         return assistant_tools.run(name, arguments, said)
     text = {key: str(value).strip() for key, value in arguments.items()}
@@ -827,6 +831,10 @@ def _run(name, arguments, said):
         case 'bloquear_pc':
             call(['loginctl', 'lock-session'])
             return 'Tela bloqueada.'
+        case 'anotacoes':
+            if not re.search(r'anot|aprend|not(a|as)\b', said, re.I):
+                return 'Só mude isso quando a pessoa falar de anotar ou aprender.'
+            return app.set_notes(text.get('ligado', '').lower() in ('true', '1', 'sim'))
         case 'reiniciar_ultron':
             return app.restart_app()
         case 'energia':
