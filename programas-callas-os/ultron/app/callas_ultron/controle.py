@@ -101,8 +101,11 @@ def scroll(steps):
 def where(answer):
     """O centro, de 0 a 1 na foto, do que a inteligência que enxerga achou, e o que está escrito nele; None se não achou."""
     try:
-        found = json.loads(re.search(r'\{.*\}', answer, re.S)[0])
-        top, left, bottom, right = (float(value) / 1000 for value in found['box_2d'])
+        found = json.loads(re.search(r'\{[^{}]*\}', answer, re.S)[0])
+        if 'bbox_2d' in found:  # a IA deste computador responde esquerda, cima, direita, baixo
+            left, top, right, bottom = (float(value) / 1000 for value in found['bbox_2d'])
+        else:
+            top, left, bottom, right = (float(value) / 1000 for value in found['box_2d'])
     except (TypeError, ValueError, KeyError):
         return None
     if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):

@@ -518,6 +518,7 @@ class Engine:
         self.mouth = Mouth(self)
         ias.tell = lambda text: emit('aviso', text)
         local.notify = lambda text: emit('andamento', text)
+        threading.Thread(target=local.fetch_eyes, daemon=True, name='ultron-olhos').start()
         self.brain = self  # os ouvidos chamam app.brain.ask(texto)
         ferramentas.app = audio_pc.app = programar.app = self
         self.live = vivo.Live(self)

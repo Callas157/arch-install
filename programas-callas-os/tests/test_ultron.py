@@ -1321,11 +1321,29 @@ class ControlTests(unittest.TestCase):
         self.assertIn('Parei', self.use('clica ali', acao='clicar', alvo='ali'))
         self.assertEqual([], self.done)
 
+    def test_the_screen_is_read_only_here_and_on_the_monitor_he_meant(self):
+        seen = []
+        with patch.object(self.tools, 'screen', lambda monitor=0: seen.append(monitor) or 'foto'), patch.object(self.tools, 'jpeg', lambda image, side=0: 'jpg'), \
+                patch.object(self.tools.local, 'look', lambda picture, prompt: 'Brave aberto no YouTube.'), \
+                patch.object(self.tools.ias, 'see', lambda *words: self.fail('a foto não vai para a nuvem')):
+            self.tools.ASKED[:] = ['abre aquele vídeo']
+            self.assertEqual('Brave aberto no YouTube.', self.tools._run('ver_tela', {'pergunta': 'o quê?', 'monitor': 2}, 'abre aquele vídeo'))
+            self.tools.ASKED[:] = ['o que tem no outro monitor?']
+            self.assertEqual({'final': 'Brave aberto no YouTube.'}, self.tools._run('ver_tela', {'pergunta': 'o quê?', 'monitor': 2}, 'o que tem no outro monitor?'))
+        self.assertEqual([1, 2], seen)  # o número que a IA inventou não vale
+
+    def test_the_youtube_search_gives_the_first_video(self):
+        page = 'x"videoRenderer":{"videoId":"bxo9mtJjvS0","thumbnail":{},"title":{"runs":[{"text":"Evid\\u00eancias \\u0026 mais"}]}}'
+        self.assertEqual(('bxo9mtJjvS0', 'Evidências & mais'), self.tools.first_video(page))
+        self.assertIsNone(self.tools.first_video('nada'))
+
     def test_keys_and_the_answer_of_who_sees(self):
         self.assertEqual([29, 42, 20], self.controle.combo('Control+Shift+T'))
         self.assertIsNone(self.controle.combo('ctrl+banana'))
         x, y, label = self.controle.where('```json\n{"box_2d": [100, 200, 200, 400], "rotulo": "Ok"}\n```')
         self.assertEqual((.3, .15, 'Ok'), (round(x, 3), round(y, 3), label))
+        x, y, _ = self.controle.where('[{"bbox_2d": [200, 100, 400, 200], "rotulo": "Ok"}]')
+        self.assertEqual((.3, .15), (round(x, 3), round(y, 3)))
         for nothing in ('{}', 'não achei', '{"box_2d": [1, 2, 3]}', '{"box_2d": [0, 0, 2000, 5]}'):
             self.assertIsNone(self.controle.where(nothing))
 

@@ -478,7 +478,7 @@ class Window(QWidget):
         rows.setSpacing(10)
         self.mind_rows = {'local': self.mind_row(rows, 'IA deste computador', 'Responde o papo e os pedidos simples, sem internet e sem limite. '
                                                  'Sai da placa de vídeo quando você abre um jogo pesado.')}
-        button = QPushButton('Baixar (3 GB)', objectName='anexo')
+        button = QPushButton('Baixar (3,6 GB)', objectName='anexo')
         button.clicked.connect(self.local_button)
         self.mind_rows['local']['line'].addWidget(button)
         self.mind_rows['local']['line'].addStretch()

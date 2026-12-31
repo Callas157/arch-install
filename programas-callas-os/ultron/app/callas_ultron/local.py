@@ -30,10 +30,14 @@ LOCK_FILE = Path(__file__).with_name('motor-local.txt')
 MODEL = {'name': 'Qwen3.5-4B-Q4_K_M.gguf', 'size': 2740937888,
          'sha256': '00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4',
          'url': 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf'}
+# Os olhos dela: com este arquivo ela vê a tela, e a foto não sai do computador.
+EYES = {'name': 'Qwen3.5-4B-mmproj-F16.gguf', 'size': 672423616,
+        'sha256': 'cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864',
+        'url': 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/mmproj-F16.gguf'}
 MAMBA = ('https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-1.tar.bz2',
          'ac4e93e4e20c41525042e7c789efc6a3a615a954dfed52afebe83ddafe4199ad')
 ENGINE_SIZE = 210_000_000  # o motor, somado no conda-forge
-NEEDS = 4.6 * 2**30    # o que ela ocupa na placa, com folga
+NEEDS = 5.6 * 2**30    # o que ela ocupa na placa, com folga, já contando a parte que enxerga
 CARD = 7.5 * 2**30     # placas menores ficam com a nuvem
 HEAVY = 1.2 * 2**30    # um programa que usa mais que isto na placa é um jogo pesado
 SETTLE = 60            # um jogo que acabou de abrir ainda está crescendo
@@ -184,6 +188,56 @@ def installed():
     return (HOME / 'pronta').is_file() and (HOME / MODEL['name']).is_file() and (ENGINE / 'bin/llama-server').is_file()
 
 
+def sees():
+    return installed() and (HOME / EYES['name']).is_file()
+
+
+def look(picture, prompt, timeout=40):
+    """O que ela vê na foto (JPEG em base64). RuntimeError com o motivo quando não dá."""
+    if not installed():
+        raise RuntimeError('Para ver a tela preciso da IA deste computador. Baixe em Inteligências.')
+    if not sees():
+        raise RuntimeError('A IA deste computador ainda está baixando a parte que enxerga.' if _state['busy'] else
+                           'Falta a parte da IA deste computador que enxerga. Feche e abra o Ultron para ele baixar.')
+    if why := blocked():
+        raise RuntimeError(why + ' Sem ela eu não olho a tela.')
+    if not wait():
+        raise RuntimeError('A IA deste computador não abriu agora. Tente de novo daqui a pouco.')
+    _state['used'] = time.time()
+    try:
+        answer = httpx.post(url() + '/v1/chat/completions', timeout=timeout, trust_env=False, headers={'Authorization': 'Bearer ' + secret()}, json={
+            'max_tokens': 300, 'temperature': .1, 'messages': [{'role': 'user', 'content': [
+                {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + picture}}, {'type': 'text', 'text': prompt}]}]})
+        answer.raise_for_status()
+        return str(answer.json()['choices'][0]['message'].get('content') or '').strip()
+    except (httpx.HTTPError, ValueError, KeyError, IndexError) as error:
+        log.warning('A IA local não leu a imagem: %s', type(error).__name__)
+        raise RuntimeError('A IA deste computador não conseguiu ler a tela agora.') from error
+
+
+def fetch_eyes():
+    """Quem já tinha a IA daqui ganha a parte que enxerga, sem precisar pedir."""
+    if not installed() or sees() or shutil.disk_usage(HOME).free < 2 * 2**30:
+        return
+    with _lock:
+        if _state['busy']:
+            return
+        _state['busy'] = True
+    error = 'O download foi interrompido.'
+    meter = baixados.Download('ia-local-olhos', 'Baixar a parte da IA do Ultron que vê a tela', EYES['size'], tell)
+    try:
+        download(EYES['url'], HOME / EYES['name'], EYES['size'], EYES['sha256'], meter)
+        stop()  # a próxima vez que ela abrir já enxerga
+        error = ''
+    except (httpx.HTTPError, RuntimeError, OSError) as problem:
+        error = str(problem)
+        log.warning('Olhos da IA local: %s', type(problem).__name__)
+    finally:
+        meter.finish(error)
+        _state['busy'] = False
+        notify('')
+
+
 def ready():
     process = _state['process']
     if process and process.poll() is not None:
@@ -229,7 +283,8 @@ def wake():
         with open(LOGS / 'ia-local.log', 'w') as errors:
             process = _state['process'] = subprocess.Popen(
                 [str(ENGINE / 'bin/llama-server'), '-m', str(HOME / MODEL['name']), '--host', '127.0.0.1', '--port', str(_state['port']),
-                 '-c', '16384', '-np', '1', '-ngl', layers, '-t', '4', '--jinja', '--reasoning', 'off', '--no-ui', '--cache-ram', '0'],
+                 '-c', '16384', '-np', '1', '-ngl', layers, '-t', '4', '--jinja', '--reasoning', 'off', '--no-ui', '--cache-ram', '0',
+                 *(['--mmproj', str(HOME / EYES['name']), '--image-min-tokens', '1024'] if sees() else [])],
                 stdin=subprocess.DEVNULL, stdout=errors, stderr=errors, env=environment(), start_new_session=True)
 
     def watch():
@@ -339,7 +394,7 @@ def install():
             return
         _state['busy'] = True
     error = 'O download foi interrompido.'
-    meter = baixados.Download('ia-local', 'Baixar a IA deste computador para o Ultron', ENGINE_SIZE + MODEL['size'], tell)
+    meter = baixados.Download('ia-local', 'Baixar a IA deste computador para o Ultron', ENGINE_SIZE + MODEL['size'] + EYES['size'], tell)
     try:
         if not fits():
             raise RuntimeError('A IA deste computador precisa de uma placa de vídeo com 8 GB ou mais.')
@@ -372,6 +427,10 @@ def install():
             meter.base = max(meter.base, ENGINE_SIZE - meter.part)
             meter.step('Baixando a IA deste computador', MODEL['size'])
             download(MODEL['url'], HOME / MODEL['name'], MODEL['size'], MODEL['sha256'], meter)
+        if not (HOME / EYES['name']).is_file():
+            meter.base = max(meter.base, ENGINE_SIZE + MODEL['size'] - meter.part)
+            meter.step('Baixando a parte que vê a tela', EYES['size'])
+            download(EYES['url'], HOME / EYES['name'], EYES['size'], EYES['sha256'], meter)
         (HOME / 'pronta').touch()
         _state['failed'] = 0
         error = ''

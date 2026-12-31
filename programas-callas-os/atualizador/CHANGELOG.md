@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.3.3 — 2026-12-31
+
+- **Ultron volta a enxergar a tela, só no seu computador**: a foto vai apenas para a IA local, que baixa mais uns 670 MB na primeira vez. Com jogo pesado aberto ele não olha a tela.
+- **YouTube pelo nome**: peça uma música ou um vídeo e ele abre tocando.
+- **Vários passos seguidos**: ele olha, clica, confere e continua até terminar, inclusive para achar servidor e call no Discord.
+
 ## 4.3.2 — 2026-12-31
 
 - **Ultron aprende com você**: depois da conversa ele anota gostos, apelidos e correções suas, no computador, e todas as inteligências usam. Pergunte O que você sabe de mim, peça Esquece isso, ou diga Para de anotar.

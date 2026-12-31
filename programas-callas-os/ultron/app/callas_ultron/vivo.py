@@ -436,7 +436,8 @@ class Live:
         ferramentas.FOLLOW.clear()
         if name in ferramentas.SOUND and not said:
             return 'Não ouvi direito o pedido. Peça para a pessoa repetir.'
-        brain._DRAFTS.pop(CONVERSATION, None)
+        if name != 'ver_tela':  # só olhar não desfaz a pergunta que espera um sim
+            brain._DRAFTS.pop(CONVERSATION, None)
         result = brain._run_tool(CONVERSATION, name, arguments, said)
         if draft := brain._DRAFTS.get(CONVERSATION):
             question, self.asked_now = brain._announce(draft), True

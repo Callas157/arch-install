@@ -40,4 +40,5 @@ Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuá
   A cópia pela call (`Call.copy`) ouve só o som do Discord, não fala nada ali e guarda só a amostra: o resto da gravação é apagado.
 - `notas.py`: depois da conversa, anota na memória gostos e correções da pessoa, só das falas dela (nunca call, tela ou arquivo), sem
   senha, número ou assunto íntimo. No máximo 20 notas; "para de anotar" desliga.
+- A foto da tela vai só para a IA deste computador (`local.look`, com o mmproj do Qwen3.5). Quem está na nuvem recebe o texto.
 - `controle.py`: mouse e teclado pelo `/dev/uinput`, só a pedido da pessoa; enviar, comprar e apagar pedem um sim.
