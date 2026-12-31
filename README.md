@@ -5,108 +5,214 @@
 <h1 align="center">Callas OS</h1>
 
 <p align="center">
-  Arch Linux + KDE Plasma Wayland, em português do Brasil, com foco em jogos e uso diário.
+  Arch Linux com KDE Plasma Wayland, em português do Brasil, feito para jogar e usar todo dia.
 </p>
 
-<p align="center">
-  <a href="#instalação">Instalar</a> ·
-  <a href="#aplicativos">Aplicativos</a> ·
-  <a href="#drivers-e-periféricos">Drivers</a> ·
-  <a href="#identidade-visual">Aparência</a> ·
-  <a href="#atualizações">Atualizações</a>
-</p>
+## Links
 
-<p align="center">
-  <img src="assets/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png" alt="Wallpaper escuro do Callas OS com montanhas, lua e lago" width="900">
-</p>
-
-## Instalação
-
-A instalação começa pela [ISO oficial do Arch Linux](https://archlinux.org/download/). Inicie a ISO em modo **UEFI**, com internet. Em máquina virtual, habilite EFI nas configurações da VM.
-
-> [!CAUTION]
-> **ATENÇÃO: a instalação apaga todas as partições e todos os dados do disco escolhido.**
->
-> Faça backup dos seus arquivos antes de começar e confira o modelo e o tamanho do disco.
-
-Para instalar o Callas OS pela ISO, no terminal da ISO como `root`, copie e execute **um dos dois comandos** abaixo.
-
-**[Link curto](https://bit.ly/archcallas157)**
+**Instalar o Callas OS**, no terminal da [ISO oficial do Arch](https://archlinux.org/download/):
 
 ```bash
 bash <(curl -sL bit.ly/archcallas157)
 ```
 
-**[Link direto do GitHub](https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)**
+O mesmo instalador pelo endereço completo:
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)
 ```
 
-Escolha o disco, informe seu usuário e senha e siga as etapas na tela. Ao concluir, remova a mídia da ISO e reinicie.
-
-Para conferir a assinatura OpenPGP antes de executar o instalador, siga o [procedimento de entregas assinadas](programas-callas-os/instrucoes/assinatura-entregas.md).
-
-### Baixar a Central
-
-Para usar somente a Central em outra distribuição com **KDE Plasma**, como CachyOS, Bazzite e Arch Linux, execute no terminal, sem `sudo`:
-
-**[Link da Central Callas OS](https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh)**
+**Instalar só a Central** em outra distribuição com KDE Plasma, sem `sudo`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh | bash
 ```
 
-O instalador cria o atalho da Central no menu KDE e usa o gerenciador de pacotes da distribuição. A aba **Programas** mostra os aplicativos do Callas OS em versão nativa ou Flatpak, conforme o sistema, começando pelo **Claude Code**. A aba **Aparência** aplica os temas Glass no seu perfil. As atualizações Flatpak ficam separadas. Kernel, NVIDIA, Secure Boot e configurações exclusivas do Callas OS permanecem nas ferramentas nativas da distribuição.
-
-### Desinstalar a Central
-
-Feche a Central e execute no terminal, sem `sudo`:
-
-**[Link do desinstalador da Central](https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/desinstalar-central.sh)**
+**Desinstalar a Central**, sem `sudo`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/desinstalar-central.sh | bash
 ```
 
-O desinstalador restaura a aparência anterior e remove a Central e os temas dela. Os aplicativos instalados e seus arquivos pessoais são preservados. No Callas OS, a Central faz parte do sistema e não é removida por este comando.
-
-## Central Callas OS
-
-Um só lugar para instalar programas, trocar o visual e cuidar do sistema. No Callas OS, ela já vem nos **Favoritos** do menu do KDE. Em outra distribuição com KDE Plasma, use o [link da Central](#baixar-a-central).
+**Aplicativo Android:** [⬇ baixar o APK](https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk)
 
 <p align="center">
-  <img src="assets/readme/central-programas.png" alt="Aba Programas da Central Callas OS com Claude Code, Smart Video Wallpaper, Ark, Bazaar, Boxes e Brave" width="720">
+  <a href="#instalação">Instalação</a> ·
+  <a href="#área-de-trabalho">Área de trabalho</a> ·
+  <a href="#central-callas-os">Central</a> ·
+  <a href="#aplicativo-android">Android</a> ·
+  <a href="#callas-periféricos">Periféricos</a> ·
+  <a href="#jogos-e-hardware">Jogos e hardware</a>
 </p>
 
-| Aba | O que você faz nela |
-| --- | --- |
-| **Estação de trabalho** | Atualiza, limpa e diagnostica o sistema, configura monitores e armazenamento e mostra o hardware |
-| **Aparência** | Aplica um dos seis temas Glass na área de trabalho e na tela de bloqueio |
-| **Programas** | Instala, atualiza e remove aplicativos com um clique |
+<p align="center">
+  <img src="assets/wallpapers/desktop/callas-wallpaper-black.jpg" alt="Wallpaper do tema Black: montanhas sob um eclipse" width="900">
+</p>
 
-A Central é igual em todas as distribuições. No Callas OS, a Estação de trabalho tem uma linha a mais: Kernel Linux, Diagnóstico de jogo e driver de vídeo. Ao abrir, a Central avisa quando há versão nova.
+## Instalação
 
-## Callas Periféricos
+> [!CAUTION]
+> **A instalação apaga todas as partições e todos os dados do disco escolhido.**
+> Faça backup antes e confira o modelo e o tamanho do disco.
 
-A bateria do fone, do mouse, do teclado e do controle em **um só ícone** ao lado do relógio. No Callas OS, ele já vem instalado. Nas outras distribuições, abra a Central e vá em **Programas → Callas Periféricos**.
+1. Grave a [ISO oficial do Arch Linux](https://archlinux.org/download/) em um pendrive.
+2. Na BIOS, inicie em **UEFI** e deixe o **Secure Boot desligado**. Ligue o **TPM 2.0** se quiser usar o kernel do Fortnite depois. Em máquina virtual, habilite EFI.
+3. Com internet, execute um dos [comandos acima](#links) como `root`.
+4. Escolha o disco, informe usuário e senha e siga a tela. No fim, retire o pendrive e reinicie.
+
+Para conferir a assinatura OpenPGP antes de executar, veja as [entregas assinadas](programas-callas-os/instrucoes/assinatura-entregas.md).
+
+## Área de trabalho
 
 <p align="center">
-  <img src="assets/readme/callas-perifericos.png" alt="Callas Periféricos com a bateria do Logitech G733, do Attack Shark X6, do FreeWolf F75 e do controle Xbox" width="720">
+  <img src="assets/readme/area-de-trabalho.png" alt="Área de trabalho do Callas OS" width="900">
 </p>
 
 <table>
   <tr>
-    <td width="36%" align="center">
-      <img src="assets/readme/callas-perifericos-menu.png" alt="Menu do ícone com a bateria de cada aparelho" width="191"><br>
-      <strong>Botão direito no ícone</strong>
-    </td>
+    <td width="50%" align="center"><img src="assets/readme/menu.png" alt="Menu iniciar" width="430"><br><strong>Menu iniciar</strong></td>
+    <td width="50%" align="center"><img src="assets/readme/nekofetch.png" alt="NekoFetch no Konsole" width="430"><br><strong>NekoFetch no terminal</strong></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/readme/tela-login.jpg" alt="Tela de login" width="430"><br><strong>Login</strong></td>
+    <td align="center"><img src="assets/readme/tela-bloqueio.jpg" alt="Tela de bloqueio" width="430"><br><strong>Bloqueio</strong></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="assets/plymouth/tela-de-inicio.gif" alt="Animação da tela de início, com o dragão em C" width="640"><br><strong>Tela de início</strong></td>
+  </tr>
+</table>
+
+Seis temas Glass, cada um com seu wallpaper, trocados em **Central → Aparência**:
+
+<table>
+  <tr>
+    <td align="center"><img src="assets/wallpapers/desktop/callas-wallpaper-black.jpg" alt="Tema Black" width="290"><br>Black</td>
+    <td align="center"><img src="assets/wallpapers/desktop/callas-wallpaper-14-mountains-moon.jpg" alt="Tema Callas Blue" width="290"><br>Callas Blue (padrão)</td>
+    <td align="center"><img src="assets/wallpapers/desktop/callas-wallpaper-violet.jpg" alt="Tema Violet" width="290"><br>Violet</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/wallpapers/desktop/callas-wallpaper-crimson.jpg" alt="Tema Crimson" width="290"><br>Crimson</td>
+    <td align="center"><img src="assets/wallpapers/desktop/callas-wallpaper-emerald.jpg" alt="Tema Emerald" width="290"><br>Emerald</td>
+    <td align="center"><img src="assets/wallpapers/desktop/callas-wallpaper-sunset.jpg" alt="Tema Sunset" width="290"><br>Sunset</td>
+  </tr>
+</table>
+
+Veja a [coleção completa de wallpapers](assets/wallpapers/).
+
+## Central Callas OS
+
+Um só lugar para instalar programas, atualizar, trocar o visual e cuidar do computador.
+
+<p align="center">
+  <img src="assets/readme/central-inicio.png" alt="Tela inicial da Central Callas OS" width="820">
+</p>
+
+| Área | O que você faz |
+| --- | --- |
+| **Atualizar** | Atualiza o sistema e os programas, ou pausa os avisos de atualização da Central |
+| **Programas** | Instala, abre, atualiza e desinstala aplicativos |
+| **Aparência** | Temas, ícone do menu e wallpaper |
+| **Kernel e Driver de vídeo** | Versões em uso, troca de kernel e de driver, Secure Boot e preparo para Fortnite |
+| **Monitores e janelas** | Tela principal, Hz, encaixe de janelas e o controle pelo celular |
+| **Limpeza e manutenção** | Limpeza segura, discos, backups, pacotes órfãos, reparo e diagnóstico de jogo |
+
+### Programas: nativo ou Flatpak
+
+Quando um programa tem as duas versões, a Central pergunta qual você quer: a **nativa** da sua distribuição ou a **Flatpak**. Ela reconhece o sistema (Arch, CachyOS, Fedora, Bazzite e outros) e só oferece o que existe nele. Em sistemas atômicos, como o Bazzite, a opção é o Flatpak.
+
+<p align="center">
+  <img src="assets/readme/central-programas.png" alt="Aba Programas da Central" width="820">
+</p>
+
+Na mesma aba ficam os extras, instalados só se você quiser:
+
+- **Claude Code** e **Codex**
+- **Callas Periféricos**
+- **Smart Video Wallpaper**, **Relógio Moderno**, **Relógio Japonês** e **Relógio nos Jogos**
+- **Cursor RGB**
+- **Epic Games Launcher**, **Ventoy** e **Digital Vibrance** (placas NVIDIA)
+- **Rise Mode Aura Ice**, quando o water cooler está conectado
+- **Ultron** (experimental)
+
+### Ultron (experimental)
+
+<p align="center">
+  <img src="assets/readme/ultron.png" alt="Janela do Ultron" width="640">
+</p>
+
+Um assistente de voz com IA: você chama pelo nome, pede e envia arquivos.
+
+> [!WARNING]
+> O Ultron ainda é **experimental**. Ele não está 100% e pode falhar. Mantenha atualizado, teste e use **por sua conta e risco**.
+
+Ele ocupa cerca de 2 GB e pede a chave de um serviço de IA na primeira abertura. O que você fala, os arquivos que ele ler e a foto da tela, quando pedida, podem ser enviados à IA que responder.
+
+### Aparência, kernel e manutenção
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="assets/readme/central-aparencia.png" alt="Aparência" width="430"><br><strong>Aparência</strong></td>
+    <td width="50%" align="center"><img src="assets/readme/central-kernel.png" alt="Kernel e Driver de vídeo" width="430"><br><strong>Kernel e Driver de vídeo</strong></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/readme/central-monitores.png" alt="Monitores e janelas" width="430"><br><strong>Monitores e janelas</strong></td>
+    <td align="center"><img src="assets/readme/central-limpeza.png" alt="Limpeza e manutenção" width="430"><br><strong>Limpeza e manutenção</strong></td>
+  </tr>
+</table>
+
+### Atualizações
+
+A Central avisa quando há versão nova e mostra o que mudou antes de atualizar. A **atualização automática** vem desligada: ligue se quiser que ela baixe e instale sozinha.
+
+<p align="center">
+  <img src="assets/readme/central-atualizar.png" alt="Área Atualizar da Central" width="820">
+</p>
+
+**[Versão atual](programas-callas-os/atualizador/VERSION)** · **[Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)** · [Detalhes sobre kernel e NVIDIA](programas-callas-os/instrucoes/atualizacao-kernel.md)
+
+### Em outra distribuição
+
+Use o [comando da Central](#links) em qualquer distribuição com KDE Plasma, como CachyOS, Bazzite ou Arch. Ela mostra o que funciona no seu sistema; kernel, driver e Secure Boot continuam nas ferramentas da própria distribuição. O desinstalador remove a Central e os temas dela, restaura a aparência anterior e preserva seus aplicativos e arquivos. No Callas OS a Central faz parte do sistema.
+
+## Aplicativo Android
+
+Ligue, veja e controle o computador pelo celular, em qualquer rede.
+
+<table>
+  <tr>
+    <td width="25%" align="center"><img src="assets/readme/app-inicio.png" alt="Lista de computadores no aplicativo" width="200"><br><strong>Seus computadores</strong></td>
+    <td width="25%" align="center"><img src="assets/readme/app-ajustes.png" alt="Configurações do aplicativo" width="200"><br><strong>Configurações</strong></td>
+    <td width="50%" align="center"><img src="assets/readme/app-tela.png" alt="Tela do computador no celular" width="420"><br><strong>Tela do computador</strong></td>
+  </tr>
+</table>
+
+- Até **3 computadores**, cada um com seu botão de ligar e desligar.
+- O dedo vira mouse, com teclado, rolagem, troca de monitor e janelas abertas.
+- Avisa quando há **atualização** e atualiza o próprio aplicativo, sem parear de novo.
+
+**Para começar:**
+
+1. No celular, [baixe o APK](https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk) e instale. Precisa de Android 8 ou mais novo.
+2. No computador, abra **Central → Monitores e janelas → Celular**, ative e pareie.
+
+Desligar é simples. Para **ligar** o computador é preciso configurar antes: o Wake-on-LAN na placa-mãe e na rede de casa, ou a Alexa para ligar de fora. Os passos estão na própria Central, em **Celular**.
+
+## Callas Periféricos
+
+A bateria do fone, do mouse, do teclado e do controle em um só ícone ao lado do relógio. Já vem no Callas OS; nas outras distribuições, instale em **Central → Programas**.
+
+<p align="center">
+  <img src="assets/readme/callas-perifericos.png" alt="Janela do Callas Periféricos" width="720">
+</p>
+
+<table>
+  <tr>
+    <td width="36%" align="center"><img src="assets/readme/callas-perifericos-menu.png" alt="Menu do ícone com a bateria de cada aparelho" width="220"><br><strong>Botão direito no ícone</strong></td>
     <td width="64%">
       <ul>
-        <li><strong>Aviso aos 10%:</strong> notificação do sistema com som, uma vez por descarga.</li>
-        <li><strong>Só o que está em uso:</strong> aparelho parado por 1 minuto sai da lista e volta sozinho; a última carga fica na janela.</li>
-        <li><strong>Cabo reconhecido sozinho:</strong> a lista mostra a porcentagem e “carregando”.</li>
-        <li><strong>Discreto:</strong> inicia com o sistema sem abrir janela.</li>
+        <li>Aviso com som aos 10% de bateria.</li>
+        <li>No fone, uma voz fala a carga ao ligar.</li>
+        <li>No mouse, botões, macros e DPI.</li>
       </ul>
     </td>
   </tr>
@@ -114,78 +220,38 @@ A bateria do fone, do mouse, do teclado e do controle em **um só ícone** ao la
 
 | Aparelho | Bateria | Ajustes |
 | --- | --- | --- |
-| Fone Logitech G733 | Porcentagem | Luzes, equalizador, retorno do microfone e desligamento automático |
-| Mouse Attack Shark X6 | Porcentagem; sem fio, pode ser estimada (`~80%`) | Botões, macros, DPI, sensor, taxa de resposta e luz |
-| Teclado FreeWolf F75 | Porcentagem | Brilho, efeitos, cor, velocidade e tempo até o RGB apagar |
-| Controle do Xbox, no receptor USB | Nível: cheia, alta, normal ou baixa | Brilho da logo |
+| Fone Logitech G733 | Porcentagem | Luzes, equalizador, microfone e voz da bateria |
+| Mouse Attack Shark X6 | Porcentagem; sem fio, estimada (`~80%`) | Botões, macros, DPI, sensor, taxa e luz |
+| Teclado FreeWolf F75 | Porcentagem | Brilho, efeitos, cor, velocidade e tempo do RGB |
+| Controle do Xbox (receptor USB) | Cheia, alta, normal ou baixa | Brilho da logo |
 
-Funciona no Callas OS, Arch Linux, CachyOS, Fedora e Bazzite.
+## Jogos e hardware
 
-## Aplicativos
+| Hardware | O que o instalador prepara |
+| --- | --- |
+| NVIDIA série RTX e GTX 16 | Driver aberto oficial do Arch, Vulkan e bibliotecas de 32 bits |
+| AMD Radeon | Mesa, RADV e Vulkan |
+| Intel | Mesa e Vulkan Intel |
+| Volante Logitech G920 | Driver nativo e troca do modo USB |
 
-O que já vem instalado no Callas OS:
+Placas NVIDIA GTX 10 e anteriores não são atendidas pelo instalador.
+
+O sistema vem com os kernels **Linux** e **Linux LTS**, este último para recuperação.
+
+### Fortnite
+
+Em **Central → Kernel e Driver de vídeo → Kernel Linux**, o botão **Preparar para Fortnite** instala o kernel CachyOS com Easy Anti-Cheat e cuida das chaves do Secure Boot. É preciso entrar na BIOS uma vez para ligar o TPM 2.0 e o IOMMU, limpar as chaves e ativar o Secure Boot; a Central mostra cada passo. Depois, o menu de inicialização oferece também o Arch LTS para emergência. Quem decide se a partida abre é o Easy Anti-Cheat. [Guia de Secure Boot e TPM](programas-callas-os/instrucoes/secure-boot-tpm2.md)
+
+## O que já vem instalado
 
 | Para quê | Aplicativos |
 | --- | --- |
 | Jogar | Steam · ProtonPlus **(Flatpak)** |
 | Conversar | Discord |
-| Navegar | Brave Origin **(AUR)**, com Bonjourr e [SteamDB](https://steamdb.info/extension/) |
+| Navegar | Brave Origin **(AUR)**, com Bonjourr |
 | Gravar e editar | GPU Screen Recorder · Shotcut |
 | Ouvir e assistir | Spotify **(AUR)** · Haruna |
 | Baixar arquivos | qBittorrent |
-| Instalar e acompanhar apps | Bazaar **(Flatpak)** · Mission Center **(Flatpak)** |
+| Lojas e monitoramento | Bazaar **(Flatpak)** · Mission Center |
 | Arquivos e máquinas virtuais | Dolphin · Ark · GNOME Boxes |
-| Periféricos | Callas Periféricos **(do projeto)** |
-| Sistema | Konsole · Kate · Spectacle · Fastfetch · NekoFetch |
-
-Os que não têm marcação vêm dos repositórios do Arch. Na aba **Programas**, você também encontra opcionais como **Claude Code**, **Codex**, Epic Games Launcher, papel de parede em vídeo e relógios para a área de trabalho.
-
-## Drivers e periféricos
-
-O instalador reconhece o hardware e prepara o que ele precisa:
-
-| Hardware | Preparação |
-| --- | --- |
-| NVIDIA compatível com `nvidia-open` | Driver Open DKMS atual do Arch, Vulkan e bibliotecas de 32 bits |
-| AMD Radeon | Mesa, RADV e Vulkan |
-| Intel | Mesa e Vulkan Intel |
-| Volante Logitech G920 | Driver nativo e troca automática do modo USB |
-
-O sistema vem com dois kernels, **Linux** e **Linux LTS**. O LTS fica no menu de inicialização como entrada de recuperação. Os painéis **Kernel Linux** e **Driver NVIDIA** da Central trocam ou revertem versões. O water cooler **Rise Mode Aura Ice Black** é ativado por você, em **Programas**.
-
-## Identidade visual
-
-O Callas OS inicia com o tema **Callas Blue** e o wallpaper escuro nas telas de login e de bloqueio. Os outros temas ficam em **Central → Aparência**.
-
-<p align="center">
-  <img src="assets/readme/central-aparencia.png" alt="Aba Aparência da Central com os seis temas Glass e as prévias da área de trabalho e da tela de bloqueio" width="720">
-</p>
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="assets/readme/grub-curva-da-meia-noite.jpg" alt="Menu do GRUB com Linux, Linux LTS de recuperação e diagnóstico, no tema Curva da Meia-Noite" width="440"><br>
-      <strong>GRUB · Curva da Meia-Noite</strong>
-    </td>
-    <td align="center" width="50%">
-      <img src="assets/wallpapers/desktop/callas-wallpaper-mountains-moon-dark.png" alt="Wallpaper escuro padrão da tela de login e de bloqueio do Callas OS" width="440"><br>
-      <strong>Tela de login</strong>
-    </td>
-  </tr>
-</table>
-
-Veja também a [tela de inicialização](assets/plymouth/tela-de-inicio.gif) e a [coleção de wallpapers](assets/wallpapers/).
-
-## Atualizações
-
-Nada atualiza sozinho pela Central: você escolhe a hora. Steam e Discord mantêm os próprios atualizadores.
-
-| Na Central | O que faz |
-| --- | --- |
-| **Estação de trabalho → Atualizar sistema** | Atualiza a distribuição. No Callas OS, inclui Arch, AUR e Flatpaks e confere se o sistema vai iniciar bem |
-| **Procurar atualização**, no topo | Atualiza a Central. No Callas OS, traz também os temas e as configurações do projeto, sem mexer em kernel e NVIDIA |
-| **Programas → Atualizar todos** | Atualiza só os aplicativos |
-
-Se algo ficar pendente, veja **Histórico** na Central. Logs e backups ficam em **Documentos → Callas OS**. [Detalhes sobre kernel e NVIDIA](programas-callas-os/instrucoes/atualizacao-kernel.md)
-
-**[Versão atual](programas-callas-os/atualizador/VERSION)** · **[Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)**
+| Sistema | Konsole · Kate · Spectacle · NekoFetch |
