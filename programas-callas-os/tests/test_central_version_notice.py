@@ -768,6 +768,15 @@ esac
             self.assertFalse(window.relaunch)
             self.assertIn('não precisou reiniciar', window.status.text())
 
+    def test_an_update_from_the_icon_renews_the_open_list_of_programs(self):
+        # 4.3.29 brought Canto this way, and the open window went on without it.
+        window = self.window()
+        for changed in (False, True):
+            with patch.object(window, 'program_changed', return_value=changed), patch.object(window, 'reopen_updated') as reopen, \
+                    patch.object(window, 'refresh_programs') as refresh:
+                window.updated_outside()
+            self.assertEqual((refresh.called, reopen.called), (not changed, changed))
+
     def test_only_the_files_of_the_central_count_as_a_new_central(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)

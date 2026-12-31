@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.3.30 — 2026-12-31
+
+- **Programa novo aparece na hora**: quando a Central se atualizava em segundo plano enquanto a janela abria, a lista de Programas continuava a antiga, e um programa novo, como o Canto, só aparecia depois de fechar e abrir. Agora a lista é lida de novo sozinha.
+
 ## 4.3.29 — 2026-12-31
 
 - **A Central volta a atualizar**: a atualização parava com "A operação não foi concluída" e "Resposta excedeu o limite". A causa: o pacote do Canto, que chegou na versão anterior, era maior do que o atualizador aceitava baixar.

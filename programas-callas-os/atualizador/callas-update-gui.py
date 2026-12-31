@@ -9227,6 +9227,7 @@ class Window(QWidget):
         """The icon beside the clock updated the Central while this window was opening."""
         self.show_published(None); self.show_version()
         if self.program_changed(): self.reopen_updated()
+        else: self.refresh_programs()  # It may have brought a new program.
 
     def show_activity(self, *, followed=True):
         """Open the history; the Central brings the person to the kind of what it is doing."""
