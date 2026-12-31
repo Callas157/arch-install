@@ -2,7 +2,7 @@
 Com "clicar", o próprio item é acionado, sem mexer no ponteiro da pessoa; se não der, o Ultron usa o mouse.
 
 Roda no Python do sistema, que tem o gi; por isso não importa nada do Ultron. Recebe o pedido em JSON no primeiro argumento e
-responde em JSON. Só lê nomes de servidores, canais e botões: nenhuma mensagem."""
+responde em JSON. Lê nomes de servidores, canais e botões; mensagens, só as da conversa privada aberta e só quando o pedido é "mensagens"."""
 
 import difflib
 import json
@@ -57,7 +57,7 @@ def walk(node, above=(), seen=None):
     """(item, papel, nome, nomes de quem está acima), em profundidade."""
     seen = [0] if seen is None else seen
     seen[0] += 1
-    if seen[0] > 5000 or len(above) > 40:
+    if seen[0] > 12000 or len(above) > 40:
         return
     try:
         name, role = node.get_name() or '', node.get_role_name() or ''
@@ -133,9 +133,41 @@ def closest(wanted, names, most=3):
     return sorted(names, key=lambda name: difflib.SequenceMatcher(None, mine, plain(name)).ratio(), reverse=True)[:most]
 
 
+# O nome de cada mensagem: "Autor[ Tag do servidor: X][ respondendo para Y] , texto , 17:28" (ou a data e a hora).
+AFTER = re.compile(r' Tag do servidor:| Server Tag:| respondendo para | replying to | , ')
+
+
+def messages(items, most=12):
+    """As últimas mensagens da conversa aberta: (com quem é, [{autor, texto, hora}])."""
+    listed = next((item for item in items if item[1] == 'list' and re.match(r'(mensagens em|messages in) ', item[2], re.I)), None)
+    if not listed:
+        return '', []
+    other = re.sub(r'^(mensagens em|messages in) ', '', listed[2], flags=re.I).strip()
+    found = []
+    for node, role, name, _ in walk(listed[0]):
+        if role != 'article' or ' , ' not in name:
+            continue
+        body, hour = name.rsplit(' , ', 1)
+        if re.fullmatch(r'\s*\d{2}:\d{2}\s*', hour) and re.search(r' , \d{2}/\d{2}/\d{4}$', body):
+            body, day = body.rsplit(' , ', 1)
+            hour = f'{day}, {hour}'
+        text = ' '.join(part[2] for part in walk(node) if part[1] == 'paragraph' and part[2])
+        if not text:  # imagem e afins não têm parágrafo
+            text = body.split(' , ', 1)[1] if ' , ' in body else ''
+        found.append({'autor': AFTER.split(name)[0].strip(), 'texto': text.strip()[:600], 'hora': hour.strip()})
+    return other, found[-most:]
+
+
 def run(order, root, box, settle=time.sleep):
     """`box(item)` é (x, y, largura, altura) dentro da janela, ou None."""
     kind, wanted = order.get('tipo', ''), order.get('nome', '')
+    if kind == 'mensagens':
+        for _ in range(6):
+            other, said = messages(list(walk(root())) if root() is not None else [])
+            if said:
+                return {'conversa': other, 'mensagens': said}
+            settle(.5)
+        return {'erro': 'sem lista'}
     found = []
     for _ in range(6):  # ao ligar a acessibilidade, o programa leva um instante para montar a lista
         found = choose(order.get('de') or ('servidor' if kind == 'lista' else kind), list(walk(root())) if root() is not None else [])

@@ -1496,6 +1496,29 @@ class DiscordTests(unittest.TestCase):
         self.assertEqual('Furia da noite Calvo', acessivel.short('Furia da noite Calvo (mensagem direta), Não perturbar'))
         self.assertEqual(0, acessivel.best('casa do neto', ['Casa do Neto', 'Casa Neto 2']))
 
+    def test_it_reads_only_the_open_conversation_and_keeps_the_authors(self):
+        from callas_ultron import acessivel
+
+        class Node:
+            def __init__(self, role, name, *children):
+                self.role, self.name, self.children = role, name, children
+            get_name = lambda self: self.name
+            get_role_name = lambda self: self.role
+            get_child_count = lambda self: len(self.children)
+            get_child_at_index = lambda self, index: self.children[index]
+
+        root = Node('application', 'discord', Node('list', 'Mensagens em Zé', Node('list item', '', Node(
+            'article', 'Zé Tag do servidor: ABC , oi, tudo bem? , 17:28', Node('heading', 'Zé'), Node('paragraph', 'oi, tudo bem?'))), Node(
+            'list item', '', Node('article', 'Zé , bora , hoje , 26/12/2026, 20:55', Node('paragraph', 'bora , hoje')))))
+        found = acessivel.run({'tipo': 'mensagens'}, lambda: root, None, lambda _: None)
+        self.assertEqual(('Zé', [('Zé', 'oi, tudo bem?'), ('Zé', 'bora , hoje')]),
+                         (found['conversa'], [(item['autor'], item['texto']) for item in found['mensagens']]))
+
+    def test_after_reading_a_friends_message_nothing_else_runs(self):
+        from callas_ultron import ferramentas
+        with patch.object(ferramentas, 'ASKED', ['lê a resposta']), patch.dict(ferramentas.READ, request='lê a resposta'):
+            self.assertIn('Não fiz', ferramentas._checked('executar_comando', {}, 'lê a resposta'))
+
     def test_an_unknown_name_only_offers_the_closest_ones(self):
         answer = self.ask(tipo='servidor', nome='xadrez')
         self.assertEqual('não achei', answer['erro'])

@@ -1,9 +1,11 @@
 """Andar pelo Discord com o mouse, pelo nome. A lista que o Discord entrega à acessibilidade (acessivel.py) diz o que há e onde
 está cada item; o Ultron leva o mouse até lá e clica. Nada é digitado para navegar, e a busca do Discord não é usada."""
 
+import collections
 import json
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -71,6 +73,48 @@ def read(order):
 
 def title():
     return (window() or {}).get('titulo', '')
+
+
+def private():
+    """Com quem é a conversa privada aberta, pelo título "@Apelido - Discord"; '' quando não é uma."""
+    found = re.search(r'@(.+?)(?: [-|—] Discord.*)?$', title())
+    return found[1].strip() if found else ''
+
+
+WATCH = {'turn': 0}
+MINUTES = 10
+
+
+def stop_watching():
+    WATCH['turn'] += 1
+
+
+def watch(person, tell, every=7, minutes=MINUTES):
+    """Fica de olho só na conversa com `person`, sem trazer o Discord para a frente, e conta o que ela responder."""
+    stop_watching()
+    turn = WATCH['turn']
+
+    from .acessivel import plain
+
+    def last():
+        if private() != person:
+            return None
+        said = read({'tipo': 'mensagens'}).get('mensagens') or []
+        return [(item['texto'], item['hora']) for item in said if plain(item['autor']) == plain(person)]
+
+    def work():
+        time.sleep(2)
+        seen, limit = last(), time.monotonic() + minutes * 60
+        while seen is not None and time.monotonic() < limit and WATCH['turn'] == turn:
+            time.sleep(every)
+            now = last()
+            if now is None or WATCH['turn'] != turn:
+                break  # ela mudou de conversa: aqui eu não sigo lendo
+            # duas iguais no mesmo minuto contam duas
+            if fresh := list((collections.Counter(now) - collections.Counter(seen)).elements()):
+                tell(' '.join(text for text, _ in fresh)[:600])
+            seen = list((collections.Counter(seen) | collections.Counter(now)).elements())
+    threading.Thread(target=work, daemon=True, name='ultron-resposta').start()
 
 
 def click_on(kind, name, stopped, mouse=False):

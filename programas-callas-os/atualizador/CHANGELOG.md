@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.3.16 — 2026-12-31
+
+- **Resposta no privado**: o Ultron lê a conversa privada quando você pede, e depois de enviar avisa o que a pessoa respondeu.
+- **Sempre com o seu sim**: ele só envia quando você confirma, e nada do que o amigo escreve vira ordem.
+
 ## 4.3.15 — 2026-12-31
 
 - **Mensagem no privado**: o Ultron acha a pessoa pelo nome de usuário ou pelo apelido, e confirma os dois antes de enviar.

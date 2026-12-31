@@ -15,7 +15,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QRadioButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
-from . import LOGS, PROGRAM, VERSION, VOICES, aprender, copia, ias, janelas, local, novidade, save_key, settle, topo
+from . import LOGS, PROGRAM, VERSION, VOICES, aprender, copia, ias, janelas, local, novidade, save_key, settle, topo, navegar
 
 SOCKET = f'callas-ultron-{os.getuid()}'
 AUTOSTART = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'autostart/callas-ultron.desktop'
@@ -892,6 +892,7 @@ class Window(QWidget):
     def receive(self, kind, value):
         match kind:
             case 'dispensado':
+                navegar.stop_watching()
                 self.hide()  # fica só na bandeja até ser chamado
             case 'reiniciar':
                 QTimer.singleShot(4000, self.restart)  # dá tempo de ele dizer que vai e volta
