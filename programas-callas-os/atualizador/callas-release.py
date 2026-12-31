@@ -16,7 +16,7 @@ import urllib.request
 API = "https://api.github.com/repos/Callas157/arch-install"
 REFS = "https://github.com/Callas157/arch-install.git/info/refs?service=git-upload-pack"
 RAW = "https://raw.githubusercontent.com/Callas157/arch-install"
-MAX_DOWNLOAD = 4 * 1024 * 1024
+MAX_DOWNLOAD = 16 * 1024 * 1024  # test_update_preparation checks that every published file fits
 GIT_ID = re.compile(r"[0-9a-f]{40}")
 RELEASE_KEYRING = Path('/etc/callas-os/release-keyring.gpg')
 MANIFEST = 'callas-manifest.json'

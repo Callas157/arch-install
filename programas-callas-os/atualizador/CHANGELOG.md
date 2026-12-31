@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.3.29 — 2026-12-31
+
+- **A Central volta a atualizar**: a atualização parava com "A operação não foi concluída" e "Resposta excedeu o limite". A causa: o pacote do Canto, que chegou na versão anterior, era maior do que o atualizador aceitava baixar.
+
 ## 4.3.28 — 2026-12-31
 
 - **Canto, todas as IAs num chat só**: novo programa opcional com Claude, ChatGPT/Codex, Gemini e Grok, projetos, histórico e tema escuro. Quando uma IA chega no limite, a próxima continua a mesma conversa. Usa as suas chaves de API.

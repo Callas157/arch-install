@@ -35,6 +35,11 @@ class PreparationTests(unittest.TestCase):
                 self.assertEqual(helper.read_bytes(), body)
                 self.assertEqual(request.call_count, downloads)
 
+    def test_every_published_file_fits_the_download_limit(self):
+        # 4.3.28 published a package larger than the limit, and no computer could update.
+        for name in release.FILES:
+            self.assertLessEqual((ROOT.parent / name).stat().st_size, release.MAX_DOWNLOAD, name)
+
     def test_query_limit_of_github_uses_the_list_of_git(self):
         ref, limit = 'c' * 40, 403
 
