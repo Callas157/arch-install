@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.3.22 — 2026-12-31
+
+- **Ultron lembra das conversas**: fica guardado no computador e continua lá depois de reiniciar o Ultron ou o PC; é só perguntar.
+- **Espaço com limite**: as conversas ocupam no máximo 30 MB; quando enche, as mais antigas saem.
+- **Rascunho e "aperta enter"**: ele lembra o que escreveu no Discord depois de reiniciar, e "aperta enter" vale para enviar.
+
 ## 4.3.21 — 2026-12-31
 
 - **Ultron envia quando você manda**: ele entende "tu pode", "manda ver", "dá enter" e "envia essa mensagem", e não perde mais a mensagem que está esperando o seu sim.

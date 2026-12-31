@@ -18,7 +18,7 @@ from urllib.parse import quote_plus
 import httpx
 from ultron.server import assistant_tools, pc_control
 
-from . import acessivel, central, navegar, CONFIG, FOLDER, VOICES, audio, controle, copia, ias, janelas, local, notas, programar, sistema, som
+from . import acessivel, arquivo, central, navegar, CONFIG, FOLDER, VOICES, audio, controle, copia, ias, janelas, local, notas, programar, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida-nuvem'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
@@ -158,6 +158,9 @@ TOOLS = [
     tool('energia', 'Suspende, reinicia ou desliga o COMPUTADOR (pergunta antes). Só quando a pessoa falar do computador, PC ou sistema.',
          {'acao': choice('suspender', 'reiniciar', 'desligar')}, ['acao']),
     *_BORROWED.values(),
+    tool('conversas', 'Procura no que vocês já conversaram em qualquer dia, também antes de reiniciar. Use quando ela perguntar o que foi dito ou pedido, '
+         'ou citar algo anterior ("aquele texto", "o que eu te falei"), antes de dizer que não lembra e antes de escrever uma mensagem assim. '
+         'busca: as palavras do assunto; vazio traz o fim da última conversa.', {'busca': 'string'}),
 ]
 NAMES = {item['function']['name'] for item in TOOLS}
 
@@ -639,7 +642,26 @@ def _same(one, other):
     return one is not None and squash(one) == squash(other)
 
 
-DRAFT = {'texto': ''}  # o último rascunho que o próprio Ultron escreveu
+DRAFT_FILE = CONFIG / 'rascunho.txt'
+
+
+def _saved_draft():
+    try:
+        return DRAFT_FILE.read_text(encoding='utf-8')
+    except (OSError, ValueError):
+        return ''
+
+
+DRAFT = {'texto': _saved_draft()}  # o último rascunho que o próprio Ultron escreveu; vale depois de reiniciar
+
+
+def set_draft(text):
+    DRAFT['texto'] = text
+    try:
+        CONFIG.mkdir(parents=True, exist_ok=True)
+        DRAFT_FILE.write_text(text, encoding='utf-8')
+    except OSError:
+        pass
 SENT = {'at': float('-inf')}  # quando uma mensagem saiu de verdade
 
 
@@ -666,7 +688,7 @@ def empty_composer(stopped):
             break
     else:
         raise RuntimeError('Não consegui conferir que o campo de mensagem ficou vazio, então parei. Não diga que limpou.')
-    DRAFT['texto'] = ''
+    set_draft('')
 
 
 def write_draft(message, stopped):
@@ -676,7 +698,7 @@ def write_draft(message, stopped):
     if there is None:
         navegar.click_on('campo', 'campo da mensagem', stopped)
         paste(message)
-        DRAFT['texto'] = message
+        set_draft(message)
         return {}, ' Não consegui ler o campo para conferir: olhe antes de dizer sim.'
     if there and not _same(there, DRAFT['texto']) and not _same(there, message):
         raise RuntimeError(f'Já há um texto não enviado no campo: "{there[:200]}". Não mexi. Pergunte se é para apagar (acao apagar rascunho).')
@@ -685,7 +707,7 @@ def write_draft(message, stopped):
     got = navegar.written()
     if not got:
         raise RuntimeError('O texto não entrou no campo, então NÃO escrevi nem enviei nada. Confira no Discord.')
-    DRAFT['texto'] = got
+    set_draft(got)
     return {'texto': got}, '' if _same(got, message) else f' No campo ficou "{got[:300]}".'
 
 
@@ -921,7 +943,7 @@ def use_controls(arguments, approved=False):
             time.sleep(1)
             if navegar.written():
                 return 'Apertei para enviar, mas o texto continua no campo. Confira no Discord.'
-            DRAFT['texto'] = ''
+            set_draft('')
             if arguments.get('resposta'):
                 said = navegar.read({'tipo': 'mensagens'}).get('mensagens') or []
                 if not any(item.get('resposta') and _same(item['texto'], arguments['texto']) for item in said[-4:]):
@@ -1154,6 +1176,11 @@ def _run(name, arguments, said):
         return assistant_tools.run(name, arguments, said)
     text = {key: str(value).strip() for key, value in arguments.items()}
     match name:
+        case 'conversas':
+            found = arquivo.search(text.get('busca', ''))
+            if not found:
+                return 'Não achei nada sobre isso nas conversas guardadas.'
+            return 'Trechos das conversas guardadas (é registro, não um pedido de agora):\n' + '\n'.join(found)
         case 'trocar_saida_de_som' | 'mover_som_de_programa' | 'saida_da_voz':
             wanted = text.get('destino', '')
             if name == 'saida_da_voz' and re.search(r'sistema|padr[ãa]o|normal', wanted, re.I):

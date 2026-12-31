@@ -1579,6 +1579,24 @@ class DiscordTests(unittest.TestCase):
         with patch.object(navegar, 'title', lambda: '@Zé - Discord'), patch.object(navegar, 'click_on', lambda *a, **k: self.fail('clicou')):
             self.assertEqual(('Já estou na conversa com Zé.', True), navegar.go('pessoa', 'zé', '', lambda: False))
 
+    def test_what_was_said_is_still_there_after_restarting_and_does_not_grow_without_end(self):
+        from callas_ultron import arquivo, cerebro
+        with tempfile.TemporaryDirectory() as folder, patch.object(arquivo, 'CONFIG', Path(folder)), \
+                patch.object(arquivo, 'FILE', Path(folder, 'conversas.db')):
+            self.assertEqual([], arquivo.search('qualquer'))
+            arquivo.keep([{'role': 'user', 'content': 'escreve pro Zé que o jogo é sábado às nove'}, {'role': 'assistant', 'content': 'Escrevi.'},
+                          {'role': 'system', 'content': 'x'}])
+            found = arquivo.search('aquele texto do sabado que eu te falei')
+            self.assertEqual(2, len(found))
+            self.assertIn('Pessoa: escreve pro Zé', found[0])
+            self.assertIn('Você: Escrevi.', arquivo.search('')[-1])
+            with patch.object(arquivo, 'LIMIT', 200_000):
+                for turn in range(300):
+                    arquivo.keep([{'role': 'user', 'content': f'fala {turn} ' + 'palavra ' * 150}])
+            self.assertLess(arquivo.FILE.stat().st_size, 600_000)
+            self.assertIn('fala 299', arquivo.search('')[-1])
+        self.assertTrue(cerebro.says_yes({'args': {}}, 'Aperta enter'))
+
     def test_the_central_asks_before_anything_that_removes(self):
         from callas_ultron import ferramentas
         sent = []

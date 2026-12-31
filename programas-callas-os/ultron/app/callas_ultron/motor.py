@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, aprender, baixados, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, notas, programar, ritmo, som, vivo
+from . import arquivo, CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, aprender, baixados, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, notas, programar, ritmo, som, vivo
 from . import audio as audio_pc
 
 desktop = cerebro.desktop
@@ -32,10 +32,8 @@ PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
 def recent_conversation():
-    """A conversa de até seis horas atrás: fechar, abrir ou atualizar não faz ele esquecer o que estava fazendo."""
+    """O fim da última conversa: fechar, atualizar ou desligar o computador não faz ele esquecer."""
     try:
-        if time.time() - CONVERSATION.stat().st_mtime > 6 * 3600:
-            return []
         return [{'role': item['role'], 'content': str(item['content'])} for item in json.loads(CONVERSATION.read_text(encoding='utf-8'))
                 if item['role'] in ('user', 'assistant')][-14:]
     except (OSError, ValueError, KeyError, TypeError):
@@ -577,6 +575,8 @@ class Engine:
 
     @history.setter
     def history(self, value):
+        known = {id(item) for item in self._history}
+        arquivo.keep([item for item in value if id(item) not in known], cerebro.brain.redact)
         self._history = value
         self.keep_history()
 
