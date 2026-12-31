@@ -1291,6 +1291,30 @@ class MicrophoneTests(unittest.TestCase):
         self.assertEqual([100, -300, 20000, -20000], heard())  # gravar uma voz não leva reforço
 
 
+class OwnVoiceTests(unittest.TestCase):
+    def test_a_voice_saved_as_sua_voz_joins_the_persons_name_and_nothing_is_lost(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        try:
+            from callas_ultron import chamada, motor
+        except ImportError as error:
+            self.skipTest(str(error))
+        with tempfile.TemporaryDirectory() as folder, patch.object(motor, 'VOICES', Path(folder)), \
+                patch.object(chamada, 'owner', lambda: 'Ana'), patch.object(motor, 'save_settings', lambda s: None):
+            for name, text, when in (('Ana', b'velha', 100), ('sua voz', b'nova', 200)):
+                (Path(folder) / name).mkdir()
+                sample = Path(folder) / name / 'amostra.wav'
+                sample.write_bytes(text)
+                os.utime(sample, (when, when))
+            settings = {'voz': 'sua voz'}
+            motor.gather_own_voice(settings)
+            self.assertEqual('Ana', settings['voz'])
+            self.assertEqual(b'nova', (Path(folder) / 'Ana/amostra.wav').read_bytes())
+            self.assertEqual([b'velha'], [path.read_bytes() for path in (Path(folder) / 'Ana').glob('anterior*.wav')])
+            self.assertEqual(['Ana'], [path.name for path in Path(folder).iterdir()])
+            self.assertEqual(['Ana', 'Ana', 'Rafa'], [motor.voice_name(name) for name in ('', 'minha voz', 'Rafa')])
+
+
 class NotesTests(unittest.TestCase):
     def setUp(self):
         sys.path.insert(0, str(SOURCE / 'app'))

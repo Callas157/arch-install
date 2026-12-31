@@ -92,7 +92,8 @@ TOOLS = [
     tool('imitar_voz', 'O próprio ULTRON aprende a voz de um arquivo de áudio ou vídeo e passa a falar com ela. Só quando a pessoa quer que o Ultron fale '
          'assim; se ela não disser de quem é a vez, use voz_no_microfone. nome é como a voz vai se chamar.',
          {'arquivo': 'string', 'pasta': 'string', 'nome': 'string'}, ['arquivo']),
-    tool('copiar_minha_voz', 'O próprio ULTRON aprende a voz da pessoa, gravando uns segundos pelo microfone dela, e passa a falar com ela.'),
+    tool('copiar_minha_voz', 'O próprio ULTRON aprende a voz da pessoa, gravando uns segundos pelo microfone dela, e passa a falar com ela. Só quando ela '
+         'pedir para copiar ou gravar; para USAR a voz dela já guardada, usar_voz com nome "minha voz", sem gravar de novo.'),
     tool('gravar_voz', 'Grava agora pelo microfone quem estiver falando, a pessoa ou alguém ao lado dela, e guarda essa voz. nome: de quem é; vazio é a própria '
          'pessoa. destino: "guardar" (padrão), "ultron" (você passa a falar com ela) ou "meu microfone" (a pessoa fala com ela). segundos: de 10 a 30.',
          {'nome': 'string', 'destino': choice('guardar', 'ultron', 'meu microfone'), 'segundos': 'integer'}),

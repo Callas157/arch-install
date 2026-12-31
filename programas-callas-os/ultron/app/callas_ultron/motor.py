@@ -53,6 +53,42 @@ def clean_name(label):
     return ' '.join(re.findall(r'[\w-]+', label))[:40].strip() or 'voz'
 
 
+# "Guarda a sua voz", dito para quem vai gravar, é a voz da própria pessoa: esses não são nomes.
+OWN_NAMES = ('voz', 'minha', 'minha voz', 'a minha voz', 'sua voz', 'a sua voz', 'eu', 'dono')
+
+
+def voice_name(label):
+    return chamada.owner() if som.plain(label) in OWN_NAMES or not label.strip() else clean_name(label)
+
+
+def keep_older(sample):
+    """A amostra que vai dar lugar a outra fica na mesma pasta, com a data: nenhuma voz gravada se perde."""
+    if sample.is_file():
+        sample.rename(sample.with_name(f'anterior {time.strftime("%Y-%m-%d %H%M%S", time.localtime(sample.stat().st_mtime))}.wav'))
+
+
+def gather_own_voice(settings):
+    """Até a 1.27 a voz da pessoa podia cair numa pasta chamada "sua voz". Junta na pasta com o nome dela."""
+    owner = chamada.owner()
+    for sample in sorted(VOICES.glob('*/amostra.wav'), key=lambda path: path.stat().st_mtime):
+        name = sample.parent.name
+        if name == owner or som.plain(name) not in OWN_NAMES:
+            continue
+        target = VOICES / owner / 'amostra.wav'
+        target.parent.mkdir(exist_ok=True)
+        if target.is_file() and target.stat().st_mtime > sample.stat().st_mtime:
+            target = target.with_name(f'anterior {time.strftime("%Y-%m-%d %H%M%S", time.localtime(sample.stat().st_mtime))}.wav')
+        else:
+            keep_older(target)
+        sample.rename(target)
+        if not any(sample.parent.iterdir()):
+            sample.parent.rmdir()
+        changed = [key for key, value in settings.items() if key.startswith('voz') and value == name]
+        if changed:
+            settings.update(dict.fromkeys(changed, owner))
+            save_settings(settings)
+
+
 GENDERS = {'masculina': ('masculina', 'masculino', 'homem'), 'feminina': ('feminina', 'feminino', 'mulher')}
 
 
@@ -518,6 +554,10 @@ class Engine:
         self.history = []
         self.turn, self.asked_at = threading.Lock(), 0
         self.imitator = Imitator(lambda text: emit('andamento', text))
+        try:
+            gather_own_voice(self.s)
+        except OSError:
+            log.warning('Juntar as gravações da voz', exc_info=True)
         self.mouth = Mouth(self)
         ias.tell = lambda text: emit('aviso', text)
         local.notify = lambda text: emit('andamento', text)
@@ -878,9 +918,10 @@ class Engine:
         """Guarda os melhores quinze segundos de fala de um áudio ou vídeo. Devolve o nome e um aviso, se a amostra não estiver boa."""
         import soundfile
         piece, warning = amostra.best(amostra.load(path))
-        name = clean_name(label)
+        name = voice_name(label)
         folder = VOICES / name
         folder.mkdir(parents=True, exist_ok=True)
+        keep_older(folder / 'amostra.wav')
         soundfile.write(folder / 'amostra.wav', piece, amostra.RATE, subtype='PCM_16')
         return name, warning
 
@@ -888,9 +929,9 @@ class Engine:
         """A voz de um áudio ou vídeo, no microfone da pessoa ou na boca do Ultron. O que faltar, ele baixa."""
         if self.imitator.can_change() if microphone else self.imitator.installed():
             return self.learn_for_microphone(path, label) if microphone else self.learn_voice(path, label)
-        _, warning = self.keep_voice(path, label)  # a amostra fica guardada já, mesmo se o download demorar
+        name, warning = self.keep_voice(path, label)  # a amostra fica guardada já, mesmo se o download demorar
         size = '1,5 GB' if self.imitator.installed() else 'uns 8 GB' if microphone else 'uns 6,5 GB'
-        started = self.install_imitator(VOICES / clean_name(label) / 'amostra.wav', label, microphone)
+        started = self.install_imitator(VOICES / name / 'amostra.wav', name, microphone)
         return f'Guardei a voz. {warning} Falta o programa que fala com ela, um download de {size}. {started}'.replace('  ', ' ')
 
     def record_owner(self):
@@ -903,7 +944,7 @@ class Engine:
         if self.s.get('mic_mudo'):
             return 'Seu microfone está mudo. Ligue e me peça de novo.'
         self.hud_listening, self.conversing = True, False  # enquanto grava, nada do que se diz é um pedido
-        name = clean_name(label) if label.strip() else ''
+        name = '' if voice_name(label) == chamada.owner() else clean_name(label)
         threading.Thread(target=self._record_voice, args=(name, destination, seconds), daemon=True).start()
         return (f'Vou gravar {"a voz de " + name if name else "a sua voz"} por {seconds} segundos. Quando eu terminar esta frase, é só falar normalmente, '
                 'contando qualquer coisa, sem música ou gente falando junto.')
@@ -926,11 +967,12 @@ class Engine:
                 soundfile.write(file, np.concatenate(pieces[3:]), 24000)
                 if destination == 'guardar':
                     saved, warning = self.keep_voice(file, label)
-                    text = f'Gravei e guardei a voz {saved}. {warning} Peça para eu falar com ela, ou para colocar no seu microfone.'
+                    text = f'Gravei e guardei a voz {saved}, na pasta Vozes do Ultron. {warning} Peça para eu falar com ela, ou para colocar no seu microfone.'
                 else:
                     text = 'Gravei. ' + self.use_file(file, label, microphone=destination == 'meu microfone')
+                    text += f' A voz ficou guardada com o nome {voice_name(label)}, na pasta Vozes do Ultron.'
                     if destination == 'ultron':
-                        text += ' Com voz copiada eu não converso ao vivo e respondo mais devagar; para voltar, peça a voz normal.'
+                        text += ' Para voltar, peça a voz normal.'
         except (RuntimeError, OSError, ValueError) as error:
             self.emit('andamento', '')
             log.warning('Copiar a voz', exc_info=True)
@@ -961,6 +1003,8 @@ class Engine:
 
     def choose_voice(self, wanted):
         words = som.plain(wanted)
+        if words in ('minha', 'minha voz', 'a minha voz'):
+            words = som.plain(chamada.owner())
         if kind := next((kind for kind, names in GENDERS.items() if words.removeprefix('voz ').removeprefix('de ') in names), None):
             self.s.update(voz='', genero=kind)
             save_settings(self.s)

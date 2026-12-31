@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.3.6 — 2026-12-31
+
+- **Botão do microfone do Ultron**: ele voltou, dentro do campo de escrever.
+- **Vozes copiadas do Ultron**: copiar de novo não apaga mais a gravação anterior, a sua voz fica na pasta com o seu nome e há um atalho para abrir a pasta das vozes.
+
 ## 4.3.5 — 2026-12-31
 
 - **Ultron escuta o nome de mais longe**: o microfone dele ficou mais sensível, sem mexer no seu nos outros programas. Dá para ajustar em Sensibilidade do microfone.

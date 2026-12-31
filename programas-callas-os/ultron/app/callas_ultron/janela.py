@@ -15,7 +15,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
-from . import LOGS, PROGRAM, VERSION, copia, ias, janelas, local, novidade, save_key, settle, topo
+from . import LOGS, PROGRAM, VERSION, VOICES, copia, ias, janelas, local, novidade, save_key, settle, topo
 
 SOCKET = f'callas-ultron-{os.getuid()}'
 AUTOSTART = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'autostart/callas-ultron.desktop'
@@ -758,6 +758,8 @@ class Window(QWidget):
         self.text.setAccessibleName('Mensagem para o Ultron')
         self.text.returnPressed.connect(self.send)
         row.addWidget(self.text, 1)
+        self.mic_button = self.tool('microfone', 'Desligar o microfone', self.toggle_mic)
+        row.addWidget(self.mic_button)
         self.send_button = self.tool('enviar', 'Enviar', self.send_or_stop)
         row.addWidget(self.send_button)
         box.addWidget(field)
@@ -1019,9 +1021,14 @@ class Window(QWidget):
         self.mic.setIcon(glyph('microfone' if on else 'microfone-desligado', '#c9cddb' if on else '#ff6b62'))
         self.mic.setText('Desligar o microfone' if on else 'Ligar o microfone')
         self.mic_action.setText(self.mic.text())
-        # o botão do microfone agora fica dentro do menu: a engrenagem avisa quando ele está desligado
-        self.bar.gear.setIcon(glyph('engrenagem', '#c9cddb' if on else '#ff6b62'))
+        self.mic_button.setIcon(self.mic.icon())
+        self.mic_button.setToolTip(self.mic.text())
+        self.mic_button.setAccessibleName(self.mic.text())
         self.bar.gear.setToolTip('Configurações' if on else 'Configurações (microfone desligado)')
+
+    def open_voices(self):
+        VOICES.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(VOICES)))
 
     def fill_voices(self):
         menu = self.voice
@@ -1045,6 +1052,7 @@ class Window(QWidget):
         menu.addSeparator()
         menu.addAction('O Ultron imita um áudio ou vídeo...', lambda: self.new_voice('Fala com essa voz'))
         menu.addAction('O Ultron copia a minha voz', lambda: self.reply('Copia a minha voz'))
+        menu.addAction('Abrir a pasta das vozes', self.open_voices)
         if current:
             menu.addAction(f'Esquecer a voz {current}', lambda: self.engine.forget_voice(current))
         menu.addSeparator()
