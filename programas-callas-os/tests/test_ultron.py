@@ -1436,19 +1436,38 @@ class DiscordTests(unittest.TestCase):
                          Node('button', 'Desconectar', done=done))
 
     def ask(self, **order):
-        return self.reader.run(order, lambda: self.tree, settle=lambda _: None)
+        return self.reader.run(order, lambda: self.tree, lambda node: (10, 100, 80, 40), settle=lambda _: None)
 
-    def test_servers_channels_and_calls_are_clicked_by_their_names(self):
+    def test_it_says_where_each_name_is(self):
         self.assertEqual(['1 menção, Turma do Neto', 'Jogos'], [item[2] for item in self.reader.choose('servidor', list(self.reader.walk(self.tree)))])
-        self.assertIn('clicou', self.ask(tipo='servidor', nome='turma do neto'))
-        self.ask(tipo='call', nome='conversas')
-        self.ask(tipo='chat', nome='geral')
-        self.ask(tipo='sair da call')
-        self.assertEqual(['1 menção, Turma do Neto', '𝓒𝓸𝓷𝓿𝓮𝓻𝓼𝓪𝓼 (canal de voz)', 'geral (canal de texto)', 'Desconectar'], self.done)
+        self.assertEqual([10, 100, 80, 40], self.ask(tipo='servidor', nome='turma do neto')['caixa'])
+        self.assertIn('nome', self.ask(tipo='call', nome='conversas'))
+        self.assertEqual('geral', self.ask(tipo='chat', nome='geral')['nome'])
+        self.assertEqual([], self.done)  # quem clica é o mouse
 
-    def test_an_unknown_name_clicks_nothing(self):
-        self.assertEqual('não achei', self.ask(tipo='servidor', nome='xadrez')['erro'])
-        self.assertEqual([], self.done)
+    def test_the_fancy_call_names_are_found_however_he_says_them(self):
+        names = [self.reader.short(name) for name in ('<🎤>𝗖𝗮𝗹𝗹𝘇𝗶𝗻𝗵𝗮 (canal de voz)', '<📞>𝗖𝗮𝗹𝗹 𝗦𝗨𝗕 (canal de voz), não lida, Canal Privado (bloqueado)')]
+        for said, place in (('callzinha', 0), ('primeira callzinha de 10 pessoas', 0), ('a callzinha de 10 pessoas', 0), ('call sub', 1), ('callsub', 1),
+                            ('a call sub', 1), ('bate-papo de voz callzinha', 0)):
+            self.assertEqual(place, self.reader.best(said, names), said)
+        self.assertNotIn('bloqueado', names[1])
+
+    def test_an_unknown_name_only_offers_the_closest_ones(self):
+        answer = self.ask(tipo='servidor', nome='xadrez')
+        self.assertEqual('não achei', answer['erro'])
+        self.assertTrue(answer['parecidos'])
+
+    def test_the_mouse_clicks_in_the_window_and_scrolls_to_what_is_hidden(self):
+        from callas_ultron import navegar
+        boxes = [(0, 1500, 80, 40), (0, 500, 80, 40)]
+        state = {'monitores': [{'x': 0, 'y': 0, 'largura': 1920, 'altura': 1080}],
+                 'janelas': [{'classe': 'discord', 'arquivo': 'discord', 'ativa': True, 'x': 960, 'y': 0, 'altura': 1080, 'titulo': 't'}]}
+        did = []
+        with patch.object(navegar, 'read', lambda order: {'nome': 'Jogos', 'caixa': boxes.pop(0)}), patch.object(navegar.janelas, 'look', lambda: state), \
+                patch.object(navegar.controle, 'move', lambda *spot: did.append(('mouse', spot))), patch.object(navegar.controle, 'click', lambda *a: did.append('clique')), \
+                patch.object(navegar.controle, 'scroll', lambda steps: did.append(('rolagem', steps))), patch.object(navegar.time, 'sleep', lambda _: None):
+            self.assertEqual('Jogos', navegar.click_on('servidor', 'jogos', lambda: False))
+        self.assertEqual([('mouse', (1000 / 1920, .5)), ('rolagem', -4), ('mouse', (1000 / 1920, 520 / 1080)), 'clique'], did)
 
     def test_the_tool_needs_his_request_and_call_phrases_are_not_a_chat_with_friends(self):
         from callas_ultron import ferramentas, microfone

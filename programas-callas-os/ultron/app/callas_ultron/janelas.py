@@ -15,6 +15,7 @@ LIST = '''const answer = {
   janelas: workspace.stackingOrder.filter(w => w.normalWindow && w.resourceClass != "plasmashell").reverse().map(w => ({
     id: String(w.internalId), classe: String(w.resourceClass), arquivo: String(w.desktopFileName), titulo: String(w.caption).slice(0, 90),
     monitor: w.output ? w.output.name : "", ativa: w === workspace.activeWindow, minimizada: w.minimized, cheia: w.fullScreen,
+    cx: w.clientGeometry ? w.clientGeometry.x : w.frameGeometry.x, cy: w.clientGeometry ? w.clientGeometry.y : w.frameGeometry.y,
     x: w.frameGeometry.x, y: w.frameGeometry.y, largura: w.frameGeometry.width, altura: w.frameGeometry.height}))};
 '''
 SEND = 'callDBus("br.com.callas.ultron", "/Ultron", "br.com.callas.ultron", "janelas", JSON.stringify(answer));\n'

@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.3.10 — 2026-12-31
+
+- **Ultron no Discord com o mouse**: ele clica no servidor, no chat e na call pelo nome, rolando a lista, sem usar a busca do Discord.
+- **Sem mensagem sem querer**: nada é digitado para navegar, e uma mensagem só vai depois do seu sim.
+- **Tela cheia com os botões**: "tela cheia" maximiza a janela, sem esconder minimizar e fechar.
+
 ## 4.3.9 — 2026-12-31
 
 - **O Ultron anda pelo Discord**: peça pelo nome para ir a um servidor, abrir um chat, entrar ou sair de uma call, listar os servidores ou escrever uma mensagem, que ele só envia depois do seu sim.

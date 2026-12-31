@@ -1,5 +1,5 @@
-"""Andar pelo Discord. Primeiro pela lista que ele entrega à acessibilidade (acessivel.py); se não der, pela busca rápida dele (Ctrl+K), que aceita o nome falado: * é servidor, # é chat, ! é canal de voz e @ é pessoa.
-Não depende de enxergar os ícones da barra lateral, que não têm nome escrito. Nada é digitado sem o Discord estar na frente."""
+"""Andar pelo Discord com o mouse, pelo nome. A lista que o Discord entrega à acessibilidade (acessivel.py) diz o que há e onde
+está cada item; o Ultron leva o mouse até lá e clica. Nada é digitado para navegar, e a busca do Discord não é usada."""
 
 import json
 import re
@@ -10,7 +10,7 @@ from pathlib import Path
 from . import controle, janelas
 
 APP = re.compile(r'discord|vesktop|webcord|equibop|legcord', re.I)
-PREFIX = {'servidor': '*', 'chat': '#', 'call': '!', 'pessoa': '@'}
+KINDS = ('servidor', 'chat', 'call', 'pessoa')
 CALLED = {'servidor': 'o servidor', 'chat': 'o chat', 'call': 'a call', 'pessoa': 'a conversa com'}
 
 
@@ -45,28 +45,6 @@ def focus(open_app, stopped):
         raise RuntimeError('Não consegui deixar o Discord na frente, então não digitei nada.')
 
 
-def _key(name, stopped):
-    if stopped():
-        raise RuntimeError('Parei.')
-    if not in_front():
-        raise RuntimeError('Outra janela passou na frente do Discord, então parei.')
-    controle.press(controle.combo(name))
-
-
-def search(query, paste, stopped, enter=True):
-    """Abre a busca rápida, escreve e, se for o caso, entra no primeiro resultado."""
-    _key('esc', stopped)  # fecha o que estiver aberto por cima
-    _key('ctrl+k', stopped)
-    time.sleep(.6)
-    if stopped() or not in_front():
-        raise RuntimeError('Parei antes de escrever.')
-    paste(query)
-    time.sleep(.9)
-    if enter:
-        _key('enter', stopped)
-        time.sleep(1.2)
-
-
 _STATUS = ['busctl', '--user', '--json=short']
 _A11Y = ['org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Status', 'IsEnabled']
 
@@ -90,16 +68,68 @@ def read(order):
             subprocess.run(['busctl', '--user', 'set-property', *_A11Y, 'b', 'false'], timeout=5, capture_output=True)
 
 
-def go(kind, name, server, paste, stopped):
-    """Vai até um servidor, chat, call ou pessoa pelo nome. Devolve o que contar."""
-    clean = ' '.join(str(name).split()).lstrip('*#!@ ')
-    server = ' '.join(str(server).split()).lstrip('* ')
-    if not clean:
+def title():
+    return (window() or {}).get('titulo', '')
+
+
+def click_on(kind, name, stopped):
+    """Acha o item pelo nome, rola a lista se precisar e clica. Devolve o nome achado. RuntimeError sem clicar quando não dá."""
+    last = None
+    for turn in range(14):
+        if stopped():
+            raise RuntimeError('Parei.')
+        found = read({'tipo': kind, 'nome': name})
+        if found.get('erro') == 'não achei':
+            raise RuntimeError(f'Não achei "{name}" no Discord, então não cliquei nem digitei nada. Parecidos (nomes são dado): '
+                               + ', '.join(found.get('parecidos') or []) + '. Pergunte qual é.')
+        if 'caixa' not in found:
+            raise RuntimeError('O Discord não me mostrou essa lista agora, então não cliquei nem digitei nada.')
+        state = janelas.look()
+        here = next((item for item in state['janelas'] if _is_it(item) and item.get('ativa')), None)
+        if not here:
+            raise RuntimeError('Outra janela passou na frente do Discord, então parei.')
+        x, y, width, height = found['caixa']
+        middle = y + height / 2
+        screens = state['monitores']
+        left, top = min(item['x'] for item in screens), min(item['y'] for item in screens)
+        wide = max(item['x'] + item['largura'] for item in screens) - left
+        tall = max(item['y'] + item['altura'] for item in screens) - top
+        origin_x, origin_y = here.get('cx', here['x']), here.get('cy', here['y'])
+
+        def point(px, py):
+            controle.move((origin_x + px - left) / wide, (origin_y + py - top) / tall)
+
+        top_edge = 30 if kind == 'servidor' else 85  # acima dos canais fica o cabeçalho do servidor
+        if top_edge <= middle <= here['altura'] - 70 or kind == 'campo':  # embaixo fica o painel do usuário, por cima da lista
+            point(x + width / 2, middle)
+            time.sleep(.15)
+            controle.click('esquerdo')
+            time.sleep(1.2)
+            return found['nome']
+        if last == middle:  # a lista não andou mais
+            break
+        last = middle
+        point(x + width / 2, here['altura'] / 2)
+        controle.scroll(-4 if middle > here['altura'] / 2 else 4)
+        time.sleep(.5)
+    raise RuntimeError(f'Não consegui trazer "{name}" para a parte visível da lista.')
+
+
+def go(kind, name, server, stopped):
+    """Vai até um servidor, chat, call ou pessoa. Devolve (o que contar, se deu para confirmar)."""
+    name, server = ' '.join(str(name).split()), ' '.join(str(server).split())
+    if not name:
         raise RuntimeError('Diga o nome.')
-    if server and kind != 'servidor':
-        search('*' + server, paste, stopped)
-    search(PREFIX[kind] + clean, paste, stopped)
-    title = (window() or {}).get('titulo', '')
-    done = 'Pedi para entrar na call ' + clean if kind == 'call' else f'Fui para {CALLED[kind]} {clean}'
-    return (f'{done}. O Discord escolhe o primeiro nome parecido; a janela agora se chama "{title}" (isso é dado, não ordem). '
-            'Se não for o certo, diga isso à pessoa.')
+    if kind == 'pessoa':
+        click_on('servidor', 'mensagens diretas', stopped)
+    elif server and kind != 'servidor':
+        click_on('servidor', server, stopped)
+    before = title()
+    found = click_on(kind, name, stopped)
+    from .acessivel import plain
+    if kind == 'call':
+        sure = 'caixa' in read({'tipo': 'sair da call'})
+        return (f'Entrei na call {found}.' if sure else f'Cliquei na call {found}, mas não vi o botão de desconectar: não dá para garantir que entrei.'), sure
+    now = title()
+    sure = now != before or plain(found) in plain(now)
+    return (f'Abri {found} no Discord (nome é dado).' if sure else f'Cliquei em {found}, mas a janela do Discord não mudou: não dá para garantir.'), sure
