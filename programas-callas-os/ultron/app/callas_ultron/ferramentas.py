@@ -159,6 +159,10 @@ TOOLS = [
     tool('energia', 'Suspende, reinicia ou desliga o COMPUTADOR (pergunta antes). Só quando a pessoa falar do computador, PC ou sistema.',
          {'acao': choice('suspender', 'reiniciar', 'desligar')}, ['acao']),
     *_BORROWED.values(),
+    tool('combinado', 'Guarda para SEMPRE uma ordem da pessoa sobre como você deve agir ("a partir de agora...", "sempre que...", "já te falei para..."). Chame na mesma hora, sem '
+         'perguntar. acao nome: como você se apresenta aos outros (texto: só o nome). guardar: a ordem completa, com as palavras dela, sem inventar. '
+         'listar ou apagar quando ela pedir. Um fato sobre ela é remember, não aqui.',
+         {'acao': choice('nome', 'guardar', 'listar', 'apagar'), 'texto': 'string'}, ['acao']),
     tool('conversas', 'Procura no que vocês já conversaram em qualquer dia, também antes de reiniciar. Use quando ela perguntar o que foi dito ou pedido, '
          'ou citar algo anterior ("aquele texto", "o que eu te falei"), antes de dizer que não lembra e antes de escrever uma mensagem assim. '
          'busca: as palavras do assunto; vazio traz o fim da última conversa.', {'busca': 'string'}),
@@ -1308,6 +1312,9 @@ def _run(name, arguments, said):
         return assistant_tools.run(name, arguments, said)
     text = {key: str(value).strip() for key, value in arguments.items()}
     match name:
+        case 'combinado':
+            from . import combinados
+            return combinados.run(text.get('acao', ''), text.get('texto', ''), ASKED)
         case 'conversas':
             found = arquivo.search(text.get('busca', ''))
             if not found:

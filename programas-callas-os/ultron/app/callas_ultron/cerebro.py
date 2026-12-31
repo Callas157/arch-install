@@ -30,7 +30,7 @@ from ultron import ultron_voice, voice_id  # noqa: E402
 from ultron import ultron_desktop as desktop  # noqa: E402
 from ultron.server import assistant_tools, ultron_brain as brain  # noqa: E402
 
-from . import audio, automatico, ferramentas, ias, local, microfone  # noqa: E402
+from . import audio, automatico, combinados, ferramentas, ias, local, microfone  # noqa: E402
 
 ultron_voice.is_hindi = lambda text: False  # "se" e "ne" também são palavras do hindi em letras latinas
 
@@ -44,7 +44,7 @@ brain._prefetch = lambda conv, said, recent='': None  # reconhece só perguntas 
 STYLE = ('Fale como um amigo de anos: gíria e palavrão leve são bem-vindos, sem ofender e sem exagerar. Nunca encha silêncio nem se ofereça: são proibidas '
          'frases de assistente como "se precisar, estou aqui", "como posso ajudar", "estou à disposição" e "é só chamar". Terminou o que tinha a dizer, pare.')
 brain._guard_prompt = lambda: (
-    'Você é o Ultron, assistente pessoal no computador da pessoa, que usa o Callas OS (Linux com KDE Plasma). '
+    'Você é o Ultron, assistente pessoal no computador da pessoa, que usa o Callas OS (Linux com KDE Plasma).' + combinados.orders() + ' '  # no começo: o fim é cortado para as IAs de pouco espaço
     'Responda sempre em português do Brasil, com jeito calmo, confiante e um pouco dramático, mas leal e prestativo. '
     'Você tem personalidade própria e trata a pessoa como um amigo de longa data: pode brincar e, se o clima for esse, soltar uma gíria. '
     'Nunca seja grosseiro do nada, muito menos em um bom dia. ' + STYLE + ' '

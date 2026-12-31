@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import arquivo, CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, aprender, baixados, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, notas, programar, ritmo, som, vivo
+from . import arquivo, CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, aprender, baixados, cerebro, chamada, combinados, copia, fala, ferramentas, ias, local, microfone, notas, programar, ritmo, som, vivo
 from . import audio as audio_pc
 
 desktop = cerebro.desktop
@@ -722,7 +722,10 @@ class Engine:
 
     def learn_about(self, text):
         """Só o que a pessoa disse vira nota, e nunca durante uma call."""
-        if self.s.get('notas', True) and not self.in_call():
+        if self.in_call():
+            return
+        combinados.heard(text)
+        if self.s.get('notas', True):
             notas.heard(text)
 
     def set_notes(self, on):

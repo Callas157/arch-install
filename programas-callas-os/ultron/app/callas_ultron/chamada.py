@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import CONFIG, amostra, cerebro, ias, microfone, som
+from . import CONFIG, amostra, cerebro, combinados, ias, microfone, som
 
 log = logging.getLogger('ultron.callas')
 RATE, CHUNK = 16000, 1280
@@ -40,7 +40,7 @@ def memories():
 def prompt(only_called, away):
     name, known = owner(), memories()
     return (
-        f'Você é o Ultron, a inteligência artificial que mora no PC de {name}. Você está em uma call do Discord com os amigos de {name}, '
+        f'Você é {combinados.name()}, a inteligência artificial que mora no PC de {name}. Você está em uma call do Discord com os amigos de {name}, '
         'como mais um da turma: brincalhão, sarcástico na medida, curioso, com opinião própria sobre jogos, filmes e a vida. '
         'Fale português do Brasil do jeito que amigos falam, em uma ou duas frases curtas, porque vai em voz alta: sem listas e sem emojis. '
         'Entre no clima da conversa. Um palavrão leve de vez em quando é normal entre amigos, mas só quando o assunto já está nesse tom. '
@@ -106,7 +106,7 @@ class Call:
             for work in (self._listen, self._talk):
                 threading.Thread(target=work, args=(self.number,), daemon=True, name='ultron-call').start()
             name = owner()
-            self.tell(f'E aí, pessoal! Aqui é o Ultron, a inteligência artificial do {name}. ' + (
+            self.tell(f'E aí, pessoal! Aqui é {combinados.name()}, a inteligência artificial do {name}. ' + (
                 f'O {name} já volta, e enquanto isso eu fico ouvindo vocês e fazendo companhia.' if away else 'Estou ouvindo a call e entrei na conversa.'))
         self.app.set_state('idle')
         return 'Pode ir. Eu cuido do pessoal.' if away else 'Entrei na conversa. Quando quiser que eu pare, é só dizer.'
@@ -293,7 +293,7 @@ class Call:
             del self.heard[:count]
             self.history.append({'role': 'user', 'content': text[:1200]})
             self.turns += 1
-            called = bool(cerebro.desktop._WAKE_ANY.search(text)) or time.time() - self.last_answer < 10
+            called = bool(cerebro.desktop._WAKE_ANY.search(text)) or som.plain(combinados.name()).split()[-1] in som.plain(text).split() or time.time() - self.last_answer < 10
             if self.mode == 'chamado' and not called:
                 continue
             try:

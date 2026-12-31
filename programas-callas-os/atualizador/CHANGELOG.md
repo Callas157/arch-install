@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.3.25 — 2026-12-31
+
+- **Ultron se apresenta como você mandou**: com os amigos, nas mensagens e na call, ele diz o nome que você escolheu e que é seu assistente de IA, sem precisar repetir.
+- **Ordens que valem sempre**: diga "a partir de agora..." e o Ultron guarda e cumpre, mesmo depois de reiniciar o PC. Peça para listar ou apagar quando quiser.
+
 ## 4.3.24 — 2026-12-31
 
 - **Ultron no automático no Discord**: diga "fica no automático" em uma conversa privada e ele responde sozinho, na resenha, tudo o que a pessoa mandar, sem pedir confirmação. Para desligar, diga "para o automático".
