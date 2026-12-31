@@ -246,6 +246,38 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse([path for path in ROOT.joinpath('remoto').rglob('*') if path.suffix in ('.jks', '.keystore', '.p12')])
 
 
+class WheelTests(unittest.TestCase):
+    def test_the_virtual_wheel_counts_as_the_finger_moves(self):
+        x = load('remoto_uinput', HELPER)
+        wheel, sent = x.Wheel.__new__(x.Wheel), []
+        wheel.rest, wheel.notch, wheel.device = [0.0, 0.0], [0, 0], 7
+        with patch.object(x.os, 'write', lambda _device, data: sent.extend(e[2:] for e in struct.iter_unpack('llHHi', data))):
+            wheel.scroll(0, 4)
+            wheel.scroll(0, 6)  # down, and it completes one notch
+            wheel.scroll(1, -.01)
+            wheel.scroll(1, 5)
+        self.assertEqual(sent, [(2, 11, -48), (0, 0, 0), (2, 11, -72), (2, 8, -1), (0, 0, 0), (2, 12, 59), (0, 0, 0)])
+
+    def test_without_the_virtual_wheel_the_one_of_kwin_turns(self):
+        x = load('remoto_sem_uinput', HELPER)
+        hands = x.Hands.__new__(x.Hands)
+        hands.input = Mock()
+        hands.roll(0, 5)
+        hands.wheel_device = Mock(scroll=Mock(side_effect=OSError))
+        hands.roll(1, 3)
+        self.assertEqual([call.args for call in hands.input.scroll.call_args_list], [(0, 5), (1, 3)])
+        self.assertIsNone(hands.wheel_device)
+
+    def test_the_pointer_arrives_before_the_wheel_turns(self):
+        x, steps = load('remoto_ordem', HELPER), Mock()
+        hands = x.Hands.__new__(x.Hands)
+        hands.input, hands.wheel_device, hands.windows = steps.input, steps.wheel, Mock(look=Mock(return_value=None))
+        hands.screen = 0, 0, 1920, 1080
+        hands.input.held = set()
+        hands.do({'t': 'mouse', 'x': .5, 'y': .5}); hands.do({'t': 'roda', 'y': 3}); hands.do({'t': 'roda', 'y': 3})
+        self.assertEqual([call[0] for call in steps.mock_calls], ['input.move', 'input.settle', 'wheel.scroll', 'wheel.scroll'])
+
+
 class ScrollTests(unittest.TestCase):
     """The wheel goes to the window in use, wherever the pointer was left."""
     SCREEN = 0, 0, 1920, 1080
@@ -464,10 +496,19 @@ class AdministratorTests(unittest.TestCase):
         line = next(line for line in rules.splitlines() if '--root-remoto' in line)
         rule = re.compile(line.strip().removesuffix(', \\').partition(' ')[2])
         start = '-I /usr/local/lib/callas-update/callas-extras.py --root-remoto '
-        for good in ('senha', 'desligar', 'reiniciar', 'suspender', 'acordar enp5s0', 'padrao enp5s0', 'ouvir enp5s0'):
+        for good in ('senha', 'desligar', 'reiniciar', 'suspender', 'roda', 'sem-roda', 'acordar enp5s0', 'padrao enp5s0', 'ouvir enp5s0'):
             self.assertTrue(rule.search(start + good), good)
-        for bad in ('entrar', 'senha x', 'acordar', 'ouvir', 'ouvir a b', 'acordar a b', 'acordar ../x', 'desligar; id', 'acordar ' + 'a' * 16):
+        for bad in ('entrar', 'senha x', 'roda x', 'acordar', 'ouvir', 'ouvir a b', 'acordar a b', 'acordar ../x', 'desligar; id', 'acordar ' + 'a' * 16):
             self.assertFalse(rule.search(start + bad), bad)
+
+    def test_the_rule_of_the_wheel_comes_and_goes(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(self.x, 'WHEEL_RULE', Path(folder) / 'x.rules') as rule, \
+                patch.object(self.x, 'query') as query, patch.object(self.x.os, 'geteuid', return_value=0):
+            self.x.main(['--root-remoto', 'roda'])
+            self.assertIn('TAG+="uaccess"', rule.read_text())
+            self.assertIn((['modprobe', 'uinput'],), [call.args for call in query.call_args_list])
+            self.x.main(['--root-remoto', 'sem-roda'])
+            self.assertFalse(rule.exists())
 
     def test_a_strange_card_is_refused_before_anything(self):
         with patch.object(self.x, 'query') as query:

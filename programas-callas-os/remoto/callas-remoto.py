@@ -337,6 +337,13 @@ class Input:
     def fixed(value):
         return struct.pack('<i', round(value * 256))
 
+    def settle(self):
+        """Waits until KWin did what was asked. The virtual wheel takes another way and could turn before the pointer moves."""
+        self.done = False
+        self.request(1, 0, struct.pack('<I', 3))  # wl_display.sync
+        while not self.done:
+            self.read()
+
     def move(self, x, y):
         self.request(4, 9, self.fixed(x) + self.fixed(y))
 
@@ -352,6 +359,42 @@ class Input:
         """Nothing stays pressed when the phone goes away."""
         for kind, code in list(self.held):
             self.press(kind, code, False)
+
+
+class Wheel:
+    """A wheel of a mouse of its own, through uinput. Discord ignores the wheel of fake_input, which says no source."""
+    device = None
+    # UI_SET_EVBIT, KEYBIT and RELBIT. With movement and a button, libinput takes it as a mouse.
+    BITS = ((0x40045564, 1), (0x40045564, 2), (0x40045565, 0x110), *((0x40045566, code) for code in (0, 1, 6, 8, 11, 12)))
+
+    def __init__(self):
+        self.rest, self.notch = [0.0, 0.0], [0, 0]
+        self.device = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
+        try:
+            for request, value in self.BITS:
+                fcntl.ioctl(self.device, request, value)
+            fcntl.ioctl(self.device, 0x405c5503, struct.pack('<HHHH80sI', 6, 0, 0, 1, b'Callas OS (celular)', 0))
+            fcntl.ioctl(self.device, 0x5501)  # UI_DEV_CREATE
+        except OSError:
+            self.close()
+            raise
+
+    def scroll(self, axis, amount):
+        """axis and amount as in fake_input: 0 is vertical, positive goes down or right, 10 is one notch."""
+        total = self.rest[axis] + amount * (12 if axis else -12)  # 120 per notch; in evdev, positive is up
+        units = int(total)
+        self.rest[axis] = total - units
+        if not units:
+            return
+        notches = int((self.notch[axis] + units) / 120)
+        self.notch[axis] += units - notches * 120
+        events = [(2, 12 if axis else 11, units)] + ([(2, 6 if axis else 8, notches)] if notches else []) + [(0, 0, 0)]
+        os.write(self.device, b''.join(struct.pack('llHHi', 0, 0, *event) for event in events))
+
+    def close(self):
+        if self.device is not None:
+            os.close(self.device)  # the device goes away with it
+            self.device = None
 
 
 def window_key():
@@ -592,6 +635,8 @@ callDBus("%s", "/", "io.github.callas157.remoto", "Janelas", JSON.stringify({vei
         self.script.unlink(missing_ok=True)
 
 
+WHEEL_RULE = Path('/etc/udev/rules.d/70-callas-remoto.rules')
+
 BAR = 140  # title, tabs, address and favorites of a browser: there the wheel turns and nothing moves
 
 
@@ -632,13 +677,17 @@ def scroll_place(pointer, windows, screen, click=None, finger=False):
 class Hands:
     """Does on the screen what the phone asks. One line of JSON for each thing."""
     CARRY = {(2, BUTTONS[1]), (10, KEYS['super']), (10, KEYS['alt'])}
-    windows = place = click = monitor = None
+    windows = place = click = monitor = wheel_device = None
     wheel = silences = 0
     finger = False
 
     def __init__(self):
         self.input, self.typist, self.layout = Input(), None, None
         self.screen = 0, 0, 1, 1
+        try:
+            self.wheel_device = Wheel()  # now, so KWin already knows it at the first scroll
+        except OSError:
+            pass  # without access to uinput, the wheel of KWin: all but Discord take it
 
     def aim(self):
         """When a scroll begins, the wheel goes to the window in use, even with the pointer on its bar or out of it."""
@@ -656,7 +705,17 @@ class Hands:
                 self.silences += 1
         except (OSError, ValueError, KeyError, TypeError, IndexError):
             self.windows = None  # as before: it scrolls what is under the pointer
+        if self.wheel_device:
+            self.input.settle()
         self.wheel = time.monotonic()
+
+    def roll(self, axis, amount):
+        if self.wheel_device:
+            try:
+                return self.wheel_device.scroll(axis, amount)
+            except OSError:
+                self.wheel_device = None
+        self.input.scroll(axis, amount)
 
     def ask_windows(self, order):
         """The list for the phone, or the window that it chose. The answer goes out as one line."""
@@ -745,7 +804,7 @@ class Hands:
                     self.aim()
                 for axis, name in enumerate(('y', 'x')):
                     if amount := min(max(float(order.get(name, 0)), -200), 200):
-                        self.input.scroll(axis, amount)
+                        self.roll(axis, amount)
             case 'tecla':
                 held = [KEYS[name] for name in order.get('com', ())[:4]]
                 self.tap(KEYS[order['k']], held)
@@ -1345,6 +1404,12 @@ def administrator(action, typed='', card=()):
     return (done.stderr.strip().splitlines() or ['Não foi possível.'])[-1]
 
 
+def allow_wheel():
+    """Once per computer: the rule that lets the person's session make the virtual wheel. Only Callas OS does it without a password."""
+    if not (HERE / 'portable.json').is_file() and not os.access('/dev/uinput', os.W_OK) and not WHEEL_RULE.is_file():
+        administrator('roda')
+
+
 def power(action, environment):
     if action == 'suspender':
         failed = subprocess.run(['systemctl', 'suspend'], stdin=subprocess.DEVNULL, capture_output=True).returncode
@@ -1395,6 +1460,7 @@ class Service:
         """After each start, and from time to time. A card that refuses is not asked again until the next start."""
         await asyncio.sleep(20)
         while True:
+            await asyncio.to_thread(allow_wheel)
             error = await asyncio.to_thread(keep_waking)
             if error:
                 print('Ligar pela rede:', error, flush=True)
@@ -1794,6 +1860,8 @@ def disable():
     subprocess.run(['systemctl', '--user', 'daemon-reload'], stdin=subprocess.DEVNULL, capture_output=True)
     ENTRY.unlink(missing_ok=True)
     PAIRING.unlink(missing_ok=True)
+    if WHEEL_RULE.is_file():
+        administrator('sem-roda')
     if options().get('antes_do_login'):
         subprocess.run(['loginctl', 'disable-linger', pwd.getpwuid(os.getuid()).pw_name], stdin=subprocess.DEVNULL, capture_output=True)
         write(OPTIONS, json.dumps({name: value for name, value in options().items() if name != 'antes_do_login'}) + '\n')

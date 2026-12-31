@@ -49,6 +49,10 @@ da última vez; se mudaram, vai um segundo. Configurações mostra quanto a últ
 Mouse e teclado passam pela interface `org_kde_kwin_fake_input` do KWin, liberada só para uma cópia própria do Python.
 KWin 6.8 fecha a sessão quando alguém pede uma foto da tela sem placa de vídeo ativa: não tirar a checagem de `/dev/dri`.
 
+A rolagem sai de uma roda de mouse virtual (`uinput`, classe `Wheel`): o Discord no Wayland ignora a do `fake_input`. O serviço
+cria a regra `70-callas-remoto.rules` pelo `--root-remoto roda`, só no Callas OS; sem acesso ao `uinput`, vale o `fake_input`.
+A regra é igual à da Steam: os programas da pessoa que está no computador podem criar aparelhos de entrada.
+
 ## Janelas
 `janelas` devolve a lista na hora, lida por um script do KWin. Se o pedido traz `figuras`, seguem depois, uma a uma, os ícones
 (`icone`, uma vez por programa em cada conexão) e as miniaturas (`miniatura`, JPEG de 360 px, pelo `CaptureWindow` do KWin).

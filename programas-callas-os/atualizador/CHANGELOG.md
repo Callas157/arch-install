@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.40 — 2026-12-31
+
+- **Rolar o Discord pelo celular**: o Discord ignorava a rolagem que vinha do celular. A Central agora usa uma roda de mouse virtual, que ele aceita, nos servidores, nos canais, na conversa e nos membros. Não precisa atualizar o aplicativo. Se o celular estiver conectado durante a atualização, saia da tela do computador e entre de novo.
+
 ## 4.2.39 — 2026-12-31
 
 - **Rolar cada coluna do Discord pelo celular**: com o botão Rolar ligado, a página anda onde o seu dedo está. Deslize em cima dos canais, da conversa ou dos membros, e cada parte rola separada. Vale também para outros programas com várias colunas.

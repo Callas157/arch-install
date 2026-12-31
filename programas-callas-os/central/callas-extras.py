@@ -67,6 +67,7 @@ PERIPHERALS_PACKAGE = HERE / 'callas-perifericos.tar.gz'
 PERIPHERALS_ENTRY = APPLICATIONS / 'callas-perifericos.desktop'
 PERIPHERALS_ICON = DATA / 'icons/hicolor/scalable/apps/callas-perifericos.svg'
 PERIPHERALS_RULE = Path('/etc/udev/rules.d/71-callas-perifericos.rules')
+WHEEL_RULE = Path('/etc/udev/rules.d/70-callas-remoto.rules')  # also in remoto/callas-remoto.py
 # Only the interfaces the app talks to; the keyboard interface of the F75 cable is never opened.
 PERIPHERALS_RULES = ''.join(
     f'SUBSYSTEM=="hidraw", SUBSYSTEMS=="usb", ATTRS{{modalias}}=="usb:v{vendor}p{product}d*in{interface}", TAG+="uaccess"\n'
@@ -1436,6 +1437,19 @@ def set_quirks(on):
             query(['restorecon', str(QUIRKS)], optional=True)
     else:
         QUIRKS.unlink(missing_ok=True)
+
+
+def root_wheel(on):
+    """The virtual wheel of the phone control: the person at the computer may open uinput, as Steam's rule does."""
+    if on:
+        write(WHEEL_RULE, 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"\n')
+        if shutil.which('restorecon'):
+            query(['restorecon', str(WHEEL_RULE)], optional=True)
+        query(['modprobe', 'uinput'], optional=True)
+    else:
+        WHEEL_RULE.unlink(missing_ok=True)
+    query(['udevadm', 'control', '--reload-rules'])
+    query(['udevadm', 'trigger', '--sysname-match=uinput'], optional=True)
 
 
 def root_peripherals(action):
@@ -2965,6 +2979,8 @@ def main(arguments):
                 root_peripherals(action)
             case ['--root-remoto', ('acordar' | 'padrao' | 'ouvir') as action, card]:
                 root_remote(action, card)
+            case ['--root-remoto', ('roda' | 'sem-roda') as action]:
+                root_wheel(action == 'roda')
             case ['--root-remoto', 'senha']:
                 root_login_session()
             case ['--root-remoto', ('desligar' | 'reiniciar' | 'suspender') as action]:
