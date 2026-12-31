@@ -83,7 +83,7 @@ TOOLS = [
          'abrir a conversa com alguém, sair da call, listar os servidores, as calls ou os chats, ou escrever uma mensagem (ela confirma antes de enviar). É o certo para tudo '
          'do Discord; não use mouse_e_teclado para isso. nome: do servidor, canal ou pessoa. servidor: quando ela disser em qual servidor está o chat ou a '
          'call. Em nome e servidor mande só o nome, curto, como está escrito ("Callzinha", "Call SUB", "Casa do Neto"), sem "primeira" nem "de 10 pessoas". '
-         'texto: a mensagem a enviar no chat ou para a pessoa. Se ela pedir "alguma call" sem dizer qual, use listar calls e pergunte. Nunca diga '
+         'texto: a mensagem a enviar no chat ou para a pessoa. Mensagem no privado é acao pessoa, com o nome de usuário ou o apelido que ela disser. Se ela pedir "alguma call" sem dizer qual, use listar calls e pergunte. Nunca diga '
          'que fez, que vai fazer ou que o Discord falhou sem ter chamado esta ferramenta agora.',
          {'acao': choice('servidor', 'chat', 'call', 'pessoa', 'sair da call', 'listar servidores', 'listar calls', 'listar chats'), 'nome': 'string', 'servidor': 'string', 'texto': 'string'},
          ['acao']),
@@ -472,7 +472,7 @@ def look_at_screen(arguments):
 _WANTS = re.compile(r'\b(cli[cq]\w*|escrev\w*|digit\w*|apert\w*|press\w*|tecl\w*|mouse|atalho|rol[ae]\w*|desc[ea]\w*|sob[ea]\w*|preench\w*|pesquis\w*|procur\w*|'
                     r'busc\w*|mand\w*|envi\w*|respond\w*|comenta\w*|publi\w*|post\w*|abr[ae]\w*|fech\w*|entr[ae]\w*|selecion\w*|marc\w*|coloc\w*|bot[ae]|'
                     r'd[áa] (um )?(play|enter|ok)|play|paus\w*|pul[ae]\w*|volt\w*|avan[çc]\w*|curt\w*|inscrev\w*|segu\w*)\b', re.I)
-_GO = re.compile(r'\b(vai|v[áa]|ir|muda|troca|lista\w*|quais|conec\w*|conect\w*|desconec\w*|naveg\w*|acess\w*|sai[ar]?|chama|abr[ae]\w*|entr[ae]\w*)\b', re.I)
+_GO = re.compile(r'\b(vai|v[áa]|ir|muda|troca|lista\w*|quais|conec\w*|conect\w*|desconec\w*|naveg\w*|acess\w*|sai[ar]?|chama|abr[ae]\w*|entr[ae]\w*|mand\w+|envi\w+|fal[ae]|diz|escrev\w+|mensagem)\b', re.I)
 _MIND = re.compile(r'\b(nuvem|local|locais|computador|autom[áa]tic\w+|h[íi]brid\w+|offline|online|gro\w+|[gj]emini\w*|google|nvidia|open ?router|deep ?se\w+|'
                    r'mistral|cerebras|cohere|open ?code|z ?ai|glm)\b', re.I)
 _ENTER = re.compile(r'\b(entr[ae]\w*|conect\w*|conec[tc]\w*|vai pra|vai para)\b.*\b(call\w*|canal de voz|bate.?papo de voz)', re.I)
@@ -572,6 +572,8 @@ def use_discord(arguments):
             return 'Cliquei em desconectar.'
         if action not in navegar.KINDS:
             return 'No Discord eu vou a um servidor, chat, call ou pessoa, saio da call, listo servidores, calls e chats, e escrevo mensagem.'
+        if action == 'chat' and not server and re.search(r'privad|\bdm\b|direta', ' '.join(ASKED[-2:]), re.I):
+            action = 'pessoa'
         if action == 'call' and not server:  # "entrar na Casa do Neto" às vezes chega como se o servidor fosse a call
             calls = navegar.read({'tipo': 'lista', 'de': 'call'}).get('nomes') or []
             if acessivel.best(name, calls) is None and acessivel.best(name, navegar.read({'tipo': 'lista'}).get('nomes') or []) is not None:
@@ -592,7 +594,8 @@ def use_discord(arguments):
         navegar.click_on('campo', 'campo da mensagem', stopped)
         where = navegar.title()
         paste(message)
-        return confirm(f'Escrevi "{message}" em {where}. Posso enviar?', 'controle',
+        who = f" (usuário {navegar.USER['nome']})" if action == 'pessoa' and navegar.USER['nome'] else ''
+        return confirm(f'Escrevi "{message}" em {where}{who}. Posso enviar?', 'controle',
                        {'acao': 'tecla', 'teclas': 'enter', 'janela': 'discord', 'titulo': where})
     except RuntimeError as error:
         return str(error)

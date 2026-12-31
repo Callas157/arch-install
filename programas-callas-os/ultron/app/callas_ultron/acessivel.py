@@ -22,13 +22,21 @@ def plain(text):
 FILLER = re.compile(r'\b(de \d+( pessoas)?|\d+ pessoas|primeir[ao]|segund[ao]|bate papo( de voz)?|canal( de (voz|texto))?|servidor|chat|o|a|os|as|na|no|da|do)\b')
 
 
+def _bare(name):
+    return ' '.join(FILLER.sub(' ', plain(name)).split())
+
+
 def best(wanted, names):
     """O índice do nome mais parecido com o pedido, ou None."""
-    mine, found = ' '.join(FILLER.sub(' ', plain(wanted)).split()), []
+    whole = plain(wanted).replace(' ', '')
+    for index, name in enumerate(names):  # o nome inteiro, como está: "Fúria da Noite" tem um "da" que é dele
+        if whole and plain(name).replace(' ', '') == whole and _bare(wanted) not in ('', 'call', 'canal'):
+            return index
+    mine, found = _bare(wanted), []  # o enchimento sai dos dois lados
     if mine in ('', 'call', 'canal'):  # "a call" não diz qual: melhor perguntar do que adivinhar
         return None
     for index, name in enumerate(names):
-        theirs = plain(name)
+        theirs = _bare(name) or plain(name)
         if not mine or not theirs:
             continue
         if re.search(rf'\b{re.escape(mine)}\b', theirs):
@@ -66,6 +74,33 @@ def walk(node, above=(), seen=None):
             yield from walk(child, (*above, plain(name)), seen)
 
 
+DIRECT = re.compile(r'\((mensagem direta|direct message)', re.I)
+
+
+def nick(node):
+    """O nome de usuário de verdade de uma conversa privada: é o nome da foto, "seuneto157, Não perturbar"."""
+    for _, role, name, _ in walk(node):
+        found = re.match(r'([a-z0-9._]{2,32})(,|$)', name) if role == 'image' else None
+        if found:
+            return found[1]
+    return ''
+
+
+def person(wanted, names, nicks):
+    """Primeiro o nome de usuário, depois o apelido, por fim o parecido. Devolve os índices que servem (mais de um: perguntar)."""
+    mine = plain(wanted).replace(' ', '')
+    for values in (nicks, names):
+        if exact := [index for index, value in enumerate(values) if mine and plain(value).replace(' ', '') == mine]:
+            return exact
+    bare = _bare(wanted)
+    part = [index for index, (name, user) in enumerate(zip(names, nicks))
+            if bare and (re.search(rf'\b{re.escape(bare)}\b', _bare(name)) or bare.replace(' ', '') in plain(user).replace(' ', ''))]
+    if part:
+        return part
+    index = best(wanted, names)
+    return [] if index is None else [index]
+
+
 def choose(kind, items):
     """Só o que serve para o pedido."""
     def under(above, *words):
@@ -78,8 +113,9 @@ def choose(kind, items):
     buttons = [item for item in items if item[1] in ('link', 'button', 'push button', 'list item', 'tree item') and item[2]]
     if kind == 'sair da call':
         return [item for item in buttons if 'button' in item[1] and re.match(r'(desconectar|disconnect)\b', plain(item[2]))]
-    if kind == 'pessoa':
-        return [item for item in buttons if item[1] in ('link', 'list item') and under(item[3], 'diretas', 'direct messages')]
+    if kind == 'pessoa':  # só as conversas privadas; "Amigos" e "Nitro" ficam na mesma lista
+        return [item for item in buttons if item[1] in ('link', 'list item') and under(item[3], 'diretas', 'direct messages', 'privados')
+                and DIRECT.search(item[2])]
     channels = [item for item in buttons if under(item[3], 'canais', 'channels')]
     voice = re.compile(r'\b(canal de voz|voice channel)\b')
     return [item for item in channels if bool(voice.search(plain(item[2]))) == (kind == 'call')]
@@ -87,7 +123,7 @@ def choose(kind, items):
 
 def short(name):
     """O nome sem o que o Discord fala em volta dele."""
-    name = re.split(r'\((?:canal de|voice channel|text channel)', name, flags=re.I)[0] or name
+    name = re.split(r'\((?:canal de|voice channel|text channel|mensagem direta|direct message)', name, flags=re.I)[0] or name
     text = re.sub(r'\b(canal de voz|canal de texto|voice channel|text channel|\d+ men[çc](ão|ões)|não lid[oa]s?|unread)\b', ' ', name, flags=re.I)
     return ' '.join(text.replace('()', ' ').strip(' ,.-()').split())
 
@@ -112,19 +148,26 @@ def run(order, root, box, settle=time.sleep):
     if kind == 'lista':  # as trancadas por último
         locked = ['bloqueado' in plain(item[2]) or 'locked' in plain(item[2]) for item in found]
         return {'nomes': [name + (' (trancada)' if shut else '') for shut, name in sorted(zip(locked, names), key=lambda pair: pair[0])][:100]}
-    index = 0 if kind in ('sair da call', 'campo') else best(wanted, names)
+    nicks = [nick(item[0]) for item in found] if kind == 'pessoa' else []
+    if kind == 'pessoa':
+        fit = person(wanted, names, nicks)
+        if len(fit) > 1:
+            return {'erro': 'não achei', 'parecidos': [f'{names[i]} ({nicks[i]})' for i in fit[:4]]}
+        index = fit[0] if fit else None
+    else:
+        index = 0 if kind in ('sair da call', 'campo') else best(wanted, names)
     if index is None:
         return {'erro': 'não achei', 'parecidos': closest(wanted, names)}
     place = box(found[index][0])
     if order.get('clicar'):
         try:
             if found[index][0].do_action(0) is not False:
-                return {'nome': names[index], 'clicado': True}
+                return {'nome': names[index], 'clicado': True, **({'usuario': nicks[index]} if nicks else {})}
         except Exception:  # noqa: BLE001 -- sem a ação, sobra o mouse
             pass
     if not place or place[2] <= 0 or place[3] <= 0:
         return {'erro': 'sem posição', 'nome': names[index]}
-    return {'nome': names[index], 'caixa': list(place)}
+    return {'nome': names[index], 'caixa': list(place), **({'usuario': nicks[index]} if nicks else {})}
 
 
 def main():

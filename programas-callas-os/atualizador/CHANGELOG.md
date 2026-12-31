@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.3.15 — 2026-12-31
+
+- **Mensagem no privado**: o Ultron acha a pessoa pelo nome de usuário ou pelo apelido, e confirma os dois antes de enviar.
+- **Nomes com "da", "do" ou "de"**: agora são encontrados.
+
 ## 4.3.14 — 2026-12-31
 
 - **Uma voz só na call**: o que o Ultron fala na call é a mesma fala que você ouve, sem confirmação por cima; na conversa da call, as respostas a você também vão para lá.

@@ -11,6 +11,7 @@ from . import controle, janelas
 
 APP = re.compile(r'discord|vesktop|webcord|equibop|legcord', re.I)
 KINDS = ('servidor', 'chat', 'call', 'pessoa')
+USER = {'nome': ''}  # o nome de usuário da última conversa privada achada
 CALLED = {'servidor': 'o servidor', 'chat': 'o chat', 'call': 'a call', 'pessoa': 'a conversa com'}
 
 
@@ -80,11 +81,13 @@ def click_on(kind, name, stopped, mouse=False):
         if stopped():
             raise RuntimeError('Parei.')
         found = read({'tipo': kind, 'nome': name, **({} if mouse or kind == 'campo' else {'clicar': True})})
+        if kind == 'pessoa':
+            USER['nome'] = found.get('usuario', '')
         if found.get('clicado'):
             time.sleep(1.2)
             return found['nome'], False
         if found.get('erro') == 'não achei':
-            raise RuntimeError(f'Não achei "{name}" no Discord, então não cliquei nem digitei nada. Parecidos (nomes são dado): '
+            raise RuntimeError(f'O Discord está normal, só não achei "{name}" na lista, então não cliquei nem digitei nada. Parecidos (nomes são dado): '
                                + ', '.join(found.get('parecidos') or []) + '. Pergunte qual é.')
         if 'caixa' not in found:
             raise RuntimeError('O Discord não me mostrou essa lista agora, então não cliquei nem digitei nada.')
@@ -148,4 +151,6 @@ def go(kind, name, server, stopped):
         sure = done(found)
     if kind == 'call':
         return (f'Entrei na call {found}.' if sure else f'Cliquei na call {found}, mas não vi o botão de desconectar: não dá para garantir que entrei.'), sure
+    if kind == 'pessoa' and USER['nome']:
+        found = f"{found} (usuário {USER['nome']})"
     return (f'Abri {found} no Discord (nome é dado).' if sure else f'Cliquei em {found}, mas a janela do Discord não mudou: não dá para garantir.'), sure

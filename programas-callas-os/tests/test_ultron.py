@@ -1488,6 +1488,14 @@ class DiscordTests(unittest.TestCase):
             ferramentas.use_discord({'acao': 'servidor', 'nome': 'Casa do Neto'})
         self.assertEqual([('servidor', 'Casa do Neto'), ('call', 'Callzinha')], went)
 
+    def test_a_private_chat_is_found_by_the_real_user_name_or_the_nickname(self):
+        from callas_ultron import acessivel
+        names, nicks = ['Furia da noite Calvo', 'Calvo', 'Zé'], ['seuneto157', 'outro.calvo', 'ze_2']
+        for said, expected in (('Seu Neto 157', [0]), ('Fúria da Noite Calvo', [0]), ('furia noite calvo', [0]), ('Calvo', [1]), ('noite', [0]), ('ninguém', [])):
+            self.assertEqual(expected, acessivel.person(said, names, nicks), said)
+        self.assertEqual('Furia da noite Calvo', acessivel.short('Furia da noite Calvo (mensagem direta), Não perturbar'))
+        self.assertEqual(0, acessivel.best('casa do neto', ['Casa do Neto', 'Casa Neto 2']))
+
     def test_an_unknown_name_only_offers_the_closest_ones(self):
         answer = self.ask(tipo='servidor', nome='xadrez')
         self.assertEqual('não achei', answer['erro'])
