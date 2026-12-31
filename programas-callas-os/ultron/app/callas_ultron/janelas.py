@@ -11,6 +11,7 @@ ACTIONS = ('listar', 'trazer para frente', 'mover para monitor', 'trocar os moni
 BROWSERS = r'brave|firefox|chrome|chromium|vivaldi|opera|edge|zen|librewolf|falkon'
 
 LIST = '''const answer = {
+  ponteiro: {x: workspace.cursorPos.x, y: workspace.cursorPos.y},
   monitores: workspace.screenOrder.map(s => ({nome: s.name, x: s.geometry.x, y: s.geometry.y, largura: s.geometry.width, altura: s.geometry.height})),
   janelas: workspace.stackingOrder.filter(w => w.normalWindow && w.resourceClass != "plasmashell").reverse().map(w => ({
     id: String(w.internalId), classe: String(w.resourceClass), arquivo: String(w.desktopFileName), titulo: String(w.caption).slice(0, 90),
@@ -55,6 +56,17 @@ for (const order of orders) {
   }
 }
 '''
+
+
+def pointer_back(state, move):
+    """Devolve o ponteiro para onde a pessoa o deixou. `state` é o que look() disse antes de ele ser mexido."""
+    where, screens = state.get('ponteiro'), state.get('monitores')
+    if not where or not screens:
+        return
+    left, top = min(item['x'] for item in screens), min(item['y'] for item in screens)
+    wide = max(item['x'] + item['largura'] for item in screens) - left
+    tall = max(item['y'] + item['altura'] for item in screens) - top
+    move((where['x'] - left) / wide, (where['y'] - top) / tall)
 
 
 def look():

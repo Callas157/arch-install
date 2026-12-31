@@ -1460,14 +1460,19 @@ class DiscordTests(unittest.TestCase):
     def test_the_mouse_clicks_in_the_window_and_scrolls_to_what_is_hidden(self):
         from callas_ultron import navegar
         boxes = [(0, 1500, 80, 40), (0, 500, 80, 40)]
-        state = {'monitores': [{'x': 0, 'y': 0, 'largura': 1920, 'altura': 1080}],
+        state = {'ponteiro': {'x': 100, 'y': 200}, 'monitores': [{'x': 0, 'y': 0, 'largura': 1920, 'altura': 1080}],
                  'janelas': [{'classe': 'discord', 'arquivo': 'discord', 'ativa': True, 'x': 960, 'y': 0, 'altura': 1080, 'titulo': 't'}]}
         did = []
         with patch.object(navegar, 'read', lambda order: {'nome': 'Jogos', 'caixa': boxes.pop(0)}), patch.object(navegar.janelas, 'look', lambda: state), \
                 patch.object(navegar.controle, 'move', lambda *spot: did.append(('mouse', spot))), patch.object(navegar.controle, 'click', lambda *a: did.append('clique')), \
                 patch.object(navegar.controle, 'scroll', lambda steps: did.append(('rolagem', steps))), patch.object(navegar.time, 'sleep', lambda _: None):
-            self.assertEqual('Jogos', navegar.click_on('servidor', 'jogos', lambda: False))
-        self.assertEqual([('mouse', (1000 / 1920, .5)), ('rolagem', -4), ('mouse', (1000 / 1920, 520 / 1080)), 'clique'], did)
+            self.assertEqual(('Jogos', True), navegar.click_on('servidor', 'jogos', lambda: False, mouse=True))
+        back = ('mouse', (100 / 1920, 200 / 1080))  # o ponteiro volta para onde estava
+        self.assertEqual([('mouse', (1000 / 1920, .5)), ('rolagem', -4), back, ('mouse', (1000 / 1920, 520 / 1080)), 'clique', back], did)
+
+    def test_the_item_is_pressed_without_the_pointer_when_it_can(self):
+        self.assertTrue(self.ask(tipo='servidor', nome='jogos', clicar=True)['clicado'])
+        self.assertEqual(['Jogos'], self.done)
 
     def test_the_tool_needs_his_request_and_call_phrases_are_not_a_chat_with_friends(self):
         from callas_ultron import ferramentas, microfone

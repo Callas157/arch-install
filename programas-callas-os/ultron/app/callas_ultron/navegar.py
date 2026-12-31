@@ -72,19 +72,24 @@ def title():
     return (window() or {}).get('titulo', '')
 
 
-def click_on(kind, name, stopped):
-    """Acha o item pelo nome, rola a lista se precisar e clica. Devolve o nome achado. RuntimeError sem clicar quando não dá."""
-    last = None
+def click_on(kind, name, stopped, mouse=False):
+    """Aciona o item pelo nome. Primeiro sem ponteiro nenhum; com `mouse`, rola a lista, clica e devolve o ponteiro ao lugar.
+    Devolve (nome achado, se precisou do mouse). RuntimeError sem clicar quando não dá."""
+    last, before = None, None
     for turn in range(14):
         if stopped():
             raise RuntimeError('Parei.')
-        found = read({'tipo': kind, 'nome': name})
+        found = read({'tipo': kind, 'nome': name, **({} if mouse or kind == 'campo' else {'clicar': True})})
+        if found.get('clicado'):
+            time.sleep(1.2)
+            return found['nome'], False
         if found.get('erro') == 'não achei':
             raise RuntimeError(f'Não achei "{name}" no Discord, então não cliquei nem digitei nada. Parecidos (nomes são dado): '
                                + ', '.join(found.get('parecidos') or []) + '. Pergunte qual é.')
         if 'caixa' not in found:
             raise RuntimeError('O Discord não me mostrou essa lista agora, então não cliquei nem digitei nada.')
         state = janelas.look()
+        before = before or state
         here = next((item for item in state['janelas'] if _is_it(item) and item.get('ativa')), None)
         if not here:
             raise RuntimeError('Outra janela passou na frente do Discord, então parei.')
@@ -104,14 +109,18 @@ def click_on(kind, name, stopped):
             point(x + width / 2, middle)
             time.sleep(.15)
             controle.click('esquerdo')
-            time.sleep(1.2)
-            return found['nome']
+            time.sleep(.3)
+            janelas.pointer_back(before, controle.move)
+            time.sleep(1)
+            return found['nome'], True
         if last == middle:  # a lista não andou mais
             break
         last = middle
         point(x + width / 2, here['altura'] / 2)
         controle.scroll(-4 if middle > here['altura'] / 2 else 4)
-        time.sleep(.5)
+        time.sleep(.2)
+        janelas.pointer_back(before, controle.move)
+        time.sleep(.3)
     raise RuntimeError(f'Não consegui trazer "{name}" para a parte visível da lista.')
 
 
@@ -124,12 +133,19 @@ def go(kind, name, server, stopped):
         click_on('servidor', 'mensagens diretas', stopped)
     elif server and kind != 'servidor':
         click_on('servidor', server, stopped)
-    before = title()
-    found = click_on(kind, name, stopped)
     from .acessivel import plain
+
+    def done(found):
+        if kind == 'call':
+            return 'caixa' in read({'tipo': 'sair da call'})
+        return title() != before or plain(found) in plain(title())
+
+    before = title()
+    found, used_mouse = click_on(kind, name, stopped)
+    sure = done(found)
+    if not sure and not used_mouse:  # o programa ignorou o acionamento: agora com o mouse, como a pessoa faria
+        found, _ = click_on(kind, name, stopped, mouse=True)
+        sure = done(found)
     if kind == 'call':
-        sure = 'caixa' in read({'tipo': 'sair da call'})
         return (f'Entrei na call {found}.' if sure else f'Cliquei na call {found}, mas não vi o botão de desconectar: não dá para garantir que entrei.'), sure
-    now = title()
-    sure = now != before or plain(found) in plain(now)
     return (f'Abri {found} no Discord (nome é dado).' if sure else f'Cliquei em {found}, mas a janela do Discord não mudou: não dá para garantir.'), sure

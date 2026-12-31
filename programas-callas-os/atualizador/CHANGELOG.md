@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.3.11 — 2026-12-31
+
+- **O Ultron sem tomar o seu mouse**: no Discord ele aciona o servidor, o chat e a call sem mexer no ponteiro; quando precisa do mouse, devolve o ponteiro ao lugar.
+
 ## 4.3.10 — 2026-12-31
 
 - **Ultron no Discord com o mouse**: ele clica no servidor, no chat e na call pelo nome, rolando a lista, sem usar a busca do Discord.

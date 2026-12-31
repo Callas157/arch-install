@@ -1,5 +1,5 @@
 """Lê o Discord pela acessibilidade do sistema (AT-SPI) e diz onde está o item pedido pelo nome: servidores, canais, calls e botões.
-Quem clica é o Ultron, com o mouse.
+Com "clicar", o próprio item é acionado, sem mexer no ponteiro da pessoa; se não der, o Ultron usa o mouse.
 
 Roda no Python do sistema, que tem o gi; por isso não importa nada do Ultron. Recebe o pedido em JSON no primeiro argumento e
 responde em JSON. Só lê nomes de servidores, canais e botões: nenhuma mensagem."""
@@ -113,6 +113,12 @@ def run(order, root, box, settle=time.sleep):
     if index is None:
         return {'erro': 'não achei', 'parecidos': closest(wanted, names)}
     place = box(found[index][0])
+    if order.get('clicar'):
+        try:
+            if found[index][0].do_action(0) is not False:
+                return {'nome': names[index], 'clicado': True}
+        except Exception:  # noqa: BLE001 -- sem a ação, sobra o mouse
+            pass
     if not place or place[2] <= 0 or place[3] <= 0:
         return {'erro': 'sem posição', 'nome': names[index]}
     return {'nome': names[index], 'caixa': list(place)}

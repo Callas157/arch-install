@@ -636,8 +636,14 @@ def use_controls(arguments, approved=False):
         return 'Diga no que clicar.'
     if not approved and _RISK.search(f'{target} {spot[2]}'):
         return confirm(f'Posso clicar em "{spot[2] or target}"? Isso pode enviar, comprar ou apagar.', 'controle', arguments)
+    try:
+        before = janelas.look()
+    except (RuntimeError, KeyError):
+        before = {}
     controle.move(*spot[:2])
     controle.click('direito' if action == 'botão direito' else 'esquerdo', 2 if action == 'clicar duas vezes' else 1)
+    time.sleep(.2)
+    janelas.pointer_back(before, controle.move)
     return f'Cliquei em {spot[2] or target}. Se precisar de outro passo, confira antes com ver_tela.'
 
 
