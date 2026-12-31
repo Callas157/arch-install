@@ -1552,6 +1552,33 @@ class DiscordTests(unittest.TestCase):
             ferramentas.SENT['at'] = time.monotonic()
             self.assertFalse(vivo.false_claim('Pronto, mandei.'))
 
+    def test_his_own_ways_of_saying_send(self):
+        from callas_ultron import cerebro
+        draft = {'args': {}}
+        for said in ('Pode, agora tu pode.', 'Não. Meu Deus do céu, cara. Envia essa mensagem.', 'A mensagem ainda tá lá, só esperando dar enter',
+                     'Tu pode enviar', 'Pode mandar ver', 'Pode enviar sim, tá certo', 'Dá enter', 'Não, ainda não foi, envia', 'Sim'):
+            self.assertTrue(cerebro.says_yes(draft, said), said)
+        for said in ('Não envia', 'Espera, muda o final', 'Envia essa mensagem. Não, espera', 'manda uma mensagem pro Zé dizendo oi',
+                     'reedita a mensagem', 'ainda não foi', 'que legal'):
+            self.assertFalse(cerebro.says_yes(draft, said), said)
+
+    def test_send_presses_enter_on_the_draft_even_if_the_question_was_lost(self):
+        from callas_ultron import ferramentas, navegar
+        sent = []
+        with patch.object(ferramentas, 'ASKED', ['pode enviar']), patch.object(ferramentas, 'DRAFT', {'texto': 'oi'}), \
+                patch.object(ferramentas.controle, '_open', lambda: None), patch.object(navegar, 'focus', lambda *a: None), \
+                patch.object(navegar, 'written', lambda where='campo': 'oi'), patch.object(navegar, 'title', lambda: '@Zé - Discord'), \
+                patch.object(ferramentas, 'use_controls', lambda arguments, approved=False: sent.append((arguments, approved)) or 'Enviei.'):
+            self.assertEqual('Enviei.', ferramentas.use_discord({'acao': 'confirmar_pedido'}))
+            ferramentas.ASKED[:] = ['não envia']
+            self.assertIn('NÃO enviei', ferramentas.use_discord({'acao': 'enviar'}))
+        self.assertEqual(1, len(sent))
+
+    def test_an_open_conversation_is_not_opened_again(self):
+        from callas_ultron import navegar
+        with patch.object(navegar, 'title', lambda: '@Zé - Discord'), patch.object(navegar, 'click_on', lambda *a, **k: self.fail('clicou')):
+            self.assertEqual(('Já estou na conversa com Zé.', True), navegar.go('pessoa', 'zé', '', lambda: False))
+
     def test_the_central_asks_before_anything_that_removes(self):
         from callas_ultron import ferramentas
         sent = []

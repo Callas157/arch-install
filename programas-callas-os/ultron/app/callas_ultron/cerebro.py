@@ -112,7 +112,9 @@ brain._ANNOUNCED = re.compile(
 _approve = brain._approved
 brain.PENDING_SECONDS = 300  # por voz, dois minutos passam antes do sim
 _SEND = set('sim pode manda mandar mande envia enviar envie isso claro beleza confirmo confirmado confirma apaga apagar edita editar troca'.split())
-_AROUND = set('ultron outron cara mano ai entao a o essa esse esta mensagem resposta para pra pro ele ela la agora por favor ok ta bom vai ser assim mesmo pois'.split())
+_AROUND = set('ultron outron cara mano ai entao a o essa esse esta mensagem resposta para pra pro ele ela la agora por favor ok ta bom vai ser assim mesmo pois '
+              'tu voce ver logo certo dar da ainda esperando so meu deus do ceu porra caralho pelo amor de que'.split())
+_SEND |= {'enter'}
 
 
 def discord_draft(draft):
@@ -123,7 +125,10 @@ def discord_draft(draft):
 def says_yes(draft, said):
     """"Pode, pode enviar para ele" é um sim. Só vale fala feita inteira de palavras de confirmação: com qualquer outra
     palavra (não, espera, muda, um texto novo) não é."""
-    words = re.findall(r'[a-z]+', unicodedata.normalize('NFKD', said.casefold()).encode('ascii', 'ignore').decode())
+    plain = unicodedata.normalize('NFKD', said.casefold()).encode('ascii', 'ignore').decode()
+    # vale a última frase ("Não... Envia essa mensagem"); "ainda não foi" é cobrança, não recusa
+    last = next((part for part in reversed(re.split(r'[.!?]+', plain)) if part.strip()), '')
+    words = re.findall(r'[a-z]+', re.sub(r'\b(nao, )?(ainda )?nao (foi|enviou|mandou)\b', ' ', last))
     action = (draft.get('args') or {}).get('acao', '')
     yes = _SEND - {'apaga', 'apagar', 'edita', 'editar', 'troca'}
     if action.startswith('apagar'):

@@ -97,7 +97,7 @@ class Refused(Exception):
     pass
 
 
-_CLAIM = re.compile(r'\b(mandei|enviei|(mensagem|resposta) (foi )?enviada)\b', re.I)
+_CLAIM = re.compile(r'\b(mandei|enviei|(mensagem|resposta) (foi )?enviada|agora foi|recebeu)\b|^foi\b', re.I)
 
 
 def false_claim(sentence):
@@ -462,9 +462,12 @@ class Live:
         draft = brain._DRAFTS.get(CONVERSATION)
         if said and cerebro.discord_draft(draft) and cerebro.says_yes(draft, said):
             return self._confirm(said)  # ela disse sim e a IA tentou escrever de novo: o que vale é enviar o que já está lá
+        action = str((arguments or {}).get('acao') or '') if name == 'discord' else ''
+        if action in ('enviar', 'confirmar_pedido') and cerebro.discord_draft(draft):
+            return self._confirm(said)
         if name in ferramentas.SOUND and not said:
             return 'Não ouvi direito o pedido. Peça para a pessoa repetir.'
-        if name != 'ver_tela':  # só olhar não desfaz a pergunta que espera um sim
+        if name != 'ver_tela' and action not in ('enviar', 'confirmar_pedido', 'ler rascunho', 'ler mensagens'):  # só olhar não desfaz a pergunta que espera um sim
             brain._DRAFTS.pop(CONVERSATION, None)
         result = brain._run_tool(CONVERSATION, name, arguments, said)
         if draft := brain._DRAFTS.get(CONVERSATION):

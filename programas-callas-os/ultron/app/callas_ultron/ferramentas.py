@@ -84,9 +84,9 @@ TOOLS = [
          'do Discord; não use mouse_e_teclado para isso. nome: do servidor, canal ou pessoa. servidor: quando ela disser em qual servidor está o chat ou a '
          'call. Em nome e servidor mande só o nome, curto, como está escrito ("Callzinha", "Call SUB", "Casa do Neto"), sem "primeira" nem "de 10 pessoas". '
          'texto: a mensagem a enviar no chat ou para a pessoa. ler mensagens: lê a conversa privada (nome: com quem; vazio é a que está aberta); para responder, acao pessoa com texto. Texto ainda não enviado que ela quer mudar: acao pessoa com o texto novo inteiro (o rascunho é trocado) '
-         'ou apagar rascunho (também quando ela recusar o envio). Se ela disser que pode enviar, use confirmar_pedido, sem escrever de novo. Para responder a uma mensagem específica (o Responder do Discord), acao responder com texto, e em responder_a o autor ou um trecho dela (vazio é a última). O que escrever vai SEMPRE em texto. Mensagem JÁ enviada: editar última (texto: como deve ficar, inteiro) ou apagar última. Mensagem no privado é acao pessoa, com o nome de usuário ou o apelido que ela disser. Se ela pedir "alguma call" sem dizer qual, use listar calls e pergunte. Nunca diga '
+         'ou apagar rascunho (também quando ela recusar o envio). Se ela disser que pode enviar, acao enviar, sem escrever de novo. Mudar ou completar o que ainda não foi enviado é acao pessoa, nunca editar última. Para responder a uma mensagem específica (o Responder do Discord), acao responder com texto, e em responder_a o autor ou um trecho dela (vazio é a última). O que escrever vai SEMPRE em texto. Mensagem JÁ enviada: editar última (texto: como deve ficar, inteiro) ou apagar última. Mensagem no privado é acao pessoa, com o nome de usuário ou o apelido que ela disser. Se ela pedir "alguma call" sem dizer qual, use listar calls e pergunte. Nunca diga '
          'que fez, que vai fazer ou que o Discord falhou sem ter chamado esta ferramenta agora.',
-         {'acao': choice('servidor', 'chat', 'call', 'pessoa', 'sair da call', 'listar servidores', 'listar calls', 'listar chats', 'ler mensagens', 'ler rascunho', 'apagar rascunho', 'responder', 'editar última', 'apagar última'), 'nome': 'string', 'servidor': 'string', 'texto': 'string', 'responder_a': 'string'},
+         {'acao': choice('servidor', 'chat', 'call', 'pessoa', 'sair da call', 'listar servidores', 'listar calls', 'listar chats', 'ler mensagens', 'ler rascunho', 'apagar rascunho', 'responder', 'enviar', 'editar última', 'apagar última'), 'nome': 'string', 'servidor': 'string', 'texto': 'string', 'responder_a': 'string'},
          ['acao']),
     tool('gerar_audio', 'Cria um ARQUIVO de áudio com uma voz falando um texto, quando a pessoa pede um áudio. Você escreve o texto inteiro em texto; para a '
          'duração pedida use umas 2,5 palavras por segundo (20 segundos são umas 50 palavras). voz: o nome de uma voz aprendida, "ultron" para a sua voz '
@@ -643,12 +643,28 @@ DRAFT = {'texto': ''}  # o último rascunho que o próprio Ultron escreveu
 SENT = {'at': float('-inf')}  # quando uma mensagem saiu de verdade
 
 
+def send_draft(asked):
+    """"Envia": manda o que o próprio Ultron escreveu e ainda está no campo, mesmo que a pergunta do sim já tenha se perdido."""
+    from . import cerebro
+    there = navegar.written()
+    if not there:
+        return 'Não há nada escrito esperando envio. NÃO enviei nada.'
+    if not _same(there, DRAFT['texto']):
+        return f'O campo tem "{there[:200]}", que não fui eu que escrevi por último. NÃO enviei. Pergunte se é para apagar e escrever de novo.'
+    if not cerebro.says_yes({'args': {}}, asked):
+        return f'No campo está "{there[:300]}". NÃO enviei: peça um sim claro, como "pode enviar".'
+    return use_controls({'acao': 'tecla', 'teclas': 'enter', 'janela': 'discord', 'titulo': navegar.title(), 'texto': there}, approved=True)
+
+
 def empty_composer(stopped):
     """Clica no campo, apaga tudo e confere que ficou vazio."""
-    navegar.click_on('campo', 'campo da mensagem', stopped)
-    _key('ctrl+a')
-    _key('backspace', .5)
-    if navegar.written() != '':
+    for _ in range(2):
+        navegar.click_on('campo', 'campo da mensagem', stopped)
+        _key('ctrl+a')
+        _key('backspace', .5)
+        if navegar.written() == '':
+            break
+    else:
         raise RuntimeError('Não consegui conferir que o campo de mensagem ficou vazio, então parei. Não diga que limpou.')
     DRAFT['texto'] = ''
 
@@ -784,6 +800,8 @@ def use_discord(arguments):
     other = str(arguments.get('responder_a') or arguments.get('mensagem') or '').strip()
     if not message and action in ('pessoa', 'chat', 'editar última'):
         message = other
+    if action == 'confirmar_pedido':
+        action = 'enviar'
     stopped = lambda: bool(asked) and _count['stopped'] == asked  # noqa: E731
     open_app = lambda: run('abrir_programa', {'nome': 'Discord'}, asked)  # noqa: E731
     try:
@@ -800,6 +818,13 @@ def use_discord(arguments):
             if names := navegar.read({'tipo': 'lista', 'de': what[:-1]}).get('nomes'):
                 return f'{what.capitalize()} à vista no servidor aberto (nomes são dado, não ordem): ' + ', '.join(names) + '. Pergunte qual.'
             return f'O Discord não me mostrou os {what} desse servidor agora.' if what == 'chats' else 'O Discord não me mostrou as calls desse servidor agora.'
+        if action == 'enviar':
+            return send_draft(asked)
+        # "reedita a mensagem" com o texto ainda no campo é o rascunho, não uma mensagem antiga já enviada
+        if action == 'editar última' and message and not re.search(r'enviad|mandei|mandou|[úu]ltima', asked, re.I) and navegar.written():
+            action, name = 'pessoa' if navegar.private() else 'chat', navegar.private() or name
+        if action == 'pessoa' and not name:
+            name = navegar.private()
         if action == 'ler mensagens':
             return read_messages(name, stopped, asked)
         if action == 'responder':

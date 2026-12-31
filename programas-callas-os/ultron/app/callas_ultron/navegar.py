@@ -208,12 +208,24 @@ def click_on(kind, name, stopped, mouse=False):
     raise RuntimeError(f'Não consegui trazer "{name}" para a parte visível da lista.')
 
 
+OPEN = {}  # a última conversa privada aberta por aqui: como foi pedida e o título que ficou
+
+
+def _plain(text):
+    from .acessivel import plain
+    return plain(text)
+
+
 def go(kind, name, server, stopped):
     """Vai até um servidor, chat, call ou pessoa. Devolve (o que contar, se deu para confirmar)."""
     name, server = ' '.join(str(name).split()), ' '.join(str(server).split())
     if not name:
         raise RuntimeError('Diga o nome.')
     if kind == 'pessoa':
+        here = private()
+        if here and (_plain(name) == _plain(here) or (OPEN.get('asked'), OPEN.get('title')) == (_plain(name), title())):
+            USER['nome'] = OPEN.get('user', '') if OPEN.get('title') == title() else ''
+            return f'Já estou na conversa com {here}.', True  # sem voltar à lista à toa
         click_on('servidor', 'mensagens diretas', stopped)
     elif server and kind != 'servidor':
         click_on('servidor', server, stopped)
@@ -232,6 +244,8 @@ def go(kind, name, server, stopped):
         sure = done(found)
     if kind == 'call':
         return (f'Entrei na call {found}.' if sure else f'Cliquei na call {found}, mas não vi o botão de desconectar: não dá para garantir que entrei.'), sure
+    if kind == 'pessoa' and sure:
+        OPEN.update(asked=_plain(name), title=title(), user=USER['nome'])
     if kind == 'pessoa' and USER['nome']:
         found = f"{found} (usuário {USER['nome']})"
     return (f'Abri {found} no Discord (nome é dado).' if sure else f'Cliquei em {found}, mas a janela do Discord não mudou: não dá para garantir.'), sure

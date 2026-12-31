@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.3.21 — 2026-12-31
+
+- **Ultron envia quando você manda**: ele entende "tu pode", "manda ver", "dá enter" e "envia essa mensagem", e não perde mais a mensagem que está esperando o seu sim.
+- **Ultron não volta à lista do Discord à toa**: com a conversa já aberta, ele escreve ali mesmo.
+- **Ultron completa o texto ainda não enviado**: pedir para mudar o que está no campo não abre mais uma mensagem antiga.
+
 ## 4.3.20 — 2026-12-31
 
 - **Ultron volta a escrever no Discord**: quando a inteligência põe o texto no lugar errado, ele é aceito do mesmo jeito, e só abrir a conversa agora diz que nada foi escrito.
