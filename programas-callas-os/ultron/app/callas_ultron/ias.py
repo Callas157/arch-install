@@ -67,6 +67,7 @@ LAST = {'who': '', 'signature': ''}
 _TRIES = {}    # (IA, modelo) -> limites seguidos sem uma resposta no meio
 _offline = 0   # sem internet até quando
 _use = threading.local()
+PATIENCE = 6  # numa conversa, quem não começa a responder neste tempo perde a vez para a próxima da fila
 tell = lambda text: None  # noqa: E731 -- o aplicativo troca por um aviso na janela
 
 # O que pede uma cabeça maior ou dados de fora. O resto a IA daqui resolve.
@@ -308,6 +309,8 @@ def install(brain):
         def stream(method, url, **options):
             if (now := getattr(_use, 'now', None)) and isinstance(options.get('json'), dict):
                 options['json'] = dress(now[0], options['json'])
+                if wait := getattr(_use, 'wait', None):
+                    options['timeout'] = httpx.Timeout(60, connect=2, read=wait)
             return web.stream(method, url, **options)
 
     if not isinstance(web, Web):
@@ -334,6 +337,8 @@ def install(brain):
                 continue
             begun = False
             _use.now, _use.tools = (who, model), few if who in ROOM and (who, model) not in whole else None
+            others = any(other not in (who, LOCAL) for other, _ in candidates[candidates.index((who, model)) + 1:])
+            _use.wait = PATIENCE if others and not hard and who != LOCAL else None  # sem outra para tentar, ou trabalho demorado: espera
             mine = tidy(messages if LAST['signature'] == who else brain._unsigned(messages))
             if who in ROOM:
                 mine = fit(mine, ROOM[who] - tools)
@@ -360,7 +365,7 @@ def install(brain):
                 if begun:
                     raise
             finally:
-                _use.now = _use.tools = None
+                _use.now = _use.tools = _use.wait = None
         raise last or RuntimeError('ninguém')
     return chat_stream
 

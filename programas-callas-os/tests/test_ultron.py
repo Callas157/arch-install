@@ -270,6 +270,7 @@ class MindTests(unittest.TestCase):
     """Várias inteligências: quando uma para, a próxima continua, e a daqui sai da frente do jogo."""
 
     def setUp(self):
+        self.delay = {}
         sys.path[:0] = [str(SOURCE / 'app'), '/home/user/ultron/OpenUltron/src']
         self.addCleanup(lambda: [sys.path.remove(path) for path in (str(SOURCE / 'app'), '/home/user/ultron/OpenUltron/src')])
         try:
@@ -302,6 +303,7 @@ class MindTests(unittest.TestCase):
                 test.asked.append((who, body['model']))
                 test.roles = [item['role'] for item in body['messages']]
                 test.bodies.append(body)
+                time.sleep(test.delay.get(who, 0))
                 queue = test.answers.get(who, ['Oi de ' + who + '.'])
                 item = queue.pop(0) if len(queue) > 1 else queue[0]
                 code, text, head = item if isinstance(item, tuple) else (200, item, {})
@@ -350,6 +352,12 @@ class MindTests(unittest.TestCase):
         self.assertEqual(['groq'], [who for who, _ in self.asked])  # não insiste em quem está no limite
         self.assertEqual([], self.told)
         self.assertIn('No limite até', self.minds.situation('nvidia'))
+
+    def test_a_slow_one_loses_the_turn(self):
+        with patch.object(self.minds, 'PATIENCE', .3), patch.object(self, 'delay', {'nvidia': 1.5}):
+            started = time.monotonic()
+            self.assertEqual('Oi de groq.', self.say('e aí, beleza contigo?'))
+        self.assertLess(time.monotonic() - started, 1.4)
 
     def test_a_limit_in_the_middle_of_a_tool_keeps_the_request(self):
         for who in ('nvidia', 'gemini', 'openrouter'):
@@ -711,6 +719,12 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(['Fala, chefe.', 'O céu é azul por causa da atmosfera.', 'Custa 3.5 reais'], self.spoken)
         sound = self.vivo.setup('gemini-4-live')['setup']['generationConfig']
         self.assertEqual({'languageCode': 'pt-BR'}, sound['speechConfig'])  # o serviço não escolhe a voz
+
+    def test_the_first_words_are_said_before_the_full_stop(self):
+        self.words('output', 'Então deixa eu te contar, o céu é azul')
+        self.assertEqual(['Então deixa eu te contar,'], self.spoken)
+        self.words('output', ' por causa da atmosfera, que espalha a luz.')
+        self.assertEqual(['Então deixa eu te contar,', 'o céu é azul por causa da atmosfera, que espalha a luz.'], self.spoken)
 
     def test_interrupting_silences_him(self):
         self.words('output', 'Então, o que acontece ')

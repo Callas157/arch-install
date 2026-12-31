@@ -28,6 +28,7 @@ ADDRESS = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelangua
 MODELS = ('gemini-4-live', 'gemini-live-1', 'gemini-3.8-live')
 MIC = 16000
 SENTENCE = re.compile(r'(?:(?<!\d)\.|[.!?…]*[!?…])[.!?…"”)]*(?=\s|$)')  # o ponto depois de um número espera o resto
+FIRST = 15      # letras mínimas do primeiro pedaço falado
 FOLLOW = 1800  # quem encerra a conversa é a pessoa; isto só vale se ela saiu e esqueceu dele, contado da última resposta
 ECHO = .6      # na caixa de som, o microfone continua fechado este tempo depois que a fala acaba: o som ainda está saindo
 CALL_ME = 90   # segundos calado, com a conversa aberta, até ele chamar a pessoa; uma vez só por silêncio
@@ -344,12 +345,18 @@ class Live:
             ends = [found.end() for found in SENTENCE.finditer(rest)]
             if not ends and len(rest) > 90:  # frase comprida: começa a falar pela primeira parte
                 ends = [found.end() for found in re.finditer(r',(?=\s)', rest)]
+            if not ends and not self.given:  # o começo da resposta sai na primeira pausa, sem esperar o ponto
+                ends = [found.end() for found in re.finditer(r'[,;:](?=\s)', rest) if found.end() >= FIRST][:1]
+                if not ends and len(rest) > 2 * FIRST + 30:
+                    ends = [rest.rfind(' ', FIRST, 2 * FIRST + 30)]
+                    ends = ends if ends[0] > 0 else []
             if not ends:
                 return
             rest = rest[:ends[-1]]
         if rest.strip():
             if not self.given and self.voiced:
                 self.app.asked_at = self.voiced  # a boca registra quanto a primeira frase demorou
+                log.info('Primeiro pedaço do texto pronto %.1f s depois da fala', time.monotonic() - self.voiced)
             self.app.mouth.say(rest.strip())
         self.given += len(rest)
 

@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.3.0 — 2026-12-31
+
+- **Ultron começa a falar mais cedo**: na conversa ao vivo ele fala o começo da resposta sem esperar a frase inteira. Uma IA da nuvem que demora para começar passa a vez para a próxima.
+
 ## 4.2.49 — 2026-12-31
 
 - **Ultron ouve até você dispensar**: não precisa repetir o nome no meio da conversa. Para dispensar, diga por exemplo Valeu, Ultron, Tá dispensado ou Pode descansar, e ele volta para a bandeja.
