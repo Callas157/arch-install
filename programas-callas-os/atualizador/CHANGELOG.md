@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 4.3.18 — 2026-12-31
+
+- **Reescrever antes de enviar**: o Ultron troca o rascunho em vez de juntar o texto novo ao antigo, e também o apaga.
+- **Editar e apagar**: no privado e nos canais, ele muda ou apaga a sua última mensagem, depois do seu sim.
+- **Responder mensagem**: usa o Responder do Discord na mensagem que você disser.
+- **Conferência**: ele lê o campo antes de pedir o sim e antes de enviar, e só diz que limpou se ficou vazio.
+- **Pedidos no Discord**: não recusa mais dizendo que você não pediu.
+
 ## 4.3.17 — 2026-12-31
 
 - **Ultron na Central inteira**: ele abre qualquer área pelo nome, vê o que está na tela, usa botões, chaves e listas, e conta a última atualização.

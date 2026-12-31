@@ -1525,6 +1525,83 @@ class DiscordTests(unittest.TestCase):
             ferramentas.use_central({'acao': 'acionar', 'nome': 'Desinstalar Steam'}, approved=True)
         self.assertIn('acionar', sent)
 
+    def fake_discord(self):
+        """Um campo, uma caixa de edição e a lista, respondendo às teclas como o Discord."""
+        from callas_ultron import ferramentas, navegar
+        state = {'campo': '', 'edicao': None, 'mensagens': ['oi errado'], 'selecionado': False}
+        key = ferramentas.controle.combo
+
+        def press(codes):
+            box = 'campo' if state['edicao'] is None else 'edicao'
+            if codes == key('ctrl+a'):
+                state['selecionado'] = True
+                return
+            if codes == key('backspace') and state['selecionado']:
+                state[box] = ''
+            elif codes == key('cima') and not state['campo']:
+                state['edicao'] = state['mensagens'][-1]
+            elif codes == key('esc'):
+                state['edicao'] = None
+            elif codes == key('enter') and box == 'edicao':
+                state['mensagens'][-1], state['edicao'] = state['edicao'], None
+            elif codes == key('enter') and state['campo']:
+                state['mensagens'].append(state['campo'])
+                state['campo'] = ''
+            state['selecionado'] = False
+
+        def paste(text):
+            box = 'campo' if state['edicao'] is None else 'edicao'
+            state[box] = text if state['selecionado'] else state[box] + text
+            state['selecionado'] = False
+        for change in (patch.object(navegar, 'written', lambda where='campo': state['campo' if where == 'campo' else 'edicao'] or ''),
+                       patch.object(navegar, 'read', lambda order: {'mensagens': [{'texto': text} for text in state['mensagens']]}),
+                       patch.object(navegar, 'title', lambda: '#geral - Discord'), patch.object(navegar, 'focus', lambda *a: None),
+                       patch.object(navegar, 'in_front', lambda: True), patch.object(navegar, 'click_on', lambda *a: ('campo', True)),
+                       patch.object(ferramentas.controle, '_open', lambda: None), patch.object(ferramentas.controle, 'press', press),
+                       patch.object(ferramentas, 'paste', paste), patch.object(ferramentas.time, 'sleep', lambda _: None),
+                       patch.dict(ferramentas.DRAFT, texto='')):
+            change.start()
+            self.addCleanup(change.stop)
+        return ferramentas, state
+
+    def test_rewriting_replaces_the_draft_and_keeps_his_own(self):
+        ferramentas, state = self.fake_discord()
+        ferramentas.write_draft('primeira versão', lambda: False)
+        ferramentas.write_draft('segunda versão', lambda: False)
+        self.assertEqual('segunda versão', state['campo'])
+        state['campo'] = 'isto ele digitou'
+        with self.assertRaises(RuntimeError):
+            ferramentas.write_draft('outra', lambda: False)
+        self.assertEqual('isto ele digitou', state['campo'])
+
+    def test_reply_picks_the_message_and_hovers_when_the_button_is_hidden(self):
+        from callas_ultron import acessivel
+
+        class Node:
+            def __init__(self, role, name, *children):
+                self.role, self.name, self.children, self.done = role, name, children, []
+            get_name = lambda self: self.name
+            get_role_name = lambda self: self.role
+            get_child_count = lambda self: len(self.children)
+            get_child_at_index = lambda self, index: self.children[index]
+            do_action = lambda self, index: self.done.append(index)
+
+        button = Node('button', 'Responder')
+        root = Node('application', 'discord', Node('list', 'Mensagens em geral',
+                    Node('list item', '', Node('article', 'Ana , bora jogar , 17:00', Node('paragraph', 'bora jogar'), button)),
+                    Node('list item', '', Node('article', 'Zé , chego já , 17:01', Node('paragraph', 'chego já')))))
+        ask = lambda **order: acessivel.run(order, lambda: root, lambda _: (0, 300, 500, 40), lambda _: None)
+        self.assertEqual(('Ana', True, [0]), (ask(tipo='responder', nome='ana', clicar=True)['autor'], True, button.done))
+        self.assertEqual([0, 300, 500, 40], ask(tipo='responder', nome='')['caixa'])
+
+    def test_editing_a_sent_message_asks_first_and_checks_after(self):
+        ferramentas, state = self.fake_discord()
+        asked = ferramentas.ask_to_change('editar última', '', 'oi certo', '', lambda: False)
+        self.assertIn('oi errado', asked['confirm'])
+        self.assertEqual((['oi errado'], None), (state['mensagens'], state['edicao']))
+        self.assertEqual('Editei a mensagem.', ferramentas.execute(asked['action'], asked['args']))
+        self.assertEqual(['oi certo'], state['mensagens'])
+
     def test_after_reading_a_friends_message_nothing_else_runs(self):
         from callas_ultron import ferramentas
         with patch.object(ferramentas, 'ASKED', ['lê a resposta']), patch.dict(ferramentas.READ, request='lê a resposta'):
@@ -1552,10 +1629,8 @@ class DiscordTests(unittest.TestCase):
         self.assertTrue(self.ask(tipo='servidor', nome='jogos', clicar=True)['clicado'])
         self.assertEqual(['Jogos'], self.done)
 
-    def test_the_tool_needs_his_request_and_call_phrases_are_not_a_chat_with_friends(self):
+    def test_call_phrases_are_not_a_chat_with_friends(self):
         from callas_ultron import ferramentas, microfone
-        with patch.object(ferramentas, 'ASKED', ['que legal esse servidor']):
-            self.assertIn('Não mexi', ferramentas.use_discord({'acao': 'servidor', 'nome': 'Jogos'}))
         self.assertIsNone(re.search(microfone._TALK, microfone.plain('entra na call Geral')))
         self.assertIsNotNone(re.search(microfone._TALK, microfone.plain('entra na call')))
 

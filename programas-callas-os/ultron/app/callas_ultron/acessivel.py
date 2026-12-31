@@ -154,18 +154,44 @@ def messages(items, most=12):
         text = ' '.join(part[2] for part in walk(node) if part[1] == 'paragraph' and part[2])
         if not text:  # imagem e afins não têm parágrafo
             text = body.split(' , ', 1)[1] if ' , ' in body else ''
-        found.append({'autor': AFTER.split(name)[0].strip(), 'texto': text.strip()[:600], 'hora': hour.strip()})
+        found.append({'autor': AFTER.split(name)[0].strip(), 'texto': text.strip()[:600], 'hora': hour.strip(),
+                      'resposta': bool(re.search(r' respondendo para | replying to ', name)), 'item': node})
     return other, found[-most:]
 
 
-def run(order, root, box, settle=time.sleep):
+def run(order, root, box, settle=time.sleep, read=lambda node: None, focused=lambda node: False):
     """`box(item)` é (x, y, largura, altura) dentro da janela, ou None."""
     kind, wanted = order.get('tipo', ''), order.get('nome', '')
+    if kind == 'responder':  # o botão "Responder" da mensagem certa; ele só aparece com o ponteiro em cima dela
+        said = messages(list(walk(root())) if root() is not None else [], 30)[1]
+        mine = plain(wanted)
+        fits = [item for item in said if not mine or mine in plain(item['autor']) or mine in plain(item['texto'])]
+        if not fits:
+            return {'erro': 'não achei'}
+        target = fits[-1]
+        answer = {'autor': target['autor'], 'texto': target['texto'][:200], 'hora': target['hora']}
+        for node, role, name, _ in walk(target['item']):
+            if 'button' in role and plain(name) in ('responder', 'reply'):
+                if order.get('clicar'):
+                    node.do_action(0)
+                    return {**answer, 'clicado': True}
+                return {**answer, 'botao': True}
+        place = box(target['item'])
+        return {**answer, **({'caixa': list(place)} if place and place[3] > 0 else {})}
+    if kind == 'texto':  # o que está escrito no campo de mensagem, ou na caixa de edição que está com o cursor
+        items = list(walk(root())) if root() is not None else []
+        boxes = [item[0] for item in items if item[1] in ('entry', 'text')]
+        if order.get('de') == 'foco':
+            boxes = [node for node in boxes if focused(node)]
+        else:
+            boxes = [item[0] for item in choose('campo', items)]
+        text = read(boxes[0]) if boxes else None
+        return {'erro': 'sem campo'} if text is None else {'texto': text.replace('\ufeff', '').replace('\u200b', '').strip()[:2000]}
     if kind == 'mensagens':
         for _ in range(6):
             other, said = messages(list(walk(root())) if root() is not None else [])
             if said:
-                return {'conversa': other, 'mensagens': said}
+                return {'conversa': other, 'mensagens': [{key: value for key, value in item.items() if key != 'item'} for item in said]}
             settle(.5)
         return {'erro': 'sem lista'}
     found = []
@@ -223,7 +249,19 @@ def main():
             return None
         return area.x, area.y, area.width, area.height
 
-    print(json.dumps(run(json.loads(sys.argv[1]), root, box), ensure_ascii=False))
+    def read(node):
+        try:
+            return Atspi.Text.get_text(node, 0, Atspi.Text.get_character_count(node))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def focused(node):
+        try:
+            return node.get_state_set().contains(Atspi.StateType.FOCUSED)
+        except Exception:  # noqa: BLE001
+            return False
+
+    print(json.dumps(run(json.loads(sys.argv[1]), root, box, read=read, focused=focused), ensure_ascii=False))
 
 
 if __name__ == '__main__':

@@ -75,6 +75,43 @@ def title():
     return (window() or {}).get('titulo', '')
 
 
+def written(where='campo'):
+    """O que está escrito no campo ('campo') ou na caixa com o cursor ('foco'). None quando não dá para ler."""
+    return read({'tipo': 'texto', 'de': where}).get('texto')
+
+
+def reply_to(which, stopped, move):
+    """Aciona "Responder" na mensagem pedida (autor ou um trecho; vazio é a última), levando o ponteiro até ela por um instante.
+    Devolve a mensagem. RuntimeError quando não dá."""
+    before = janelas.look()
+    moved = False
+    try:
+        for _ in range(3):
+            if stopped():
+                raise RuntimeError('Parei.')
+            found = read({'tipo': 'responder', 'nome': which, 'clicar': True})
+            if found.get('clicado'):
+                return found
+            here = next((item for item in janelas.look()['janelas'] if _is_it(item) and item.get('ativa')), None)
+            if 'caixa' not in found or not here:
+                break
+            x, y, width, height = found['caixa']
+            middle = y + height / 2
+            if not 60 <= middle <= here['altura'] - 90:
+                raise RuntimeError('Essa mensagem não está na parte visível da conversa, então não respondi.')
+            screens = before['monitores']
+            left, top = min(item['x'] for item in screens), min(item['y'] for item in screens)
+            wide = max(item['x'] + item['largura'] for item in screens) - left
+            tall = max(item['y'] + item['altura'] for item in screens) - top
+            move((here.get('cx', here['x']) + x + width / 2 - left) / wide, (here.get('cy', here['y']) + middle - top) / tall)
+            moved = True
+            time.sleep(.6)
+        raise RuntimeError('Não consegui abrir o "Responder" dessa mensagem, então não escrevi nada.')
+    finally:
+        if moved:
+            janelas.pointer_back(before, move)
+
+
 def private():
     """Com quem é a conversa privada aberta, pelo título "@Apelido - Discord"; '' quando não é uma."""
     found = re.search(r'@(.+?)(?: [-|—] Discord.*)?$', title())
