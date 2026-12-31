@@ -65,12 +65,12 @@ Para conferir a assinatura OpenPGP antes de executar, veja as [entregas assinada
 ## Área de trabalho
 
 <p align="center">
-  <img src="assets/readme/area-de-trabalho.png" alt="Área de trabalho do Callas OS" width="900">
+  <img src="assets/readme/area-de-trabalho.jpg" alt="Área de trabalho do Callas OS" width="900">
 </p>
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="assets/readme/menu.png" alt="Menu iniciar" width="430"><br><strong>Menu iniciar</strong></td>
+    <td width="50%" align="center"><img src="assets/readme/menu.jpg" alt="Menu iniciar" width="430"><br><strong>Menu iniciar</strong></td>
     <td width="50%" align="center"><img src="assets/readme/nekofetch.png" alt="NekoFetch no Konsole" width="430"><br><strong>NekoFetch no terminal</strong></td>
   </tr>
   <tr>
@@ -104,7 +104,7 @@ Veja a [coleção completa de wallpapers](assets/wallpapers/).
 Um só lugar para instalar programas, atualizar, trocar o visual e cuidar do computador.
 
 <p align="center">
-  <img src="assets/readme/central-inicio.png" alt="Tela inicial da Central Callas OS" width="820">
+  <img src="assets/readme/central-inicio.jpg" alt="Tela inicial da Central Callas OS" width="820">
 </p>
 
 | Área | O que você faz |
@@ -124,6 +124,10 @@ Quando um programa tem as duas versões, a Central pergunta qual você quer: a *
   <img src="assets/readme/central-programas.png" alt="Aba Programas da Central" width="820">
 </p>
 
+<p align="center">
+  <img src="assets/readme/central-flatpak.jpg" alt="A Central perguntando entre a versão nativa e a Flatpak" width="820">
+</p>
+
 Na mesma aba ficam os extras, instalados só se você quiser:
 
 - **Claude Code** e **Codex**
@@ -137,7 +141,7 @@ Na mesma aba ficam os extras, instalados só se você quiser:
 ### Ultron (experimental)
 
 <p align="center">
-  <img src="assets/readme/ultron.png" alt="Janela do Ultron" width="640">
+  <img src="assets/readme/ultron.png" alt="Janela do Ultron" width="360">
 </p>
 
 Um assistente de voz com IA: você chama pelo nome, pede e envia arquivos.
@@ -151,7 +155,7 @@ Ele ocupa cerca de 2 GB e pede a chave de um serviço de IA na primeira abertura
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="assets/readme/central-aparencia.png" alt="Aparência" width="430"><br><strong>Aparência</strong></td>
+    <td width="50%" align="center"><img src="assets/readme/central-aparencia.jpg" alt="Aparência" width="430"><br><strong>Aparência</strong></td>
     <td width="50%" align="center"><img src="assets/readme/central-kernel.png" alt="Kernel e Driver de vídeo" width="430"><br><strong>Kernel e Driver de vídeo</strong></td>
   </tr>
   <tr>
@@ -205,18 +209,9 @@ A bateria do fone, do mouse, do teclado e do controle em um só ícone ao lado d
   <img src="assets/readme/callas-perifericos.png" alt="Janela do Callas Periféricos" width="720">
 </p>
 
-<table>
-  <tr>
-    <td width="36%" align="center"><img src="assets/readme/callas-perifericos-menu.png" alt="Menu do ícone com a bateria de cada aparelho" width="220"><br><strong>Botão direito no ícone</strong></td>
-    <td width="64%">
-      <ul>
-        <li>Aviso com som aos 10% de bateria.</li>
-        <li>No fone, uma voz fala a carga ao ligar.</li>
-        <li>No mouse, botões, macros e DPI.</li>
-      </ul>
-    </td>
-  </tr>
-</table>
+- Aviso com som aos 10% de bateria.
+- No fone, uma voz fala a carga ao ligar.
+- No mouse, botões, macros e DPI.
 
 | Aparelho | Bateria | Ajustes |
 | --- | --- | --- |
