@@ -4,6 +4,7 @@ O papo e os pedidos simples ficam com a IA deste computador, se ela estiver pron
 em ordem. Cada chave é da pessoa. O Claude não entra aqui, por decisão do dono do projeto.
 """
 
+import contextlib
 import json
 import logging
 import os
@@ -38,6 +39,10 @@ PROVIDERS = {
                    'base': 'https://openrouter.ai/api/v1', 'models': ['nvidia/nemotron-3-ultra-550b-a55b:free', 'z-ai/glm-5.3:free',
                                                                     'google/gemma-4-31b-it:free'],
                    'effort': 'none', 'about': 'Reserva com vários modelos. O uso do que você manda depende de cada um.'},
+    # Conferido em 31/12/2026 na documentação oficial. Só o 4.3 aceita responder sem raciocinar, e é o mais barato.
+    'xai': {'title': 'Grok (xAI)', 'of': 'do Grok', 'key': 'XAI_API_KEY', 'starts': '', 'site': 'https://console.x.ai/team/default/api-keys',
+            'base': 'https://api.grok.com/v1', 'models': ['grok-4.3', 'grok-4.7'], 'effort': 'none',
+            'about': 'A IA do X, do Elon Musk. Não é a Groq. É paga: a chave só responde com crédito comprado na conta.'},
     'opencode': {'title': 'OpenCode', 'of': 'da OpenCode', 'key': 'OPENCODE_API_KEY', 'starts': '', 'site': 'https://opencode.ai/console', 'more': True,
                  'base': 'https://opencode.ai/inference/openai/v1', 'models': ['glm-5.3-flash', 'deepseek-v4.1-flash'], 'effort': 'none', 'extra': {},
                  'about': 'Precisa de créditos ou do plano Go. Os modelos gratuitos dela só funcionam dentro do próprio OpenCode.'},
@@ -54,7 +59,7 @@ PROVIDERS = {
 FIRST = ('groq', 'gemini', 'nvidia', 'openrouter')  # a ordem na primeira tela: a NVIDIA nega a chave a algumas contas
 EYES = (('groq', 'qwen/qwen3.8-27b'), ('gemini', 'gemini-3.8-flash'), ('gemini', 'gemini-3.5-flash-lite'))
 ROOM = {'groq': 19000}  # 8.000 tokens por minuto, em letras: o pedido, as ferramentas e o espaço da resposta
-HARD = {'nvidia': 'nvidia/nemotron-3-ultra-550b-a55b', 'deepseek': 'deepseek-v4-pro'}  # achar a causa de um problema pede o modelo maior
+HARD = {'nvidia': 'nvidia/nemotron-3-ultra-550b-a55b', 'deepseek': 'deepseek-v4-pro', 'xai': 'grok-4.7'}  # achar a causa de um problema pede o modelo maior
 LOCAL = 'local'
 
 MODE = {'now': 'auto', 'first': ''}  # 'auto', 'nuvem' ou 'local': a escolha da pessoa, por voz ou na janela
@@ -170,7 +175,11 @@ def failed(who, model, error):
         words = answer.read().decode(errors='replace')[:3000] if answer is not None else ''
     except (httpx.HTTPError, httpx.StreamError):
         words = ''
-    if code in (401, 403) or code == 400 and re.search(r'API key (not valid|expired)|valid API key', words, re.I):
+    if who == 'xai' and code in (402, 403, 429) and re.search(r'credit|spending limit|billing|licen[cs]e', words, re.I):
+        DOWN.update({(who, other): now + 3600 for other in PROVIDERS[who]['models']})  # sem saldo: a chave está certa
+        log.info('Grok: a conta está sem crédito')
+        return
+    if code in (401, 403) or code == 400 and re.search(r'API key (not valid|expired)|valid API key|incorrect API key', words, re.I):
         REFUSED[who] = key_of(who)
         tell(f"A chave {PROVIDERS[who]['of']} não foi aceita. Confira em Inteligências, nos três pontinhos.")
         return
@@ -256,6 +265,8 @@ def fit(messages, room):
 def effort_of(who, model):
     if model.startswith('gemma-'):
         return 'minimal'  # nela o raciocínio só liga ou desliga
+    if model == 'grok-4.7':
+        return 'low'  # este sempre raciocina e recusa "none"
     return 'none' if model.startswith('qwen/') else PROVIDERS[who]['effort']
 
 
@@ -309,12 +320,17 @@ def install(brain):
             return getattr(web, name)
 
         @staticmethod
+        @contextlib.contextmanager
         def stream(method, url, **options):
             if (now := getattr(_use, 'now', None)) and isinstance(options.get('json'), dict):
                 options['json'] = dress(now[0], options['json'])
                 if wait := getattr(_use, 'wait', None):
                     options['timeout'] = httpx.Timeout(60, connect=2, read=wait)
-            return web.stream(method, url, **options)
+            with web.stream(method, url, **options) as answer:
+                if answer.status_code >= 400:
+                    with contextlib.suppress(httpx.HTTPError):
+                        answer.read()  # depois de fechada já não dá para saber o motivo: limite do dia, falta de saldo...
+                yield answer
 
     if not isinstance(web, Web):
         brain.httpx = Web()
@@ -467,7 +483,7 @@ def wake_local():
 
 _CLOUD = r'(nuvem|online|on line)'
 _HERE = r'(locais|local|offline|off line|(deste|desse|neste|nesse|do|no) (meu )?(computador|pc))'
-_NAMES = {'opencode': r'open ?code|open ?cod', 'mistral': r'mistral', 'cerebras': r'cerebras', 'cohere': r'cohere', 'deepseek': r'deep ?se+[ck]\w*|dip ?si[ck]\w*', 'zai': r'glm|z ?ai', 'groq': r'gro(q|k|c|g)\w*|grouk\w*', 'gemini': r'[gj]emini\w*|gemeni|ia d[oa] google', 'nvidia': r'(ia|inteligencia) da (nvidia|envidia|invidia)',
+_NAMES = {'opencode': r'open ?code|open ?cod', 'mistral': r'mistral', 'cerebras': r'cerebras', 'cohere': r'cohere', 'deepseek': r'deep ?se+[ck]\w*|dip ?si[ck]\w*', 'xai': r'x ?ai|(ia|inteligencia|gro\w+) d[oa] (x|twitter|elon|musk)( musk)?', 'zai': r'glm|z ?ai', 'groq': r'gro(q|k|c|g)\w*|grouk\w*', 'gemini': r'[gj]emini\w*|gemeni|ia d[oa] google', 'nvidia': r'(ia|inteligencia) da (nvidia|envidia|invidia)',
           'openrouter': r'open ?router|open ?rauter'}
 _LEAVE = r'\b(deix\w+ de|par\w+ de|nao|sem|sai\w* d[ao]|tir\w+|deslig\w+|larg\w+|em vez d[aeo]|inves d[aeo])( (?!nuvem|online|local|locais|offline)\w+){0,4} '
 
@@ -484,7 +500,8 @@ def mode_in(said):
     if re.search(_USE, text) and not re.search(r'\b(nao|para de|deixa de|sem)\b', text):
         for who, names in _NAMES.items():
             if re.search(rf'\b({names})\b', text):
-                return who
+                # Os dois nomes soam iguais. Escrito com K, ou citando o X, é o Grok, se a pessoa tiver a chave dele.
+                return 'xai' if who == 'groq' and usable('xai') and re.search(r'\bgro(k|uk)\w*', text) else who
     if re.search(r'\b(computador|pc)\b', text) and not re.search(r'\b(ias?|inteligencias?|modelo|cerebro|versao)\b', text):
         return ''
     if not re.search(r'\b(us\w+|mud\w+|troc\w+|fic\w+|pass\w+|volt\w+|deix\w+|coloc\w+|bot\w+|vai|respond\w+|pens\w+|modo|par\w+ de)\b', text):
@@ -556,7 +573,7 @@ def check(who, value):
             answer = httpx.get(base_of(who) + ('/key' if who == 'openrouter' else '/models'), headers=head, timeout=20)
     except httpx.HTTPError:
         return ''
-    if answer.status_code in (401, 403) or answer.status_code == 400 and who == 'gemini':
+    if answer.status_code in (401, 403) or answer.status_code == 400 and who in ('gemini', 'xai'):
         return 'recusada'
     if answer.is_success or answer.status_code == 429:
         return 'certa'
@@ -567,7 +584,7 @@ def check(who, value):
 def recognise(value):
     """De qual IA é uma chave colada, pelo começo dela."""
     return next((who for who, data in PROVIDERS.items() if data['starts'] and value.startswith(data['starts'])),
-                'gemini' if re.match(r'AIza|AQ\.', value) else '')
+                'gemini' if re.match(r'AIza|AQ\.', value) else 'xai' if value.startswith('xai-') else '')
 
 
 def renew():

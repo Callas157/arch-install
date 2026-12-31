@@ -442,7 +442,7 @@ class MindTests(unittest.TestCase):
         for said, mode in (('muda para a versão da nuvem, automático, e deixa de usar a versão local', 'nuvem'), ('Ultron, usa a nuvem', 'nuvem'),
                            ('usa a local', 'local'), ('para de usar a nuvem', 'local'), ('volta para o automático', 'auto'), ('salva isso na nuvem', ''),
                            ('o servidor local caiu', ''), ('coloca o som no automático', ''), ('começa a usar a IA deste computador', 'local'),
-                           ('Você consegue usar a Ia do Groke?', 'groq'), ('usa a ia do google', 'gemini'), ('abre o google', ''), ('troca o som do computador', ''),
+                           ('Você consegue usar a Ia do Groke?', 'xai'), ('usa a Groq', 'groq'), ('usa o Grok', 'xai'), ('usa a ia do Elon Musk', 'xai'), ('usa a ia do google', 'gemini'), ('abre o google', ''), ('troca o som do computador', ''),
                            ('esse computador está lento', '')):
             self.assertEqual(mode, self.minds.mode_in(said), said)
         self.here.update(installed=True, ready=True)
@@ -497,6 +497,25 @@ class MindTests(unittest.TestCase):
             self.assertNotEqual('Z.ai (GLM)', self.minds.current(False))
             self.assertGreater(self.minds.rest('zai'), 100)
         self.assertEqual('Google Gemini', self.minds.current(True))
+
+    def test_grok_answers_without_thinking_and_without_credit_the_key_is_kept(self):
+        with patch.dict(self.minds.MODE, now='nuvem', first='xai'):
+            self.bodies.clear()
+            self.assertEqual('Oi de xai.', self.say('e aí, beleza contigo?'))
+            self.assertEqual('Oi de xai.', self.minds.complete([{'role': 'user', 'content': 'oi'}]))
+            self.assertEqual(('grok-4.3', 'none'), (self.bodies[-1]['model'], self.bodies[-1]['reasoning_effort']))
+            real = self.minds.PROVIDERS['xai']['base'] + '/chat/completions'
+            with patch.object(self.brain.brain, '_ACCEPT_REASONING_EFFORT', ('api.grok.com',)):
+                self.assertTrue(self.brain.brain._accepts_reasoning_effort(real, {'a': 'b'}, 'grok-4.3'))
+            self.assertEqual('low', self.minds.effort_of('xai', 'grok-4.7'))
+            self.assertEqual(('xai', 'grok-4.7'), self.minds.order(hard=True)[0])
+            self.answers['xai'] = [(403, 'Your team does not have any credits yet', {})]
+            self.assertNotIn('xai', self.say('e aí, beleza contigo?'))
+            self.assertTrue(self.minds.usable('xai'))
+            self.assertEqual([], self.told)
+        self.assertEqual('xai', self.minds.recognise('xai-abc'))
+        self.keys.pop('XAI_API_KEY')
+        self.assertEqual('groq', self.minds.mode_in('usa o Grok'))  # sem a chave dele, é a Groq que soou igual
 
     def test_deepseek_without_money_says_so_and_the_next_one_answers(self):
         self.answers['deepseek'] = [(402, 'Insufficient Balance', {})]

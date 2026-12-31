@@ -130,8 +130,8 @@ TOOLS = [
     tool('esquecer_turma', 'Apaga o que o Ultron lembra das conversas com os amigos na call.'),
     tool('usar_voz', 'Troca a voz com que o Ultron fala: "masculina", "feminina", "normal" (deixa de imitar) ou o nome de uma voz já aprendida.', {'nome': 'string'}, ['nome']),
     tool('inteligencias', 'As inteligências (IAs) do Ultron: "situacao" diz qual responde e quais estão no limite; "abrir" mostra a tela onde a pessoa '
-         'põe ou troca as chaves de API; "usar nuvem", "usar local" e "automatico" ou o nome de uma IA escolhem quem pensa.',
-         {'acao': choice('situacao', 'abrir', 'usar nuvem', 'usar local', 'automatico', 'usar groq', 'usar gemini', 'usar nvidia', 'usar openrouter', 'usar deepseek', 'usar zai', 'usar opencode', 'usar mistral', 'usar cerebras', 'usar cohere')}),
+         'põe ou troca as chaves de API; "usar nuvem", "usar local" e "automatico" ou o nome de uma IA escolhem quem pensa. Grok (da xAI, do Elon Musk) e Groq são duas IAs diferentes.',
+         {'acao': choice('situacao', 'abrir', 'usar nuvem', 'usar local', 'automatico', 'usar groq', 'usar gemini', 'usar nvidia', 'usar openrouter', 'usar deepseek', 'usar grok', 'usar zai', 'usar opencode', 'usar mistral', 'usar cerebras', 'usar cohere')}),
     tool('copia_de_seguranca', 'A cópia da memória e das vozes do ULTRON em outro disco, para ele voltar se o sistema quebrar. "guardar" faz uma agora; '
          '"situacao" diz quando foi a última. disco: só quando a pessoa diz em qual guardar, como "HD de 500" ou o nome dele.',
          {'acao': choice('guardar', 'situacao'), 'disco': 'string'}, ['acao']),
@@ -538,7 +538,7 @@ _WANTS = re.compile(r'\b(cli[cq]\w*|escrev\w*|digit\w*|apert\w*|press\w*|tecl\w*
                     r'd[áa] (um )?(play|enter|ok)|play|paus\w*|pul[ae]\w*|volt\w*|avan[çc]\w*|curt\w*|inscrev\w*|segu\w*)\b', re.I)
 _GO = re.compile(r'\b(vai|v[áa]|ir|muda|troca|lista\w*|quais|conec\w*|conect\w*|desconec\w*|naveg\w*|acess\w*|sai[ar]?|chama|abr[ae]\w*|entr[ae]\w*|mand\w+|envi\w+|fal[ae]|diz|escrev\w+|mensagem|edit\w*|apag\w*|delet\w*|reescrev\w*|corrig\w*)\b', re.I)
 _MIND = re.compile(r'\b(nuvem|local|locais|computador|autom[áa]tic\w+|h[íi]brid\w+|offline|online|gro\w+|[gj]emini\w*|google|nvidia|open ?router|deep ?se\w+|'
-                   r'mistral|cerebras|cohere|open ?code|z ?ai|glm)\b', re.I)
+                   r'mistral|cerebras|cohere|open ?code|z ?ai|x ?ai|musk|twitter|glm)\b', re.I)
 _ENTER = re.compile(r'\b(entr[ae]\w*|conect\w*|conec[tc]\w*|vai pra|vai para)\b.*\b(call\w*|canal de voz|bate.?papo de voz)', re.I)
 _RISK = re.compile(r'\b(compr\w+|pag(ar|ue|a|amento)|assinar?|apag\w+|exclu\w+|delet\w+|remov\w+|envi\w+|mand[ae]r?|publi\w+|post(ar|e|a)?|transmit\w+|'
                    r'sair da conta|desconectar|cancelar (a )?(assinatura|conta)|send|buy|delete|purchase)\b', re.I)
@@ -1437,7 +1437,7 @@ def _run(name, arguments, said):
                 return 'Não troquei de IA: a pessoa não pediu uma pelo nome.'
             if mode := {'usar nuvem': 'nuvem', 'usar local': 'local', 'automatico': 'auto', 'usar groq': 'groq', 'usar gemini': 'gemini',
                            'usar nvidia': 'nvidia', 'usar openrouter': 'openrouter',
-                           'usar deepseek': 'deepseek', 'usar zai': 'zai', 'usar opencode': 'opencode', 'usar mistral': 'mistral',
+                           'usar deepseek': 'deepseek', 'usar grok': 'xai', 'usar zai': 'zai', 'usar opencode': 'opencode', 'usar mistral': 'mistral',
                            'usar cerebras': 'cerebras', 'usar cohere': 'cohere'}.get(text.get('acao')):
                 return app.set_mind_mode(mode)
             return ias.dump()

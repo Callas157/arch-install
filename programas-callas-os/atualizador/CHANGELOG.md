@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.3.26 — 2026-12-31
+
+- **Grok no Ultron**: a IA da xAI entrou em Inteligências, com o campo para a chave. Ela é paga e só responde com crédito na conta. Para usar primeiro, diga "usa o Grok".
+
 ## 4.3.25 — 2026-12-31
 
 - **Ultron se apresenta como você mandou**: com os amigos, nas mensagens e na call, ele diz o nome que você escolheu e que é seu assistente de IA, sem precisar repetir.

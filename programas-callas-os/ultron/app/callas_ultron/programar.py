@@ -337,7 +337,7 @@ def think(job, messages):
                 job.slow.add(job.model)
             return answer
         if not any(ias.usable(who) for who in ias.PROVIDERS if who not in ias.ROOM):
-            raise RuntimeError('para programar eu preciso da chave do Gemini, da Z.ai, da NVIDIA, da OpenRouter ou da DeepSeek. A Groq não aguenta textos desse tamanho.')
+            raise RuntimeError('para programar eu preciso da chave do Gemini, da Z.ai, da NVIDIA, da OpenRouter, da DeepSeek ou do Grok. A Groq não aguenta textos desse tamanho.')
         if time.time() - began > 15 * 60:
             raise RuntimeError('todas as inteligências chegaram no limite. O que já fiz está na pasta; peça para eu continuar mais tarde.')
         job.doing = 'esperando o limite das inteligências passar'
