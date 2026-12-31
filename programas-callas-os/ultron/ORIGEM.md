@@ -38,3 +38,6 @@ Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuá
   aberta, desenha a 30 quadros. O custo em FPS em um jogo real ainda não foi medido.
 - `amostra.py` escolhe os melhores quinze segundos de fala de um áudio, de um vídeo ou da call e avisa se há barulho ou mais de uma voz.
   A cópia pela call (`Call.copy`) ouve só o som do Discord, não fala nada ali e guarda só a amostra: o resto da gravação é apagado.
+- `notas.py`: depois da conversa, anota na memória gostos e correções da pessoa, só das falas dela (nunca call, tela ou arquivo), sem
+  senha, número ou assunto íntimo. No máximo 20 notas; "para de anotar" desliga.
+- `controle.py`: mouse e teclado pelo `/dev/uinput`, só a pedido da pessoa; enviar, comprar e apagar pedem um sim.

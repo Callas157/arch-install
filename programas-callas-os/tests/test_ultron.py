@@ -634,7 +634,9 @@ class LiveTests(unittest.TestCase):
         self.vivo, self.tools, self.shown = vivo, ferramentas, []
         self.spoken = []
         mouth = SimpleNamespace(say=self.spoken.append, hush=lambda: self.spoken.append('(calou)'), busy=False, started=0.0, ended=0.0, speaking=False)
-        self.app = SimpleNamespace(s={}, history=[], mouth=mouth, voice_sink=lambda: '', emit=lambda *event: self.shown.append(event))
+        self.app = SimpleNamespace(s={}, history=[], mouth=mouth, voice_sink=lambda: '', emit=lambda *event: self.shown.append(event),
+                                   learn_about=lambda text: self.learned.append(text))
+        self.learned = []
         self.live = vivo.Live(self.app)
         self.live.talking = True
         self.sent = []
@@ -1219,6 +1221,55 @@ som.pactl = pactl
 print(json.dumps({q: [i['id'] for i in som.find_output(q)] for q in (
     'home theater', 'aquele home theater', 'saída P2', 'P2', 'fone', 'headset', 'monitor', 'outra', 'geladeira')}))
 '''
+
+
+class NotesTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        from callas_ultron import notas
+        self.notes, self.asked = notas, []
+        notas._heard.clear()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.memory = Path(folder.name) / 'm.db'
+        schema = 'CREATE TABLE IF NOT EXISTS memory (id INTEGER PRIMARY KEY, fact TEXT UNIQUE, ts REAL)'
+
+        def db():
+            con = sqlite3.connect(self.memory)
+            con.execute(schema)
+            return con
+        self.reply = 'NADA'
+        for owner, name, value in ((notas.assistant_tools, 'db', db), (notas.ias, 'complete', lambda messages, **how: self.asked.append(messages) or self.reply),
+                                   (notas.threading, 'Timer', lambda wait, work: SimpleNamespace(start=lambda: None, cancel=lambda: None))):
+            item = patch.object(owner, name, value)
+            item.start()
+            self.addCleanup(item.stop)
+
+    def stored(self):
+        return self.notes.assistant_tools.memory_facts(200)
+
+    def test_what_he_says_becomes_a_note_every_ai_reads(self):
+        self.reply = '- Gosta de jogar Overwatch\n- A senha dele é 123456\n- Chama o amigo de Rafa'
+        self.notes.heard('eu curto muito jogar overwatch')
+        self.notes.heard('o rafa é meu parceiro de call')
+        self.notes.write()
+        self.assertEqual({'(anotei) Gosta de jogar Overwatch', '(anotei) Chama o amigo de Rafa'}, set(self.stored()))
+        self.assertIn('overwatch', self.asked[0][0]['content'])
+
+    def test_old_notes_leave_but_what_he_asked_to_remember_stays(self):
+        with self.notes.assistant_tools.db() as con:
+            con.execute("INSERT INTO memory (fact, ts) VALUES ('meu time é o Grêmio', 1)")
+        for number in range(30):
+            self.notes.save([f'gosta da coisa número {number}'])
+        self.assertEqual(self.notes.KEEP + 1, len(self.stored()))
+        self.assertIn('meu time é o Grêmio', self.stored())
+
+    def test_forgetting_also_drops_what_was_not_written_yet(self):
+        self.notes.heard('eu curto muito jogar overwatch')
+        self.notes.drop()
+        self.notes.write()
+        self.assertEqual([], self.asked)
 
 
 class ControlTests(unittest.TestCase):

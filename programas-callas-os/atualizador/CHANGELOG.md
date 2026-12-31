@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.3.2 — 2026-12-31
+
+- **Ultron aprende com você**: depois da conversa ele anota gostos, apelidos e correções suas, no computador, e todas as inteligências usam. Pergunte O que você sabe de mim, peça Esquece isso, ou diga Para de anotar.
+
 ## 4.3.1 — 2026-12-31
 
 - **Ultron usa mouse e teclado**: peça para clicar, escrever, apertar uma tecla ou rolar a página, um passo por vez. Para enviar, comprar ou apagar ele pede um sim, e senha é você que digita.
