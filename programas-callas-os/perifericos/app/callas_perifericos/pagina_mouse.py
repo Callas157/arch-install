@@ -1,8 +1,8 @@
 """Seção do mouse: botões, macros, DPI e sensor, luz e energia."""
 import time
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -729,11 +729,34 @@ class PaginaMouse(Pagina):
         linha(coluna, 'Tempo de resposta do clique', self.resposta)
         for peca in (self.cor, self.brilho, self.velocidade, self.dormir, self.fundo, self.resposta):
             peca.mudou.connect(self.mudou)
+        self.montar_registro()
+
+    def montar_registro(self):
+        coluna = cartao(self.colunas['luz'], 'Registro da bateria', 'O app anota sozinho o que o mouse informa, com e sem o cabo, '
+                        'para dar para ver depois como a bateria se comportou.')
+        self.registro = coluna.parentWidget()
+        self.perguntar = Chave('Perguntar ao mouse de hora em hora')
+        self.perguntar.setToolTip('Lê um ajuste do mouse e anota o que ele responde. Nada é gravado nele.')
+        self.perguntar.setChecked(bool(self.aparelho.memoria.ler('mouse_perguntar')))
+        self.perguntar.clicked.connect(self.aparelho.perguntar_de_hora_em_hora)
+        coluna.addWidget(self.perguntar)
+        linha(coluna, 'Arquivo do registro', botao('Abrir', self.abrir_registro))
+
+    def abrir_registro(self):
+        caminho = self.aparelho.registro.caminho
+        if not caminho.is_file():
+            self.aviso.setText('Ainda não há nada anotado.')
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(caminho))):
+            self.aviso.setText(f'O registro está em {caminho}')
 
     # --- estado da página ---
 
     def liberar(self, ligado):
-        self.pilha.setEnabled(ligado)
+        for coluna in self.colunas.values():  # o registro não depende do mouse acordado
+            for indice in range(coluna.count()):
+                peca = coluna.itemAt(indice).widget()
+                if peca is not None and peca is not self.registro:
+                    peca.setEnabled(ligado)
         self.aplicar.setEnabled(ligado and self.pode_aplicar())
 
     def mostrar(self, leitura):

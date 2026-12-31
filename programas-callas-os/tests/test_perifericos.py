@@ -184,6 +184,114 @@ class MouseTests(Pasta):
         self.assertEqual(self.avisos, [])
 
 
+class RegistroDaBateriaTests(Pasta):
+    def linhas(self, aparelho):
+        return [linha.split(';') for linha in aparelho.registro.caminho.read_text(encoding='utf-8').splitlines()[1:]]
+
+    def test_guarda_o_que_muda_sem_repetir_o_mesmo_aviso(self):
+        aparelho = self.criar(mouse.Mouse)
+        for quadro in ('031040010a', '031040010a', '031040010a', '0310400109'):
+            aparelho.receber(bytes.fromhex(quadro))
+        self.assertEqual([(linha[1], linha[3]) for linha in self.linhas(aparelho)],
+                         [('aviso', '031040010a'), ('aviso', '0310400109')])
+        self.assertEqual(self.linhas(aparelho)[1][4], '90%')
+
+    def test_resumo_conta_os_avisos_e_recomeca(self):
+        aparelho = self.criar(mouse.Mouse)
+        for _ in range(3):
+            aparelho.receber(bytes.fromhex('031040010a'))
+        aparelho.resumir()
+        aparelho.receber(bytes.fromhex('031040010a'))
+        eventos = [(linha[1], linha[6]) for linha in self.linhas(aparelho)]
+        self.assertEqual(eventos, [('aviso', ''), ('resumo', '3'), ('aviso', '')])
+
+    def test_arquivo_grande_vira_o_anterior(self):
+        aparelho = self.criar(mouse.Mouse)
+        aparelho.registro.tamanho = 200
+        for numero in range(10):
+            aparelho.receber(bytes([3, 0x10, 0x40, 1, numero]))
+        caminho = aparelho.registro.caminho
+        self.assertTrue(aparelho.registro.anterior.is_file())
+        self.assertLess(caminho.stat().st_size, 400)
+        self.assertTrue(caminho.read_text(encoding='utf-8').startswith('data;'))
+
+    def test_pergunta_ao_mouse_so_com_a_opcao_ligada_e_ele_acordado(self):
+        aparelho = self.criar(mouse.Mouse)
+        aparelho.porta = type('Porta', (), dict(ler=lambda *_: None, ate=lambda *_: None))()
+        aparelho.caminho = '/dev/receptor'
+        with patch.object(mouse, 'localizar', lambda *_: None), patch.object(aparelho, 'ler_bloco') as ler:
+            aparelho.busca = time.monotonic() + 100
+            aparelho.ultimo = time.monotonic()
+            aparelho.passo()
+            ler.assert_not_called()  # opção desligada
+            aparelho.perguntar_de_hora_em_hora(True)
+            aparelho.ultimo = time.monotonic() - 7
+            aparelho.passo()
+            ler.assert_not_called()  # dormindo
+            aparelho.ultimo = time.monotonic()
+            aparelho.passo()
+            aparelho.passo()
+        ler.assert_called_once_with(mouse.TAXA, mouse.BLOCOS[mouse.TAXA])
+        self.assertIn('pergunta respondida', [linha[1] for linha in self.linhas(aparelho)])
+
+    def test_tirar_tudo_e_anotado_uma_vez_e_falha_de_leitura_nao_repete(self):
+        aparelho = self.criar(mouse.Mouse)
+        portas, falha = {mouse.CABO: '/dev/cabo', mouse.RECEPTOR: '/dev/receptor'}, []
+
+        class Porta:
+            def __init__(self, caminho):
+                pass
+
+            def ler(self, espera):
+                if falha:
+                    raise OSError('falhou')
+
+            def fechar(self):
+                pass
+
+        def volta():
+            aparelho.busca = 0
+            try:
+                aparelho.passo()
+            except OSError:
+                aparelho.desconectar()  # o que run() faz
+        with patch.object(mouse, 'localizar', lambda vid, pid, interface: portas.get(pid)), patch.object(mouse, 'Hidraw', Porta):
+            volta()
+            del portas[mouse.CABO]
+            volta()
+            falha.append(True)
+            for _ in range(5):
+                volta()
+            portas.clear()
+            with patch.object(aparelho.fim, 'wait'):
+                volta()
+                volta()
+        self.assertEqual([(linha[1], linha[2]) for linha in self.linhas(aparelho)],
+                         [('app aberto', 'cabo'), ('conexão', 'sem fio'), ('conexão', 'nenhuma')])
+        self.assertEqual((aparelho.leitura.ligado, aparelho.leitura.receptor), (False, False))
+
+    def test_perguntar_nao_segura_a_linha_do_mouse(self):
+        aparelho = self.criar(mouse.Mouse)
+        with patch.object(aparelho, 'ler_bloco'), patch.object(aparelho, 'esperar') as esperar:
+            aparelho.perguntar()
+        esperar.assert_not_called()
+
+    def test_aviso_que_muda_sempre_tem_limite(self):
+        aparelho = self.criar(mouse.Mouse)
+        for numero in range(200):
+            aparelho.receber(bytes([3, 0x10, 0x50, 0, numero]))
+        self.assertEqual(len(self.linhas(aparelho)), mouse.VARIADOS)
+
+    def test_sem_resposta_fica_anotado_e_o_app_segue(self):
+        aparelho = self.criar(mouse.Mouse)
+        aparelho.porta = type('Porta', (), dict(ler=lambda *_: None, ate=lambda *_: None))()
+        aparelho.busca, aparelho.ultimo = time.monotonic() + 100, time.monotonic()
+        aparelho.perguntar_de_hora_em_hora(True)
+        with patch.object(aparelho, 'ler_bloco', side_effect=OSError('calado')):
+            aparelho.passo()
+        self.assertIn('pergunta sem resposta', [linha[1] for linha in self.linhas(aparelho)])
+
+
 class TecladoTests(Pasta):
     def test_reply_and_cable(self):
         self.assertEqual(teclado.interpretar(bytes.fromhex('aa55cc330e5a01')), 90)
@@ -1099,6 +1207,15 @@ class InterfaceTests(unittest.TestCase):
         pagina.recebeu((self.m.Ajustes(a.blocos), {7: self.m.Macro('Clique automático', par * 22, self.m.ATE_TECLA)}), '')
         self.assertEqual([(m.nome, len(m.passos)) for m in pagina.macros.macros], [('Clique automático', 44)])
         self.assertEqual((pagina.escolhas[7].valor, pagina.tem_mudanca()), (('macro', 0), False))
+        self.central.janela.close()
+
+    def test_registro_fica_disponivel_com_o_mouse_dormindo(self):
+        self.central.abrir('mouse')
+        pagina = self.central.janela.paginas['mouse']
+        pagina.liberar(False)
+        self.assertTrue(pagina.perguntar.isEnabledTo(pagina))
+        self.assertFalse(pagina.taxa.isEnabledTo(pagina))
+        self.assertFalse(pagina.macros.isEnabledTo(pagina))
         self.central.janela.close()
 
     def test_area_de_teste_conta_os_cliques_e_acusa_botao_sem_macro(self):

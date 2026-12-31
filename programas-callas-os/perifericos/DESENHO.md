@@ -89,6 +89,16 @@ teclado FreeWolf F75 e controle do Xbox. Funciona no Callas OS, Arch, CachyOS, F
   Nas outras distribuições, eles só deixam de iniciar quando a pessoa pede, em Avisos e início, e podem voltar pelo mesmo botão. O
   cartão só aparece quando um deles ainda abre com a sessão.
 
+## Registro da bateria do mouse (2.6.0, pedido do Callas em 2026-12-30)
+
+- `registro.py` grava `~/.local/state/callas-perifericos/mouse-registro.csv` (colunas `data;evento;conexao;bruto;app_mostra;uso_h;avisos`).
+  Passa de 1 MB, vira `mouse-registro-anterior.csv` e recomeça.
+- Eventos: `app aberto`, `app fechado`, `conexão` (cabo, sem fio ou nenhuma), `aviso` (bytes novos desde o último resumo),
+  `resumo` a cada 10 minutos com o total de avisos e `sem sinal`. Buraco no horário é o PC desligado ou suspenso.
+- Com **Perguntar ao mouse de hora em hora** ligado (vem desligado), o app lê o bloco da taxa com o mouse acordado, a mesma
+  leitura de Ler do mouse, anota se houve resposta e, pela leitura normal, o que o mouse avisar em seguida. Nada é gravado no mouse. Não se sabe
+  se isso faz ele informar outra carga; é o que o registro vai mostrar.
+
 ## Alternativas descartadas
 
 - Adaptar o Callas Baterias: mantém os defeitos e não cobre fone nem controle.

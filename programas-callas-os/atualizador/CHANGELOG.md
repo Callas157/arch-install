@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.37 — 2026-12-30
+
+- **Registro da bateria do mouse**: o Callas Periféricos passa a anotar o que o Attack Shark X6 informa, com e sem o cabo, para acompanhar por dias. Na página do mouse, em Luz e energia, dá para abrir o arquivo e ligar **Perguntar ao mouse de hora em hora** (vem desligado).
+
 ## 4.2.36 — 2026-12-30
 
 - **Até 3 computadores no Callas OS do celular**: cada um no seu quadro, com o botão verde quando está ligado e vermelho quando está desligado. Toque no quadro para controlar só aquele; nos três pontinhos, renomeie ou remova. O computador que já estava pareado continua lá.

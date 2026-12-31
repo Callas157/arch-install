@@ -10,6 +10,7 @@ import time
 from .aparelho import Aparelho
 from .estado import Leitura
 from .hid import Hidraw, localizar
+from .registro import Registro
 
 VID, RECEPTOR, CABO, INTERFACE = 0x1D57, 0xFA60, 0xFA61, 2
 DPI, LUZ, TAXA, BOTOES, MACRO, LICENCA = 0x04, 0x05, 0x06, 0x08, 0x09, 0xA0
@@ -29,6 +30,8 @@ RITMO_CARGA = 40.0  # % por hora no cabo: a fabricante fala em 2 a 3 horas para 
 QUASE_CHEIA = 95  # até onde a estimativa sobe no cabo sem o mouse dizer que encheu
 CLIQUES_DA_VOLTA = 23  # a macro de clique sem parar que o programa original gravou no X6 do Callas
 RITMO = 1.0  # o programa oficial espera um segundo depois de cada parte da macro
+VARIADOS = 50  # avisos diferentes anotados por resumo
+RESUMO, PERGUNTA = 600, 3600  # de quanto em quanto tempo o registro resume e, se a pessoa ligar, pergunta ao mouse
 
 
 def soma(dados):
@@ -268,6 +271,10 @@ class Mouse(Aparelho):
         self.porta, self.caminho, self.no_cabo = None, None, False
         self.ultimo, self.busca, self.desde, self.salvo = 0.0, 0.0, 0.0, 0.0
         self.historico = dict(self.memoria.ler('mouse_carga', {}))
+        self.registro = Registro(self.memoria.caminho.with_name('mouse-registro.csv'))
+        self.vistos, self.bruto, self.avisos_recebidos = set(), '', 0
+        self.proximo_resumo, self.proxima_pergunta, self.ja_visto = 0.0, 0.0, False
+        self.anunciada = (None, False)  # última conexão anotada; uma falha de leitura reabre a porta sem mudar nada
         if self.leitura.estimada and not self.historico.get('cabo'):
             self.leitura = Leitura()  # o 100% que versões anteriores guardavam sem nunca terem medido
 
@@ -288,6 +295,13 @@ class Mouse(Aparelho):
                 self.caminho, self.no_cabo, self.ultimo = caminho, bool(cabo), 0.0
                 self.desde = time.monotonic()
                 self.atualizar(ligado=bool(cabo), cabo=bool(cabo), receptor=bool(caminho), nota='')
+            if (caminho, bool(cabo)) != self.anunciada:
+                self.anunciada = (caminho, bool(cabo))
+                if caminho is None:  # tiraram tudo: a falha de leitura já tinha fechado a porta
+                    self.atualizar(ligado=False, cabo=False, receptor=False, nota='')
+                self.vistos.clear()
+                self.anotar('conexão' if self.ja_visto else 'app aberto')
+                self.ja_visto, self.proximo_resumo = True, time.monotonic() + RESUMO
         if self.porta is None:
             self.fim.wait(0.5)
             return
@@ -295,8 +309,59 @@ class Mouse(Aparelho):
             self.receber(dados)
         elif self.leitura.ligado and not self.no_cabo and time.monotonic() - self.ultimo > SILENCIO:
             self.atualizar(ligado=False, cabo=False, nota='')
+            self.vistos.clear()  # o primeiro aviso da volta é anotado
+            self.anotar('sem sinal')
+        if self.memoria.ler('mouse_perguntar') and time.monotonic() >= self.proxima_pergunta and self.acordado():
+            self.perguntar()
+        if self.ja_visto and time.monotonic() >= self.proximo_resumo:
+            self.resumir()
+
+    # --- registro da bateria, para acompanhar por dias como o mouse se comporta ---
+
+    def run(self):
+        super().run()
+        if self.ja_visto:
+            self.anotar('app fechado')
+
+    def anotar(self, evento, avisos=''):
+        uso = self.historico.get('uso')
+        self.registro.anotar(evento, 'nenhuma' if not self.caminho else 'cabo' if self.no_cabo else 'sem fio', self.bruto,
+                             self.leitura.valor, '' if uso is None else f'{uso / 3600:.2f}', avisos)
+
+    def resumir(self):
+        self.proximo_resumo = time.monotonic() + RESUMO
+        self.anotar('resumo', self.avisos_recebidos)
+        self.avisos_recebidos = 0
+        self.vistos.clear()
+
+    def acordado(self):
+        return self.porta is not None and (self.no_cabo or bool(self.ultimo) and time.monotonic() - self.ultimo < PRESENCA)
+
+    def perguntar_de_hora_em_hora(self, ligado):
+        self.proxima_pergunta = 0.0
+        self.memoria.por('mouse_perguntar', bool(ligado))
+
+    def perguntar(self):
+        """Lê um ajuste, como o botão Ler do mouse, e anota o que ele avisa em seguida. Nada é gravado nele."""
+        self.proxima_pergunta = time.monotonic() + PERGUNTA
+        self.vistos.clear()
+        try:
+            self.ler_bloco(TAXA, BLOCOS[TAXA])
+        except (OSError, IndexError):
+            self.anotar('pergunta sem resposta')
+        else:
+            self.anotar('pergunta respondida')
+        self.vistos.clear()  # o que ele avisar em seguida é anotado pela leitura de sempre
 
     def receber(self, dados):
+        self.interpretar(dados)
+        self.bruto = bytes(dados[:8]).hex()
+        self.avisos_recebidos += 1
+        if self.bruto not in self.vistos and len(self.vistos) < VARIADOS:  # um aviso que mude sempre não apaga o histórico
+            self.vistos.add(self.bruto)
+            self.anotar('aviso')
+
+    def interpretar(self, dados):
         """Bateria: 03 <identificação> 40 <1 bateria, 2 cheia, 3 carregando> <0 a 10, ou 0 a 100 em outros lotes>.
 
         O programa oficial também aceita 03 10 60 <1 a 10>, só com o nível. Um nível abaixo de 10 ali é uma medida real.
