@@ -38,8 +38,8 @@ TAIL = 2       # segundos de silêncio enviados depois de uma fala; daí em dian
 KEEP = 100     # o serviço derruba a ligação parada aos 120: até lá, o próximo chamado já a encontra aberta
 CONVERSATION = 'callas'
 
-END = {'name': 'encerrar_conversa', 'description': 'Volta a esperar pelo nome, em silêncio. Use só quando a pessoa dispensa você: "valeu, Ultron", "tá dispensado", '
-       '"pode ir", "é só isso", "até mais", se despede ou manda ficar quieto. Um "valeu" ou "beleza" solto, reagindo ao que você disse, não dispensa.'}
+END = {'name': 'encerrar_conversa', 'description': 'Volta a esperar pelo nome, em silêncio. Use só quando a pessoa dispensa você com a palavra "dispensar" ou "dispensado". '
+       'Despedida, "valeu", "beleza" ou pedido de silêncio não encerram: fique quieto e continue ouvindo.'}
 CLOCK = {'name': 'que_horas_sao', 'description': 'A hora e a data de agora.'}
 IGNORE = {'name': 'nao_era_comigo', 'description': 'Fica calado e continua ouvindo. Use quando a fala não era para você: a pessoa falando com alguém, ditando uma '
           'mensagem, cantando, ou som de vídeo e jogo.'}
@@ -556,7 +556,7 @@ class Live:
             self.used = time.monotonic()
             if self.closing or self.heard or self.said:
                 self._finish()
-            app.conversing = False
+            app.conversing = app.ears.restart.is_set()  # trocar de microfone não encerra a conversa
             app.set_state('idle')
 
     def stop(self):

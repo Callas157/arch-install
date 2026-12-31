@@ -1315,6 +1315,52 @@ class OwnVoiceTests(unittest.TestCase):
             self.assertEqual(['Ana', 'Ana', 'Rafa'], [motor.voice_name(name) for name in ('', 'minha voz', 'Rafa')])
 
 
+class SmarterTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        try:
+            from callas_ultron import local, microfone, motor, ritmo
+        except ImportError as error:
+            self.skipTest(str(error))
+        self.local, self.microphone, self.motor, self.pace = local, microfone, motor, ritmo
+
+    def test_the_bigger_model_shares_the_card_with_the_copied_voice(self):
+        size = self.local.MODEL['size']
+        self.assertEqual(99, self.local.layers(11 * 2**30, size))
+        self.assertTrue(0 < self.local.layers(6.5 * 2**30, size) < 33)
+        self.assertEqual(0, self.local.layers(1 * 2**30, size))
+
+    def test_his_words_are_not_a_call_nor_a_stop(self):
+        talk, back = self.microphone._TALK, self.microphone._BACK
+        plain = self.microphone.plain
+        self.assertIsNone(re.search(talk, plain('a gente conversou agora, cara, a gente gravou')))
+        self.assertIsNotNone(re.search(talk, plain('conversa com a gente')))
+        self.assertIsNotNone(re.search(talk, plain('conversa com a galera')))
+        self.assertIsNone(re.search(back, plain('é para você copiar a minha voz')))
+        for said in ('para com essa voz engraçada', 'tira a minha voz', 'pare a minha voz'):
+            self.assertIsNotNone(re.search(back, plain(said)), said)
+
+    def test_the_conversation_survives_closing(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(self.motor, 'CONFIG', Path(folder)), \
+                patch.object(self.motor, 'CONVERSATION', Path(folder) / 'conversa.json'):
+            engine = self.motor.Engine.__new__(self.motor.Engine)
+            engine.history = [{'role': 'user', 'content': 'copia a minha voz'}]
+            engine.emit, engine.mouth = lambda *event: None, SimpleNamespace(say=lambda text: None)
+            engine.announce('Gravei a sua voz.')
+            self.assertEqual(['copia a minha voz', 'Gravei a sua voz.'], [item['content'] for item in self.motor.recent_conversation()])
+
+    def test_the_pace_works_with_the_portuguese_comma(self):
+        import locale
+
+        import numpy
+        try:
+            locale.setlocale(locale.LC_NUMERIC, 'C')
+        except locale.Error:
+            self.skipTest('sem locale')
+        self.assertLess(len(self.pace.stretch(numpy.zeros(24000, numpy.float32), 24000, 1.2)), 22000)
+
+
 class NotesTests(unittest.TestCase):
     def setUp(self):
         sys.path.insert(0, str(SOURCE / 'app'))
@@ -1444,10 +1490,10 @@ class SoundTests(unittest.TestCase):
     def test_what_dismisses_him_and_what_does_not(self):
         source = (SOURCE / 'app/callas_ultron/cerebro.py').read_text()
         scope = {'re': re}
-        exec(source[source.index('_BYE = ('):source.index('desktop._HALLUCINATION')], scope)
-        for said in ('Valeu, Ultron', 'Tá dispensado.', 'Pode descansar', 'Por enquanto é só', 'Fala, tá beleza, Ultron, valeu aí, dispensar', 'Até mais, Ultron'):
+        exec(source[source.index('_BYE = '):source.index('desktop._HALLUCINATION')], scope)
+        for said in ('Tá dispensado.', 'Ultron, pode dispensar', 'Você está dispensado', 'Fala, tá beleza, Ultron, valeu aí, dispensar'):
             self.assertTrue(scope['DISMISS'].match(said), said)
-        for said in ('valeu', 'beleza', 'pode ir', 'fala mais', 'valeu, agora abre o Brave', 'o que é tchau em inglês'):
+        for said in ('Valeu, Ultron', 'Até mais, Ultron', 'tchau', 'falou', 'valeu', 'beleza', 'pode ir', 'fala mais', 'valeu, agora abre o Brave', 'o que é tchau em inglês'):
             self.assertFalse(scope['DISMISS'].match(said), said)
 
     def test_system_errors_stay_without_accents_after_qt(self):

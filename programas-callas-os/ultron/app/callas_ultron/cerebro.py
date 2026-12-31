@@ -218,10 +218,9 @@ desktop._WAKE_ANY = re.compile(r'\b' + _NAMES + r'\b', re.I)
 desktop._WAKE_PREFIX = re.compile(r'^\W*(ei|hey|oi|ol[áa]|ok|opa|[ôo])?\W*' + _NAMES + r'\b\W*', re.I)
 desktop._STT_HINTS = 'Ultron, troca o som para o home theater, abre o Brave, o que tem na tela, Discord, Steam, Spotify, YouTube.'
 desktop._STOP = re.compile(r'^\W*(para|pare|parou|chega|sil[êe]ncio|quieto|cala( a boca)?|cancela|stop|espera)\b\W*$', re.I)
-# Como ela o dispensa: só então ele volta a esperar pelo nome. Um "beleza" ou "valeu" sozinho é reação, não despedida.
-_BYE = (r'(dispens\w*|(voc[êe]|tu) (est[áa]|t[áa]) dispensad\w|pode (descansar|ir embora)|por (hoje|enquanto) [ée] s[óo]( isso)?|[ée] s[óo]( isso)? por (hoje|enquanto)|[ée] s[óo] isso|'
-        r'at[ée] (mais|logo|depois)|tchau|falou|valeu,? ultron|obrigad\w,? ultron|encerr\w+( a conversa)?|volta (pra|para a) bandeja)')
-DISMISS = re.compile(rf'^\W*(?:(?:fala|t[áa]|beleza|ok|ent[ãa]o|valeu|ultron|a[íi]|obrigad\w)\W+)*{_BYE}(?:\W+(?:ultron|valeu|a[íi]|falou|tchau|viu|mano|cara|dispens\w+))*\W*$', re.I)
+# Como ela o dispensa: só "dispensar" o manda voltar a esperar pelo nome. Nada de despedida solta no meio da conversa.
+_BYE = r'(dispens\w*)'
+DISMISS = re.compile(rf'^\W*(?:(?:fala|t[áa]|beleza|ok|ent[ãa]o|valeu|ultron|a[íi]|obrigad\w|pode|se|voc[êe]|tu|est[áa])\W+)*{_BYE}(?:\W+(?:ultron|valeu|a[íi]|falou|tchau|viu|mano|cara|dispens\w+))*\W*$', re.I)
 
 desktop._HALLUCINATION = re.compile(
     r'^\W*(obrigad[oa]|e a[íi]|tchau|legendas? (pela|por).*|inscreva.se.*|.*amara\.org.*|\.+|ok|at[ée] (a )?pr[óo]xim[ao].*)\W*$', re.I)

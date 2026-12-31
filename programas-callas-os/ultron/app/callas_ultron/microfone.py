@@ -264,9 +264,9 @@ def effect_in(text):
 
 _MINE = r'\b(minha voz|meu microfone|no microfone|me (deixa|deixe|coloca|poe|bota|transforma)|eu (falar|falo|fico|ficar|quero falar)|quero (falar|ficar)|na minha)\b'
 _PUT = r'\b(deix[ae]|mud[ae]|troc[ae]|troque|coloc\w+|coloque|poe|bot[ae]|aplic\w+|aplique|us[ae]|transform\w+|quero|ativ[ae]|lig[ae])\b'
-_BACK = (r'\b(volt\w+|tir[ae]|deslig\w+|par[ae]|remov\w+|cancel\w+|desativ\w+)\b.*\b(minha voz|voz engracada|efeito|disfarce|voz do microfone|microfone normal)\b|'
+_BACK = (r'\b(volt\w+|tir[ae]|deslig\w+|pare|par[ae](?= (?:de|com|essa|esta)\b)|remov\w+|cancel\w+|desativ\w+)\b.*\b(minha voz|voz engracada|efeito|disfarce|voz do microfone|microfone normal)\b|'
          r'\bminha voz (normal|de volta|original|de verdade)\b|\b(me )?(tira|desliga) (essa|esta) voz\b')
-_PEOPLE = r'(pessoal|galera|rapaziada|turma|amigos|gurizada|povo|eles|call|discord|mocada|grupo|gente)'
+_PEOPLE = r'(pessoal|galera|rapaziada|turma|amigos|gurizada|povo|eles|call|discord|mocada|grupo|(?<=com a )gente)'
 _TALK = (rf'\b(convers\w+|fal[ae]\w*|bat[ae]\w* (um )?papo|troc\w+ (uma )?ideia|interag\w+|brinc\w+|distrai\w*|entret\w+|enrol\w+)\b( \w+){{0,3}} '
          rf'(com )?(o|a|os|as) {_PEOPLE}\b|\b(entra|participa|fica)\w*( \w+){{0,2}} (na|da) (call|conversa)\b')
 _LEAVE = (rf'\b(par[ae]|sai[ar]?|cheg[ae]|encerr\w+|termin\w+)\b.*\b(convers\w*|call|falar com|{_PEOPLE[1:-1]})\b')

@@ -490,7 +490,7 @@ class Window(QWidget):
         rows.setSpacing(10)
         self.mind_rows = {'local': self.mind_row(rows, 'IA deste computador', 'Responde o papo e os pedidos simples, sem internet e sem limite. '
                                                  'Sai da placa de vídeo quando você abre um jogo pesado.')}
-        button = QPushButton('Baixar (3,6 GB)', objectName='anexo')
+        button = QPushButton('Baixar (7 GB)', objectName='anexo')
         button.clicked.connect(self.local_button)
         self.mind_rows['local']['line'].addWidget(button)
         self.mind_rows['local']['line'].addStretch()
@@ -589,7 +589,7 @@ class Window(QWidget):
             state = 'Em uso'
         self.mark(row, state == 'Em uso')
         row['state'].setText(state)
-        row['button'].setText('Remover' if local.installed() else 'Baixar (3 GB)')
+        row['button'].setText('Remover' if local.installed() else 'Baixar (7 GB)')
         row['button'].setEnabled(state != 'Baixando' and (local.installed() or local.fits()))
 
     @staticmethod
@@ -1306,6 +1306,7 @@ def plain_system_words():
     """O Qt liga o idioma do sistema inteiro, e aí os erros do próprio sistema vêm com acento. A biblioteca que abre áudio e vídeo
     (PyAV) lê essas mensagens como se não tivessem, e quebrava ao copiar uma voz. As mensagens do sistema ficam sem tradução."""
     locale.setlocale(locale.LC_MESSAGES, 'C')
+    locale.setlocale(locale.LC_NUMERIC, 'C')  # com vírgula nos números, o acelerador de fala do FFmpeg falhava sempre
 
 
 def main():

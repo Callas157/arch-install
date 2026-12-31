@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 4.3.7 — 2026-12-31
+
+- **IA do computador mais esperta no Ultron**: passa a ser a Qwen 3.5 de 9 bilhões, baixada sozinha (6,6 GB); o que não couber na placa de vídeo usa a memória e o processador.
+- **O Ultron volta ao modo automático**: quem estava só com a IA do computador volta a usar a nuvem primeiro, e pode escolher de novo.
+- **Conversa que não se encerra sozinha**: só "dispensar" o manda esperar pelo nome, inclusive depois de gravar uma voz, e ele lembra a conversa ao reabrir.
+- **Voz copiada**: o ritmo passa a funcionar, e uma fala que sairia enorme vai na voz normal.
+- **Menos confusão**: "a gente conversou" não vira conversa na call, e "para você copiar" não desliga a voz do microfone.
+
 ## 4.3.6 — 2026-12-31
 
 - **Botão do microfone do Ultron**: ele voltou, dentro do campo de escrever.
