@@ -119,8 +119,10 @@ class Live:
     def usable(self):
         s = self.app.s
         voice = s.get('voz')  # uma voz imitada é feita neste computador, a partir do texto
+        first = ias.MODE['first']  # enquanto a IA escolhida está no limite, vale o automático
+        chosen = first not in ('', 'gemini') and ias.usable(first) and not ias.rest(first)
         return (s.get('ao_vivo', True) and not (voice and self.app.imitator.installed()) and ias.MODE['now'] != 'local' and ias.usable('gemini')
-                and ias.MODE['first'] in ('', 'gemini') and time.time() - self.failed_at > 20 and bool(self.models()))
+                and not chosen and time.time() - self.failed_at > 20 and bool(self.models()))
 
     @staticmethod
     def models():
@@ -174,6 +176,9 @@ class Live:
             log.info('Ao vivo: %s, ligação em %.1f s', model, time.monotonic() - began)
             while self.waiting:
                 await self._send_sound(self.waiting.popleft())
+            if self.lost:
+                lost, self.lost = self.lost, ''
+                await self._send({'realtimeInput': {'text': lost}})
             asyncio.ensure_future(self._listen(web, socket))
             asyncio.ensure_future(self._retire(socket))
             return True
@@ -259,6 +264,9 @@ class Live:
                 log.info('Ao vivo: a ligação caiu (%s)', socket.close_code)
                 if reason and re.search(r'quota|exhausted|rate.?limit|API key', reason, re.I):
                     self._refused(self.model, Refused(reason))
+            if self.talking and not self.closing and self.heard.strip() and not self.said.strip():
+                self.lost = self.heard.strip()  # perguntaram e a resposta não veio: outra ligação ou outra IA responde
+                self._new_turn()
             if self.socket is socket:
                 self.socket = None
             await web.close()
@@ -441,6 +449,7 @@ class Live:
     # --- a conversa --------------------------------------------------------------------
 
     busy = answered_once = asked_now = False
+    lost = ''
     heard_at = finished = last = 0.0
     tokens = 0
 
@@ -449,7 +458,7 @@ class Live:
         app, chunk = self.app, desktop.CHUNK / desktop.SR
         self._new_turn()
         self.waiting.clear()
-        self.talking, self.closing, self.answered_once, self.busy = True, False, False, False
+        self.talking, self.closing, self.answered_once, self.busy, self.lost = True, False, False, False, ''
         private = app.private_sound()
         able, checked, turns = True, time.monotonic(), 0
         before, sending, said_at = collections.deque(maxlen=8), True, time.monotonic()
@@ -468,9 +477,14 @@ class Live:
                     if not turns % 5 and quiet > .5:  # ela pode ter entrado em uma call, ou trocado de fone
                         private, follow = app.private_sound(), IN_CALL if app.in_call() else FOLLOW
                 if self.socket is None and not self.closing and self.opening.done() and (self.opening.exception() or not self.opening.result()):
-                    if self.answered_once:
-                        app.notice('A conversa ao vivo caiu. Me chame de novo.')
-                    return None if self.answered_once else kept
+                    if not self.answered_once:
+                        return kept
+                    lost, self.lost = self.lost, ''  # o limite chegou no meio: o caminho de sempre continua, sem avisar
+                    if lost:
+                        app.conversing = True
+                        threading.Thread(target=app.brain.ask, args=(lost,), daemon=True).start()
+                        return None
+                    return []
                 if not self.answered_once:
                     kept.append(piece)
                     if now - began > 12 and self.voiced < now - 8:

@@ -42,6 +42,8 @@ STYLE = '''
 #moldura { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1d0c12, stop:.4 #0d0d15, stop:1 #07080d); border: 1px solid #3a1d25; border-radius: 18px; }
 #moldura[cheia="sim"] { border: none; border-radius: 0; }
 #marca { font-size: 12px; font-weight: 700; letter-spacing: 6px; color: #ff6a5c; }
+#usando { color: #f3f4f8; background: #2a1518; border: 1px solid #ff3b30; border-radius: 9px; padding: 2px 10px; font-size: 12px; }
+#usando:empty { border: none; background: transparent; }
 #controle { border-radius: 13px; padding: 4px; }
 #controle:hover, #controle:focus { background: #262b3b; }
 #fechar { border-radius: 13px; padding: 4px; }
@@ -284,6 +286,9 @@ class TitleBar(QWidget):
         row.setContentsMargins(18, 8, 10, 0)
         row.setSpacing(4)
         row.addWidget(QLabel('ULTRON', objectName='marca'))
+        row.addSpacing(10)
+        self.using = QLabel(objectName='usando', toolTip='A inteligência que responde agora')
+        row.addWidget(self.using, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch()
         for icon, tip, action in (('minimizar', 'Minimizar', window.showMinimized), ('maximizar', 'Maximizar', window.toggle_size), ('fechar', 'Fechar', window.close)):
             button = QToolButton(icon=glyph(icon), iconSize=QSize(18, 18), toolTip=tip, objectName='fechar' if icon == 'fechar' else 'controle')
@@ -324,7 +329,8 @@ class Window(QWidget):
         inside = QVBoxLayout(self.frame)
         inside.setContentsMargins(1, 1, 1, 1)
         inside.setSpacing(0)
-        inside.addWidget(TitleBar(self))
+        self.bar = TitleBar(self)
+        inside.addWidget(self.bar)
         inside.addWidget(self.pages, 1)
         self.pages.addWidget(self.key_page())
         self.pages.addWidget(self.chat_page())
@@ -711,6 +717,8 @@ class Window(QWidget):
         box.addWidget(self.news)
         self.news_timer = QTimer(self, interval=60_000, timeout=self.look_for_news)
         self.news_timer.start()
+        self.using_timer = QTimer(self, interval=1000, timeout=self.show_using)
+        self.using_timer.start()
         self.question = QWidget(visible=False)
         answers = QHBoxLayout(self.question)
         answers.setContentsMargins(0, 0, 0, 0)
@@ -768,6 +776,7 @@ class Window(QWidget):
             case 'motor':
                 self.engine = value
                 self.show_mic()
+                self.show_using()
                 if self.messages.count() == 1:
                     self.add('Ultron online. Pode me chamar pelo nome, escrever ou soltar um arquivo aqui.', False)
                 self.engine.start()
@@ -963,6 +972,13 @@ class Window(QWidget):
             self.engine.s['topo'] = on
             self.engine.save()
             self.top.start() if on else self.top.stop()
+
+    def show_using(self):
+        live = getattr(self.engine, 'live', None)
+        if not live:
+            return
+        name = ias.current(live.talking or live.usable())
+        self.bar.using.setText(f'Usando: {name}' if name else 'Sem IA no momento')
 
     def show_mic(self):
         on = self.engine.s['listening'] and not self.engine.s.get('mic_mudo')

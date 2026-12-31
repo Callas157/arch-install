@@ -386,6 +386,9 @@ class Ears(desktop.Ears):
             frames = self.app.live.talk(stream, frames, noise)
             if frames is None:
                 return
+            if not frames:  # a conversa ao vivo parou no meio: segue ouvindo, sem responder ao silêncio
+                wake_word, self.app.conversing = False, True
+                self.app.set_state('hearing')
         frames, quiet, voiced, recent = list(frames), 0.0, bool(frames), collections.deque(maxlen=3)
         job, text, began = None, None, len(frames)
         while (len(frames) - began) * chunk < 25:

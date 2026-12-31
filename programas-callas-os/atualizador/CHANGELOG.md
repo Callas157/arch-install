@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.46 — 2026-12-31
+
+- **Ultron troca de IA calado**: quando uma chega no limite, ele segue a conversa com outra, sem falar nem escrever aviso. Se a escolhida estiver no limite, a conversa ao vivo do Gemini volta a atender.
+- **IA em uso à vista**: no topo da janela dele aparece qual está respondendo, como Usando: Google Gemini.
+
 ## 4.2.45 — 2026-12-31
 
 - **A Central não fecha por causa de outro programa**: quando a novidade é só do Ultron ou do Callas Periféricos, a Central baixa, instala e reinicia só o programa, se ele estiver aberto; fechado, ele recebe a versão nova e continua fechado. Ela só reabre quando a mudança é nela.
