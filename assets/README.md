@@ -16,4 +16,4 @@ A tela de início é o dragão em C, desenhado em `programas-callas-os/ferrament
 O `LEIA.md` dessa pasta mostra como refazer as camadas. Depois,
 `python programas-callas-os/ferramentas/gerar-plymouth.py PASTA_DAS_CAMADAS` (requer Pillow)
 junta tudo no `splash.png` e atualiza as posições no `callas.script`. O instalador e o
-atualizador distribuem esses dois arquivos. O MP4 e o `background.jpg` são da tela antiga.
+atualizador distribuem esses dois arquivos.
