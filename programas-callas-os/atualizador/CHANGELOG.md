@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.3.28 — 2026-12-31
+
+- **Canto, todas as IAs num chat só**: novo programa opcional com Claude, ChatGPT/Codex, Gemini e Grok, projetos, histórico e tema escuro. Quando uma IA chega no limite, a próxima continua a mesma conversa. Usa as suas chaves de API.
+- **Nativo para Linux, em Rust**: não abre navegador. A Central instala, atualiza e remove em Programas, sem senha.
+
 ## 4.3.27 — 2026-12-31
 
 - **Escolha a IA do Ultron no topo**: clique em **Usando** e escolha qual inteligência da nuvem responde, ou peça para ele trocar. A IA do computador continua ligada e aprendendo, e só sai da placa em jogo pesado.

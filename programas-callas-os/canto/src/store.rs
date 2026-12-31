@@ -1,0 +1,301 @@
+//! Tudo o que o Canto guarda, em arquivos dentro de ~/.local/share/canto.
+//! Cada conversa é um arquivo; as chaves ficam separadas e só o dono lê.
+
+use crate::providers::{ModelInfo, Pid};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{self, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    User,
+    Assistant,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Attachment {
+    pub name: String,
+    /// Vazio para texto; "image/png" e afins para imagem.
+    #[serde(default)]
+    pub mime: String,
+    /// Texto puro, ou base64 quando é imagem.
+    pub data: String,
+}
+
+impl Attachment {
+    pub fn is_image(&self) -> bool {
+        !self.mime.is_empty()
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Message {
+    pub id: u64,
+    pub role: Role,
+    pub text: String,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub provider: Option<Pid>,
+    #[serde(default)]
+    pub model: String,
+    /// Aviso de troca de IA, mostrado acima da resposta.
+    #[serde(default)]
+    pub notice: String,
+    /// Observação no fim da resposta (interrompida, cortada...).
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Chat {
+    pub id: String,
+    pub title: String,
+    pub project: Option<String>,
+    pub pinned: bool,
+    pub updated: u64,
+    pub provider: Option<Pid>,
+    pub model: String,
+    pub messages: Vec<Message>,
+    /// Resumo da parte antiga, até a mensagem `summary_upto` inclusive.
+    pub summary: String,
+    pub summary_upto: u64,
+}
+
+impl Chat {
+    /// Corta a conversa. Se o corte entra na parte resumida, o resumo cai.
+    pub fn truncate(&mut self, keep: usize) {
+        self.messages.truncate(keep);
+        let last = self.messages.last().map_or(0, |m| m.id);
+        if last < self.summary_upto {
+            self.summary.clear();
+            self.summary_upto = 0;
+        }
+    }
+
+    pub fn next_id(&self) -> u64 {
+        self.messages.last().map_or(0, |m| m.id).max(self.summary_upto) + 1
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub files: Vec<Attachment>,
+    pub pinned: bool,
+    pub updated: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub dark: bool,
+    pub name: String,
+    pub preferences: String,
+    pub auto_switch: bool,
+    pub order: Vec<Pid>,
+    pub disabled: BTreeSet<Pid>,
+    pub models: BTreeMap<Pid, String>,
+    pub last: Option<Pid>,
+    pub sidebar: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            name: String::new(),
+            preferences: String::new(),
+            auto_switch: true,
+            order: Pid::ALL.to_vec(),
+            disabled: BTreeSet::new(),
+            models: BTreeMap::new(),
+            last: None,
+            sidebar: true,
+        }
+    }
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+pub fn new_id() -> String {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{nanos:x}-{:x}", N.fetch_add(1, Ordering::Relaxed))
+}
+
+pub struct Store {
+    dir: PathBuf,
+    pub settings: Settings,
+    pub keys: BTreeMap<Pid, String>,
+    pub models: BTreeMap<Pid, Vec<ModelInfo>>,
+    pub projects: Vec<Project>,
+    pub chats: Vec<Chat>,
+    /// Última falha de gravação, para a janela avisar.
+    pub problem: Option<String>,
+}
+
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"))
+        .join("canto")
+}
+
+/// Grava num arquivo ao lado e troca de uma vez: queda de energia não corrompe.
+fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.set_permissions(fs::Permissions::from_mode(0o600))?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    fs::rename(tmp, path)
+}
+
+impl Store {
+    pub fn open(dir: PathBuf) -> io::Result<Self> {
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir.join("conversas"))?;
+        for d in [&dir, &dir.join("conversas")] {
+            fs::set_permissions(d, fs::Permissions::from_mode(0o700))?;
+        }
+        let mut problem = None;
+        let mut chats: Vec<Chat> = Vec::new();
+        for e in fs::read_dir(dir.join("conversas"))?.flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "json") {
+                match load::<Chat>(&p) {
+                    Ok(Some(c)) if !c.id.is_empty() => chats.push(c),
+                    _ => problem = Some(format!("Não consegui ler {}. O arquivo foi mantido.", p.display())),
+                }
+            }
+        }
+        chats.sort_by_key(|c| std::cmp::Reverse(c.updated));
+        let mut s = Self {
+            settings: read(&dir, "ajustes.json", &mut problem),
+            keys: read(&dir, "chaves.json", &mut problem),
+            models: read(&dir, "modelos.json", &mut problem),
+            projects: read(&dir, "projetos.json", &mut problem),
+            chats,
+            dir,
+            problem,
+        };
+        for p in Pid::ALL {
+            if !s.settings.order.contains(&p) {
+                s.settings.order.push(p);
+            }
+        }
+        Ok(s)
+    }
+
+    fn write<T: Serialize>(&mut self, name: &str, value: &T) {
+        let done = serde_json::to_vec(value)
+            .map_err(io::Error::other)
+            .and_then(|d| write_atomic(&self.dir.join(name), &d));
+        if let Err(e) = done {
+            self.problem = Some(format!("Não consegui salvar: {e}"));
+        }
+    }
+
+    pub fn save_settings(&mut self) {
+        let v = self.settings.clone();
+        self.write("ajustes.json", &v);
+    }
+    pub fn save_keys(&mut self) {
+        let v = self.keys.clone();
+        self.write("chaves.json", &v);
+    }
+    pub fn save_models(&mut self) {
+        let v = self.models.clone();
+        self.write("modelos.json", &v);
+    }
+    pub fn save_projects(&mut self) {
+        let v = self.projects.clone();
+        self.write("projetos.json", &v);
+    }
+    pub fn save_chat(&mut self, id: &str) {
+        if let Some(c) = self.chat(id).cloned() {
+            self.write(&format!("conversas/{id}.json"), &c);
+        }
+    }
+
+    pub fn chat(&self, id: &str) -> Option<&Chat> {
+        self.chats.iter().find(|c| c.id == id)
+    }
+    pub fn chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
+        self.chats.iter_mut().find(|c| c.id == id)
+    }
+    /// Marca como a mais recente e grava.
+    pub fn touch_chat(&mut self, id: &str) {
+        if let Some(c) = self.chat_mut(id) {
+            c.updated = now();
+        }
+        self.chats.sort_by_key(|c| std::cmp::Reverse(c.updated));
+        self.save_chat(id);
+    }
+    pub fn delete_chat(&mut self, id: &str) {
+        match fs::remove_file(self.dir.join(format!("conversas/{id}.json"))) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                self.problem = Some(format!("Não consegui excluir: {e}"));
+            }
+            _ => self.chats.retain(|c| c.id != id),
+        }
+    }
+
+    pub fn project(&self, id: &str) -> Option<&Project> {
+        self.projects.iter().find(|p| p.id == id)
+    }
+    pub fn project_mut(&mut self, id: &str) -> Option<&mut Project> {
+        self.projects.iter_mut().find(|p| p.id == id)
+    }
+    /// Exclui o projeto; as conversas dele continuam no histórico.
+    pub fn delete_project(&mut self, id: &str) {
+        self.projects.retain(|p| p.id != id);
+        self.save_projects();
+        let ids: Vec<String> =
+            self.chats.iter().filter(|c| c.project.as_deref() == Some(id)).map(|c| c.id.clone()).collect();
+        for c in ids {
+            if let Some(c) = self.chat_mut(&c) {
+                c.project = None;
+            }
+            self.save_chat(&c);
+        }
+    }
+}
+
+fn load<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    match fs::read(path) {
+        Ok(b) => serde_json::from_slice(&b).map(Some).map_err(io::Error::other),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Arquivo ilegível é guardado de lado, nunca sobrescrito em silêncio.
+fn read<T: DeserializeOwned + Default>(dir: &Path, name: &str, problem: &mut Option<String>) -> T {
+    let path = dir.join(name);
+    match load(&path) {
+        Ok(v) => v.unwrap_or_default(),
+        Err(_) => {
+            let aside = path.with_extension("ilegivel");
+            let _ = fs::rename(&path, &aside);
+            *problem = Some(format!("{name} estava ilegível e foi guardado em {}.", aside.display()));
+            T::default()
+        }
+    }
+}

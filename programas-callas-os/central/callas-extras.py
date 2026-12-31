@@ -134,6 +134,10 @@ ULTRON_LIBRARIES, ULTRON_HEARING = 310_000_000, 564_000_000  # what each part do
 ULTRON_ENTRY = APPLICATIONS / 'callas-ultron.desktop'
 ULTRON_ICON = DATA / 'icons/hicolor/scalable/apps/callas-ultron.svg'
 ULTRON_AUTOSTART = CONFIG / 'autostart/callas-ultron.desktop'
+CANTO = DATA / 'callas-canto'
+CANTO_PACKAGE = HERE / 'callas-canto.tar.gz'
+CANTO_ENTRY = APPLICATIONS / 'callas-canto.desktop'
+CANTO_ICON = DATA / 'icons/hicolor/scalable/apps/callas-canto.svg'
 PERIPHERALS_REFUSED = STATE / 'perifericos-removido'  # taken out by the person: Callas OS Update does not bring it back
 # Callas OS had Callas Baterias and Solaar where this app is now.
 BATTERIES_APPLET = 'br.com.callas.ordem-baterias'
@@ -1645,7 +1649,12 @@ def update_programs():
         # Without the platform it does not install system packages: this never asks for a password.
         swap('Ultron', 'callas_ultron', ULTRON_PROGRAM / 'ultron', lambda: install_ultron({}))
 
-    for title, update in (('Callas Periféricos', peripherals), ('Ultron', ultron)):
+    def canto():
+        # An open window keeps the old file until it closes, so nothing being answered is lost.
+        if CANTO_PACKAGE.is_file() and canto_version() and canto_version() != packaged_canto():
+            install_canto()
+
+    for title, update in (('Callas Periféricos', peripherals), ('Ultron', ultron), ('Canto', canto)):
         try:
             update()
         except Exception as error:  # none of them stops Callas OS Update
@@ -2209,6 +2218,47 @@ def clock(*arguments):
     run([str(python) if python.is_file() else '/usr/bin/python3', str(helper), '--clock', 'japones', *arguments])
 
 
+def canto_version():
+    try:
+        return (CANTO / 'VERSION').read_text(encoding='utf-8').strip()
+    except OSError:
+        return ''
+
+
+def packaged_canto():
+    with tarfile.open(CANTO_PACKAGE) as package:
+        return package.extractfile('app/VERSION').read().decode().strip()
+
+
+def install_canto():
+    first = not canto_version()
+    with tempfile.TemporaryDirectory(prefix='callas-canto-') as scratch:
+        extract(CANTO_PACKAGE, Path(scratch))
+        new = Path(scratch) / 'app'
+        try:
+            query([str(new / 'callas-canto'), '--version'])
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            raise RuntimeError('O Canto não roda neste sistema: ele precisa de uma distribuição mais nova.') from None
+        replace_folder(new, CANTO)
+    write(CANTO_ENTRY, '[Desktop Entry]\nType=Application\nName=Canto\nComment=Claude, ChatGPT, Gemini e Grok na mesma conversa\n'
+                       f'Exec="{CANTO}/callas-canto"\nIcon=callas-canto\nTerminal=false\nCategories=Utility;\n'
+                       'Keywords=ia;chat;claude;chatgpt;codex;gemini;grok;\nStartupWMClass=callas-canto\n')
+    write(CANTO_ICON, (CANTO / 'callas-canto.svg').read_bytes())
+    refresh_menu()
+    print('Canto instalado. Abra e coloque as chaves de API nos Ajustes.' if first else 'Canto atualizado. Se ele estiver aberto, feche e abra de novo.')
+
+
+def remove_canto():
+    if (CANTO / 'callas-canto').is_file():
+        query([str(CANTO / 'callas-canto'), '--sair'], optional=True)
+    for path in (CANTO_ENTRY, CANTO_ICON):
+        path.unlink(missing_ok=True)
+    shutil.rmtree(CANTO, ignore_errors=True)
+    refresh_menu()
+    print(f'Canto removido. As conversas e as chaves de API continuam em {DATA / "canto"}, para uma nova instalação. '
+          'Apague essa pasta se não quiser guardar.')
+
+
 NOTICES = {
     'smart-video': 'O plugin é baixado da KDE Store e traduzido para português. Um vídeo adicionado em um monitor '
                    'passa a aparecer na lista de todos. '
@@ -2219,6 +2269,8 @@ NOTICES = {
     'cursor-rgb': '',  # Nothing to warn about: one click installs and applies.
     'perifericos': 'O ícone fica ao lado do relógio e inicia com o sistema. Funciona com Logitech G733, Attack Shark X6, '
                    'FreeWolf F75 e controle Xbox no receptor USB.' + password(' A senha é pedida para liberar o acesso aos aparelhos.'),
+    'canto': 'Usa as suas chaves de API de Claude, ChatGPT, Gemini e Grok; o uso é cobrado por cada uma. '
+             'As conversas e as chaves ficam só neste computador.',
     'ultron': 'Ocupa cerca de 2 GB, tudo em Documentos, na pasta Ultron. Ao abrir, ele pede a chave gratuita de uma IA: Groq, Google, NVIDIA ou OpenRouter; '
               'com mais de uma, quando uma chega no limite a próxima continua. '
               'O que você fala vira texto neste computador, ou na Groq se você escolher só a nuvem; o texto, os arquivos e registros que ele ler e a foto da tela, quando você pedir, '
@@ -2273,6 +2325,9 @@ def rows(platform):
         version = ultron_version()
         add('ultron', 'Ultron', 'callas-ultron', 'Assistente de voz com IA: chame pelo nome, peça e envie arquivos', bool(version), version,
             origin='Callas OS', desktop=str(ULTRON_ENTRY), needs=[] if version else ['venv', 'som', 'voz-reserva'])
+        version = canto_version()
+        add('canto', 'Canto', 'callas-canto', 'Claude, ChatGPT, Gemini e Grok num chat só: uma no limite, a próxima continua', bool(version),
+            version, origin='Callas OS', desktop=str(CANTO_ENTRY))
     if NVIDIA.exists() and x86 or NVIBRANT.exists():
         packaged = family == 'arch' and not native and query(['pacman', '-Si', '--', NVIBRANT_PACKAGE], optional=True)
         add('nvibrant', 'Digital Vibrance (NVIDIA)', 'nvibrant', 'Cores mais vivas na tela, aplicadas a cada início',
@@ -2307,7 +2362,7 @@ def rows(platform):
 def installers(platform):
     return {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'cursor-rgb': install_cursor,
             'relogio-jogos': install_corner,
-            'ultron': lambda: install_ultron(platform), 'discord': install_discord,
+            'ultron': lambda: install_ultron(platform), 'canto': install_canto, 'discord': install_discord,
             'nvibrant': lambda: install_nvibrant(platform), 'perifericos': lambda: install_peripherals(platform),
             'epic': install_epic, 'risemode': lambda: install_rise(platform),
             'ventoy': lambda: install_ventoy(platform)}
@@ -2329,6 +2384,8 @@ def already_current(row, platform):
         case 'ultron':
             # Who installed it before the spare voice existed receives the voice here.
             return row['version'] == packaged_ultron() and (not platform.get('native') or dependency_present('voz-reserva'))
+        case 'canto':
+            return row['version'] == packaged_canto()
         case 'perifericos':
             return peripherals_current()
         case 'risemode':
@@ -2443,7 +2500,7 @@ def central_updates(platform):
     found, failed = [], []
     for row in rows(platform):
         # The others answer nothing about versions, or are renewed when they open.
-        if row['name'] not in ('ventoy', 'perifericos', 'risemode', 'smart-video', 'epic', 'cursor-rgb', 'relogio-jogos', 'ultron') or not (
+        if row['name'] not in ('ventoy', 'perifericos', 'risemode', 'smart-video', 'epic', 'cursor-rgb', 'relogio-jogos', 'ultron', 'canto') or not (
                 row['installed'] and row['managed']):
             continue
         try:
@@ -2533,7 +2590,7 @@ def install(key, platform):
 def remove(key):
     actions = {'smart-video': remove_video, 'relogio-japones': lambda: clock('--uninstall'), 'cursor-rgb': remove_cursor,
                'relogio-jogos': remove_corner,
-               'ultron': remove_ultron, 'discord': remove_discord,
+               'ultron': remove_ultron, 'canto': remove_canto, 'discord': remove_discord,
                'nvibrant': remove_nvibrant, 'perifericos': remove_peripherals, 'epic': remove_epic, 'risemode': remove_rise,
                'ventoy': remove_ventoy}
     if key not in actions:

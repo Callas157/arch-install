@@ -1,0 +1,550 @@
+//! Conversa com as quatro APIs e traduz os erros delas para o mesmo idioma.
+
+use crate::store::{Attachment, Role};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pid {
+    Claude,
+    Openai,
+    Gemini,
+    Grok,
+}
+
+impl Pid {
+    pub const ALL: [Pid; 4] = [Pid::Claude, Pid::Openai, Pid::Gemini, Pid::Grok];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Pid::Claude => "Claude",
+            Pid::Openai => "ChatGPT / Codex",
+            Pid::Gemini => "Gemini",
+            Pid::Grok => "Grok",
+        }
+    }
+    pub fn short(self) -> &'static str {
+        if self == Pid::Openai { "ChatGPT" } else { self.name() }
+    }
+    pub fn key_url(self) -> &'static str {
+        match self {
+            Pid::Claude => "https://platform.claude.com/settings/keys",
+            Pid::Openai => "https://platform.openai.com/api-keys",
+            Pid::Gemini => "https://aistudio.google.com/apikey",
+            Pid::Grok => "https://console.x.ai",
+        }
+    }
+    pub fn default_model(self) -> &'static str {
+        match self {
+            Pid::Claude => "claude-opus-5-6",
+            Pid::Openai => "gpt-6.2-sol",
+            Pid::Gemini => "gemini-3.8-flash",
+            Pid::Grok => "grok-4.7",
+        }
+    }
+    fn context(self) -> usize {
+        match self {
+            Pid::Claude | Pid::Openai => 200_000,
+            Pid::Gemini => 900_000,
+            Pid::Grok => 128_000,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+    pub context: usize,
+    pub max_out: usize,
+}
+
+impl ModelInfo {
+    pub fn guess(p: Pid, id: &str) -> Self {
+        Self { id: id.into(), name: id.into(), context: p.context(), max_out: 32_000 }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Limit,
+    Credit,
+    Auth,
+    Context,
+    Model,
+    Offline,
+    Other,
+    /// A pessoa mandou parar.
+    Stopped,
+}
+
+impl Kind {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Kind::Limit => "atingiu o limite de uso",
+            Kind::Credit => "está sem crédito",
+            Kind::Auth => "recusou a chave de API",
+            Kind::Context => "não comporta uma conversa deste tamanho",
+            Kind::Model => "não encontrou o modelo escolhido",
+            Kind::Offline => "está fora do ar ou sem conexão",
+            Kind::Other => "devolveu um erro",
+            Kind::Stopped => "foi interrompido",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ApiError {
+    pub kind: Kind,
+    pub message: String,
+    pub retry: Option<u64>,
+}
+
+impl ApiError {
+    pub fn new(kind: Kind, message: impl Into<String>) -> Self {
+        Self { kind, message: message.into(), retry: None }
+    }
+}
+
+/// Endereços das APIs. Só os testes trocam.
+#[derive(Clone)]
+pub struct Net {
+    pub claude: String,
+    pub openai: String,
+    pub gemini: String,
+    pub grok: String,
+    pub agent: ureq::Agent,
+}
+
+impl Default for Net {
+    fn default() -> Self {
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            // As chaves vão em cabeçalho: nunca seguir redirecionamento com elas.
+            .max_redirects(0)
+            .user_agent("canto")
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_recv_response(Some(Duration::from_secs(600)))
+            .timeout_per_read(Some(Duration::from_secs(600)))
+            .build()
+            .into();
+        Self {
+            claude: "https://api.anthropic.com".into(),
+            openai: "https://api.openai.com".into(),
+            gemini: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
+            grok: "https://api.x.ai/v1".into(),
+            agent,
+        }
+    }
+}
+
+/// Mensagem neutra, que qualquer uma das IAs entende depois de convertida.
+#[derive(Clone, Debug)]
+pub struct Turn {
+    pub role: Role,
+    pub text: String,
+    pub images: Vec<Attachment>,
+}
+
+pub struct Request<'a> {
+    pub pid: Pid,
+    pub key: &'a str,
+    pub model: &'a ModelInfo,
+    pub system: &'a str,
+    pub turns: &'a [Turn],
+}
+
+/// Pega código e mensagem de qualquer formato: a Gemini embrulha numa lista,
+/// a Grok manda `error` como texto.
+fn error_parts(v: &Value) -> (String, String) {
+    let v = v.get(0).unwrap_or(v);
+    let e = v.get("error").unwrap_or(v);
+    if let Some(t) = e.as_str() {
+        return (text(v, "code"), t.into());
+    }
+    let code = [text(e, "code"), text(e, "type"), text(e, "status")].join(" ");
+    let msg = text(e, "message");
+    (code, if msg.is_empty() { text(v, "message") } else { msg })
+}
+
+fn text(v: &Value, k: &str) -> String {
+    match v.get(k) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn retry_in(msg: &str) -> Option<u64> {
+    let rest = &msg[msg.find("retry in ")? + 9..];
+    let n: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    n.trim_end_matches('.').parse::<f64>().ok().map(|s| s.ceil() as u64)
+}
+
+pub fn classify(status: u16, retry: Option<u64>, body: &str) -> ApiError {
+    let parsed: Option<Value> = serde_json::from_str(body).ok();
+    let (code, msg) = parsed.as_ref().map(error_parts).unwrap_or_default();
+    let all = format!("{code} {msg}").to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| all.contains(w));
+
+    let kind = if has(&["perminute", "per minute", "retry in ", "rate_limit", "rate limit"]) {
+        Kind::Limit
+    } else if status == 402
+        || has(&["credit balance", "insufficient_quota", "billing", "no credits", "out of credits", "spending limit"])
+    {
+        Kind::Credit
+    } else if matches!(status, 401 | 403)
+        || has(&["valid api key", "incorrect api key", "invalid api key", "invalid x-api-key", "authentication_error", "api_key_invalid"])
+    {
+        Kind::Auth
+    } else if status == 413
+        || has(&["context_length", "context length", "context window", "too long", "maximum context", "prompt length", "input token count", "request_too_large"])
+    {
+        Kind::Context
+    } else if status == 429 || has(&["resource_exhausted", "quota"]) {
+        Kind::Limit
+    } else if status == 404 || has(&["model_not_found", "not_found_error"]) {
+        Kind::Model
+    } else if status >= 500 || has(&["overloaded", "server_error", "api_error", "unavailable"]) {
+        Kind::Offline
+    } else {
+        Kind::Other
+    };
+    let message = if msg.is_empty() { format!("Erro {status}") } else { msg };
+    let retry = retry.or_else(|| retry_in(&message.to_lowercase()));
+    ApiError { kind, message: message.chars().take(400).collect(), retry }
+}
+
+type Resp = ureq::http::Response<ureq::Body>;
+
+/// Erros nunca carregam a chave, mesmo que a API a repita.
+fn hide(mut e: ApiError, key: &str) -> ApiError {
+    if !key.is_empty() {
+        e.message = e.message.replace(key, "•••");
+    }
+    e
+}
+
+fn check(r: Result<Resp, ureq::Error>) -> Result<Resp, ApiError> {
+    let mut r = r.map_err(|e| ApiError::new(Kind::Offline, format!("Sem conexão: {e}")))?;
+    let status = r.status().as_u16();
+    if (200..300).contains(&status) {
+        return Ok(r);
+    }
+    let retry = r
+        .headers()
+        .get("retry-after")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|s| *s >= 0.0)
+        .map(|s| s.ceil() as u64);
+    let body = r.body_mut().read_to_string().unwrap_or_default();
+    Err(classify(status, retry, &body))
+}
+
+const CLAUDE_VERSION: &str = "2026-10-21";
+
+fn dated(id: &str) -> Option<&str> {
+    for (len, dashes) in [(9, 1), (11, 3)] {
+        if id.len() > len && id.is_char_boundary(id.len() - len) {
+            let (base, tail) = id.split_at(id.len() - len);
+            if tail.starts_with('-')
+                && tail.matches('-').count() == dashes
+                && tail.chars().all(|c| c == '-' || c.is_ascii_digit())
+            {
+                return Some(base);
+            }
+        }
+    }
+    None
+}
+
+fn is_chat_model(p: Pid, id: &str) -> bool {
+    const NOT: [&str; 26] = [
+        "embed", "whisper", "tts", "dall-e", "image", "audio", "realtime", "moderation", "transcri", "translat",
+        "instruct", "babbage", "davinci", "sora", "video", "veo", "imagen", "aqa", "live", "robotics",
+        "computer-use", "lyria", "banana", "search", "deep-research", "imagine",
+    ];
+    let id = id.to_lowercase();
+    if NOT.iter().any(|w| id.contains(w)) {
+        return false;
+    }
+    match p {
+        Pid::Openai => {
+            let b = id.as_bytes();
+            id.starts_with("gpt-")
+                || id.contains("codex")
+                || id.starts_with("chat")
+                || (b.len() > 1 && b[0] == b'o' && b[1].is_ascii_digit())
+        }
+        Pid::Gemini => id.starts_with("gemini"),
+        _ => true,
+    }
+}
+
+/// Lista os modelos da conta. Também é o teste de que a chave funciona.
+pub fn list_models(net: &Net, p: Pid, key: &str) -> Result<Vec<ModelInfo>, ApiError> {
+    let get = |url: String| net.agent.get(url);
+    let r = match p {
+        Pid::Claude => get(format!("{}/v1/models?limit=100", net.claude))
+            .header("x-api-key", key)
+            .header("anthropic-version", CLAUDE_VERSION)
+            .call(),
+        Pid::Openai => get(format!("{}/v1/models", net.openai)).header("authorization", format!("Bearer {key}")).call(),
+        Pid::Gemini => get(format!("{}/models", net.gemini)).header("authorization", format!("Bearer {key}")).call(),
+        Pid::Grok => get(format!("{}/models", net.grok)).header("authorization", format!("Bearer {key}")).call(),
+    };
+    let mut r = check(r).map_err(|e| hide(e, key))?;
+    let v: Value = r
+        .body_mut()
+        .read_json()
+        .map_err(|e| ApiError::new(Kind::Other, format!("Resposta inesperada: {e}")))?;
+    let mut found: Vec<(i64, ModelInfo)> = Vec::new();
+    for m in v["data"].as_array().into_iter().flatten() {
+        let id = text(m, "id");
+        let id = id.strip_prefix("models/").unwrap_or(&id);
+        if id.is_empty() || !is_chat_model(p, id) {
+            continue;
+        }
+        let mut info = ModelInfo::guess(p, id);
+        let shown = text(m, "display_name");
+        if !shown.is_empty() {
+            info.name = shown;
+        }
+        for (k, slot) in [("max_input_tokens", &mut info.context), ("max_tokens", &mut info.max_out)] {
+            if let Some(n) = m[k].as_u64().filter(|n| *n > 0) {
+                *slot = n as usize;
+            }
+        }
+        found.push((m["created"].as_i64().unwrap_or(0), info));
+    }
+    let ids: Vec<String> = found.iter().map(|(_, m)| m.id.clone()).collect();
+    found.retain(|(_, m)| !dated(&m.id).is_some_and(|b| ids.iter().any(|i| i == b)));
+    match p {
+        Pid::Claude => {}
+        Pid::Gemini => found.sort_by(|a, b| b.1.id.cmp(&a.1.id)),
+        _ => found.sort_by_key(|(t, _)| std::cmp::Reverse(*t)),
+    }
+    // O modelo padrão abre a lista.
+    found.sort_by_key(|(_, m)| m.id != p.default_model());
+    if found.is_empty() {
+        return Err(ApiError::new(Kind::Model, "Esta chave não dá acesso a nenhum modelo de conversa."));
+    }
+    Ok(found.into_iter().map(|(_, m)| m).collect())
+}
+
+fn data_url(a: &Attachment) -> String {
+    format!("data:{};base64,{}", a.mime, a.data)
+}
+
+fn role(r: Role) -> &'static str {
+    match r {
+        Role::User => "user",
+        Role::Assistant => "assistant",
+    }
+}
+
+fn has_fallback(model: &str) -> bool {
+    ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5"]
+        .contains(&model)
+}
+
+fn claude_body(q: &Request) -> Value {
+    let messages: Vec<Value> = q
+        .turns
+        .iter()
+        .map(|t| {
+            let mut c: Vec<Value> = t
+                .images
+                .iter()
+                .map(|a| json!({"type":"image","source":{"type":"base64","media_type":a.mime,"data":a.data}}))
+                .collect();
+            if !t.text.is_empty() {
+                c.push(json!({"type":"text","text":t.text}));
+            }
+            json!({"role": role(t.role), "content": c})
+        })
+        .collect();
+    let mut b = json!({
+        "model": q.model.id,
+        "max_tokens": q.model.max_out.min(64_000),
+        "system": q.system,
+        "messages": messages,
+        "stream": true,
+        "cache_control": {"type": "ephemeral"},
+    });
+    if has_fallback(&q.model.id) {
+        b["fallbacks"] = json!("default");
+    }
+    b
+}
+
+fn openai_body(q: &Request) -> Value {
+    let input: Vec<Value> = q
+        .turns
+        .iter()
+        .map(|t| {
+            let mut c: Vec<Value> =
+                t.images.iter().map(|a| json!({"type":"input_image","image_url":data_url(a)})).collect();
+            if !t.text.is_empty() {
+                let kind = if t.role == Role::User { "input_text" } else { "output_text" };
+                c.push(json!({"type":kind,"text":t.text}));
+            }
+            json!({"role": role(t.role), "content": c})
+        })
+        .collect();
+    json!({"model": q.model.id, "instructions": q.system, "input": input, "stream": true, "store": false})
+}
+
+fn chat_body(q: &Request) -> Value {
+    let mut messages = vec![json!({"role":"system","content":q.system})];
+    for t in q.turns {
+        let content = if t.images.is_empty() {
+            json!(t.text)
+        } else {
+            let mut c: Vec<Value> =
+                t.images.iter().map(|a| json!({"type":"image_url","image_url":{"url":data_url(a)}})).collect();
+            if !t.text.is_empty() {
+                c.push(json!({"type":"text","text":t.text}));
+            }
+            json!(c)
+        };
+        messages.push(json!({"role": role(t.role), "content": content}));
+    }
+    json!({"model": q.model.id, "messages": messages, "stream": true})
+}
+
+const CUT: &str = "A resposta parou no tamanho máximo do modelo.";
+
+enum Step {
+    Text(String),
+    Note(String),
+    End,
+    Fail(ApiError),
+    Nothing,
+}
+
+fn step(p: Pid, v: &Value) -> Vec<Step> {
+    let kind = v["type"].as_str().unwrap_or("");
+    let failed = |v: &Value| Step::Fail(classify(0, None, &v.to_string()));
+    match p {
+        Pid::Claude => match kind {
+            "content_block_delta" => vec![Step::Text(text(&v["delta"], "text"))],
+            "message_delta" => match v["delta"]["stop_reason"].as_str() {
+                Some("max_tokens") => vec![Step::Note(CUT.into())],
+                Some("model_context_window_exceeded") => vec![Step::Note(CUT.into())],
+                Some("refusal") => vec![Step::Note("O Claude recusou este pedido.".into())],
+                _ => vec![],
+            },
+            "message_stop" => vec![Step::End],
+            "error" => vec![failed(v)],
+            _ => vec![],
+        },
+        Pid::Openai => match kind {
+            "response.output_text.delta" | "response.refusal.delta" => vec![Step::Text(text(v, "delta"))],
+            "response.completed" => vec![Step::End],
+            "response.incomplete" => vec![Step::Note(CUT.into()), Step::End],
+            "response.failed" => vec![failed(&v["response"])],
+            "error" => vec![failed(v)],
+            _ => vec![],
+        },
+        Pid::Gemini | Pid::Grok => {
+            if v.get("error").is_some_and(|e| !e.is_null()) || v.get(0).is_some() {
+                return vec![failed(v)];
+            }
+            let c = &v["choices"][0];
+            let mut out = vec![Step::Text(text(&c["delta"], "content"))];
+            match c["finish_reason"].as_str() {
+                Some("length") => out.extend([Step::Note(CUT.into()), Step::End]),
+                Some("content_filter") => {
+                    out.extend([Step::Note("O filtro de conteúdo da IA encerrou a resposta.".into()), Step::End]);
+                }
+                Some(_) => out.push(Step::End),
+                None => out.push(Step::Nothing),
+            }
+            out
+        }
+    }
+}
+
+/// Manda a conversa e entrega o texto aos pedaços. Devolve a observação final.
+pub fn stream(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Result<String, ApiError> {
+    stream_inner(net, q, cancel, on_text).map_err(|e| hide(e, q.key))
+}
+
+fn stream_inner(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Result<String, ApiError> {
+    let bearer = format!("Bearer {}", q.key);
+    let r = match q.pid {
+        Pid::Claude => {
+            let mut r = net
+                .agent
+                .post(format!("{}/v1/messages", net.claude))
+                .header("x-api-key", q.key)
+                .header("anthropic-version", CLAUDE_VERSION);
+            if has_fallback(&q.model.id) {
+                r = r.header("anthropic-beta", "server-side-fallback-2026-07-01");
+            }
+            r.send_json(claude_body(q))
+        }
+        Pid::Openai => {
+            net.agent.post(format!("{}/v1/responses", net.openai)).header("authorization", bearer).send_json(openai_body(q))
+        }
+        Pid::Gemini => net
+            .agent
+            .post(format!("{}/chat/completions", net.gemini))
+            .header("authorization", bearer)
+            .send_json(chat_body(q)),
+        Pid::Grok => net
+            .agent
+            .post(format!("{}/chat/completions", net.grok))
+            .header("authorization", bearer)
+            .send_json(chat_body(q)),
+    };
+    let mut reader = BufReader::new(check(r)?.into_body().into_reader());
+    let (mut note, mut ended, mut wrote) = (String::new(), false, false);
+    let mut line = Vec::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ApiError::new(Kind::Stopped, ""));
+        }
+        line.clear();
+        let n = reader
+            .read_until(b'\n', &mut line)
+            .map_err(|e| ApiError::new(Kind::Offline, format!("A conexão caiu: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        let l = String::from_utf8_lossy(&line);
+        let Some(data) = l.trim().strip_prefix("data:").map(str::trim) else { continue };
+        if data == "[DONE]" {
+            ended = true;
+            break;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+        for s in step(q.pid, &v) {
+            match s {
+                Step::Text(t) if !t.is_empty() => {
+                    wrote = true;
+                    on_text(&t);
+                }
+                Step::Note(n) => note = n,
+                Step::End => ended = true,
+                Step::Fail(e) => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    if !ended {
+        return Err(ApiError::new(Kind::Offline, "A conexão caiu no meio da resposta."));
+    }
+    if !wrote && note.is_empty() {
+        return Err(ApiError::new(Kind::Other, "A resposta veio vazia."));
+    }
+    Ok(note)
+}

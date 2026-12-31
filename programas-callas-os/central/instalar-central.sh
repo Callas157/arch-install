@@ -94,6 +94,7 @@ resources=(
     programas-callas-os/perifericos/callas-perifericos.tar.gz
     programas-callas-os/cursor/callas-cursor-rgb.tar.gz
     programas-callas-os/ultron/callas-ultron.tar.gz
+    programas-callas-os/canto/callas-canto.tar.gz
     assets/central-callas-os/default-app-icons.json
     assets/logo/callas-plasma-icon.png
 )

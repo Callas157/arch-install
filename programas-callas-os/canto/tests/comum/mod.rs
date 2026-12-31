@@ -1,0 +1,116 @@
+//! Servidor falso: imita o formato e os erros das quatro APIs. A chave usada
+//! diz o que ele deve responder. Só existe nos testes.
+#![allow(dead_code)]
+use canto::providers::Net;
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    sync::{Arc, Mutex},
+};
+
+pub type Log = Arc<Mutex<Vec<(String, String)>>>;
+
+pub fn start() -> (Net, Log) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let log: Log = Default::default();
+    let log2 = log.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let log = log2.clone();
+            std::thread::spawn(move || serve(s, log));
+        }
+    });
+    let net = Net {
+        claude: format!("{base}/claude"),
+        openai: format!("{base}/openai"),
+        gemini: format!("{base}/gemini"),
+        grok: format!("{base}/grok"),
+        ..Net::default()
+    };
+    (net, log)
+}
+
+fn serve(mut s: TcpStream, log: Log) {
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let mut first = String::new();
+    if r.read_line(&mut first).is_err() || first.is_empty() {
+        return;
+    }
+    let path = first.split(' ').nth(1).unwrap().to_string();
+    let (mut key, mut len) = (String::new(), 0);
+    loop {
+        let mut h = String::new();
+        r.read_line(&mut h).unwrap();
+        let h = h.trim();
+        if h.is_empty() {
+            break;
+        }
+        let (k, v) = h.split_once(':').unwrap();
+        match k.to_lowercase().as_str() {
+            "x-api-key" => key = v.trim().into(),
+            "authorization" => key = v.trim().trim_start_matches("Bearer ").into(),
+            "content-length" => len = v.trim().parse().unwrap(),
+            _ => {}
+        }
+    }
+    let mut body = vec![0; len];
+    r.read_exact(&mut body).unwrap();
+    let body = String::from_utf8(body).unwrap();
+    let who = path.split('/').nth(1).unwrap().to_string();
+    log.lock().unwrap().push((who.clone(), body.clone()));
+
+    let list = path.contains("/models");
+    let (status, extra, reply) = match (key.as_str(), who.as_str()) {
+        ("limite", "gemini") => (429, "", r#"[{"error":{"code":429,"message":"You exceeded your current quota, please check billing. GenerateRequestsPerMinutePerProject. Please retry in 12.3s.","status":"RESOURCE_EXHAUSTED"}}]"#.to_string()),
+        ("limite", "grok") => (429, "", r#"{"code":"rate","error":"Too many requests"}"#.into()),
+        ("limite", "openai") => (429, "", r#"{"error":{"message":"Rate limit reached","type":"tokens","code":"rate_limit_exceeded"}}"#.into()),
+        ("limite", _) => (429, "retry-after: 7\r\n", r#"{"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your rate limit"}}"#.into()),
+        ("credito", "openai") => (429, "", r#"{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}"#.into()),
+        ("credito", _) => (400, "", r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}"#.into()),
+        ("errada", "gemini") => (400, "", r#"[{"error":{"code":400,"message":"Please pass a valid API key.","status":"INVALID_ARGUMENT"}}]"#.into()),
+        ("errada", "grok") => (400, "", r#"{"code":"invalid","error":"Incorrect API key provided: errada"}"#.into()),
+        ("errada", _) => (401, "", r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#.into()),
+        ("fora", _) => (529, "", r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#.into()),
+        ("pequena", _) if body.len() > 20_000 => (400, "", r#"{"error":{"message":"This model's maximum context length is 10 tokens","code":"context_length_exceeded"}}"#.into()),
+        _ if list => (200, "", models(&who)),
+        ("cai", _) => (200, "", sse(&who, &["Comecei a respond"], false)),
+        _ if body.contains("Resuma a conversa") => (200, "", sse(&who, &["RESUMO-", "CURTO"], true)),
+        _ => (200, "", sse(&who, &[&format!("Oi, aqui é {who}. "), "Tudo certo, **pronto**."], true)),
+    };
+    let kind = if list || status != 200 { "application/json" } else { "text/event-stream" };
+    let _ = write!(s, "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n{extra}connection: close\r\n\r\n{reply}", reply.len());
+    if key == "lenta" && !list {
+        let _ = s.flush();
+    }
+}
+
+fn models(who: &str) -> String {
+    match who {
+        "claude" => r#"{"data":[{"id":"claude-sonnet-5-6","display_name":"Claude Sonnet 5.6","max_input_tokens":1000000,"max_tokens":128000},{"id":"claude-opus-5-6","display_name":"Claude Opus 5.6","max_input_tokens":1000000,"max_tokens":128000}]}"#,
+        "openai" => r#"{"data":[{"id":"gpt-6.2-sol","created":9},{"id":"gpt-6.2-sol-2026-10-01","created":8},{"id":"gpt-image-2","created":10},{"id":"text-embedding-3","created":1},{"id":"gpt-6.2-codex","created":11}]}"#,
+        "gemini" => r#"{"data":[{"id":"models/gemini-3.8-flash"},{"id":"models/gemini-3.8-pro"},{"id":"models/gemini-3-flash-image"},{"id":"models/veo-4"}]}"#,
+        _ => r#"{"data":[{"id":"grok-4.7","created":5},{"id":"grok-imagine-image","created":6}]}"#,
+    }
+    .into()
+}
+
+fn sse(who: &str, parts: &[&str], end: bool) -> String {
+    let mut o = String::new();
+    for p in parts {
+        let p = serde_json::to_string(p).unwrap();
+        o += &match who {
+            "claude" => format!("event: content_block_delta\ndata: {{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":{p}}}}}\n\n"),
+            "openai" => format!("data: {{\"type\":\"response.output_text.delta\",\"delta\":{p}}}\n\n"),
+            _ => format!("data: {{\"choices\":[{{\"delta\":{{\"content\":{p}}},\"finish_reason\":null}}]}}\n\n"),
+        };
+    }
+    if end {
+        o += match who {
+            "claude" => "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
+            "openai" => "data: {\"type\":\"response.completed\",\"response\":{}}\n\n",
+            _ => "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+        };
+    }
+    o
+}

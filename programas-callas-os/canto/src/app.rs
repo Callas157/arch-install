@@ -1,0 +1,605 @@
+//! O estado do aplicativo e o que cada ação faz. O desenho fica em `view`.
+
+use crate::{
+    engine::{self, Cooldowns, Event, Job},
+    md,
+    providers::{self, ApiError, ModelInfo, Net, Pid},
+    store::{self, Attachment, Chat, Message, Project, Role, Store},
+    theme,
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use eframe::egui::{self, Context, TextureHandle};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Cursor,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender, TryRecvError, channel},
+    },
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum View {
+    New,
+    Chat(String),
+    Projects,
+    Project(String),
+    Settings,
+}
+
+/// Uma resposta em andamento.
+pub struct Run {
+    rx: Receiver<Event>,
+    cancel: Arc<AtomicBool>,
+    /// Quantas mensagens ficam; a resposta nova entra depois delas.
+    pub keep: usize,
+    pub text: String,
+    pub pid: Option<Pid>,
+    pub model: String,
+    pub notice: String,
+    pub summarizing: bool,
+}
+
+#[derive(Default)]
+pub struct Draft {
+    pub text: String,
+    pub files: Vec<Attachment>,
+}
+
+pub enum Dialog {
+    Rename(String, String),
+    DeleteChat(String),
+    DeleteProject(String),
+    /// Sem id é projeto novo.
+    Project(Option<String>, String, String),
+    RemoveKey(Pid),
+}
+
+pub enum Bg {
+    Files(String, Vec<Result<Attachment, String>>),
+    Key(Pid, String, Result<Vec<ModelInfo>, ApiError>),
+    /// O aplicativo foi aberto de novo: trazer esta janela para a frente.
+    Focus,
+    /// A Central pediu para fechar antes de desinstalar.
+    Quit,
+}
+
+pub enum Act {
+    Go(View),
+    Open(Dialog),
+    Send(String),
+    Attach(String),
+    Pick(Pid, String),
+    Stop(String),
+    Regenerate(String),
+    StartEdit(String, u64),
+    SaveEdit,
+    Pin(String),
+    PinProject(String),
+    Move(String, Option<String>),
+    SaveKey(Pid),
+    Refresh(Pid),
+}
+
+pub struct App {
+    pub st: Store,
+    pub net: Net,
+    pub cool: Arc<Cooldowns>,
+    pub view: View,
+    pub runs: HashMap<String, Run>,
+    pub errors: HashMap<String, String>,
+    pub drafts: HashMap<String, Draft>,
+    pub dialog: Option<Dialog>,
+    pub md: md::Cache,
+    pub edit: Option<(String, u64, String)>,
+    pub search: String,
+    pub hits: (String, HashSet<String>),
+    pub key_inputs: HashMap<Pid, String>,
+    pub key_state: HashMap<Pid, Result<(), String>>,
+    pub checking: HashSet<Pid>,
+    /// Chaves à mostra e chaves sendo trocadas; some ao sair dos Ajustes.
+    pub shown: HashSet<Pid>,
+    pub changing: HashSet<Pid>,
+    pub settings_ai: bool,
+    pub focus: bool,
+    pub toast: Option<(String, Instant)>,
+    pub heights: HashMap<(String, u64), (f32, f32)>,
+    pub images: HashMap<u64, Option<TextureHandle>>,
+    pub bg: (Sender<Bg>, Receiver<Bg>),
+}
+
+pub const NEW: &str = "novo";
+
+pub fn project_key(id: &str) -> String {
+    format!("p:{id}")
+}
+
+impl App {
+    pub fn new(ctx: &Context, st: Store, net: Net) -> Self {
+        theme::setup(ctx);
+        theme::apply(ctx, st.settings.dark);
+        Self {
+            st,
+            net,
+            cool: Default::default(),
+            view: View::New,
+            runs: HashMap::new(),
+            errors: HashMap::new(),
+            drafts: HashMap::new(),
+            dialog: None,
+            md: Default::default(),
+            edit: None,
+            search: String::new(),
+            hits: Default::default(),
+            key_inputs: HashMap::new(),
+            key_state: HashMap::new(),
+            checking: HashSet::new(),
+            shown: HashSet::new(),
+            changing: HashSet::new(),
+            settings_ai: false,
+            focus: true,
+            toast: None,
+            heights: HashMap::new(),
+            images: HashMap::new(),
+            bg: channel(),
+        }
+    }
+
+    pub fn say(&mut self, t: impl Into<String>) {
+        self.toast = Some((t.into(), Instant::now()));
+    }
+
+    /// Recebe o que as tarefas de fundo produziram desde o último quadro.
+    pub fn poll(&mut self, ctx: &Context) {
+        if let Some(p) = self.st.problem.take() {
+            self.say(p);
+        }
+        while let Ok(m) = self.bg.1.try_recv() {
+            match m {
+                Bg::Files(key, list) => {
+                    for f in list {
+                        match f {
+                            Ok(a) => {
+                                let project = key.strip_prefix("arquivos:").map(str::to_string);
+                                match project {
+                                    Some(id) => {
+                                        if a.is_image() {
+                                            self.say("Nos arquivos do projeto entram só textos e código.");
+                                        } else if let Some(p) = self.st.project_mut(&id) {
+                                            p.files.push(a);
+                                            self.st.save_projects();
+                                        }
+                                    }
+                                    None => self.drafts.entry(key.clone()).or_default().files.push(a),
+                                }
+                            }
+                            Err(e) => self.say(e),
+                        }
+                    }
+                }
+                Bg::Key(p, key, result) => {
+                    self.checking.remove(&p);
+                    match result {
+                        Ok(models) => {
+                            self.st.models.insert(p, models);
+                            self.st.save_models();
+                            self.st.keys.insert(p, key);
+                            self.st.save_keys();
+                            self.st.settings.disabled.remove(&p);
+                            self.st.save_settings();
+                            self.cool.clear(p);
+                            self.key_inputs.remove(&p);
+                            self.changing.remove(&p);
+                            self.key_state.insert(p, Ok(()));
+                        }
+                        Err(e) => {
+                            self.key_state.insert(p, Err(format!("{} {}. {}", p.short(), e.kind.reason(), e.message)));
+                        }
+                    }
+                }
+                Bg::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Bg::Focus => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                        egui::UserAttentionType::Informational,
+                    ));
+                }
+            }
+        }
+        let ids: Vec<String> = self.runs.keys().cloned().collect();
+        for id in ids {
+            loop {
+                let run = self.runs.get_mut(&id).unwrap();
+                match run.rx.try_recv() {
+                    Ok(Event::Start { pid, model, notice }) => {
+                        run.text.clear();
+                        run.summarizing = false;
+                        (run.pid, run.model, run.notice) = (Some(pid), model, notice);
+                    }
+                    Ok(Event::Text(t)) => {
+                        run.summarizing = false;
+                        run.text += &t;
+                    }
+                    Ok(Event::Summarizing) => run.summarizing = true,
+                    Ok(Event::Summary { text, upto }) => {
+                        if let Some(c) = self.st.chat_mut(&id) {
+                            (c.summary, c.summary_upto) = (text, upto);
+                        }
+                        self.st.save_chat(&id);
+                    }
+                    Ok(Event::Done { note }) => {
+                        self.finish(&id, &note);
+                        break;
+                    }
+                    Ok(Event::Failed(list)) => {
+                        self.runs.remove(&id);
+                        let lines: Vec<String> =
+                            list.iter().map(|(p, e)| format!("{} {}.\n{}", p.name(), e.kind.reason(), e.message)).collect();
+                        self.errors.insert(id.clone(), lines.join("\n\n"));
+                        break;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.finish(&id, "Resposta interrompida.");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fecha a resposta: o que chegou vira mensagem da conversa.
+    fn finish(&mut self, id: &str, note: &str) {
+        let Some(run) = self.runs.remove(id) else { return };
+        run.cancel.store(true, Ordering::Relaxed);
+        if run.text.trim().is_empty() && note.is_empty() || run.pid.is_none() {
+            return;
+        }
+        if let Some(c) = self.st.chat_mut(id) {
+            c.truncate(run.keep);
+            let m = Message {
+                id: c.next_id(),
+                role: Role::Assistant,
+                text: run.text,
+                attachments: vec![],
+                provider: run.pid,
+                model: run.model,
+                notice: run.notice,
+                note: note.into(),
+            };
+            self.heights.remove(&(id.to_string(), m.id));
+            c.messages.push(m);
+            self.st.touch_chat(id);
+        }
+    }
+
+    fn start(&mut self, ctx: &Context, id: &str, keep: usize) {
+        if engine::usable(&self.st.settings, &self.st.keys).is_empty() {
+            self.errors.insert(id.into(), "Nenhuma IA conectada. Coloque uma chave de API nos Ajustes.".into());
+            return;
+        }
+        let Some(mut chat) = self.st.chat(id).cloned() else { return };
+        chat.truncate(keep);
+        self.errors.remove(id);
+        let project = chat.project.as_deref().and_then(|p| self.st.project(p)).cloned();
+        let job = Job {
+            settings: self.st.settings.clone(),
+            keys: self.st.keys.clone(),
+            models: self.st.models.clone(),
+            chat,
+            project,
+        };
+        let (tx, rx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (net, cool, stop, ctx) = (self.net.clone(), self.cool.clone(), cancel.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            engine::run(&job, &net, &cool, &stop, &|e| {
+                // Texto chega em rajadas; uns 20 quadros por segundo bastam.
+                let wait = if matches!(e, Event::Text(_)) { 50 } else { 0 };
+                let _ = tx.send(e);
+                ctx.request_repaint_after(Duration::from_millis(wait));
+            });
+            drop(tx);
+            ctx.request_repaint();
+        });
+        let run = Run {
+            rx,
+            cancel,
+            keep,
+            text: String::new(),
+            pid: None,
+            model: String::new(),
+            notice: String::new(),
+            summarizing: false,
+        };
+        self.runs.insert(id.into(), run);
+    }
+
+    pub fn act(&mut self, ctx: &Context, a: Act) {
+        match a {
+            Act::Go(v) => {
+                self.edit = None;
+                self.shown.clear();
+                self.changing.clear();
+                self.focus = true;
+                self.view = v;
+            }
+            Act::Open(d) => {
+                self.focus = true;
+                self.dialog = Some(d);
+            }
+            Act::Send(key) => self.send(ctx, &key),
+            Act::Attach(key) => self.pick_files(ctx, key),
+            Act::Pick(p, model) => {
+                if let View::Chat(id) = &self.view {
+                    let id = id.clone();
+                    if let Some(c) = self.st.chat_mut(&id) {
+                        (c.provider, c.model) = (Some(p), model.clone());
+                    }
+                    self.st.save_chat(&id);
+                }
+                // Escolher à mão é pedir para tentar de novo, mesmo de castigo.
+                self.cool.clear(p);
+                self.st.settings.last = Some(p);
+                self.st.settings.models.insert(p, model);
+                self.st.save_settings();
+            }
+            Act::Stop(id) => self.finish(&id, "Resposta interrompida."),
+            Act::Regenerate(id) => {
+                let keep = self.st.chat(&id).and_then(|c| c.messages.iter().rposition(|m| m.role == Role::User));
+                if let Some(k) = keep.filter(|_| !self.runs.contains_key(&id)) {
+                    self.start(ctx, &id, k + 1);
+                }
+            }
+            Act::StartEdit(id, m) => {
+                let t = self.st.chat(&id).and_then(|c| c.messages.iter().find(|x| x.id == m)).map(|m| m.text.clone());
+                self.edit = t.map(|t| (id, m, t));
+                self.focus = true;
+            }
+            Act::SaveEdit => {
+                let Some((id, mid, text)) = self.edit.take() else { return };
+                if let Some(run) = self.runs.remove(&id) {
+                    run.cancel.store(true, Ordering::Relaxed);
+                }
+                let Some(c) = self.st.chat_mut(&id) else { return };
+                let Some(n) = c.messages.iter().position(|m| m.id == mid) else { return };
+                let mut m = c.messages[n].clone();
+                m.text = text.trim().into();
+                c.truncate(n);
+                c.messages.push(m);
+                self.heights.retain(|k, _| k.0 != id);
+                self.st.touch_chat(&id);
+                self.start(ctx, &id, n + 1);
+            }
+            Act::Pin(id) => {
+                if let Some(c) = self.st.chat_mut(&id) {
+                    c.pinned = !c.pinned;
+                }
+                self.st.save_chat(&id);
+            }
+            Act::PinProject(id) => {
+                if let Some(p) = self.st.project_mut(&id) {
+                    p.pinned = !p.pinned;
+                }
+                self.st.save_projects();
+            }
+            Act::Move(id, p) => {
+                if let Some(c) = self.st.chat_mut(&id) {
+                    c.project = p;
+                }
+                self.st.save_chat(&id);
+            }
+            Act::SaveKey(p) => {
+                // Uma chave colada costuma trazer espaço ou quebra de linha.
+                let k: String =
+                    self.key_inputs.get(&p).map(|k| k.split_whitespace().collect()).unwrap_or_default();
+                if !k.is_empty() && k.is_ascii() {
+                    self.check_key(ctx, p, k);
+                } else {
+                    self.key_state.insert(p, Err("Cole uma chave de API válida.".into()));
+                }
+            }
+            Act::Refresh(p) => {
+                if let Some(k) = self.st.keys.get(&p).cloned() {
+                    self.check_key(ctx, p, k);
+                }
+            }
+        }
+    }
+
+    fn check_key(&mut self, ctx: &Context, p: Pid, key: String) {
+        if !self.checking.insert(p) {
+            return;
+        }
+        self.key_state.remove(&p);
+        let (net, tx, ctx) = (self.net.clone(), self.bg.0.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = providers::list_models(&net, p, &key);
+            let _ = tx.send(Bg::Key(p, key, r));
+            ctx.request_repaint();
+        });
+    }
+
+    fn send(&mut self, ctx: &Context, key: &str) {
+        if self.runs.contains_key(key) {
+            return;
+        }
+        let d = self.drafts.entry(key.into()).or_default();
+        if d.text.trim().is_empty() && d.files.is_empty() {
+            return;
+        }
+        let d = std::mem::take(d);
+        let text = d.text.trim().to_string();
+        let id = if self.st.chat(key).is_some() {
+            key.to_string()
+        } else {
+            let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or(d.files.first().map_or("", |f| &f.name));
+            let mut title: String = first.trim().chars().take(60).collect();
+            if first.trim().chars().count() > 60 {
+                title.push('…');
+            }
+            let s = &self.st.settings;
+            let provider = s.last.filter(|p| self.st.keys.contains_key(p) && !s.disabled.contains(p));
+            let model = provider.and_then(|p| s.models.get(&p).cloned()).unwrap_or_default();
+            let c = Chat {
+                id: store::new_id(),
+                title,
+                project: key.strip_prefix("p:").map(str::to_string),
+                provider,
+                model,
+                ..Default::default()
+            };
+            let id = c.id.clone();
+            self.st.chats.push(c);
+            id
+        };
+        let c = self.st.chat_mut(&id).unwrap();
+        c.messages.push(Message {
+            id: c.next_id(),
+            role: Role::User,
+            text,
+            attachments: d.files,
+            provider: None,
+            model: String::new(),
+            notice: String::new(),
+            note: String::new(),
+        });
+        let keep = c.messages.len();
+        self.st.touch_chat(&id);
+        self.view = View::Chat(id.clone());
+        self.focus = true;
+        self.start(ctx, &id, keep);
+    }
+
+    fn pick_files(&self, ctx: &Context, key: String) {
+        let (tx, ctx) = (self.bg.0.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            if let Some(list) = rfd::FileDialog::new().set_title("Anexar arquivos").pick_files() {
+                let _ = tx.send(Bg::Files(key, list.iter().map(|p| attachment(p)).collect()));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn add_paths(&self, ctx: &Context, key: String, list: Vec<PathBuf>) {
+        let (tx, ctx) = (self.bg.0.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Bg::Files(key, list.iter().map(|p| attachment(p)).collect()));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Imagem colada com Ctrl+V.
+    pub fn add_picture(&self, ctx: &Context, key: String, img: Arc<egui::ColorImage>) {
+        let (tx, ctx) = (self.bg.0.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let raw = img.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
+            let mut out = Cursor::new(Vec::new());
+            let done = image::RgbaImage::from_raw(img.resolution()[0] as u32, img.resolution()[1] as u32, raw)
+                .and_then(|i| i.write_to(&mut out, image::ImageFormat::Png).ok());
+            let a = match done {
+                Some(()) => prepare("imagem.png".into(), out.into_inner()),
+                None => Err("Não consegui colar esta imagem.".into()),
+            };
+            let _ = tx.send(Bg::Files(key, vec![a]));
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn delete_chat(&mut self, id: &str) {
+        if let Some(r) = self.runs.remove(id) {
+            r.cancel.store(true, Ordering::Relaxed);
+        }
+        self.st.delete_chat(id);
+        self.drafts.remove(id);
+        self.errors.remove(id);
+        if self.view == View::Chat(id.into()) {
+            self.view = View::New;
+        }
+    }
+
+    pub fn save_project(&mut self, id: Option<String>, name: String, description: String) {
+        let id = id.unwrap_or_else(|| {
+            let p = Project { id: store::new_id(), ..Default::default() };
+            self.st.projects.push(p);
+            self.st.projects.last().unwrap().id.clone()
+        });
+        if let Some(p) = self.st.project_mut(&id) {
+            (p.name, p.description, p.updated) = (name, description, store::now());
+        }
+        self.st.save_projects();
+        self.focus = true;
+        self.view = View::Project(id);
+    }
+
+    /// Ao fechar, o que já tinha chegado não se perde.
+    pub fn close(&mut self) {
+        let ids: Vec<String> = self.runs.keys().cloned().collect();
+        for id in ids {
+            self.finish(&id, "Resposta interrompida.");
+        }
+        self.st.save_projects();
+        self.st.save_settings();
+    }
+
+    pub fn texture(&mut self, ctx: &Context, a: &Attachment) -> Option<TextureHandle> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        (a.data.len(), &a.name, a.data.get(..4096.min(a.data.len())), a.data.get(a.data.len().saturating_sub(4096)..)).hash(&mut h);
+        self.images
+            .entry(h.finish())
+            .or_insert_with(|| {
+                let img = image::load_from_memory(&B64.decode(&a.data).ok()?).ok()?.thumbnail(480, 480).to_rgba8();
+                let size = [img.width() as usize, img.height() as usize];
+                let img = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                Some(ctx.load_texture(&a.name, img, Default::default()))
+            })
+            .clone()
+    }
+}
+
+const MAX_TEXT: u64 = 1024 * 1024;
+const MAX_IMAGE: usize = 3_500_000;
+
+/// Lê um anexo. Foto grande é reduzida para caber no limite das APIs.
+pub fn attachment(path: &Path) -> Result<Attachment, String> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let fail = |why: &str| format!("{name}: {why}");
+    let meta = std::fs::metadata(path).map_err(|e| fail(&e.to_string()))?;
+    if !meta.is_file() {
+        return Err(fail("não é um arquivo."));
+    }
+    if meta.len() > 60 * MAX_TEXT {
+        return Err(fail("é grande demais."));
+    }
+    prepare(name.clone(), std::fs::read(path).map_err(|e| fail(&e.to_string()))?)
+}
+
+fn prepare(name: String, data: Vec<u8>) -> Result<Attachment, String> {
+    let fail = |why: &str| format!("{name}: {why}");
+    if let Ok(f) = image::guess_format(&data) {
+        use image::ImageFormat as F;
+        let img = image::load_from_memory(&data).map_err(|_| fail("não consegui abrir esta imagem."))?;
+        let known = matches!(f, F::Png | F::Jpeg | F::WebP | F::Gif);
+        if known && data.len() <= MAX_IMAGE && img.width().max(img.height()) <= 4000 {
+            return Ok(Attachment { name, mime: f.to_mime_type().into(), data: B64.encode(data) });
+        }
+        let mut out = Cursor::new(Vec::new());
+        img.thumbnail(2000, 2000)
+            .to_rgb8()
+            .write_to(&mut out, F::Jpeg)
+            .map_err(|_| fail("não consegui reduzir esta imagem."))?;
+        return Ok(Attachment { name, mime: "image/jpeg".into(), data: B64.encode(out.into_inner()) });
+    }
+    if data.len() as u64 > MAX_TEXT {
+        return Err(fail("passa de 1 MB."));
+    }
+    match String::from_utf8(data) {
+        Ok(t) if !t.contains('\0') => Ok(Attachment { name, mime: String::new(), data: t }),
+        _ => Err(fail("só dá para anexar imagens, textos e código.")),
+    }
+}

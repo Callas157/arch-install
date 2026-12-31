@@ -124,9 +124,9 @@ class CatalogTests(ExtrasCase):
             return [row['name'] for row in self.x.rows(platform)]
 
     def test_each_system_sees_only_what_it_can_use(self):
-        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'perifericos', 'ultron', 'ventoy'])
+        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'perifericos', 'ultron', 'canto', 'ventoy'])
         self.assertEqual(self.names(FEDORA, nvidia=True, cooler=True),
-                         ['smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'perifericos', 'ultron', 'nvibrant', 'discord', 'epic', 'ventoy', 'risemode'])
+                         ['smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'perifericos', 'ultron', 'canto', 'nvibrant', 'discord', 'epic', 'ventoy', 'risemode'])
         # On Callas OS the cooler is a choice too; the service of older installers hides the item.
         native = dict(ARCH, native=True)
         self.put('RISE_SYSTEM_UNIT', self.home / 'risemode-driver.service')
@@ -988,7 +988,7 @@ class ExtrasGuiTests(unittest.TestCase):
 
     def test_every_item_has_an_icon(self):
         icons = json.loads((ROOT.parent / 'assets/central-callas-os/default-app-icons.json').read_text())['icons']
-        for name in ('smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos', 'callas-ultron', 'ventoy'):
+        for name in ('smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos', 'callas-ultron', 'callas-canto', 'ventoy'):
             self.assertIn(name, icons)
 
 
