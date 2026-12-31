@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.2.44 — 2026-12-31
+
+- **Ultron mexe só no som que você pedir**: pedir a voz dele em outra saída muda só a voz dele. Pedir para trocar o áudio sem dizer de qual programa faz ele perguntar. O som do computador inteiro só muda se você pedir todo o som.
+- **Ultron na call sem mexer no seu Discord**: o Discord continua no seu microfone e no seu fone, e a voz dele entra junto. A causa: ele trocava o microfone do Discord por outro e nem sempre devolvia.
+- **Seu microfone não é mais silenciado ao falar com o Ultron**: quem está na call passa a ouvir o que você pede a ele.
+
 ## 4.2.43 — 2026-12-31
 
 - **Uma voz só no Ultron**: ele fala sempre com a mesma voz, na conversa ao vivo e com qualquer inteligência, sem sotaque de Portugal. No menu de voz há duas opções, masculina e feminina, e você também pode pedir falando.

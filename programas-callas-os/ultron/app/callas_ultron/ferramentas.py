@@ -42,11 +42,12 @@ def choice(*values):
 _BORROWED = {item['function']['name']: item for item in assistant_tools.TOOLS if item['function']['name'] in (
     'remember', 'forget', 'recall', 'set_reminder', 'list_reminders', 'cancel_reminder')}
 TOOLS = [
-    tool('trocar_saida_de_som', 'Troca por onde o som do computador sai. destino é o que a pessoa disse: home theater, saída P2, '
-         'alto-falante, fone, monitor, outra ou o nome do aparelho.', {'destino': 'string'}, ['destino']),
+    tool('trocar_saida_de_som', 'Troca por onde TODO o som do computador sai. Só quando a pessoa pedir todo o som, o som do PC ou disser que está '
+         'sem o fone. Para a sua própria voz use saida_da_voz; para um programa, mover_som_de_programa. destino é o que a pessoa disse: home theater, '
+         'saída P2, alto-falante, fone, monitor, outra ou o nome do aparelho.', {'destino': 'string'}, ['destino']),
     tool('mover_som_de_programa', 'Joga o som de um programa, qualquer que seja, em outra saída; o resto continua onde está. '
          'programa "este" é o que a pessoa está usando.', {'programa': 'string', 'destino': 'string'}, ['programa', 'destino']),
-    tool('saida_da_voz', 'Escolhe por onde o próprio Ultron fala, por exemplo sempre no fone. "sistema" volta a seguir a saída do sistema.',
+    tool('saida_da_voz', 'Escolhe por onde o próprio Ultron fala, e só ele: "fala no home", "tua voz no P2", "fala no meu fone". "sistema" volta a seguir a saída do sistema.',
          {'destino': 'string'}, ['destino']),
     tool('listar_saidas_de_som', 'Lista as saídas de som ligadas e qual está em uso.'),
     tool('nomear_saida_de_som', 'Guarda um apelido para uma saída de som, quando a pessoa ensina qual é qual.',
@@ -562,6 +563,9 @@ def _run(name, arguments, said):
             if name == 'saida_da_voz' and re.search(r'sistema|padr[ãa]o|normal', wanted, re.I):
                 app.set_voice_output('')
                 return 'Certo, volto a falar pela saída do sistema.'
+            if name == 'trocar_saida_de_som' and ASKED and not audio.everything(ASKED):
+                return ('Não mudei nada: a pessoa não pediu o som do computador inteiro. Se ela quer a sua voz em outro lugar, use saida_da_voz. '
+                        'Se é um programa, mover_som_de_programa. Se não disse de quê, pergunte: de qual programa?')
             item, question = place(wanted)
             if question:
                 return question

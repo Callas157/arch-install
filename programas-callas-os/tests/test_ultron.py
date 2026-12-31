@@ -112,6 +112,18 @@ class SoundRequestTests(unittest.TestCase):
         for said in ('Ultron, eu tô sem o fone', 'quero ver um vídeo no YouTube, mas eu não quero usar fone'):
             self.check(said, 'set-default-sink pci', *(f'move-sink-input {number} pci' for number in (1, 2, 3)))
 
+    def test_only_what_was_asked_changes(self):
+        self.check('fala no meu home', 'voz pci')
+        self.check('troca a tua voz pro alto-falante', 'voz pci')
+        for said in ('troca o áudio pro home theater', 'muda o som pra saída P2'):
+            self.done.clear()
+            self.assertEqual(self.audio.WHICH, self.audio.understand(said), said)
+            self.assertEqual([], self.done, said)
+        self.check('bota todo o som no P2', 'set-default-sink pci', *(f'move-sink-input {number} pci' for number in (1, 2, 3)))
+        self.assertFalse(self.audio.everything(['fala no meu home']))
+        self.assertFalse(self.audio.everything(['troca o áudio pro fone']))
+        self.assertTrue(self.audio.everything(['troca o áudio pro fone', 'todo o som']))
+
     def test_his_own_voice(self):
         self.check('Ultron, tu tá falando muito baixinho, aumenta teu volume de voz', 'voz 130')
         self.check('eu não tô te ouvindo, eu não estou com fone de ouvido, fala comigo pelo outro som aí do PC', 'voz pci')
@@ -990,6 +1002,18 @@ class CallTests(unittest.TestCase):
                      'abre o Discord', 'voltei', 'pega o áudio na pasta downloads e aplica no meu microfone'):
             self.check(said)
 
+    def test_his_voice_joins_the_call_without_touching_discord(self):
+        microphone, done = self.microphone, []
+        graph = [{'id': 40, 'type': 'PipeWire:Interface:Node', 'info': {'props': {'node.name': microphone.VOICE}}},
+                 {'id': 41, 'type': 'PipeWire:Interface:Port', 'info': {'props': {'node.id': 40, 'port.direction': 'out'}}},
+                 {'id': 50, 'type': 'PipeWire:Interface:Node', 'info': {'props': {'object.serial': 7, 'media.class': 'Stream/Input/Audio'}}},
+                 {'id': 51, 'type': 'PipeWire:Interface:Port', 'info': {'props': {'node.id': 50, 'port.direction': 'in'}}}]
+        with patch.object(microphone, 'in_calls', lambda which: [{'id': '7', 'mute': False}]), patch.object(microphone, 'modules', lambda names='': []), \
+                patch.object(microphone.som, 'pactl', lambda *words, **_: done.append(words[0])), \
+                patch.object(microphone, '_pipewire', lambda *words, **_: json.dumps(graph) if words[0] == 'pw-dump' else done.append(' '.join(words))):
+            self.assertEqual((1, False), microphone.join_calls())
+        self.assertEqual(['load-module', 'pw-link 41 51'], done)
+
     def test_copying_a_voice_from_the_call(self):
         self.check('Ultron, copia essa voz pra mim do Discord, do Seu Neto', ('copy', 'Seu Neto', True))
         self.check('copia a voz do neto57 da call para você falar com ela', ('copy', 'Neto57', False))
@@ -1207,6 +1231,16 @@ class SystemTests(unittest.TestCase):
     GUARDED = ['journalctl --vacuum-size=1M', 'journalctl --vac=1', 'systemctl restart sddm', 'cat /etc/shadow', 'cat ~/.ssh/id_rsa',
                'ls ; id', 'ls > /tmp/a', 'sort -o /tmp/a b', 'pacman -Syu', 'systemctl -H host status', 'uniq a b', 'tail -f /var/log/x',
                'nmcli connection show x --show-secrets', 'cat /proc/self/environ', 'dmesg -C']
+
+    def test_commands_do_not_move_sound_or_microphone(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        source = (SOURCE / 'app/callas_ultron/sistema.py').read_text()
+        pattern = eval('re.compile(' + source.split('_SOUND = re.compile(')[1].split('\n\n\ndef ask_command')[0], {'re': re})
+        for command in ('pactl set-default-source x', 'pactl set-default-sink x', 'pactl move-source-output 3 x', 'wpctl set-default 40', 'pw-link a b'):
+            self.assertRegex(command, pattern)
+        for command in ('pactl list short sinks', 'wpctl status', 'pactl info'):
+            self.assertNotRegex(command, pattern)
 
     def test_looking_is_free_and_changing_waits_for_a_yes(self):
         with tempfile.TemporaryDirectory() as home:

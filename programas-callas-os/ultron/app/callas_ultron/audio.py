@@ -474,6 +474,18 @@ def about_volume(text):
     return program_volume(name, found, change * 20, level)
 
 
+ALL = r'\b(tudo|todo|toda|todos|pc|computador|sistema|inteiro|geral)\b'
+WHICH = 'O som de qual programa eu mudo? Se for o do computador inteiro, diga: todo o som.'
+
+
+def everything(requests):
+    """A pessoa pediu para mudar o som do computador inteiro? Vale a fala de agora e, se ela só completou o pedido, a anterior."""
+    said = [' '.join(_HEARD.get(word, word) for word in plain(str(item)).split()) for item in requests][-2:]
+    if len(said) > 1 and len(said[-1].split()) > 4:
+        said = said[-1:]
+    return any(re.search(ALL + '|' + _NO_FONE + '|' + _DEAF, text) for text in said)
+
+
 def about_output(text):
     if not re.search(_MOVE, text) and not re.search(r'\bsaida\b', text):
         return None
@@ -490,8 +502,10 @@ def about_output(text):
         found = mentioned(plain(name), streams())
     if name:
         return move(name, found, place)
-    if re.search(r'\b(som|audio|saida|entrada|tudo|volta)\b', text):
+    if re.search(ALL, text):
         return move_all(place)
+    if re.search(r'\b(som|audio|saida|entrada|volta)\b', text):
+        return WHICH  # "troca o áudio" não diz de quê
     return None
 
 

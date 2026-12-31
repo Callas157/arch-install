@@ -1,4 +1,4 @@
-"""O Ultron na call: ouve o que sai do Discord, conversa com o pessoal e fala pelo microfone do Ultron.
+"""O Ultron na call: ouve o que sai do Discord, conversa com o pessoal e fala por cima do microfone da pessoa, sem trocar nada no Discord.
 
 Ali ele só conversa. Quem está na call não alcança nenhuma ferramenta, arquivo ou informação do computador."""
 
@@ -85,15 +85,15 @@ class Call:
         self.lock = threading.Lock()
         self.last_answer, self.turns, self.number = 0, 0, 0
         self.copying = None   # a gravação de uma voz, enquanto ela acontece
-        self.players = som.Player(lambda: microfone.SINK), som.Player(app.voice_sink)
+        self.players = som.Player(lambda: microfone.VOICE), som.Player(app.voice_sink)
 
     # --- entrar e sair ---
 
     def start(self, only_called=False, away=False):
         if not microfone.in_calls('sink-inputs'):
             return 'Não achei o som de uma call do Discord. Entre na call e me peça de novo.'
-        self.app.studio.start()
-        self.app.studio.attach()
+        if problem := self.join():
+            return problem
         already, self.mode, self.away = self.mode, 'chamado' if only_called else 'livre', away
         if not already:
             self.number += 1
@@ -108,6 +108,16 @@ class Call:
         self.app.set_state('idle')
         return 'Pode ir. Eu cuido do pessoal.' if away else 'Entrei na conversa. Quando quiser que eu pare, é só dizer.'
 
+    def join(self):
+        """Põe a voz dele na call. Devolve o que contar à pessoa quando não dá."""
+        try:
+            heard, muted = microfone.join_calls()
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+            return f'Não consegui falar na call, e não mexi no seu Discord: {error}'
+        if not heard:
+            return 'Não achei o microfone do Discord. Entre na call e me peça de novo.'
+        return 'Seu microfone está mudo no Discord, então o pessoal não me ouve. Desmute e me peça de novo.' if muted else ''
+
     def stop(self, came_back=False):
         if not self.mode:
             return 'Eu não estou na call.'
@@ -116,6 +126,7 @@ class Call:
         self.wake.set()
         for player in self.players:
             player.stop()
+        microfone.app_quietly(microfone.leave_calls)
         if self.turns >= 5:
             threading.Thread(target=self._remember, args=(list(self.history),), daemon=True).start()
         self.app.set_state('idle')
@@ -141,6 +152,8 @@ class Call:
             self.speaking = True
             self.said.append((time.time(), text))
             self.app.emit('na call', text)
+            if self.join():  # o Discord recria a captura ao trocar de canal
+                log.info('Call: ninguém está ouvindo a minha voz agora')
             try:
                 wave, rate = sound
                 own = threading.Thread(target=self.players[1].play, args=(wave * min(1, self.app.s.get('voz_volume', 100) / 100), rate), daemon=True)
@@ -151,13 +164,15 @@ class Call:
                 log.warning('A fala na call falhou', exc_info=True)
             finally:
                 self.speaking, self.last_answer = False, time.time()
+                if not self.mode:
+                    microfone.app_quietly(microfone.leave_calls)
 
     def say_once(self, text):
         """Um recado da pessoa para a call, sem entrar na conversa."""
         if not microfone.in_calls('source-outputs'):
             return 'Não achei uma call do Discord aberta.'
-        self.app.studio.start()
-        self.app.studio.attach()
+        if problem := self.join():
+            return problem
         self.tell(text)
         return 'Falei para o pessoal.'
 

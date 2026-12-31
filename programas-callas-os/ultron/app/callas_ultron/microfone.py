@@ -15,15 +15,16 @@ from .som import plain
 
 log = logging.getLogger('ultron.callas')
 SINK, SOURCE = 'ultron_call', 'ultron_mic'
+VOICE = 'ultron_fala'  # a fala dele na call; é ligada por cima na entrada que o Discord já usa
 CALLS = r'discord|vesktop|webcord|legcord|webrtc voiceengine'
 
 
-def modules():
+def modules(names=rf'{SINK}|{SOURCE}'):
     """Os módulos de som criados por nós, mesmo por uma sessão que caiu."""
     found = []
     for line in som.pactl('list', 'short', 'modules').splitlines():
         part = line.split('\t')
-        if len(part) > 2 and re.search(rf'\b({SINK}|{SOURCE})\b', part[2]):
+        if len(part) > 2 and re.search(rf'\b({names})\b', part[2]):
             found.append((part[0], part[1]))
     return found
 
@@ -33,12 +34,52 @@ def in_calls(which):
     return [item for item in audio.streams(which) if re.search(CALLS, ' '.join([*item['names'], *item['keys']]))]
 
 
+def join_calls():
+    """Liga a fala do Ultron na captura dos programas de conversa, somada ao microfone da pessoa. Nada deles é trocado: o Discord
+    continua no mesmo microfone e no mesmo fone. Devolve (quantas capturas ouvem, se alguma está muda)."""
+    calls = in_calls('source-outputs')
+    if not calls:
+        return 0, False
+    if not modules(VOICE):
+        som.pactl('load-module', 'module-null-sink', 'sink_name=' + VOICE, 'channels=1', 'channel_map=mono',
+                  'sink_properties=device.description=Fala_do_Ultron')
+        time.sleep(.3)
+    graph = json.loads(_pipewire('pw-dump'))
+    nodes = {item['id']: (item.get('info') or {}).get('props') or {} for item in graph if item.get('type') == 'PipeWire:Interface:Node'}
+    ports = [(item['id'], (item.get('info') or {}).get('props') or {}) for item in graph if item.get('type') == 'PipeWire:Interface:Port']
+    voice = next((number for number, props in nodes.items() if props.get('node.name') == VOICE), None)
+    out = [number for number, props in ports if props.get('node.id') == voice and props.get('port.direction') == 'out']
+    serials = {item['id'] for item in calls}
+    heard = 0
+    for node, props in nodes.items():
+        if str(props.get('object.serial')) not in serials or props.get('media.class') != 'Stream/Input/Audio':
+            continue
+        into = [number for number, port in ports if port.get('node.id') == node and port.get('port.direction') == 'in']
+        for source in out[:1]:
+            for target in into:
+                _pipewire('pw-link', str(source), str(target), already=True)
+        heard += bool(out and into)
+    return heard, all(item['mute'] for item in calls)
+
+
+def leave_calls():
+    """Sem o aparelho dele, as ligações somem sozinhas."""
+    for number, _ in modules(VOICE):
+        app_quietly(lambda number=number: som.pactl('unload-module', number))
+
+
+def _pipewire(*command, already=False):
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    if result.returncode and not (already and 'exists' in result.stderr.casefold()):
+        raise RuntimeError('o sistema de som não deixou ligar a minha voz na call.')
+    return result.stdout
+
+
 class Studio:
     def __init__(self, app):
         self.app, self.open, self.real = app, False, ''
         self.kind, self.name, self.process = '', '', None  # '' (voz normal), 'efeito' ou 'voz'
-        self.lock, self.hushed = threading.RLock(), []
-        self.wanted_hush = False
+        self.lock = threading.RLock()
 
     # --- o microfone virtual ---
 
@@ -86,8 +127,13 @@ class Studio:
 
     def close(self):
         with self.lock:
+            leave_calls()
+            self.release()
+
+    def release(self):
+        """Devolve o microfone de verdade aos programas e desfaz o microfone virtual."""
+        with self.lock:
             self._stop()
-            self.hush(False)
             if self.open:
                 for item in in_calls('source-outputs'):
                     app_quietly(lambda item=item: som.pactl('move-source-output', item['id'], self.real))
@@ -112,10 +158,7 @@ class Studio:
 
     def normal(self):
         with self.lock:
-            self._stop()
-            self.kind = self.name = ''
-            if self.open:
-                self._through(True)
+            self.release()  # sem efeito não há por que o Discord ficar em outro microfone
         self.app.emit('microfone', None)
         return 'Pronto, seu microfone voltou para a sua voz normal.'
 
@@ -184,8 +227,10 @@ class Studio:
             finally:
                 self.lock.release()
             self.app.emit('lembrete', 'A troca de voz parou, então seu microfone voltou para a sua voz normal.')
-        if self.kind or self.app.call.mode:
+        if self.kind:
             self.attach()
+        if self.app.call.mode:
+            app_quietly(join_calls)  # o Discord recria a captura ao trocar de canal
 
     def listen(self, on):
         """A pessoa ouve como a voz está saindo, para testar sem estar em uma call."""
@@ -199,31 +244,6 @@ class Studio:
     @staticmethod
     def _is_preview(number):
         return any(line.split('\t')[0] == number and f'source={SOURCE}' in line for line in som.pactl('list', 'short', 'modules').splitlines())
-
-    # --- pedidos ao Ultron não vão para a call ---
-
-    def hush(self, on):
-        """Chamou o Ultron no meio da call: o que se fala para ele não sai para os amigos."""
-        self.wanted_hush = on
-        threading.Thread(target=lambda: app_quietly(lambda: self._hush(on)), daemon=True).start()
-
-    def _hush(self, on):
-        if not on:
-            time.sleep(.7 if self.kind == 'voz' else .15)  # o fim da frase ainda está a caminho
-        with self.lock:
-            if on != self.wanted_hush:
-                return
-            if on:
-                for item in in_calls('source-outputs'):
-                    if not item['mute']:
-                        som.pactl('set-source-output-mute', item['id'], '1')
-                        self.hushed.append(item['id'])
-            else:
-                now = {item['id'] for item in in_calls('source-outputs')} if self.hushed else set()
-                for number in self.hushed:
-                    if number in now:
-                        som.pactl('set-source-output-mute', number, '0')
-                self.hushed.clear()
 
 
 def app_quietly(work):

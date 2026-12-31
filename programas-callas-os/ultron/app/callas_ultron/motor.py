@@ -493,7 +493,7 @@ class Ears(desktop.Ears):
 class Engine:
     """O que a janela usa. Os avisos saem por `emit(tipo, valor)`, chamado de qualquer thread."""
 
-    live, hushed = None, False
+    live = None
 
     def __init__(self, emit):
         self.emit = emit
@@ -550,9 +550,6 @@ class Engine:
         if state == 'hearing' and not self.live.usable():
             threading.Thread(target=ias.wake_local, daemon=True).start()  # carrega enquanto a pessoa ainda fala
         if state != self.state:
-            if (hush := state == 'hearing' or self.live.talking) != self.hushed:  # na conversa ao vivo, os amigos não ouvem nenhuma parte
-                self.hushed = hush
-                self.studio.hush(hush)
             self.state = state
             self.emit('estado', state)
 
