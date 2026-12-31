@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.3.12 — 2026-12-31
+
+- **Calls do Discord no Ultron**: ele lista as calls e os chats do servidor, pergunta qual quando você não diz, e entende "conecte", "acessa" e "navega".
+- **Sem promessa vazia**: para o Discord ele usa a ferramenta própria e não pode dizer que entrou sem ter tentado.
+
 ## 4.3.11 — 2026-12-31
 
 - **O Ultron sem tomar o seu mouse**: no Discord ele aciona o servidor, o chat e a call sem mexer no ponteiro; quando precisa do mouse, devolve o ponteiro ao lugar.

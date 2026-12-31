@@ -24,7 +24,9 @@ FILLER = re.compile(r'\b(de \d+( pessoas)?|\d+ pessoas|primeir[ao]|segund[ao]|ba
 
 def best(wanted, names):
     """O índice do nome mais parecido com o pedido, ou None."""
-    mine, found = ' '.join(FILLER.sub(' ', plain(wanted)).split()) or plain(wanted), []
+    mine, found = ' '.join(FILLER.sub(' ', plain(wanted)).split()), []
+    if mine in ('', 'call', 'canal'):  # "a call" não diz qual: melhor perguntar do que adivinhar
+        return None
     for index, name in enumerate(names):
         theirs = plain(name)
         if not mine or not theirs:
@@ -75,7 +77,7 @@ def choose(kind, items):
         return [item for item in items if item[1] in ('entry', 'text') and re.match(r'(conversar|mensagem|message|enviar)', plain(item[2]))]
     buttons = [item for item in items if item[1] in ('link', 'button', 'push button', 'list item', 'tree item') and item[2]]
     if kind == 'sair da call':
-        return [item for item in buttons if re.fullmatch(r'desconectar|disconnect', plain(item[2]))]
+        return [item for item in buttons if 'button' in item[1] and re.match(r'(desconectar|disconnect)\b', plain(item[2]))]
     if kind == 'pessoa':
         return [item for item in buttons if item[1] in ('link', 'list item') and under(item[3], 'diretas', 'direct messages')]
     channels = [item for item in buttons if under(item[3], 'canais', 'channels')]
@@ -100,15 +102,16 @@ def run(order, root, box, settle=time.sleep):
     kind, wanted = order.get('tipo', ''), order.get('nome', '')
     found = []
     for _ in range(6):  # ao ligar a acessibilidade, o programa leva um instante para montar a lista
-        found = choose('servidor' if kind == 'lista' else kind, list(walk(root())) if root() is not None else [])
+        found = choose(order.get('de') or ('servidor' if kind == 'lista' else kind), list(walk(root())) if root() is not None else [])
         if found:
             break
         settle(.5)
     if not found:
         return {'erro': 'sem lista'}
     names = [short(item[2]) for item in found]
-    if kind == 'lista':
-        return {'nomes': names[:100]}
+    if kind == 'lista':  # as trancadas por último
+        locked = ['bloqueado' in plain(item[2]) or 'locked' in plain(item[2]) for item in found]
+        return {'nomes': [name + (' (trancada)' if shut else '') for shut, name in sorted(zip(locked, names), key=lambda pair: pair[0])][:100]}
     index = 0 if kind in ('sair da call', 'campo') else best(wanted, names)
     if index is None:
         return {'erro': 'não achei', 'parecidos': closest(wanted, names)}

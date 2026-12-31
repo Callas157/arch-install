@@ -1452,6 +1452,14 @@ class DiscordTests(unittest.TestCase):
             self.assertEqual(place, self.reader.best(said, names), said)
         self.assertNotIn('bloqueado', names[1])
 
+    def test_it_lists_the_calls_and_asks_when_he_does_not_say_which(self):
+        self.assertEqual(['𝓒𝓸𝓷𝓿𝓮𝓻𝓼𝓪𝓼', 'Geral'], self.ask(tipo='lista', de='call')['nomes'])
+        self.assertEqual(['geral'], self.ask(tipo='lista', de='chat')['nomes'])
+        self.assertEqual('não achei', self.ask(tipo='call', nome='a call')['erro'])
+        from callas_ultron import ferramentas
+        for said in ('conecte na call', 'navega até a casa do neto', 'acessa a casa do neto'):
+            self.assertIsNotNone(ferramentas._GO.search(said), said)
+
     def test_an_unknown_name_only_offers_the_closest_ones(self):
         answer = self.ask(tipo='servidor', nome='xadrez')
         self.assertEqual('não achei', answer['erro'])
