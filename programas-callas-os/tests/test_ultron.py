@@ -533,6 +533,22 @@ class MindTests(unittest.TestCase):
             motor.save_settings({**settings, 'cerebro': 'local'})  # agora foi a pessoa
             self.assertEqual('local', motor.load_settings()['cerebro'])
 
+    def test_choosing_one_by_name_keeps_the_local_one_learning(self):
+        from callas_ultron import motor
+        engine = SimpleNamespace(s={}, emit=lambda *_: None)
+        with tempfile.TemporaryDirectory() as folder, patch.object(motor, 'SETTINGS', Path(folder) / 'app.json'), \
+                patch.object(motor, 'CONFIG', Path(folder)), patch.dict(self.minds.MODE, now='nuvem', first=''):
+            self.here.update(installed=True, ready=True)
+            self.assertIn('Groq', motor.Engine.set_mind_mode(engine, 'groq'))
+            self.assertEqual({'now': 'auto', 'first': 'groq'}, self.minds.MODE)
+            self.assertIn('acordando', self.told)
+            self.assertEqual(('groq', 'local'), (self.minds.order()[0][0], self.minds.order()[-1][0]))
+            motor.SETTINGS.write_text('{"cerebro": "nuvem", "preferida": "zai", "conferido": 3}')  # como a 1.48 guardava
+            settings = motor.load_settings()
+            self.assertEqual(('auto', 'zai'), (settings['cerebro'], settings['preferida']))
+            motor.SETTINGS.write_text('{"cerebro": "nuvem", "preferida": "", "conferido": 3}')  # só a nuvem, a pedido
+            self.assertEqual('nuvem', motor.load_settings()['cerebro'])
+
     def test_one_ai_by_name_answers_first(self):
         with patch.dict(self.minds.MODE, now='nuvem', first='gemini'):
             self.assertEqual('Oi de gemini.', self.say('e aí, beleza contigo?'))

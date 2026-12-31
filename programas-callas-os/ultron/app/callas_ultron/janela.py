@@ -7,7 +7,7 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, ClassInfo, QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QEvent, ClassInfo, QMimeData, QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtDBus import QDBusConnection
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen,
                            QPixmap, QRadialGradient)
@@ -44,7 +44,7 @@ STYLE = '''
 #moldura[cheia="sim"] { border: none; border-radius: 0; }
 #marca { font-size: 12px; font-weight: 700; letter-spacing: 6px; color: #ff6a5c; }
 #usando { color: #f3f4f8; background: #2a1518; border: 1px solid #ff3b30; border-radius: 9px; padding: 2px 10px; font-size: 12px; }
-#usando:empty { border: none; background: transparent; }
+#usando:hover, #usando:focus { background: #3a1a20; }
 #controle { border-radius: 13px; padding: 4px; }
 #controle:hover, #controle:focus { background: #262b3b; }
 #fechar { border-radius: 13px; padding: 4px; }
@@ -95,6 +95,8 @@ QMenu::item:selected { background: #3a1a20; }
 QMenu::item:disabled { color: #858ba0; }
 QMenu::indicator { width: 14px; height: 14px; right: 8px; }
 QMenu::separator { height: 1px; background: #2f3549; margin: 5px 8px; }
+QMenu#escolha::item { padding-left: 30px; }
+QMenu#escolha::indicator { left: 9px; }
 QMessageBox { background: #11131c; }
 QMessageBox QPushButton { background: #1c2030; border: 1px solid #2f3549; border-radius: 8px; padding: 8px 16px; }
 '''
@@ -229,6 +231,11 @@ def glyph(name, color='#c9cddb'):
         path.lineTo(38, 9)
         path.moveTo(32, 15)
         path.lineTo(38, 21)
+    elif name == 'olho':
+        path.moveTo(6, 24)
+        path.cubicTo(14, 9, 34, 9, 42, 24)
+        path.cubicTo(34, 39, 14, 39, 6, 24)
+        path.addEllipse(QPointF(24, 24), 5, 5)
     elif name == 'minimizar':
         path.moveTo(14, 24)
         path.lineTo(34, 24)
@@ -300,7 +307,11 @@ class TitleBar(QWidget):
         row.setSpacing(4)
         row.addWidget(QLabel('ULTRON', objectName='marca'))
         row.addSpacing(10)
-        self.using = QLabel(objectName='usando', toolTip='A inteligência que responde agora')
+        self.using = QToolButton(objectName='usando', toolTip='A inteligência que responde agora. Clique para escolher outra.',
+                                 visible=False, cursor=Qt.CursorShape.PointingHandCursor, popupMode=QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.minds = QMenu(self.using, objectName='escolha')
+        self.minds.aboutToShow.connect(window.fill_minds)
+        self.using.setMenu(self.minds)
         row.addWidget(self.using, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch()
         self.gear = QToolButton(icon=glyph('engrenagem'), iconSize=QSize(18, 18), toolTip='Configurações', objectName='controle', visible=False,
@@ -510,6 +521,12 @@ class Window(QWidget):
             site = QPushButton('Pegar a chave', objectName='anexo')
             site.clicked.connect(lambda _=False, page=data['site']: QDesktopServices.openUrl(QUrl(page)))
             saved = QLabel('✓ Chave guardada', objectName='guardada')
+            clear = QLineEdit(objectName='chave', readOnly=True)
+            clear.setAccessibleName('Chave guardada da ' + data['title'])
+            eye = QToolButton(icon=glyph('olho'), iconSize=QSize(18, 18), checkable=True, cursor=Qt.CursorShape.PointingHandCursor)
+            eye.toggled.connect(lambda on, who=who: self.reveal(who, on))
+            copy = QPushButton('Copiar', objectName='anexo')
+            copy.clicked.connect(lambda _=False, who=who: self.copy_key(who))
             apply = QPushButton('Aplicar', objectName='aplicar', enabled=False)
             apply.clicked.connect(lambda _=False, who=who: self.check_mind(who))
             field.textChanged.connect(lambda text, who=who: self.typed_key(who, text))
@@ -519,9 +536,10 @@ class Window(QWidget):
             remove.clicked.connect(lambda _=False, who=who: self.remove_mind(who))
             row['line'].addWidget(saved, 1)
             row['line'].addWidget(field, 1)
-            for button in (apply, site, change, remove):
+            row['line'].addWidget(clear, 1)
+            for button in (eye, copy, apply, site, change, remove):
                 row['line'].addWidget(button)
-            row.update(field=field, saved=saved, apply=apply, site=site, change=change, remove=remove, changing=False, note='')
+            row.update(field=field, saved=saved, apply=apply, site=site, change=change, remove=remove, clear=clear, eye=eye, copy=copy, changing=False, note='')
         self.more_minds = QPushButton('Adicionar mais IAs', objectName='anexo', checkable=True)
         self.more_minds.toggled.connect(self.show_minds_state)
         rows.insertWidget(rows.indexOf(self.mind_rows[next(who for who, data in ias.PROVIDERS.items() if data.get('more'))]['card']), self.more_minds,
@@ -561,11 +579,13 @@ class Window(QWidget):
     def show_mode(self):
         self.modes.button(list(ias.MODES).index(ias.MODE['now'])).setChecked(True)
         self.mode_text.setText({
-            'auto': 'A nuvem responde e a IA deste computador aprende com ela, assumindo quando a nuvem falta. Com a chave do Gemini, a conversa é ao vivo.',
-            'nuvem': (f"Começa pela {ias.title(ias.MODE['first'])}. " if ias.MODE['first'] else '') + 'Costuma ser o mais rápido. Com a chave da Groq, o áudio do que você fala com o Ultron também vai para ela virar texto.',
+            'auto': (f"Começa pela {ias.title(ias.MODE['first'])}. " if ias.MODE['first'] else '') +
+                    'A nuvem responde e a IA deste computador aprende com ela, assumindo quando a nuvem falta. Com a chave do Gemini, a conversa é ao vivo.',
+            'nuvem': 'Costuma ser o mais rápido. Com a chave da Groq, o áudio do que você fala com o Ultron também vai para ela virar texto.',
             'local': 'Funciona sem internet e nada do que você pede vai para as IAs da nuvem. É mais lento e sabe menos: a conversa ao vivo fica desligada.'}[ias.MODE['now']])
 
     def show_minds(self):
+        self.hide_keys()
         self.show_mode()
         self.pages.setCurrentIndex(2)
         self.minds_text.setText('As chaves ficam guardadas só neste computador.')
@@ -585,10 +605,15 @@ class Window(QWidget):
             if state == 'Sem chave':
                 row['changing'] = False
             entry = state == 'Sem chave' or row['changing']
+            if entry and row['eye'].isChecked():
+                row['eye'].setChecked(False)
+            shown = row['eye'].isChecked()
+            row['eye'].setToolTip('Esconder a chave' if shown else 'Ver a chave')
+            row['eye'].setAccessibleName(row['eye'].toolTip() + ' da ' + ias.PROVIDERS[who]['title'])
             row['saved'].setText('✕ Chave não aceita' if state == 'Chave recusada' else '✓ Chave guardada')
-            for name, shown in (('field', entry), ('apply', entry), ('site', entry), ('saved', not entry), ('change', state != 'Sem chave'),
-                                ('remove', not entry)):
-                row[name].setVisible(shown)
+            for name, visible in (('field', entry), ('apply', entry), ('site', entry), ('saved', not entry and not shown), ('clear', shown),
+                                  ('eye', not entry), ('copy', shown), ('change', state != 'Sem chave'), ('remove', not entry)):
+                row[name].setVisible(visible)
             row['change'].setText('Cancelar' if row['changing'] else 'Trocar')
         row, state = self.mind_rows['local'], local.situation()
         if ias.LAST['who'] == ias.LOCAL and state == 'Pronta':
@@ -604,6 +629,24 @@ class Window(QWidget):
         if row['card'].property('uso') != ('sim' if used else ''):
             row['card'].setProperty('uso', 'sim' if used else '')
             row['card'].style().polish(row['card'])
+
+    def reveal(self, who, on):
+        row = self.mind_rows[who]
+        row['clear'].setText(ias.key_of(who) if on else '')
+        row['clear'].setCursorPosition(0)
+        self.show_minds_state()
+
+    def copy_key(self, who):
+        data = QMimeData()
+        data.setText(ias.key_of(who))
+        data.setData('x-kde-passwordManagerHint', b'secret')  # o Klipper não guarda no histórico
+        QApplication.clipboard().setMimeData(data)
+        self.minds_text.setText(f"Chave {ias.PROVIDERS[who]['of']} copiada.")
+
+    def hide_keys(self):
+        for row in self.mind_rows.values():
+            if 'eye' in row:
+                row['eye'].setChecked(False)
 
     def typed_key(self, who, text):
         self.mind_rows[who]['apply'].setEnabled(bool(text.strip()))
@@ -631,6 +674,7 @@ class Window(QWidget):
         self.show_minds_state()
 
     def leave_minds(self):
+        self.hide_keys()
         if ias.anyone():
             self.begin()
         else:
@@ -958,6 +1002,8 @@ class Window(QWidget):
                 self.progress.setVisible(bool(value))
             case 'microfone':
                 self.show_mic()
+            case 'foto da tela':
+                self.hide_keys()
             case 'modo':
                 self.show_mode()
             case 'inteligencias':
@@ -1101,7 +1147,27 @@ class Window(QWidget):
         if not live:
             return
         name = ias.current(live.talking or live.usable())
-        self.bar.using.setText(f'Usando: {name}' if name else 'Sem IA no momento')
+        self.bar.using.setText((f'Usando: {name}' if name else 'Sem IA no momento') + '  ▾')
+        self.bar.using.setAccessibleName(f'Escolher a IA. {self.bar.using.text()[:-3]}')
+        self.bar.using.show()
+
+    def fill_minds(self):
+        """As IAs da nuvem que têm chave; a daqui fica sempre ligada e não entra na escolha."""
+        menu = self.bar.minds
+        menu.clear()
+        chosen = ias.MODE['first'] or ('auto' if ias.MODE['now'] == 'auto' else '')
+        for who, title in [('auto', 'Automático'), *((who, data['title']) for who, data in ias.PROVIDERS.items() if ias.usable(who))]:
+            state = ias.situation(who) if who != 'auto' else ''
+            action = menu.addAction(f'{title}  ({state.lower()})' if state.startswith('No limite') else title)
+            action.setCheckable(True)
+            action.setChecked(who == chosen)
+            action.triggered.connect(lambda _=False, who=who: self.choose_mind(who))
+        menu.addSeparator()
+        menu.addAction('Inteligências e chaves de API', self.show_minds)
+
+    def choose_mind(self, who):
+        self.pick_mind(who)
+        self.show_using()
 
     def show_sense(self):
         now = self.engine.s.get('mic_ganho', 2.0) if self.engine else 2.0
@@ -1334,6 +1400,10 @@ class Window(QWidget):
         self.show()
         self.raise_()
         self.activateWindow()
+
+    def hideEvent(self, event):
+        self.hide_keys()  # chave à mostra não fica esperando na janela
+        super().hideEvent(event)
 
     def closeEvent(self, event):
         # Fechar a janela não cala o Ultron: ele continua ouvindo ao lado do relógio.

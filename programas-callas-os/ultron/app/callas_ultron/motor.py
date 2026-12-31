@@ -50,6 +50,8 @@ def load_settings():
             if data.get('conferido', 0) < 2 and data.get('cerebro') == 'local' or data.get('cerebro') == 'nuvem' and data.get('preferida') == 'groq':
                 data.update(cerebro='auto', preferida='')
             data['conferido'] = 3
+        if isinstance(data, dict) and data.get('cerebro') == 'nuvem' and data.get('preferida'):
+            data['cerebro'] = 'auto'  # até a 1.48 escolher uma IA pelo nome desligava a daqui
         return {**DEFAULTS, **data} if isinstance(data, dict) else dict(DEFAULTS)
     except (OSError, ValueError):
         return dict(DEFAULTS)
@@ -699,7 +701,7 @@ class Engine:
             if not ias.usable(first):
                 self.emit('inteligencias', None)
                 return f"Falta uma chave que funcione {ias.PROVIDERS[first]['of']}. Abri a tela para você colar."
-            mode = 'nuvem'
+            mode = 'auto'  # a escolhida responde; a daqui continua ligada, aprendendo
         if mode == 'local' and not local.installed():
             return 'A inteligência deste computador ainda não está instalada. Ela fica em Inteligências, na minha janela.'
         if mode == 'nuvem' and not any(ias.usable(who) for who in ias.PROVIDERS):

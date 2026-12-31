@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.3.27 — 2026-12-31
+
+- **Escolha a IA do Ultron no topo**: clique em **Usando** e escolha qual inteligência da nuvem responde, ou peça para ele trocar. A IA do computador continua ligada e aprendendo, e só sai da placa em jogo pesado.
+- **Ver e copiar as chaves**: em Inteligências, o olho mostra a chave guardada e **Copiar** copia.
+
 ## 4.3.26 — 2026-12-31
 
 - **Grok no Ultron**: a IA da xAI entrou em Inteligências, com o campo para a chave. Ela é paga e só responde com crédito na conta. Para usar primeiro, diga "usa o Grok".

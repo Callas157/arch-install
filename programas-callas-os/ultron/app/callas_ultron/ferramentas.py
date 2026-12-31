@@ -452,6 +452,7 @@ def screen(monitor=0):
         raise RuntimeError('falta o Spectacle, o programa de captura de tela do KDE.')
     with tempfile.TemporaryDirectory(prefix='ultron-') as scratch:
         file = Path(scratch) / 'tela.png'
+        app.emit('foto da tela', None)  # uma chave à mostra na janela não vai na foto para a nuvem
         call(['spectacle', '--background', '--nonotify', '--fullscreen' if monitor else '--current', '--output', str(file)], 20)
         if not file.is_file():
             raise RuntimeError('a captura da tela não saiu.')
@@ -570,6 +571,7 @@ def screen_all():
     from PIL import Image
     with tempfile.TemporaryDirectory(prefix='ultron-') as scratch:
         file = Path(scratch) / 'tela.png'
+        app.emit('foto da tela', None)  # uma chave à mostra na janela não vai na foto para a nuvem
         call(['spectacle', '--background', '--nonotify', '--fullscreen', '--output', str(file)], 20)
         if not file.is_file():
             raise RuntimeError('a captura da tela não saiu.')

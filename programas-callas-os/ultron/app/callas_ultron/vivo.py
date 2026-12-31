@@ -127,7 +127,7 @@ class Live:
     # --- quando usar -------------------------------------------------------------------
 
     def usable(self, started=False):
-        """`started`: a conversa já está aberta. A IA escolhida voltar do limite não a fecha; vale para a próxima."""
+        """`started`: a conversa já está aberta. A IA escolhida voltar do limite não a fecha; escolher outra no meio, sim."""
         s = self.app.s
         first = ias.MODE['first']  # enquanto a IA escolhida está no limite, vale o automático
         chosen = first not in ('', 'gemini') and ias.usable(first) and not ias.rest(first)
@@ -570,7 +570,7 @@ class Live:
         able, checked, turns = True, time.monotonic(), 0
         before, sending, said_at = collections.deque(maxlen=8), True, time.monotonic()
         called = handover = False
-        in_call = app.in_call()
+        in_call, chosen = app.in_call(), ias.MODE['first']
         kept, quiet, loud = [np.asarray(piece).reshape(-1) for piece in frames], 0.0, collections.deque(maxlen=3)
         self.voiced = began = self.finished = time.monotonic()
         try:
@@ -580,7 +580,7 @@ class Live:
                 piece = stream.read(desktop.CHUNK)[0][:, 0]
                 now, speaking = time.monotonic(), app.mouth.speaking
                 if now - checked > 1:
-                    able, checked, turns = self.usable(True), now, turns + 1
+                    able, checked, turns = self.usable(ias.MODE['first'] == chosen), now, turns + 1
                     if not turns % 5 and quiet > .5:  # ela pode ter entrado em uma call, ou trocado de fone
                         private, in_call = app.private_sound(), app.in_call()
                 if self.socket is None and not self.closing and self.opening.done() and (self.opening.exception() or not self.opening.result()):
