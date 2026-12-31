@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -120,6 +121,33 @@ class ProgressTests(unittest.TestCase):
             with patch.object(gui.time, 'monotonic', return_value=101.0), patch.object(gui, 'network_received', return_value=5_000_000):
                 progress.tick()
             self.assertEqual((progress.speed, progress.percent), (speed, 4 if speed else None))
+
+
+class ViewTests(unittest.TestCase):
+    def test_percent_beside_the_title_numbers_over_the_bar_and_nothing_moves_when_hidden(self):
+        view = gui.OperationView(); view.resize(760, 700); view.show(); self.addCleanup(view.close)
+        view.stage.setText('Baixando a atualização')
+        progress = gui.Progress(); progress.line('CALLAS_DOWNLOAD 250000000 1000000000 100000000'); progress.speeds = [1e8] * 5
+        view.show_progress(progress); APP.processEvents()
+        place = lambda widget: widget.rect().translated(widget.mapTo(view, view.rect().topLeft()))
+        panel, percent, bar = view.download, place(view.download.percent), place(view.bar)
+        self.assertEqual((panel.percent.text(), panel.facts['speed'][1].text()), ('25%', '100 MB/s'))
+        self.assertTrue(percent.top() < place(view.stage).bottom() and percent.bottom() < bar.top() and percent.right() == bar.right())
+        self.assertLess(place(panel).bottom(), bar.top()); self.assertGreater(place(panel.graph).top(), bar.bottom())
+        self.assertFalse(view.grab().isNull())
+        self.assertTrue(view.bar.motion.isActive() and panel.graph.motion.isActive())
+        view.hide(); self.assertFalse(view.bar.motion.isActive() or panel.graph.motion.isActive()); view.show()
+        view.show_progress(gui.Progress())  # Nothing known yet: only the bar that comes and goes.
+        self.assertEqual((view.bar.maximum(), view.bar.isVisible()), (0, True))
+        self.assertFalse(panel.isVisible() or panel.percent.isVisible() or panel.graph.isVisible())
+        view.show_progress(progress); view.show_progress(None)
+        self.assertFalse(any(widget.isVisible() for widget in (view.bar, panel, panel.percent, panel.graph)))
+        self.assertFalse(view.bar.motion.isActive() or panel.graph.motion.isActive())
+
+    def test_steps_are_said_in_portuguese(self):
+        self.assertEqual([gui.step_words(line) for line in ('Aplicando etapa alterada: appearance', 'Etapa boot já aplicada; preservada.', 'Etapa nova já aplicada')],
+                         ['Aplicando a aparência', 'Já aplicado: a inicialização', 'Etapa nova já aplicada'])
+        for pattern, _value in gui.CALLAS_STEPS[2:-2]: self.assertIn(re.search(r' (\w+)\\b', pattern)[1], gui.STEP_NAMES)
 
 
 class RecordTests(unittest.TestCase):

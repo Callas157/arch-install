@@ -7,6 +7,7 @@ everything they receive.
 """
 import ast
 import contextlib
+import fcntl
 import gettext
 import hashlib
 import importlib.util
@@ -1553,6 +1554,11 @@ def retire_solaar():
         forget_autostart(entry.name)
 
 
+def open_in_tray(launcher):
+    # What it opened, and the copy of itself it starts to restart, go on after it closes.
+    query(['systemd-run', '--user', '--collect', '--quiet', '--property=KillMode=process', str(launcher), '--bandeja'], optional=True)
+
+
 def provision_peripherals(solaar):
     """Run as the person, without a password or a window: files, autostart and the end of the old programs."""
     launcher, autostart = PERIPHERALS / 'callas-perifericos', CONFIG / 'autostart/callas-perifericos.desktop'
@@ -1576,9 +1582,74 @@ def provision_peripherals(solaar):
         print('Callas Periféricos: removido por você; não foi reinstalado.')
         return
     session = re.search(r'^(WAYLAND_DISPLAY|DISPLAY)=', query(['systemctl', '--user', 'show-environment'], optional=True), re.M)
-    if changed and session and (running or autostart.is_file()):
-        query(['systemd-run', '--user', '--collect', '--quiet', str(launcher), '--bandeja'], optional=True)
+    # Whoever had it closed keeps it closed; only the first installation opens it.
+    if changed and session and (running or first and autostart.is_file()):
+        open_in_tray(launcher)
     print('Callas Periféricos ' + ('instalado.' if first else 'atualizado.' if changed else 'já está em dia.'))
+
+
+def ultron_busy():
+    """What shows from outside that closing it now would interrupt the person."""
+    # ultron_call: changing the voice of the person; ultron_fala: talking in a call.
+    if re.search('ultron_(call|fala)', query(['pactl', 'list', 'short', 'sinks'], optional=True)):
+        return True
+    # Speaking, listening to a call to copy a voice, or recording a voice (the usual listening is at 16000).
+    if query(['pgrep', '-u', str(os.getuid()), '-f', 'client-name=Ultron .*(Falando|Ouvindo a call)|rate=24000 .*client-name=Ultron'], optional=True):
+        return True
+    # Programming keeps a copy of the project at the start and writes the result at the end; one job lasts up to 45 minutes.
+    projects = ULTRON / 'Projetos'
+    try:
+        started = max((path.stat().st_mtime for path in (projects / '.copias').iterdir()), default=0)
+        ended = (projects / '.ultron.json').stat().st_mtime if (projects / '.ultron.json').is_file() else 0
+    except OSError:
+        return False
+    return started > ended and time.time() - started < 45 * 60
+
+
+def update_programs():
+    """Programs of their own that the Central delivers: update the installed ones and restart only them."""
+    os.environ['QT_QPA_PLATFORM'] = 'offscreen'  # Callas OS Update runs this outside the session, and --sair starts Qt.
+
+    def running(module):
+        return bool(query(['pgrep', '-u', str(os.getuid()), '-f', '[-]m ' + module], optional=True))
+
+    def swap(title, module, launcher, install):
+        was_running = running(module)
+        if was_running:
+            query([str(launcher), '--sair'], optional=True)
+            for _ in range(60):  # one still closing would take the new one for a second copy, and none would stay open
+                if not running(module):
+                    break
+                time.sleep(.5)
+            else:
+                print(f'{title} não fechou: ele se atualiza quando for aberto de novo.', flush=True)
+                return
+        try:
+            install()
+        finally:  # a failed update does not leave it closed
+            if was_running:
+                open_in_tray(launcher)
+        print(f'{title} atualizado.', flush=True)
+
+    def peripherals():
+        if PERIPHERALS_PACKAGE.is_file() and peripherals_version() and not peripherals_current():
+            swap('Callas Periféricos', 'callas_perifericos', PERIPHERALS / 'callas-perifericos',
+                 lambda: deploy_peripherals(peripherals_python(host())))
+
+    def ultron():
+        if not (ULTRON_PACKAGE.is_file() and ultron_version()) or ultron_version() == packaged_ultron():
+            return
+        if running('callas_ultron') and ultron_busy():
+            print('Ultron ocupado: ele se atualiza pelo botão dele ou quando for aberto de novo.', flush=True)
+            return
+        # Without the platform it does not install system packages: this never asks for a password.
+        swap('Ultron', 'callas_ultron', ULTRON_PROGRAM / 'ultron', lambda: install_ultron({}))
+
+    for title, update in (('Callas Periféricos', peripherals), ('Ultron', ultron)):
+        try:
+            update()
+        except Exception as error:  # none of them stops Callas OS Update
+            print(f'Aviso: não consegui atualizar o {title}: {error}', file=sys.stderr, flush=True)
 
 
 def solaar_leaving():
@@ -2060,6 +2131,16 @@ def ultron_spare_voice(platform):
         print(f'A voz para quando faltar internet não foi instalada: {error} O resto do Ultron funciona.', file=sys.stderr, flush=True)
 
 
+@contextlib.contextmanager
+def ultron_turn():
+    """One installation at a time: Ultron opened during an update of the Central installs too."""
+    ULTRON_PROGRAM.mkdir(parents=True, exist_ok=True)
+    with open(ULTRON_PROGRAM / '.instalando', 'w') as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        yield
+
+
+@ultron_turn()
 def install_ultron(platform):
     if not ULTRON_PACKAGE.is_file():
         raise RuntimeError('Atualize a Central para instalar o Ultron.')
@@ -3012,6 +3093,9 @@ def main(arguments):
             remove(key)
         case ['--callas-os', ('com-solaar' | 'sem-solaar') as solaar]:
             provision_peripherals(solaar == 'sem-solaar')
+            update_programs()
+        case ['--programas']:
+            update_programs()
         case ['--limpar-painel']:
             finish_panel()
         case ['--dependencies', *keys]:

@@ -29,7 +29,6 @@ MODELS = ('gemini-4-live', 'gemini-live-1', 'gemini-3.8-live')
 MIC = 16000
 SENTENCE = re.compile(r'(?:(?<!\d)\.|[.!?…]*[!?…])[.!?…"”)]*(?=\s|$)')  # o ponto depois de um número espera o resto
 FOLLOW = 1800  # quem encerra a conversa é a pessoa; isto só vale se ela saiu e esqueceu dele, contado da última resposta
-IN_CALL = 8    # numa call o microfone fica fechado para os amigos enquanto ela fala com ele: aqui a conversa não pode ficar aberta
 ECHO = .6      # na caixa de som, o microfone continua fechado este tempo depois que a fala acaba: o som ainda está saindo
 CALL_ME = 90   # segundos calado, com a conversa aberta, até ele chamar a pessoa; uma vez só por silêncio
 NUDGE = ('(Aviso do aplicativo, não é fala da pessoa: ela está calada há um tempo. Chame-a em uma frase bem curta, zoando como amigo, '
@@ -38,8 +37,8 @@ TAIL = 2       # segundos de silêncio enviados depois de uma fala; daí em dian
 KEEP = 100     # o serviço derruba a ligação parada aos 120: até lá, o próximo chamado já a encontra aberta
 CONVERSATION = 'callas'
 
-END = {'name': 'encerrar_conversa', 'description': 'Volta a esperar pelo nome, em silêncio. Use só quando a pessoa dispensa você: se despede, diz que por enquanto é só isso '
-       'ou manda ficar quieto. Um "valeu" ou "beleza" no meio da conversa não dispensa.'}
+END = {'name': 'encerrar_conversa', 'description': 'Volta a esperar pelo nome, em silêncio. Use só quando a pessoa dispensa você: "valeu, Ultron", "tá dispensado", '
+       '"pode ir", "é só isso", "até mais", se despede ou manda ficar quieto. Um "valeu" ou "beleza" solto, reagindo ao que você disse, não dispensa.'}
 CLOCK = {'name': 'que_horas_sao', 'description': 'A hora e a data de agora.'}
 IGNORE = {'name': 'nao_era_comigo', 'description': 'Fica calado e continua ouvindo. Use quando a fala não era para você: a pessoa falando com alguém, ditando uma '
           'mensagem, cantando, ou som de vídeo e jogo.'}
@@ -116,11 +115,14 @@ class Live:
 
     # --- quando usar -------------------------------------------------------------------
 
-    def usable(self):
+    def usable(self, started=False):
+        """`started`: a conversa já está aberta. A IA escolhida voltar do limite não a fecha; vale para a próxima."""
         s = self.app.s
         voice = s.get('voz')  # uma voz imitada é feita neste computador, a partir do texto
+        first = ias.MODE['first']  # enquanto a IA escolhida está no limite, vale o automático
+        chosen = first not in ('', 'gemini') and ias.usable(first) and not ias.rest(first)
         return (s.get('ao_vivo', True) and not (voice and self.app.imitator.installed()) and ias.MODE['now'] != 'local' and ias.usable('gemini')
-                and ias.MODE['first'] in ('', 'gemini') and time.time() - self.failed_at > 20 and bool(self.models()))
+                and (started or not chosen) and time.time() - self.failed_at > 20 and bool(self.models()))
 
     @staticmethod
     def models():
@@ -174,6 +176,9 @@ class Live:
             log.info('Ao vivo: %s, ligação em %.1f s', model, time.monotonic() - began)
             while self.waiting:
                 await self._send_sound(self.waiting.popleft())
+            if self.lost:
+                lost, self.lost = self.lost, ''
+                await self._send({'realtimeInput': {'text': lost}})
             asyncio.ensure_future(self._listen(web, socket))
             asyncio.ensure_future(self._retire(socket))
             return True
@@ -259,6 +264,9 @@ class Live:
                 log.info('Ao vivo: a ligação caiu (%s)', socket.close_code)
                 if reason and re.search(r'quota|exhausted|rate.?limit|API key', reason, re.I):
                     self._refused(self.model, Refused(reason))
+            if self.talking and not self.closing and self.heard.strip() and not self.said.strip():
+                self.lost = self.heard.strip()  # perguntaram e a resposta não veio: outra ligação ou outra IA responde
+                self._new_turn()
             if self.socket is socket:
                 self.socket = None
             await web.close()
@@ -312,6 +320,9 @@ class Live:
         if content.get('generationComplete'):
             self._speak(True)
         if content.get('turnComplete'):
+            if cerebro.DISMISS.match(self.heard.strip()) and not brain._DRAFTS.get(CONVERSATION):  # dispensado, mesmo que a IA não perceba
+                self.closing, self.handle = True, None
+                self.app.emit('dispensado', None)
             if self.used_tool:  # a resposta ainda vem, em outra volta, quando a ferramenta terminar
                 self.used_tool = False
             else:
@@ -386,6 +397,7 @@ class Live:
         name, arguments = item.get('name', ''), item.get('args') or {}
         if name == END['name']:
             log.info('Ao vivo: fim da conversa')
+            self.app.emit('dispensado', None)
             self.closing = True
             self.handle = None
             self._finish()
@@ -441,6 +453,7 @@ class Live:
     # --- a conversa --------------------------------------------------------------------
 
     busy = answered_once = asked_now = False
+    lost = ''
     heard_at = finished = last = 0.0
     tokens = 0
 
@@ -449,12 +462,12 @@ class Live:
         app, chunk = self.app, desktop.CHUNK / desktop.SR
         self._new_turn()
         self.waiting.clear()
-        self.talking, self.closing, self.answered_once, self.busy = True, False, False, False
+        self.talking, self.closing, self.answered_once, self.busy, self.lost = True, False, False, False, ''
         private = app.private_sound()
         able, checked, turns = True, time.monotonic(), 0
         before, sending, said_at = collections.deque(maxlen=8), True, time.monotonic()
-        called = False
-        follow = IN_CALL if app.in_call() else FOLLOW
+        called = handover = False
+        in_call = app.in_call()
         kept, quiet, loud = [np.asarray(piece).reshape(-1) for piece in frames], 0.0, collections.deque(maxlen=3)
         self.voiced = began = self.finished = time.monotonic()
         try:
@@ -464,21 +477,28 @@ class Live:
                 piece = stream.read(desktop.CHUNK)[0][:, 0]
                 now, speaking = time.monotonic(), app.mouth.speaking
                 if now - checked > 1:
-                    able, checked, turns = self.usable(), now, turns + 1
+                    able, checked, turns = self.usable(True), now, turns + 1
                     if not turns % 5 and quiet > .5:  # ela pode ter entrado em uma call, ou trocado de fone
-                        private, follow = app.private_sound(), IN_CALL if app.in_call() else FOLLOW
+                        private, in_call = app.private_sound(), app.in_call()
                 if self.socket is None and not self.closing and self.opening.done() and (self.opening.exception() or not self.opening.result()):
-                    if self.answered_once:
-                        app.notice('A conversa ao vivo caiu. Me chame de novo.')
-                    return None if self.answered_once else kept
+                    if not self.answered_once:
+                        return kept
+                    lost, self.lost = self.lost, ''  # o limite chegou no meio: o caminho de sempre continua, sem avisar
+                    if lost:
+                        app.conversing = True
+                        threading.Thread(target=app.brain.ask, args=(lost,), daemon=True).start()
+                        return None
+                    return []
                 if not self.answered_once:
                     kept.append(piece)
                     if now - began > 12 and self.voiced < now - 8:
                         log.warning('Ao vivo: sem resposta')
                         self.failed_at = time.time()
                         return kept
-                if app.hud_listening or app.ears.restart.is_set() or not app.s['listening'] or not able:
+                if app.hud_listening or app.ears.restart.is_set() or not app.s['listening']:
                     self.closing = True
+                elif not able and not self.closing:  # trocaram a IA ou o limite acabou: a conversa continua pelo caminho de sempre
+                    self.closing = handover = True
                 if self.heard and not self.answering and not self.busy and quiet > 6 and self.answered_once:
                     self._forget()
                 if self.answering and not speaking and not self.busy and now - self.last > 8:
@@ -512,13 +532,13 @@ class Live:
                     before.append(piece)
                 if speaking or self.busy or self.answering:
                     self.finished = now
-                elif (not called and follow != IN_CALL and self.answered_once and not self.closing and self.socket
+                elif (not called and not in_call and self.answered_once and not self.closing and self.socket
                       and now - max(self.voiced, self.finished) > CALL_ME):
                     called = True
                     self._run(self._send({'realtimeInput': {'text': NUDGE}}))
                 if self.closing and not speaking and (not self.answering or now - self.finished > 6):
-                    return None
-                if now - (max(self.voiced, self.finished) if follow == IN_CALL else self.finished) > follow and self.answered_once:
+                    return [] if handover else None
+                if now - self.finished > FOLLOW and self.answered_once:
                     return None
                 app.set_state('speaking' if speaking else 'hearing' if quiet < .5 else
                               'thinking' if self.busy or self.answering or self.voiced > app.mouth.ended and quiet < 3 else 'follow')

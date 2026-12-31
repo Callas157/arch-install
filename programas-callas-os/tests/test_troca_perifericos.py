@@ -63,7 +63,7 @@ class ProfileTests(ExtrasCase):
         self.assertEqual(self.leftovers(), [])
         self.assertFalse((self.x.AUTOSTART / 'solaar.desktop').exists())
         self.assertTrue((self.x.AUTOSTART / 'callas-perifericos.desktop').is_file())
-        self.assertIn(['systemd-run', '--user', '--collect', '--quiet', self.launcher, '--bandeja'], self.commands)
+        self.assertIn(['systemd-run', '--user', '--collect', '--quiet', '--property=KillMode=process', self.launcher, '--bandeja'], self.commands)
         installed = self.commands.index([self.launcher, '--iniciar-sozinho'])
         stopped = next(i for i, argv in enumerate(self.commands) if argv[:3] == ['systemctl', '--user', 'disable'])
         self.assertLess(installed, stopped)  # o novo está pronto antes de o antigo sair
@@ -98,6 +98,13 @@ class ProfileTests(ExtrasCase):
         self.x.provision_peripherals(False)
         self.assertIn([self.launcher, '--sair'], self.commands)
         self.assertTrue(any(argv[0] == 'systemd-run' for argv in self.commands))
+        # Fechado, recebe a versão nova e continua fechado, mesmo abrindo com o sistema.
+        self.commands.clear()
+        self.answers.pop('pgrep')
+        (self.x.PERIPHERALS / 'app/callas_perifericos/app.py').write_text('antigo')
+        self.x.provision_peripherals(False)
+        self.assertTrue(self.x.peripherals_current() and (self.x.AUTOSTART / 'callas-perifericos.desktop').is_file())
+        self.assertFalse(any(argv[0] == 'systemd-run' for argv in self.commands))
 
     def test_choices_of_the_person_are_kept(self):
         self.old_programs(hidden=True)  # tinha desligado o ícone antigo

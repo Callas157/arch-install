@@ -652,11 +652,18 @@ def reboot_reason(before, after):
             'e pode ficar para depois.')
 
 def program_stamp():
-    """Identify the installed Central, to know whether an update replaced the one that is open."""
+    """Identify the installed Central, to know whether an update replaced the one that is open.
+
+    Only what the open window has loaded counts: an update of another program never restarts the Central."""
+    program = installed_program()
     try:
-        return hashlib.sha256(installed_program().read_bytes()).digest()
+        digest = hashlib.sha256(program.read_bytes())
     except OSError:
         return None
+    for name in ('callas-lugares.py', 'callas-bandeja.py'):
+        try: digest.update(program.with_name(name).read_bytes())
+        except OSError: pass
+    return digest.digest()
 
 def progress_state(text):
     """Only use real percentages; activities without totals remain animated."""
@@ -726,6 +733,18 @@ CALLAS_STEPS = ((r'Completando arquivos', 8), (r'Verificando etapas alteradas', 
                     ('appearance', 16), ('storage', 22), ('security', 28), ('apps', 46), ('desktop', 58), ('tools', 62),
                     ('boot', 68), ('flatpaks', 76), ('browser', 82), ('session', 88))),
                 (r'Verificação de kernel/boot:', 92), (r'Configurações atualizadas:', 97))
+
+
+# The steps of the update, as a person says them.
+STEP_NAMES = {'appearance': 'a aparência', 'storage': 'o armazenamento', 'security': 'a segurança', 'apps': 'os programas',
+              'desktop': 'a área de trabalho', 'tools': 'as ferramentas', 'boot': 'a inicialização', 'flatpaks': 'os programas Flatpak',
+              'browser': 'o navegador', 'session': 'a sessão'}
+
+
+def step_words(line):
+    found = re.match(r'(Aplicando etapa alterada:|Etapa) (\w+)', line)
+    if not found or found[2] not in STEP_NAMES: return line
+    return f"{'Já aplicado:' if found[1] == 'Etapa' else 'Aplicando'} {STEP_NAMES[found[2]]}"
 
 
 class Progress:
@@ -1893,7 +1912,7 @@ class NativeAppsDialog(QDialog):
         activity.addLayout(line)
         self.numbers = QLabel(objectName='programText'); self.numbers.setTextFormat(Qt.PlainText); self.numbers.hide()
         activity.addWidget(self.numbers)
-        self.progress = SmoothBar(); self.progress.setRange(0, 0); self.progress.hide()
+        self.progress = DownloadBar(); self.progress.setRange(0, 0); self.progress.hide()
         activity.addWidget(self.progress)
         self.work, self.meter = '', Progress()  # What is running, for the history, and how far it is.
         self.meter_timer = QTimer(self); self.meter_timer.setInterval(500); self.meter_timer.timeout.connect(self.show_numbers)
@@ -5602,71 +5621,135 @@ class SmoothBar(QProgressBar):
         draw_progress(QPainter(self), QRectF(self.rect()), self.value() if self.maximum() else None)
 
 
-class SpeedGraph(QWidget):
-    """The last minute of the download, like the one in Steam."""
+class DownloadBar(SmoothBar):
+    """The bar of a download: a light runs along what has arrived, so it is never a still line."""
     def __init__(self):
         super().__init__()
-        self.speeds = []
-        self.setMinimumWidth(90); self.setFixedHeight(46)
-        self.setAccessibleName('Velocidade no último minuto')
+        self.setFixedHeight(12)
 
-    def show_speeds(self, speeds):
-        self.speeds = list(speeds)
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.maximum() or not self.value(): return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        filled = self.width() * self.value() / self.maximum()
+        shape = QPainterPath(); shape.addRoundedRect(QRectF(0, 0, filled, self.height()), self.height() / 2, self.height() / 2)
+        painter.setClipPath(shape)
+        piece = 140
+        start = (time.monotonic() * 260) % (filled + piece) - piece
+        light = QLinearGradient(start, 0, start + piece, 0)
+        for at, alpha in ((0, 0), (.5, 150), (1, 0)): light.setColorAt(at, QColor(255, 255, 255, alpha))
+        painter.fillRect(QRectF(start, 0, piece, self.height()), light)
+
+
+class SpeedGraph(QWidget):
+    """The last minute of the download, like the one in Steam. It slides all the time, not once a second."""
+    def __init__(self):
+        super().__init__()
+        self.speeds, self.peak, self.sampled = [], 0, 0.0
+        self.setMinimumWidth(90); self.setMinimumHeight(52); self.setMaximumHeight(112)
+        self.setAccessibleName('Velocidade no último minuto')
+        self.motion = frame_timer(self, self.update)
+        self.motion.setInterval(33)  # It slides slowly: more frames would only cost processor.
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.motion.start()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.motion.stop()
+
+    def sizeHint(self):
+        return QSize(400, 112)
+
+    def show_speeds(self, speeds, peak=0):
+        if list(speeds) != self.speeds: self.sampled = time.monotonic()
+        self.speeds, self.peak = list(speeds), peak
         self.update()
 
     def paintEvent(self, _event):
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing); painter.setPen(Qt.NoPen)
-        top, count = max([*self.speeds, 1e6]), Progress.POINTS
-        width = self.width() / count
-        for index, speed in enumerate(self.speeds):
-            height = max(1.5, (self.height() - 2) * speed / top)
-            left = self.width() - (len(self.speeds) - index) * width
-            color = QColor('#57cff4'); color.setAlpha(90 + 140 * (index + 1) // len(self.speeds))
-            painter.setBrush(color)
-            painter.drawRoundedRect(QRectF(left + .6, self.height() - height, max(1, width - 1.2), height), 1, 1)
+        painter.setRenderHint(QPainter.Antialiasing)
+        box = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        painter.setPen(QColor('#1f2b36')); painter.setBrush(QColor('#0a1016'))
+        painter.drawRoundedRect(box, 10, 10)
+        shape = QPainterPath(); shape.addRoundedRect(box, 10, 10); painter.setClipPath(shape)
+        floor, room = box.bottom() - 8, box.height() - 32
+        painter.setPen(QColor('#16212b'))
+        for line in range(4): painter.drawLine(QPointF(box.left(), floor - room * line / 3), QPointF(box.right(), floor - room * line / 3))
+        top = max([*self.speeds, 1e6])
+        step = box.width() / (Progress.POINTS - 2)
+        # The newest reading comes in from the right edge while the next one is not there.
+        moved = min(1.0, time.monotonic() - self.sampled) if self.sampled else 1.0
+        head = box.right() - 10 + step * (1 - moved)
+        points = [QPointF(head - step * (len(self.speeds) - 1 - index), floor - room * speed / top)
+                  for index, speed in enumerate(self.speeds)] or [QPointF(box.left(), floor), QPointF(head, floor)]
+        if len(points) == 1: points.insert(0, QPointF(points[0].x() - step, floor))
+        line = QPainterPath(points[0])
+        for before, after in zip(points, points[1:]):
+            middle = (before.x() + after.x()) / 2
+            line.cubicTo(middle, before.y(), middle, after.y(), after.x(), after.y())
+        area = QPainterPath(line)
+        area.lineTo(points[-1].x(), box.bottom()); area.lineTo(points[0].x(), box.bottom()); area.closeSubpath()
+        fill = QLinearGradient(0, box.top(), 0, box.bottom())
+        fill.setColorAt(0, QColor(87, 207, 244, 150)); fill.setColorAt(1, QColor(87, 207, 244, 8))
+        painter.fillPath(area, fill)
+        painter.strokePath(line, QPen(QColor('#57cff4'), 2.2))
+        dot = QPointF(min(points[-1].x(), box.right() - 8), points[-1].y())
+        pulse = (time.monotonic() * 1.4) % 1
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(87, 207, 244, int(110 * (1 - pulse)))); painter.drawEllipse(dot, 4 + 8 * pulse, 4 + 8 * pulse)
+        painter.setBrush(QColor('#d2f3ff')); painter.drawEllipse(dot, 3.5, 3.5)
+        painter.setPen(QColor('#8fa3b6'))
+        painter.drawText(box.adjusted(10, 6, -10, 0), Qt.AlignLeft | Qt.AlignTop, f'Rede · último minuto · máx. {speed_label(self.peak)}')
 
 
 class DownloadPanel(QWidget):
-    """How much arrived, how fast and how long is left, with the graph of the last minute."""
+    """How fast, how much and how long is left, on the right over the bar. The view puts the percent beside the title
+    and the graph of the last minute under the bar."""
     def __init__(self):
         super().__init__()
-        row = QHBoxLayout(self); row.setContentsMargins(0, 2, 0, 4)
         self.percent = QLabel('', objectName='bigPercent')
-        row.addWidget(self.percent, alignment=Qt.AlignVCenter)
+        self.percent.hide()
+        row = QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 2)
+        row.addStretch()
         self.facts = {}
         for name in ('speed', 'done', 'left'):
             column = QVBoxLayout(); column.setSpacing(1)
             title, value = QLabel('', objectName='meterTitle'), QLabel('', objectName='meterValue')
-            column.addStretch(); column.addWidget(title); column.addWidget(value); column.addStretch()
+            for label in (title, value): column.addWidget(label, alignment=Qt.AlignRight)
             row.addLayout(column)
             self.facts[name] = title, value
         self.graph = SpeedGraph()
-        row.addWidget(self.graph, 1, alignment=Qt.AlignVCenter)
-        row.addStretch()
-        # In a small window the numbers stay whole, and what gives way is the graph.
+        self.graph.hide()
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.hide()
 
+    def hide_all(self):
+        for widget in (self, self.percent, self.graph): widget.hide()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.layout().setSpacing(26 if self.width() >= 560 else 14)
+        self.layout().setSpacing(40 if self.width() >= 560 else 16)
 
     def show_progress(self, progress, percent=None):
         percent = progress.percent if percent is None else percent
         left = progress.remaining()
-        peak = f' · máx. {speed_label(progress.peak)}' if progress.peak and self.width() >= 560 else ''
+        moving = bool(progress.steps or progress.downloading or any(progress.speeds))
         for name, title, value in (
-                ('speed', ('Internet do PC' if progress.whole_network else 'Velocidade') + peak, speed_label(progress.speed) if progress.downloading or progress.speed else ''),
+                ('speed', 'Internet do PC' if progress.whole_network else 'Velocidade', speed_label(progress.speed) if moving or progress.speed else ''),
                 ('done', 'Baixado' if progress.total else 'Baixado pelo PC', f"{size_label(progress.done)} de {'até ' if progress.parts else ''}{size_label(progress.total)}" if progress.total else
                                     size_label(progress.received) if progress.received else ''),
                 ('left', 'Falta', time_label(left) if left and progress.speed else '')):
             for label, text in zip(self.facts[name], (title, value)):
                 label.setText(text); label.setVisible(bool(value))
         self.percent.setText(f'{percent}%'); self.percent.setVisible(percent is not None)
-        self.graph.show_speeds(progress.speeds)
-        self.graph.setVisible(any(progress.speeds) and progress.downloading and self.width() >= 560)
-        self.setVisible(percent is not None or progress.speed > 0)
+        self.graph.show_speeds(progress.speeds, progress.peak)
+        shown = percent is not None or progress.speed > 0
+        # In a low window the numbers stay and the graph gives way.
+        self.graph.setVisible(shown and moving and self.window().height() >= 680)
+        self.setVisible(shown)
 
 
 STATE_COLORS = {'running': '#91e3ff', 'new': '#57cff4', 'done': '#7fe0b5', 'failed': '#ff9dac', 'cancelled': '#aeb8c2'}
@@ -5760,7 +5843,7 @@ def version_before(record, folder):
 
 def release_notes(path=None):
     """What each version brought: {version: (date, [note])}, from the history sent with the Central."""
-    try: return read_notes((path or Path(__file__).resolve().with_name('CHANGELOG.md')).read_text(encoding='utf-8'))
+    try: return read_notes((path or installed_program().with_name('CHANGELOG.md')).read_text(encoding='utf-8'))
     except (OSError, UnicodeDecodeError): return {}
 
 
@@ -6297,18 +6380,22 @@ class OperationView(QWidget):
         layout.setSpacing(8)
         self.stage = QLabel('', objectName='panelTitle')
         self.status = QLabel('', objectName='subtitle')
+        self.download = DownloadPanel()
+        head = QHBoxLayout(); head.setSpacing(16); layout.addLayout(head)
         for label in (self.stage, self.status):
             label.setTextFormat(Qt.PlainText)
             label.setWordWrap(True)
-            layout.addWidget(label)
-        self.bar = SmoothBar()
+        head.addWidget(self.stage, 1)
+        head.addWidget(self.download.percent, alignment=Qt.AlignRight | Qt.AlignBottom)
+        layout.addWidget(self.status)
+        layout.addWidget(self.download)
+        self.bar = DownloadBar()
         self.bar.setRange(0, 100)
         self.bar.hide()
         layout.addWidget(self.bar)
+        layout.addWidget(self.download.graph)
         self.counted = self.counting_to = 0
         self.counter = QTimer(self); self.counter.setInterval(10); self.counter.timeout.connect(self.count_percent)
-        self.download = DownloadPanel()
-        layout.addWidget(self.download)
         self.headline = QLabel('', objectName='noteLead')
         self.headline.setTextFormat(Qt.PlainText); self.headline.setWordWrap(True); self.headline.hide()
         layout.addWidget(self.headline)
@@ -6389,7 +6476,7 @@ class OperationView(QWidget):
         """While it runs; None when it is over."""
         self.bar.setVisible(progress is not None)
         if progress is None:
-            self.counter.stop(); self.download.hide(); return
+            self.counter.stop(); self.download.hide_all(); return
         if progress.steps:
             self.counting_to = progress.percent
             self.counted = min(self.counted, self.counting_to)
@@ -9908,7 +9995,8 @@ class Window(QWidget):
         if action in ('central', 'callas'):
             self.progress.follow_steps(CENTRAL_STEPS if action == 'central' else CALLAS_STEPS)
             self.live.counted = 0
-        self.stage.setText(self.live_title if action in ('clean', 'report', 'orphans') else
+        self.stage.setText('Baixando a atualização' if action in ('central', 'callas') else
+                           self.live_title if action in ('clean', 'report', 'orphans') else
                            'Preparando as entradas assinadas' if action == 'secure-boot-prepare' else
                            'Preparando o HD500G' if action == 'hd500' else
                            'Preparando o download' if action == GLASS_ACTION else
@@ -9976,11 +10064,14 @@ class Window(QWidget):
             self.details.moveCursor(QTextCursor.MoveOperation.End)
             self.details.insertPlainText(text)
             if not self.cancelling:
-                if self.progress.stage: self.stage.setText(self.progress.stage)
-                self.live.show_progress(self.progress)
                 # Prompts often have no terminating newline.
-                last = self.pending.strip() or self.reader.last
-                if last: self.status.setText(last.removeprefix('==> ')[-180:])
+                last = (self.pending.strip() or self.reader.last).removeprefix('==> ')
+                if self.progress.steps:
+                    self.stage.setText('Baixando a atualização' if self.progress.floor < 16 else 'Instalando a atualização')
+                    last = step_words(last)
+                elif self.progress.stage: self.stage.setText(self.progress.stage)
+                self.live.show_progress(self.progress)
+                if last: self.status.setText(last[-180:])
             if self.action == 'orphans':
                 if not self.unused and re.search(r'\[s/N\]\s*:?\s*$', self.pending):
                     # The window never leaves a question waiting: it removes only the same list the person saw.
@@ -10046,7 +10137,7 @@ class Window(QWidget):
                 self.live.show_progress(self.progress)
             return
         migration_status = read_json_file(OS_RELEASE, {}).get('status') if self.action == 'callas' else None
-        if self.action == 'callas':
+        if self.action == 'callas' or (self.action == 'central' and code == 0):
             self.show_version()
             # An update that did not change the window does not reopen it, and the icon beside the clock has to know.
             tray = load_tray()
@@ -10069,8 +10160,12 @@ class Window(QWidget):
             if self.action in ('central', 'callas'):
                 self.show_published(None)
             if self.action == 'central':
-                self.status.setText('Central atualizada. Ela reabre sozinha na nova versão.')
-                QTimer.singleShot(0, self, self.reopen_updated)
+                if self.program_changed():
+                    self.status.setText('Central atualizada. Ela reabre sozinha na nova versão.')
+                    QTimer.singleShot(0, self, self.reopen_updated)
+                else:
+                    self.status.setText('Atualização concluída. A Central não precisou reiniciar.')
+                    self.refresh_programs()
             try: after = package_state()
             except (OSError, subprocess.SubprocessError, RuntimeError): after = None
             if self.action.startswith('graphics:'):
@@ -10206,7 +10301,7 @@ class Window(QWidget):
             command = tray.command()
             QProcess.startDetached(command[0], [*command[1:], '--atualizada', self.version_before, version])
             # Without a new window to open, whoever is here has already seen it.
-            if self.action == 'callas' and self.isActiveWindow() and not self.program_changed(): self.seen()
+            if self.isActiveWindow() and not self.program_changed(): self.seen()
         elif (code or self.attention) and self.published:  # Also one that ended well and is still incomplete.
             self.alone_failed = self.published, time.monotonic() + tray.RETRY
             announce_version(self.published, True)

@@ -379,6 +379,7 @@ class Ears(desktop.Ears):
     def _hear(self, stream, stt, frames, noise, wake_word):
         """Ouve até a pessoa terminar. O texto já vai sendo tirado na primeira pausa, para a resposta não esperar."""
         chunk = desktop.CHUNK / desktop.SR
+        self.app.s['follow_up_s'] = 8 if self.app.in_call() else vivo.FOLLOW
         if wake_word and self.prior is not None:
             frames = [(self.prior * 32767).astype(np.int16), *frames]
         self.prior = None
@@ -386,6 +387,9 @@ class Ears(desktop.Ears):
             frames = self.app.live.talk(stream, frames, noise)
             if frames is None:
                 return
+            if not frames:  # a conversa ao vivo parou no meio: segue ouvindo, sem responder ao silêncio
+                wake_word, self.app.conversing = False, True
+                self.app.set_state('hearing')
         frames, quiet, voiced, recent = list(frames), 0.0, bool(frames), collections.deque(maxlen=3)
         job, text, began = None, None, len(frames)
         while (len(frames) - began) * chunk < 25:
@@ -431,9 +435,12 @@ class Ears(desktop.Ears):
         if self.app.mouth.echo(text):
             log.info('Era a voz do próprio Ultron')
             return
-        if desktop._STOP.match(text):
+        if desktop._STOP.match(text) or cerebro.DISMISS.match(text):
             self.app.mouth.stop()
             self.app.conversing = False
+            self.app.set_state('idle')
+            if not desktop._STOP.match(text):
+                self.app.emit('dispensado', None)
             return
         self.app.conversing = True
         threading.Thread(target=self.app.brain.ask, args=(text,), daemon=True).start()
@@ -498,6 +505,7 @@ class Engine:
     def __init__(self, emit):
         self.emit = emit
         self.s = load_settings()
+        self.s['follow_up_s'] = vivo.FOLLOW  # a conversa fica aberta até ela dispensar, também fora do ao vivo
         self.hud_listening, self.conversing, self.state = False, False, ''
         self.models, self.model_lock = None, threading.Lock()
         ias.MODE['now'] = self.s['cerebro'] if self.s['cerebro'] in ias.MODES else 'auto'
@@ -607,6 +615,12 @@ class Engine:
             return 'Certo, agora só uso a nuvem' + (', até para entender a sua fala.' if ias.usable('groq') else
                                                    '. Com a chave da Groq, eu também entenderia a sua fala por lá.')
         return 'Certo, agora penso só neste computador. Assim a conversa ao vivo fica desligada e eu demoro mais.' if mode == 'local' else 'Certo, voltei para o automático.'
+
+    def restart_app(self):
+        """Fecha e abre só o Ultron. A janela faz isso, depois que ele terminar de avisar."""
+        self.conversing = False
+        self.emit('reiniciar', None)
+        return 'Certo, vou fechar e abrir de novo. O computador fica ligado.'
 
     def keep(self, name, value):
         self.s[name] = value
@@ -838,7 +852,8 @@ class Engine:
                         text += ' Com voz copiada eu não converso ao vivo e respondo mais devagar; para voltar, peça a voz normal.'
         except (RuntimeError, OSError, ValueError) as error:
             self.emit('andamento', '')
-            text = 'Não consegui copiar a voz. ' + str(error)
+            log.warning('Copiar a voz', exc_info=True)
+            text = 'Não consegui copiar a voz. ' + (str(error) if isinstance(error, RuntimeError) else 'Me peça de novo.')
         finally:
             self.hud_listening = False
         text = ' '.join(text.split())

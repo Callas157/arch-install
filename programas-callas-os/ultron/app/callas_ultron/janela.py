@@ -1,5 +1,6 @@
 """A janela do Ultron: conversa, arquivos, vozes e o ícone ao lado do relógio."""
 
+import locale
 import math
 import os
 import sys
@@ -42,6 +43,8 @@ STYLE = '''
 #moldura { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1d0c12, stop:.4 #0d0d15, stop:1 #07080d); border: 1px solid #3a1d25; border-radius: 18px; }
 #moldura[cheia="sim"] { border: none; border-radius: 0; }
 #marca { font-size: 12px; font-weight: 700; letter-spacing: 6px; color: #ff6a5c; }
+#usando { color: #f3f4f8; background: #2a1518; border: 1px solid #ff3b30; border-radius: 9px; padding: 2px 10px; font-size: 12px; }
+#usando:empty { border: none; background: transparent; }
 #controle { border-radius: 13px; padding: 4px; }
 #controle:hover, #controle:focus { background: #262b3b; }
 #fechar { border-radius: 13px; padding: 4px; }
@@ -284,6 +287,9 @@ class TitleBar(QWidget):
         row.setContentsMargins(18, 8, 10, 0)
         row.setSpacing(4)
         row.addWidget(QLabel('ULTRON', objectName='marca'))
+        row.addSpacing(10)
+        self.using = QLabel(objectName='usando', toolTip='A inteligência que responde agora')
+        row.addWidget(self.using, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch()
         for icon, tip, action in (('minimizar', 'Minimizar', window.showMinimized), ('maximizar', 'Maximizar', window.toggle_size), ('fechar', 'Fechar', window.close)):
             button = QToolButton(icon=glyph(icon), iconSize=QSize(18, 18), toolTip=tip, objectName='fechar' if icon == 'fechar' else 'controle')
@@ -314,6 +320,7 @@ class Window(QWidget):
         self.engine, self.factory, self.top = None, engine_factory, None
         self.files, self.answer, self.quitting, self.busy = [], None, False, False
         self.saved, self.disks, self.restarting, self.starting = [], [], False, False
+        self.hidden = False
         self.event_in.connect(self.receive)
         self.pages = QStackedWidget()
         self.edge = QVBoxLayout(self)
@@ -324,7 +331,8 @@ class Window(QWidget):
         inside = QVBoxLayout(self.frame)
         inside.setContentsMargins(1, 1, 1, 1)
         inside.setSpacing(0)
-        inside.addWidget(TitleBar(self))
+        self.bar = TitleBar(self)
+        inside.addWidget(self.bar)
         inside.addWidget(self.pages, 1)
         self.pages.addWidget(self.key_page())
         self.pages.addWidget(self.chat_page())
@@ -711,6 +719,8 @@ class Window(QWidget):
         box.addWidget(self.news)
         self.news_timer = QTimer(self, interval=60_000, timeout=self.look_for_news)
         self.news_timer.start()
+        self.using_timer = QTimer(self, interval=1000, timeout=self.show_using)
+        self.using_timer.start()
         self.question = QWidget(visible=False)
         answers = QHBoxLayout(self.question)
         answers.setContentsMargins(0, 0, 0, 0)
@@ -765,9 +775,14 @@ class Window(QWidget):
 
     def receive(self, kind, value):
         match kind:
+            case 'dispensado':
+                self.hide()  # fica só na bandeja até ser chamado
+            case 'reiniciar':
+                QTimer.singleShot(4000, self.restart)  # dá tempo de ele dizer que vai e volta
             case 'motor':
                 self.engine = value
                 self.show_mic()
+                self.show_using()
                 if self.messages.count() == 1:
                     self.add('Ultron online. Pode me chamar pelo nome, escrever ou soltar um arquivo aqui.', False)
                 self.engine.start()
@@ -963,6 +978,13 @@ class Window(QWidget):
             self.engine.s['topo'] = on
             self.engine.save()
             self.top.start() if on else self.top.stop()
+
+    def show_using(self):
+        live = getattr(self.engine, 'live', None)
+        if not live:
+            return
+        name = ias.current(live.talking or live.usable())
+        self.bar.using.setText(f'Usando: {name}' if name else 'Sem IA no momento')
 
     def show_mic(self):
         on = self.engine.s['listening'] and not self.engine.s.get('mic_mudo')
@@ -1180,6 +1202,7 @@ class Window(QWidget):
 
     def restart(self):
         self.restarting = True
+        self.hidden = not self.isVisible()  # volta como estava: aberto, ou só na bandeja
         self.leave()
 
     def leave(self):
@@ -1240,6 +1263,12 @@ def update(app):
     os.execv(str(PROGRAM / 'ultron'), [str(PROGRAM / 'ultron'), *sys.argv[1:], novidade.DONE])
 
 
+def plain_system_words():
+    """O Qt liga o idioma do sistema inteiro, e aí os erros do próprio sistema vêm com acento. A biblioteca que abre áudio e vídeo
+    (PyAV) lê essas mensagens como se não tivessem, e quebrava ao copiar uma voz. As mensagens do sistema ficam sem tradução."""
+    locale.setlocale(locale.LC_MESSAGES, 'C')
+
+
 def main():
     import logging
     from logging.handlers import RotatingFileHandler
@@ -1251,6 +1280,7 @@ def main():
     for noisy in ('httpx', 'httpcore', 'faster_whisper'):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     app = QApplication(sys.argv)
+    plain_system_words()
     app.setApplicationName('Ultron')
     app.setDesktopFileName('callas-ultron')
     app.setQuitOnLastWindowClosed(False)
@@ -1283,7 +1313,7 @@ def main():
     if window.restarting:
         import subprocess
         server.close()
-        subprocess.Popen([str(PROGRAM / 'ultron')], start_new_session=True)
+        subprocess.Popen([str(PROGRAM / 'ultron'), *(['--bandeja'] if window.hidden else [])], start_new_session=True)
     logging.shutdown()
     sys.stdout.flush()
     os._exit(code)  # as threads de som e de IA ainda seguram bibliotecas nativas

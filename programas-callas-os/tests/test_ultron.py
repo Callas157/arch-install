@@ -326,7 +326,6 @@ class MindTests(unittest.TestCase):
         self.here = {'installed': False, 'ready': False, 'blocked': ''}
         ias.renew()
         ias.LAST.update(who='', signature='')
-        ias._told.clear()
         ias._offline = 0
         for item in (patch.object(ias, 'read_key', lambda which: self.keys.get(which, '')), patch.object(ias, 'tell', self.told.append),
                      patch.object(ias, 'base_of', lambda who: f'{self.base}/{who}'), patch.object(local, 'url', lambda: self.base + '/local'),
@@ -346,10 +345,10 @@ class MindTests(unittest.TestCase):
         self.assertEqual('Oi de nvidia.', self.say('e aí, beleza contigo?'))
         self.answers['nvidia'] = [(429, 'Too many requests', {'retry-after': '300'})]
         self.assertEqual('Oi de groq.', self.say('e aí, beleza contigo?'))
-        self.assertIn('limite', self.told[0])
+        self.assertEqual([], self.told)  # troca calado
         self.assertEqual('Oi de groq.', self.say('e agora?'))
         self.assertEqual(['groq'], [who for who, _ in self.asked])  # não insiste em quem está no limite
-        self.assertEqual(1, len(self.told))
+        self.assertEqual([], self.told)
         self.assertIn('No limite até', self.minds.situation('nvidia'))
 
     def test_a_limit_in_the_middle_of_a_tool_keeps_the_request(self):
@@ -480,12 +479,22 @@ class MindTests(unittest.TestCase):
                 self.assertNotIn('reasoning_effort', self.bodies[-1])
                 self.assertEqual(who, self.minds.mode_in(f'usa a {who}'))
 
+    def test_at_the_limit_he_changes_without_a_word_and_shows_who(self):
+        with patch.dict(self.minds.MODE, now='nuvem', first='zai'):
+            self.assertEqual('Z.ai (GLM)', self.minds.current(False))
+            self.answers['zai'] = [(429, 'Too many requests', {'retry-after': '200'})]
+            self.assertTrue(self.say('e aí, beleza contigo?').startswith('Oi de '))
+            self.assertEqual([], self.told)
+            self.assertNotEqual('Z.ai (GLM)', self.minds.current(False))
+            self.assertGreater(self.minds.rest('zai'), 100)
+        self.assertEqual('Google Gemini', self.minds.current(True))
+
     def test_deepseek_without_money_says_so_and_the_next_one_answers(self):
         self.answers['deepseek'] = [(402, 'Insufficient Balance', {})]
         with patch.dict(self.minds.MODE, now='nuvem', first='deepseek'):
             self.assertNotIn('deepseek', self.say('e aí, beleza contigo?'))
             self.assertNotIn('deepseek', self.say('e agora, beleza?'))
-        self.assertEqual(['A DeepSeek está sem saldo. Continuo com as outras.'], self.told)
+        self.assertEqual([], self.told)  # trocar por limite é calado
 
     def test_the_local_mode_chosen_by_accident_goes_back_to_automatic_once(self):
         from callas_ultron import motor
@@ -576,7 +585,7 @@ class TopTests(unittest.TestCase):
         except ImportError as error:
             self.skipTest(str(error))
         mouth = SimpleNamespace(busy=False, speaking=False, wave=(time.monotonic() - .13, [.1, .2, .3, .4, .5, .6, .7]))
-        engine = SimpleNamespace(state='idle', turn=threading.Lock(), mouth=mouth, ears=SimpleNamespace(level=.6), live=SimpleNamespace(speaking=False, talking=False))
+        engine = SimpleNamespace(state='idle', conversing=False, turn=threading.Lock(), mouth=mouth, ears=SimpleNamespace(level=.6), live=SimpleNamespace(speaking=False, talking=False))
         top = SimpleNamespace(engine=engine, shown='', until=0)
         self.assertEqual('', topo.Top.mode(top))
         engine.state = 'hearing'
@@ -736,6 +745,27 @@ class LiveTests(unittest.TestCase):
         source = (SOURCE / 'app/callas_ultron/motor.py').read_text() + (SOURCE / 'app/callas_ultron/fala.py').read_text()
         self.assertNotIn('pt-PT', source)
         self.assertNotIn('espeak', source)
+
+    def test_a_limit_on_the_chosen_one_brings_the_live_talk_back(self):
+        ias = self.vivo.ias
+        self.app.s, self.app.imitator = {}, None
+        with patch.object(ias, 'DOWN', {}), patch.object(ias, 'REFUSED', {}), patch.object(ias, 'key_of', lambda who: 'x'), \
+                patch.dict(ias.MODE, now='nuvem', first='zai'):
+            self.assertFalse(self.live.usable())
+            ias.DOWN.update({('zai', model): time.time() + 60 for model in ias.PROVIDERS['zai']['models']})
+            self.assertTrue(self.live.usable())
+            ias.DOWN.clear()  # a escolhida voltou: a conversa aberta continua
+            self.assertTrue(self.live.usable(True))
+
+    def test_restarting_himself_never_restarts_the_computer(self):
+        said = []
+        with patch.object(self.tools, 'app', SimpleNamespace(restart_app=lambda: said.append('ele') or 'Volto já.')):
+            self.assertEqual('Volto já.', self.tools._run('reiniciar_ultron', {}, 'reinicia'))
+            with patch.object(self.tools, 'ASKED', ['reinicia aí']):
+                self.assertIn('Não mexi no computador', self.tools._run('energia', {'acao': 'reiniciar'}, 'reinicia aí'))
+            with patch.object(self.tools, 'ASKED', ['reinicia o PC']):
+                self.assertIn('confirm', self.tools._run('energia', {'acao': 'reiniciar'}, 'reinicia o PC'))
+        self.assertEqual(['ele'], said)
 
     def test_recording_somebody_keeps_the_voice_under_their_name(self):
         heard = []
@@ -1178,6 +1208,20 @@ print(json.dumps({q: [i['id'] for i in som.find_output(q)] for q in (
 
 
 class SoundTests(unittest.TestCase):
+    def test_what_dismisses_him_and_what_does_not(self):
+        source = (SOURCE / 'app/callas_ultron/cerebro.py').read_text()
+        scope = {'re': re}
+        exec(source[source.index('_BYE = ('):source.index('desktop._HALLUCINATION')], scope)
+        for said in ('Valeu, Ultron', 'Tá dispensado.', 'Pode descansar', 'Por enquanto é só', 'Fala, tá beleza, Ultron, valeu aí, dispensar', 'Até mais, Ultron'):
+            self.assertTrue(scope['DISMISS'].match(said), said)
+        for said in ('valeu', 'beleza', 'pode ir', 'fala mais', 'valeu, agora abre o Brave', 'o que é tchau em inglês'):
+            self.assertFalse(scope['DISMISS'].match(said), said)
+
+    def test_system_errors_stay_without_accents_after_qt(self):
+        source = (SOURCE / 'app/callas_ultron/janela.py').read_text()
+        self.assertIn('    app = QApplication(sys.argv)\n    plain_system_words()\n', source)
+        self.assertIn("locale.setlocale(locale.LC_MESSAGES, 'C')", source)
+
     def test_what_the_person_calls_each_output(self):
         with tempfile.TemporaryDirectory() as home:
             result = subprocess.run([sys.executable, '-c', SOUND, str(SOURCE / 'app')], capture_output=True, text=True, check=True,

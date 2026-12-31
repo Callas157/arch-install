@@ -66,7 +66,6 @@ REFUSED = {}   # IA -> a chave que ela recusou
 LAST = {'who': '', 'signature': ''}
 _TRIES = {}    # (IA, modelo) -> limites seguidos sem uma resposta no meio
 _offline = 0   # sem internet até quando
-_told = {}
 _use = threading.local()
 tell = lambda text: None  # noqa: E731 -- o aplicativo troca por um aviso na janela
 
@@ -177,9 +176,6 @@ def failed(who, model, error):
         return
     if code == 402 and who == 'deepseek':
         DOWN.update({(who, other): now + 3600 for other in PROVIDERS[who]['models']})
-        if now - _told.get(who, 0) > 3600:
-            _told[who] = now
-            tell('A DeepSeek está sem saldo. Continuo com as outras.')
         return
     if code in (402, 429):
         wait = _seconds(answer.headers.get('retry-after')) or _seconds((re.search(r'(?:try again in|retryDelay"?:\s*"?)\s*([\d.hms]+)', words) or [0, ''])[1])
@@ -201,14 +197,12 @@ def failed(who, model, error):
 
 def answered(who, model, partner=''):
     global _offline
-    before, LAST['who'] = LAST['who'], who
+    log.info('Respondeu: %s (%s)', title(who), model)
+    LAST['who'] = who  # trocar por causa de um limite não é assunto: a janela mostra quem está respondendo
     _TRIES.pop((who, model), None)
     _TRIES.pop('ligação', None)
     if who != LOCAL:
         _offline = 0
-    if before and before not in (who, LOCAL) and who != before and rest(before) > 60 and time.time() - _told.get(before, 0) > 3600:
-        _told[before] = time.time()
-        tell(f'A {title(before)} chegou no limite por enquanto. Continuo com a {title(who)}.')
 
 
 def rest(who):
@@ -446,6 +440,14 @@ def see(picture, prompt):
         except (httpx.HTTPError, ValueError, KeyError, IndexError) as error:
             failed(who, model, error)
     return ''
+
+
+def current(live):
+    """Quem responde a próxima fala, pelo nome, para a janela. `live`: a conversa ao vivo vai atender."""
+    if live:
+        return PROVIDERS['gemini']['title']
+    found = order()
+    return title(found[0][0]) if found else ''
 
 
 def wake_local():

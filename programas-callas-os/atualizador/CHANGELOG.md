@@ -1,5 +1,29 @@
 # Histórico do Callas OS
 
+## 4.2.49 — 2026-12-31
+
+- **Ultron ouve até você dispensar**: não precisa repetir o nome no meio da conversa. Para dispensar, diga por exemplo Valeu, Ultron, Tá dispensado ou Pode descansar, e ele volta para a bandeja.
+- **Reiniciar o Ultron**: peça Se reinicia e ele fecha e abre sozinho. O computador só reinicia se você falar no computador.
+
+## 4.2.48 — 2026-12-31
+
+- **Barra de download redesenhada**: a porcentagem fica grande no canto de cima, na linha de "Baixando a atualização". A velocidade em MB/s e o que já baixou ficam em cima da barra, à direita. A barra tem um brilho que corre e, embaixo dela, o gráfico da rede em movimento.
+- **Passos em português**: a atualização diz o que está fazendo, como "Aplicando a aparência".
+
+## 4.2.47 — 2026-12-31
+
+- **Copiar voz no Ultron**: copiar a sua voz, a de um áudio ou a de alguém na call voltou a funcionar. A causa: com o sistema em português, a peça que lê o áudio travava numa mensagem interna com acento.
+
+## 4.2.46 — 2026-12-31
+
+- **Ultron troca de IA calado**: quando uma chega no limite, ele segue a conversa com outra, sem falar nem escrever aviso. Se a escolhida estiver no limite, a conversa ao vivo do Gemini volta a atender.
+- **IA em uso à vista**: no topo da janela dele aparece qual está respondendo, como Usando: Google Gemini.
+
+## 4.2.45 — 2026-12-31
+
+- **A Central não fecha por causa de outro programa**: quando a novidade é só do Ultron ou do Callas Periféricos, a Central baixa, instala e reinicia só o programa, se ele estiver aberto; fechado, ele recebe a versão nova e continua fechado. Ela só reabre quando a mudança é nela.
+- **Ultron atualizado junto**: não precisa mais fechar e abrir para pegar a versão nova. Se ele estiver falando, na call, mudando a sua voz ou programando, nada é interrompido: ele se atualiza pelo botão **Atualizar e reabrir** ou quando for aberto de novo.
+
 ## 4.2.44 — 2026-12-31
 
 - **Ultron mexe só no som que você pedir**: pedir a voz dele em outra saída muda só a voz dele. Pedir para trocar o áudio sem dizer de qual programa faz ele perguntar. O som do computador inteiro só muda se você pedir todo o som.
