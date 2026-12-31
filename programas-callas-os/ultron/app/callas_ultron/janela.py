@@ -1,5 +1,6 @@
 """A janela do Ultron: conversa, arquivos, vozes e o ícone ao lado do relógio."""
 
+import locale
 import math
 import os
 import sys
@@ -1256,6 +1257,12 @@ def update(app):
     os.execv(str(PROGRAM / 'ultron'), [str(PROGRAM / 'ultron'), *sys.argv[1:], novidade.DONE])
 
 
+def plain_system_words():
+    """O Qt liga o idioma do sistema inteiro, e aí os erros do próprio sistema vêm com acento. A biblioteca que abre áudio e vídeo
+    (PyAV) lê essas mensagens como se não tivessem, e quebrava ao copiar uma voz. As mensagens do sistema ficam sem tradução."""
+    locale.setlocale(locale.LC_MESSAGES, 'C')
+
+
 def main():
     import logging
     from logging.handlers import RotatingFileHandler
@@ -1267,6 +1274,7 @@ def main():
     for noisy in ('httpx', 'httpcore', 'faster_whisper'):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     app = QApplication(sys.argv)
+    plain_system_words()
     app.setApplicationName('Ultron')
     app.setDesktopFileName('callas-ultron')
     app.setQuitOnLastWindowClosed(False)

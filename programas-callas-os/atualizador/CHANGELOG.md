@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.47 — 2026-12-31
+
+- **Copiar voz no Ultron**: copiar a sua voz, a de um áudio ou a de alguém na call voltou a funcionar. A causa: com o sistema em português, a peça que lê o áudio travava numa mensagem interna com acento.
+
 ## 4.2.46 — 2026-12-31
 
 - **Ultron troca de IA calado**: quando uma chega no limite, ele segue a conversa com outra, sem falar nem escrever aviso. Se a escolhida estiver no limite, a conversa ao vivo do Gemini volta a atender.

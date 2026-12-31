@@ -841,7 +841,8 @@ class Engine:
                         text += ' Com voz copiada eu não converso ao vivo e respondo mais devagar; para voltar, peça a voz normal.'
         except (RuntimeError, OSError, ValueError) as error:
             self.emit('andamento', '')
-            text = 'Não consegui copiar a voz. ' + str(error)
+            log.warning('Copiar a voz', exc_info=True)
+            text = 'Não consegui copiar a voz. ' + (str(error) if isinstance(error, RuntimeError) else 'Me peça de novo.')
         finally:
             self.hud_listening = False
         text = ' '.join(text.split())

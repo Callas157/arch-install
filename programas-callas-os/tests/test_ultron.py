@@ -1196,6 +1196,11 @@ print(json.dumps({q: [i['id'] for i in som.find_output(q)] for q in (
 
 
 class SoundTests(unittest.TestCase):
+    def test_system_errors_stay_without_accents_after_qt(self):
+        source = (SOURCE / 'app/callas_ultron/janela.py').read_text()
+        self.assertIn('    app = QApplication(sys.argv)\n    plain_system_words()\n', source)
+        self.assertIn("locale.setlocale(locale.LC_MESSAGES, 'C')", source)
+
     def test_what_the_person_calls_each_output(self):
         with tempfile.TemporaryDirectory() as home:
             result = subprocess.run([sys.executable, '-c', SOUND, str(SOURCE / 'app')], capture_output=True, text=True, check=True,
