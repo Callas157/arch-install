@@ -277,7 +277,7 @@ Usa Windows em outro computador? Conheça o [**Callas Optima — Fênix Edition*
 
 Ele também se conecta ao [aplicativo Android](#aplicativo-android) deste repositório: pelo celular você vê a tela, usa mouse e teclado, troca de janelas entre monitores e desliga o PC. No Windows, o controle funciona com o Callas Optima aberto (pode ser na bandeja) e o computador desbloqueado.
 
-**[⬇ Baixar o instalador para Windows](https://github.com/Callas157/Callas-Optimizer-Windows/releases/latest/download/Callas_Optimizer_Setup_x64.exe)** · [Ver o repositório](https://github.com/Callas157/Callas-Optimizer-Windows)
+**[⬇ Baixar o instalador para Windows](https://github.com/Callas157/Callas-Optimizer-Windows/releases/latest/download/Callas_Optimizer_Setup_x64.exe)** · **[➜ Abrir o repositório do Windows](https://github.com/Callas157/Callas-Optimizer-Windows)**
 
 > [!NOTE]
 > O instalador ainda não tem assinatura digital, então o SmartScreen do Windows pode mostrar um alerta. Baixe somente pelo link oficial.
