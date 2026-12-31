@@ -1514,6 +1514,44 @@ class DiscordTests(unittest.TestCase):
         self.assertEqual(('Zé', [('Zé', 'oi, tudo bem?'), ('Zé', 'bora , hoje')]),
                          (found['conversa'], [(item['autor'], item['texto']) for item in found['mensagens']]))
 
+    def test_the_text_is_written_even_when_the_ai_puts_it_in_the_other_field(self):
+        from callas_ultron import ferramentas, navegar
+        wrote = []
+        with patch.object(ferramentas, 'ASKED', ['manda pro Zé no privado: bora jogar']), patch.object(ferramentas.controle, '_open', lambda: None), \
+                patch.object(navegar, 'focus', lambda *a: None), patch.object(navegar, 'go', lambda *a: ('Abri Zé.', True)), \
+                patch.object(navegar, 'title', lambda: '@Zé - Discord'), \
+                patch.object(ferramentas, 'write_draft', lambda message, stopped: wrote.append(message) or ({'texto': message}, '')), \
+                patch.object(ferramentas, 'confirm', lambda text, action, args: text):
+            self.assertIn('Posso enviar?', ferramentas.use_discord({'acao': 'pessoa', 'nome': 'Zé', 'mensagem': 'bora jogar'}))
+            self.assertIn('NÃO escrevi', ferramentas.use_discord({'acao': 'pessoa', 'nome': 'Zé'}))
+        self.assertEqual(['bora jogar'], wrote)
+
+    def test_the_field_is_read_even_when_the_tree_takes_a_moment(self):
+        turns, tree = [], Node('application', 'Discord', Node('entry', 'Conversar em @Zé'))
+
+        def root():
+            turns.append(1)
+            return tree if len(turns) > 4 else None
+        found = self.reader.run({'tipo': 'texto', 'de': 'campo'}, root, None, settle=lambda _: None, read=lambda node: '\ufeff')
+        self.assertEqual({'texto': ''}, found)
+
+    def test_a_field_that_cannot_be_read_still_gets_the_text(self):
+        from callas_ultron import ferramentas, navegar
+        done = []
+        with patch.object(navegar, 'written', lambda where='campo': None), patch.object(navegar, 'click_on', lambda *a: done.append(a[0])), \
+                patch.object(ferramentas, 'paste', done.append):
+            written, note = ferramentas.write_draft('oi', lambda: False)
+        self.assertEqual((['campo', 'oi'], {}), (done, written))
+        self.assertIn('olhe antes', note)
+
+    def test_saying_it_was_sent_without_sending_is_corrected(self):
+        from callas_ultron import ferramentas, vivo
+        with patch.object(ferramentas, 'CALLS', [('discord', {})]), patch.object(ferramentas, 'SENT', {'at': float('-inf')}):
+            self.assertTrue(vivo.false_claim('Pronto, mandei a mensagem.'))
+            self.assertFalse(vivo.false_claim('Ainda não mandei.'))
+            ferramentas.SENT['at'] = time.monotonic()
+            self.assertFalse(vivo.false_claim('Pronto, mandei.'))
+
     def test_the_central_asks_before_anything_that_removes(self):
         from callas_ultron import ferramentas
         sent = []
@@ -1743,16 +1781,45 @@ class ControlTests(unittest.TestCase):
         self.assertIn('Parei', self.use('clica ali', acao='clicar', alvo='ali'))
         self.assertEqual([], self.done)
 
-    def test_the_screen_is_read_only_here_and_on_the_monitor_he_meant(self):
-        seen = []
-        with patch.object(self.tools, 'screen', lambda monitor=0: seen.append(monitor) or 'foto'), patch.object(self.tools, 'jpeg', lambda image, side=0: 'jpg'), \
-                patch.object(self.tools.local, 'look', lambda picture, prompt: 'Brave aberto no YouTube.'), \
+    def test_the_screen_is_read_only_here_and_on_both_monitors(self):
+        from PIL import Image
+        seen, prompts = [], []
+        open_windows = {'monitores': [{'nome': 'DP-1', 'x': 1920, 'y': 0, 'largura': 1920, 'altura': 1080},
+                                      {'nome': 'DP-2', 'x': 0, 'y': 0, 'largura': 1920, 'altura': 1080}],
+                        'janelas': [{'arquivo': '', 'classe': 'discord', 'titulo': 'x', 'monitor': 'DP-2', 'minimizada': False},
+                                    {'arquivo': '', 'classe': 'brave', 'titulo': 'y', 'monitor': 'DP-1', 'minimizada': False}]}
+        with patch.object(self.tools, 'screen', lambda monitor=0: seen.append(monitor) or Image.new('RGB', (4, 4))), \
+                patch.object(self.tools, 'screen_all', lambda: Image.new('RGB', (3840, 1080))), \
+                patch.object(self.tools.janelas, 'look', lambda: open_windows), \
+                patch.object(self.tools.local, 'look', lambda picture, prompt: prompts.append(prompt) or 'Tela.'), \
                 patch.object(self.tools.ias, 'see', lambda *words: self.fail('a foto não vai para a nuvem')):
             self.tools.ASKED[:] = ['abre aquele vídeo']
-            self.assertEqual('Brave aberto no YouTube.', self.tools._run('ver_tela', {'pergunta': 'o quê?', 'monitor': 2}, 'abre aquele vídeo'))
+            both = self.tools._run('ver_tela', {'pergunta': 'o quê?', 'monitor': 2}, 'abre aquele vídeo')
+            self.assertEqual('No monitor da esquerda (abertos: Discord): Tela. No monitor da direita, o principal (abertos: Brave): Tela.', both)
             self.tools.ASKED[:] = ['o que tem no outro monitor?']
-            self.assertEqual({'final': 'Brave aberto no YouTube.'}, self.tools._run('ver_tela', {'pergunta': 'o quê?', 'monitor': 2}, 'o que tem no outro monitor?'))
-        self.assertEqual([1, 2], seen)  # o número que a IA inventou não vale
+            self.assertEqual({'final': 'Tela.'}, self.tools._run('ver_tela', {'pergunta': 'o quê?', 'monitor': 2}, 'o que tem no outro monitor?'))
+        self.assertEqual(([2], 3), (seen, len(prompts)))  # o número que a IA inventou não vale
+
+    def test_an_area_of_the_central_is_not_a_program(self):
+        for said in ('aparência', 'a aparência', 'área de Programas', 'aparência da central', 'Limpeza e manutenção'):
+            self.assertTrue(self.tools.central_area(said), said)
+        for said in ('aparência do sistema', 'brave', 'configurações'):
+            self.assertFalse(self.tools.central_area(said), said)
+        asked = []
+        with patch.object(self.tools, 'use_central', lambda arguments: asked.append(arguments) or 'ok'), \
+                patch.object(self.tools, 'open_program', lambda name: self.fail(name)):
+            self.tools._run('abrir_programa', {'nome': 'a aparência'}, 'abre a aparência')
+        self.assertEqual([{'acao': 'abrir', 'nome': 'aparencia'}], asked)
+
+    def test_settings_is_the_one_of_the_system_and_not_of_nvidia(self):
+        with tempfile.TemporaryDirectory() as folder:
+            nvidia, system = Path(folder, 'nvidia-settings.desktop'), Path(folder, 'systemsettings.desktop')
+            nvidia.write_text('[Desktop Entry]\nName=NVIDIA X Server Settings\nName[pt_BR]=Configurações do NVIDIA X Server\n')
+            system.write_text('[Desktop Entry]\nName=System Settings\nName[pt]=Definições de Sistema\nName[pt_BR]=Configurações do sistema\n')
+            with patch.object(self.tools.pc_control, '_linux_apps', lambda: {'NVIDIA X Server Settings': nvidia, 'System Settings': system}):
+                for said in ('configurações', 'as configurações', 'configurações do sistema', 'systemsettings'):
+                    self.assertEqual(system, self.tools.find_program(said), said)
+                self.assertEqual(nvidia, self.tools.find_program('nvidia'))
 
     def test_the_youtube_search_gives_the_first_video(self):
         page = 'x"videoRenderer":{"videoId":"bxo9mtJjvS0","thumbnail":{},"title":{"runs":[{"text":"Evid\\u00eancias \\u0026 mais"}]}}'

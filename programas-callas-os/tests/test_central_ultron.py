@@ -47,6 +47,12 @@ class UltronTests(unittest.TestCase):
         self.assertEqual('não achei', self.ask(acao='acionar', nome='isso não existe')['erro'])
         self.assertEqual(['Aparência'], [item['nome'] for item in self.ask(acao='ver', nome='aparência')['controles']])
 
+    def test_every_area_opens_itself_by_name(self):
+        for name, page in (('Aparência', 'Aparência'), ('Programas', 'Programas'), ('a área de Programas', 'Programas'),
+                           *((title, title) for title in self.window.areas)):
+            self.assertEqual(page, self.ask(acao='abrir', nome=name)['area'], name)
+            self.assertEqual(page, self.ask(acao='ver')['pagina'], name)
+
     def test_with_a_question_open_only_its_answers_are_reachable(self):
         done = []
         self.window.confirm_action('Apagar?', 'Não dá para desfazer.', lambda: done.append(1), 'Desinstalar')

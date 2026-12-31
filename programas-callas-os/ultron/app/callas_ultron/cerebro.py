@@ -66,6 +66,7 @@ brain._guard_prompt = lambda: (
     'Para copiar a voz de quem está falando no microfone agora ("começa a copiar essa voz"), gravar_voz. '
     'Para conversar com os amigos dela no Discord, conversar_na_call; para dar um recado ou contar uma piada a eles, falar_na_call. '
     'Qualquer coisa da Central Callas OS (inclusive qual foi a última atualização) é com a ferramenta central, nunca de memória nem com o mouse. '
+    'Aparência, Programas e as outras áreas são da Central: central com acao abrir, nunca abrir_programa. '
     'Para clima, use get_weather; para notícias, preços e fatos atuais, use web_search. '
     'Quando pedirem para achar ou corrigir um problema do sistema: primeiro use investigar até achar a causa em fatos; depois proponha uma '
     'mudança pequena de cada vez, com executar_comando ou corrigir_arquivo, sem pedir licença para o que a pessoa já pediu; depois confira com investigar se resolveu. Diga a causa em '
@@ -181,13 +182,13 @@ INSTANT = [
          lambda m: ('midia', {'acao': 'pausar ou continuar'})),
     rule(r'(?:pr[óo]xima|pula|passa)(?: ' + _THE + r')?(?: ?(?:m[úu]sica|faixa|essa))?', lambda m: ('midia', {'acao': 'próxima'})),
     rule(r'(?:volta ' + _THE + r')?(?:m[úu]sica|faixa) anterior', lambda m: ('midia', {'acao': 'anterior'})),
-    rule(r'(?:o )?que (?:[ée] que )?(?:tem|h[áa]|est[áa]|t[áa]|aparece)(?: aparecendo| passando)?(?: a[íi])? na (?:minha )?tela|'
-         r'(?:olha|v[êe]|descreve|l[êe])(?: a[íi])?(?: para| pra)? (?:a )?(?:minha )?tela',
+    rule(r'(?:o )?que (?:[ée] que )?(?:tem|h[áa]|est[áa]|t[áa]|aparece)(?: aparecendo| passando)?(?: a[íi])? nas? (?:(?:minhas?|duas) )*telas?|'
+         r'(?:olha|v[êe]|descreve|l[êe])(?: a[íi])?(?: para| pra)? (?:as? )?(?:(?:minhas?|duas) )*telas?',
          lambda m: ('ver_tela', {'pergunta': 'O que está aparecendo na tela?'})),
     rule(r'(?:se )?(?:reinici[ae]\w*(?:-se|-te)?|(?:fecha|feche) e (?:re)?abr[ae])(?: (?:voc[êe]|tu|o ultron|ultron|de novo|sozinho|mesmo|a[íi]))*',
          lambda m: ('reiniciar_ultron', {})),
     rule(r'bloqueia ' + _THE + r'(?:pc|computador|tela)', lambda m: ('bloquear_pc', {})),
-    rule(r'(?:abre|abrir|abra) ' + _THE + r'(.{2,40})', lambda m: ('abrir_programa', {'nome': m[1]}) if ferramentas.known_program(m[1]) else None),
+    rule(r'(?:abre|abrir|abra) ' + _THE + r'(.{2,40})', lambda m: ('abrir_programa', {'nome': m[1]}) if ferramentas.central_area(m[1]) or ferramentas.known_program(m[1]) else None),
     rule(r'(?:quero que (?:voc[êe]|tu) )?(?:copi|imit|clon|aprend|grav)\w+ (?:a )?minha (?:pr[óo]pria )?voz(?: .{0,20})?',
          lambda m: None if re.search(r'microfone|arquivo|[áa]udio|pasta', m[0], re.I) else ('copiar_minha_voz', {})),
     rule(r'(?:guard|salv|fa[zç])\w* (?:(?:um|uma|a|o) )?(?:(?:sua|tua) (?:c[óo]pia|mem[óo]ria)|backup|c[óo]pia (?:de seguran[çc]a|sua|tua|de voc[êe]|de ti|do ultron))'

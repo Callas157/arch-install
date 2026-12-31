@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 4.3.20 — 2026-12-31
+
+- **Ultron volta a escrever no Discord**: quando a inteligência põe o texto no lugar errado, ele é aceito do mesmo jeito, e só abrir a conversa agora diz que nada foi escrito.
+- **Ultron não diz que enviou sem enviar**: a frase é trocada pela verdade, e a leitura do campo de mensagem insiste até conseguir.
+- **Ultron abre a área certa da Central**: pedir Aparência, Programas e as outras áreas pelo nome abre a própria área, e ele confere se abriu antes de dizer.
+- **Ultron vê as duas telas**: sem você dizer qual monitor, ele olha os dois e diz o que está em cada um. As fotos ficam só na IA deste computador.
+- **Ultron abre as Configurações do sistema**: pedir configurações não abre mais o painel da NVIDIA.
+
 ## 4.3.19 — 2026-12-31
 
 - **"Pode enviar" envia**: o Ultron entende o seu sim do jeito que você fala, sem escrever a mensagem de novo e perguntar outra vez.

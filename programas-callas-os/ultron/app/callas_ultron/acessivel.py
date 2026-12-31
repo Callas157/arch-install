@@ -179,14 +179,18 @@ def run(order, root, box, settle=time.sleep, read=lambda node: None, focused=lam
         place = box(target['item'])
         return {**answer, **({'caixa': list(place)} if place and place[3] > 0 else {})}
     if kind == 'texto':  # o que está escrito no campo de mensagem, ou na caixa de edição que está com o cursor
-        items = list(walk(root())) if root() is not None else []
-        boxes = [item[0] for item in items if item[1] in ('entry', 'text')]
-        if order.get('de') == 'foco':
-            boxes = [node for node in boxes if focused(node)]
-        else:
-            boxes = [item[0] for item in choose('campo', items)]
-        text = read(boxes[0]) if boxes else None
-        return {'erro': 'sem campo'} if text is None else {'texto': text.replace('\ufeff', '').replace('\u200b', '').strip()[:2000]}
+        for _ in range(8):  # a árvore demora a remontar quando a acessibilidade acabou de ser religada
+            items = list(walk(root())) if root() is not None else []
+            boxes = [item[0] for item in items if item[1] in ('entry', 'text')]
+            if order.get('de') == 'foco':
+                boxes = [node for node in boxes if focused(node)]
+            else:
+                boxes = [item[0] for item in choose('campo', items)]
+            text = read(boxes[0]) if boxes else None
+            if text is not None:
+                return {'texto': text.replace('\ufeff', '').replace('\u200b', '').strip()[:2000]}
+            settle(.5)
+        return {'erro': 'sem campo'}
     if kind == 'mensagens':
         for _ in range(6):
             other, said = messages(list(walk(root())) if root() is not None else [])

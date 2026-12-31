@@ -10384,6 +10384,19 @@ def central_controls(window):
     return root, found
 
 
+def central_areas(window):
+    """Name of each area, without small words -> (title, how to open it). The name of an area never loses to a search word."""
+    areas = {title: lambda title=title: window.open_area(title) for title in window.areas}
+    areas['Programas'] = lambda: window.navigate('apps')
+    areas['Aparência'] = lambda: window.navigate('appearance')
+    return {area_key(title): (title, open_it) for title, open_it in areas.items()}
+
+
+def area_key(text):
+    return ' '.join(word for word in re.findall(r'\w+', plain(text))
+                    if word not in SEARCH_FILLERS | {'area', 'aba', 'pagina', 'central'})
+
+
 def central_screen(window, wanted=''):
     root, controls = central_controls(window)
     words = re.findall(r'\w+', plain(wanted))
@@ -10409,7 +10422,9 @@ def central_screen(window, wanted=''):
                 texts.append(text[:200])
     page = window.active_page
     area = next((title for title, widget in window.areas.items() if widget is window.home_page.currentWidget()), '')
-    return {'pagina': type(page).__name__ if page is not None else area or 'início', 'textos': texts[:60], 'controles': rows,
+    named = {'NativeAppsDialog': 'Programas', 'AppearancePage': 'Aparência', 'SettingsPage': 'Configurações da Central'}
+    kind = type(page).__name__
+    return {'pagina': named.get(kind, kind) if page is not None else area or 'início', 'textos': texts[:60], 'controles': rows,
             'pergunta': root is not window}
 
 
@@ -10429,10 +10444,19 @@ def central_request(window, data):
         window.return_home()
         window.show_cover()
     elif action == 'abrir':
+        if window.page_busy() or window.pending_confirmation:
+            return {'erro': 'a Central está ocupada ou com uma pergunta aberta'}
+        area = central_areas(window).get(area_key(wanted))
+        if area:
+            QTimer.singleShot(0, window, area[1])
+            return {'abriu': area[0], 'area': area[0]}
         asked = re.findall(r'\w+', plain(wanted))
         ranked = sorted((rank, index, finding) for index, finding in enumerate(window.findings()) if asked and (rank := finding.rank(asked)) is not None)
         if not ranked:
             return {'erro': 'não achei', 'areas': list(window.areas) + ['Programas', 'Aparência', 'Ajustes', 'Histórico']}
+        ties = [finding.title for rank, _, finding in ranked if rank == ranked[0][0]]
+        if ranked[0][0] >= 2 and len(ties) > 1:  # none of the words is in a name: asking beats guessing
+            return {'erro': 'mais de um', 'parecidos': ties[:8]}
         QTimer.singleShot(0, window, ranked[0][2].open)
         return {'abriu': ranked[0][2].title, 'onde': ranked[0][2].place}
     elif action == 'acionar':

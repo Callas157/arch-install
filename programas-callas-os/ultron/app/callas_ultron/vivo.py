@@ -97,6 +97,15 @@ class Refused(Exception):
     pass
 
 
+_CLAIM = re.compile(r'\b(mandei|enviei|(mensagem|resposta) (foi )?enviada)\b', re.I)
+
+
+def false_claim(sentence):
+    """"Mandei" logo depois de mexer no Discord sem nenhuma mensagem ter saído."""
+    return bool(_CLAIM.search(sentence)) and not re.search(r'\bn[ãa]o\b', sentence, re.I) \
+        and any(name == 'discord' for name, _ in ferramentas.CALLS) and time.monotonic() - ferramentas.SENT['at'] > 120
+
+
 class Live:
     def __init__(self, app):
         self.app = app
@@ -356,11 +365,15 @@ class Live:
             if not ends:
                 return
             rest = rest[:ends[-1]]
-        if rest.strip():
+        spoken = rest.strip()
+        if false_claim(spoken):
+            log.warning('A IA disse que enviou sem ter enviado; troquei a frase.')
+            spoken = 'Na verdade eu ainda não enviei nada.'
+        if spoken:
             if not self.given and self.voiced:
                 self.app.asked_at = self.voiced  # a boca registra quanto a primeira frase demorou
                 log.info('Primeiro pedaço do texto pronto %.1f s depois da fala', time.monotonic() - self.voiced)
-            self.app.mouth.say(rest.strip(), bool(self.app.call.mode))
+            self.app.mouth.say(spoken, bool(self.app.call.mode))
         self.given += len(rest)
 
     def _show(self):
