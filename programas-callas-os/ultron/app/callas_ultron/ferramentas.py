@@ -729,7 +729,12 @@ def free():
     return bool(app and app.s.get('livre', True))
 
 
+CALLS = []  # o que foi usado neste pedido, para a IA daqui aprender com a da nuvem
+
+
 def run(name, arguments, said):
+    CALLS.append((name, dict(arguments or {})))
+    del CALLS[:-6]
     if name in SOUND:
         if ASKED and not audio.asked(name, ASKED):
             return 'Não mudei nada no som: a pessoa não pediu isso, só comentou. Não fale de som nem de saída; responda ao que ela disse.'

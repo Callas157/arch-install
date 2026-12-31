@@ -13,7 +13,7 @@ import time
 
 import httpx
 
-from . import local, read_key
+from . import aprender, local, read_key
 
 log = logging.getLogger('ultron.callas')
 
@@ -120,8 +120,7 @@ def order(hard=False, easy=False):
         return cloud or here
     if MODE['now'] == 'local' and here:
         return here
-    if here and easy and not hard and local.ready():
-        return here + cloud
+    # No híbrido quem responde é a nuvem; a daqui aprende ao lado e assume quando a nuvem falta.
     if here and easy and not local.ready():
         local.wake()  # carrega enquanto a nuvem responde; a próxima já é daqui
     return cloud + here
@@ -342,6 +341,8 @@ def install(brain):
             others = any(other not in (who, LOCAL) for other, _ in candidates[candidates.index((who, model)) + 1:])
             _use.wait = PATIENCE if others and not hard and who != LOCAL else None  # sem outra para tentar, ou trabalho demorado: espera
             mine = tidy(messages if LAST['signature'] == who else brain._unsigned(messages))
+            if who == LOCAL:
+                mine = aprender.with_lessons(mine)
             if who in ROOM:
                 mine = fit(mine, ROOM[who] - tools)
             effort = 'low' if hard and not model.startswith('gemma-') else None if who == LOCAL else effort_of(who, model)

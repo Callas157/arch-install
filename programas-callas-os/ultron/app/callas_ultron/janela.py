@@ -12,10 +12,10 @@ from PySide6.QtDBus import QDBusConnection
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen,
                            QPixmap, QRadialGradient)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QRadioButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
-from . import LOGS, PROGRAM, VERSION, VOICES, copia, ias, janelas, local, novidade, save_key, settle, topo
+from . import LOGS, PROGRAM, VERSION, VOICES, aprender, copia, ias, janelas, local, novidade, save_key, settle, topo
 
 SOCKET = f'callas-ultron-{os.getuid()}'
 AUTOSTART = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'autostart/callas-ultron.desktop'
@@ -51,6 +51,11 @@ STYLE = '''
 #fechar:hover, #fechar:focus { background: #c92a2a; }
 #barra { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.07); border-radius: 21px; }
 QLabel { background: transparent; }
+#secao { font-size: 12px; font-weight: 700; letter-spacing: 2px; color: #ff6a5c; }
+QRadioButton, QCheckBox { spacing: 10px; }
+QRadioButton::indicator, QCheckBox::indicator { width: 13px; height: 13px; border: 2px solid #8a8fa3; border-radius: 4px; }
+QRadioButton::indicator { border-radius: 8px; }
+QRadioButton::indicator:checked, QCheckBox::indicator:checked { background: #ff3b30; border-color: #ffb4ac; }
 #titulo { font-size: 21px; font-weight: 700; letter-spacing: 3px; }
 #situacao { color: #c3b4b8; }
 #nome { font-size: 19px; font-weight: 600; }
@@ -301,7 +306,7 @@ class TitleBar(QWidget):
         self.gear = QToolButton(icon=glyph('engrenagem'), iconSize=QSize(18, 18), toolTip='Configurações', objectName='controle', visible=False,
                                 cursor=Qt.CursorShape.PointingHandCursor)
         self.gear.setAccessibleName('Configurações')
-        self.gear.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.gear.clicked.connect(lambda: window.toggle_settings())
         row.addWidget(self.gear)
         for icon, tip, action in (('minimizar', 'Minimizar', window.showMinimized), ('maximizar', 'Maximizar', window.toggle_size), ('fechar', 'Fechar', window.close)):
             button = QToolButton(icon=glyph(icon), iconSize=QSize(18, 18), toolTip=tip, objectName='fechar' if icon == 'fechar' else 'controle')
@@ -349,6 +354,7 @@ class Window(QWidget):
         self.pages.addWidget(self.key_page())
         self.pages.addWidget(self.chat_page())
         self.pages.addWidget(self.minds_page())
+        self.pages.addWidget(self.settings_page())
         self.tray = self.make_tray()
         self.look_for_copies()
         if ias.anyone():
@@ -555,7 +561,7 @@ class Window(QWidget):
     def show_mode(self):
         self.modes.button(list(ias.MODES).index(ias.MODE['now'])).setChecked(True)
         self.mode_text.setText({
-            'auto': 'O papo simples fica neste computador, se a IA daqui estiver instalada. O resto vai para a nuvem. Com a chave do Gemini, a conversa é ao vivo.',
+            'auto': 'A nuvem responde e a IA deste computador aprende com ela, assumindo quando a nuvem falta. Com a chave do Gemini, a conversa é ao vivo.',
             'nuvem': (f"Começa pela {ias.title(ias.MODE['first'])}. " if ias.MODE['first'] else '') + 'Costuma ser o mais rápido. Com a chave da Groq, o áudio do que você fala com o Ultron também vai para ela virar texto.',
             'local': 'Funciona sem internet e nada do que você pede vai para as IAs da nuvem. É mais lento e sabe menos: a conversa ao vivo fica desligada.'}[ias.MODE['now']])
 
@@ -663,6 +669,83 @@ class Window(QWidget):
         threading.Thread(target=run, daemon=True).start()
         QTimer.singleShot(100, self.show_minds_state)
 
+    # --- configurações ---
+
+    def settings_page(self):
+        """Uma tela inteira, com tudo à vista: nada de menu por cima da janela."""
+        page = QWidget()
+        box = QVBoxLayout(page)
+        box.setContentsMargins(22, 16, 14, 16)
+        box.setSpacing(10)
+        head = QHBoxLayout()
+        head.addWidget(QLabel('Configurações', objectName='nome'), 1)
+        back = QPushButton('Voltar', objectName='anexo')
+        back.clicked.connect(self.toggle_settings)
+        head.addWidget(back)
+        box.addLayout(head)
+        self.settings_scroll = QScrollArea(widgetResizable=True, horizontalScrollBarPolicy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        box.addWidget(self.settings_scroll, 1)
+        return page
+
+    def toggle_settings(self):
+        if self.pages.currentIndex() == 3:
+            self.pages.setCurrentIndex(1)
+            self.text.setFocus()
+        else:
+            self.fill_settings()
+            self.pages.setCurrentIndex(3)
+
+    def fill_settings(self):
+        place = self.settings_scroll.verticalScrollBar().value()
+        body = QWidget(objectName='conversa')
+        column = QVBoxLayout(body)
+        column.setContentsMargins(0, 0, 8, 0)
+        column.setSpacing(7)
+        self.lay_out(self.options, column)
+        column.addStretch()
+        self.settings_scroll.setWidget(body)
+        QTimer.singleShot(0, lambda: self.settings_scroll.verticalScrollBar().setValue(place))
+
+    def lay_out(self, menu, column):
+        for action in menu.actions():
+            title = action.text().removesuffix('...')
+            if action.isSeparator():
+                column.addSpacing(10)
+                if title:
+                    column.addWidget(QLabel(title, objectName='secao'))
+            elif inner := action.menu():
+                if not action.isEnabled():
+                    continue
+                column.addSpacing(10)
+                column.addWidget(QLabel(title, objectName='secao'))
+                inner.aboutToShow.emit()  # o conteúdo que muda é montado na hora de mostrar
+                self.lay_out(inner, column)
+            elif not action.isEnabled():
+                column.addWidget(QLabel(title, objectName='pequeno', wordWrap=True))
+            else:
+                if action.isCheckable():
+                    group = action.actionGroup()
+                    button = (QRadioButton if group and group.isExclusive() else QCheckBox)(title)
+                    button.setAutoExclusive(False)
+                    button.setChecked(action.isChecked())
+                else:
+                    button = QPushButton(title, objectName='anexo')
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                if action.toolTip() != action.text():
+                    button.setToolTip(action.toolTip())
+                button.clicked.connect(lambda _=False, action=action: self.choose_setting(action))
+                column.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def choose_setting(self, action):
+        stays = action.isCheckable() or action is self.mic
+        action.trigger()
+        if self.pages.currentIndex() != 3:
+            return
+        if stays:
+            QTimer.singleShot(0, self.fill_settings)  # depois do clique: o botão que o fez ainda existe
+        else:
+            self.pages.setCurrentIndex(1)  # o resultado aparece na conversa
+
     # --- conversa ---
 
     def chat_page(self):
@@ -677,7 +760,8 @@ class Window(QWidget):
         box.addWidget(self.orb, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.status = QLabel(STATES[''][0], objectName='situacao', wordWrap=True, alignment=Qt.AlignmentFlag.AlignCenter)
         box.addWidget(self.status)
-        menu = QMenu(self)
+        menu = self.options = QMenu(self)  # nunca aparece: a tela de configurações é montada a partir dele
+        menu.addSection('Microfone')
         self.mic = menu.addAction(glyph('microfone'), 'Desligar o microfone', self.toggle_mic)
         sense = menu.addMenu('Sensibilidade do microfone')
         self.sense = QActionGroup(sense)
@@ -690,8 +774,23 @@ class Window(QWidget):
         sense.aboutToShow.connect(self.show_sense)
         self.voice = menu.addMenu(glyph('voz'), 'Voz')
         self.voice.aboutToShow.connect(self.fill_voices)
+        mind = menu.addMenu('Qual IA responde')
+        self.mind = QActionGroup(mind)
+        for title, mode in (('Híbrido: nuvem responde, a do computador aprende', 'auto'), ('Só a nuvem', 'nuvem'), ('Só a do computador', 'local')):
+            action = mind.addAction(title)
+            action.setCheckable(True)
+            action.setData(mode)
+            self.mind.addAction(action)
+            action.triggered.connect(lambda _=False, mode=mode: self.pick_mind(mode))
+        mind.addSeparator()
+        self.learning = mind.addAction('Aprender com a nuvem')
+        self.learning.setCheckable(True)
+        self.learning.triggered.connect(lambda on: self.engine and self.engine.keep('aprender', on))
+        self.learned = mind.addAction('')
+        self.learned.setEnabled(False)
+        mind.aboutToShow.connect(self.show_mind)
         menu.addAction(glyph('chave'), 'Inteligências e chaves de API', self.show_minds)
-        menu.addSeparator()
+        menu.addSection('Geral')
         self.start_action = QAction('Iniciar com o sistema', self, checkable=True, checked=AUTOSTART.is_file())
         self.start_action.toggled.connect(set_autostart)
         menu.addAction(self.start_action)
@@ -701,7 +800,6 @@ class Window(QWidget):
         self.free_action = QAction('Trabalhar sem pedir licença', self, checkable=True, checked=True,
                                    toolTip='Comandos comuns e mudanças nos seus arquivos rodam na hora. O que apaga, encerra ou envia algo continua pedindo um sim.')
         self.free_action.toggled.connect(lambda on: self.engine and self.engine.keep('livre', on))
-        menu.setToolTipsVisible(True)
         menu.addAction(self.free_action)
         self.copy_menu = menu.addMenu('Cópia de segurança')
         self.copy_menu.aboutToShow.connect(self.fill_copies)
@@ -709,7 +807,6 @@ class Window(QWidget):
         menu.addSeparator()
         menu.addAction('Fechar o Ultron', self.leave)
         menu.addAction('Versão ' + VERSION).setEnabled(False)
-        self.bar.gear.setMenu(menu)
         self.scroll = QScrollArea(widgetResizable=True, horizontalScrollBarPolicy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget(objectName='conversa')
         self.messages = QVBoxLayout(body)
@@ -1025,6 +1122,19 @@ class Window(QWidget):
         self.mic_button.setToolTip(self.mic.text())
         self.mic_button.setAccessibleName(self.mic.text())
         self.bar.gear.setToolTip('Configurações' if on else 'Configurações (microfone desligado)')
+
+    def pick_mind(self, mode):
+        if self.engine:
+            self.add(self.engine.set_mind_mode(mode), False)
+
+    def show_mind(self):
+        if not self.engine:
+            return
+        for action in self.mind.actions():
+            action.setChecked(action.data() == ias.MODE['now'])
+        self.learning.setChecked(self.engine.s.get('aprender', True))
+        lessons, right, tries = aprender.score()
+        self.learned.setText(f'{lessons} lições guardadas' + (f', acertou {round(100 * right / tries)}% nos treinos' if tries else ''))
 
     def open_voices(self):
         VOICES.mkdir(parents=True, exist_ok=True)

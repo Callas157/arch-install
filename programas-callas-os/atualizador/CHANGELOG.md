@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.3.8 — 2026-12-31
+
+- **Configurações do Ultron em uma tela**: a engrenagem abre uma tela própria, com tudo à vista, no lugar do menu.
+- **Híbrido, só a nuvem ou só o computador**: a escolha aparece nas configurações. No híbrido quem responde é a nuvem.
+- **A IA do computador aprende com a nuvem**: guarda como cada pedido foi resolvido e treina na área de trabalho, parando com jogo pesado.
+
 ## 4.3.7 — 2026-12-31
 
 - **IA do computador mais esperta no Ultron**: passa a ser a Qwen 3.5 de 9 bilhões, baixada sozinha (6,6 GB); o que não couber na placa de vídeo usa a memória e o processador.

@@ -386,9 +386,9 @@ class MindTests(unittest.TestCase):
         self.answers.clear()
         self.assertEqual('Oi de nvidia.', self.say('e agora?'))
 
-    def test_the_local_one_takes_the_simple_talk_and_works_offline(self):
+    def test_in_hybrid_the_cloud_answers_and_the_local_one_works_offline(self):
         self.here.update(installed=True, ready=True)
-        self.assertEqual('Oi de local.', self.say('e aí, beleza contigo?'))
+        self.assertEqual('Oi de nvidia.', self.say('e aí, beleza contigo?'))
         self.assertEqual('Oi de nvidia.', self.say('pesquisa as notícias de hoje'))
         self.assertEqual('Oi de nvidia.', self.say('meu som está com um bug, corrige'))
         self.here['ready'] = False  # ainda carregando: a nuvem responde e ela vem depois
@@ -1359,6 +1359,46 @@ class SmarterTests(unittest.TestCase):
         except locale.Error:
             self.skipTest('sem locale')
         self.assertLess(len(self.pace.stretch(numpy.zeros(24000, numpy.float32), 24000, 1.2)), 22000)
+
+
+class LearningTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        try:
+            from callas_ultron import aprender
+        except ImportError as error:
+            self.skipTest(str(error))
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for name, value in (('CONFIG', Path(folder.name)), ('FILE', Path(folder.name) / 'licoes.json')):
+            change = patch.object(aprender, name, value)
+            change.start()
+            self.addCleanup(change.stop)
+        self.learn = aprender
+
+    def test_what_the_cloud_did_comes_back_with_a_similar_request(self):
+        self.learn.record('abre o navegador Brave', [('abrir_programa', {'nome': 'Brave'})], 'Abrindo.')
+        self.learn.record('abre o navegador Brave', [('abrir_programa', {'nome': 'brave'})], 'Abrindo.')
+        self.learn.record('quanto é dois mais dois', [], 'Quatro.')
+        messages = [{'role': 'system', 'content': 'x'}, {'role': 'user', 'content': 'abre aí o navegador'}]
+        with_them = self.learn.with_lessons(messages)
+        self.assertIn('abrir_programa {"nome": "brave"}', with_them[-1]['content'])
+        self.assertTrue(with_them[-1]['content'].endswith('abre aí o navegador'))
+        self.assertEqual(messages[0], with_them[0])
+        self.assertEqual((2, 0, 0), self.learn.score())
+
+    def test_practice_only_happens_with_the_card_free_and_keeps_the_score(self):
+        self.learn.record('abre o navegador', [('abrir_programa', {'nome': 'Brave'})], 'Abrindo.')
+        opening = lambda: {'messages': [{'role': 'system', 'content': 'x'}], 'tools': []}
+        with patch.object(self.learn.local, 'blocked', lambda: 'jogo aberto'):
+            self.assertFalse(self.learn.practice(opening))
+        answer = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {'choices': [{'message': {'tool_calls': [{'function': {'name': 'volume'}}]}}]})
+        with patch.object(self.learn.local, 'blocked', lambda: ''), patch.object(self.learn.local, 'wait', lambda: True), \
+                patch.object(self.learn.local, 'secret', lambda: ''), patch.object(self.learn.httpx, 'post', lambda *a, **k: answer):
+            self.assertTrue(self.learn.practice(opening))
+            self.assertFalse(self.learn.practice(opening))
+        self.assertEqual((1, 0, 1), self.learn.score())
 
 
 class NotesTests(unittest.TestCase):

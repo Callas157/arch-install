@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import cerebro, ferramentas, ias, som
+from . import aprender, cerebro, ferramentas, ias, som
 
 log = logging.getLogger('ultron.callas')
 brain, desktop = cerebro.brain, cerebro.desktop
@@ -376,6 +376,9 @@ class Live:
         heard, said = self.heard.strip(), self.said.strip()
         if heard and (said or self.acted):
             self.app.learn_about(heard)
+            if not self.closing:
+                aprender.record(brain.redact(heard), list(ferramentas.CALLS), brain.redact(said))
+        ferramentas.CALLS.clear()
         if self.asked_now:
             self.asked_now = False
         elif heard and brain._DRAFTS.pop(CONVERSATION, None):  # respondeu outra coisa: um "beleza" de daqui a pouco não pode valer como sim
