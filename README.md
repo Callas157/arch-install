@@ -11,7 +11,8 @@
 <p align="center">
   <a href="#instalar-o-callas-os"><strong>⬇ Instalar o Callas OS</strong></a> ·
   <a href="#instalar-só-a-central"><strong>⬇ Baixar só a Central</strong></a> ·
-  <a href="https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk"><strong>⬇ APK Android</strong></a>
+  <a href="https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk"><strong>⬇ APK Android</strong></a> ·
+  <a href="#também-para-windows-callas-optima"><strong>🪟 Callas Optima para Windows</strong></a>
 </p>
 
 <p align="center">
@@ -201,7 +202,7 @@ A Central avisa quando há versão nova e mostra o que mudou antes de atualizar.
 
 ## Aplicativo Android
 
-Ligue, veja e controle o computador pelo celular, em qualquer rede.
+Ligue, veja e controle o computador pelo celular, em qualquer rede. O mesmo aplicativo também se conecta ao Windows pelo [Callas Optima](#também-para-windows-callas-optima).
 
 <table>
   <tr>
@@ -265,3 +266,18 @@ Placas NVIDIA GTX 10 e anteriores não são atendidas pelo instalador.
 | Lojas e monitoramento | Bazaar **(Flatpak)** · Mission Center |
 | Arquivos e máquinas virtuais | Dolphin · Ark · GNOME Boxes |
 | Sistema | Konsole · Kate · Spectacle · NekoFetch |
+
+## Também para Windows: Callas Optima
+
+<p align="center">
+  <img src="assets/readme/callas-optima.png" alt="Janela do Callas Optima no Windows 11" width="820">
+</p>
+
+Usa Windows em outro computador? Conheça o [**Callas Optima — Fênix Edition**](https://github.com/Callas157/Callas-Optimizer-Windows), nosso programa para cuidar e otimizar o **Windows 11 x64**: limpeza, manutenção e instalação de programas em uma única janela.
+
+Ele também se conecta ao [aplicativo Android](#aplicativo-android) deste repositório: pelo celular você vê a tela, usa mouse e teclado, troca de janelas entre monitores e desliga o PC. No Windows, o controle funciona com o Callas Optima aberto (pode ser na bandeja) e o computador desbloqueado.
+
+**[⬇ Baixar o instalador para Windows](https://github.com/Callas157/Callas-Optimizer-Windows/releases/latest/download/Callas_Optimizer_Setup_x64.exe)** · [Ver o repositório](https://github.com/Callas157/Callas-Optimizer-Windows)
+
+> [!NOTE]
+> O instalador ainda não tem assinatura digital, então o SmartScreen do Windows pode mostrar um alerta. Baixe somente pelo link oficial.
