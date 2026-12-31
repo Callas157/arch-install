@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.39 — 2026-12-31
+
+- **Rolar cada coluna do Discord pelo celular**: com o botão Rolar ligado, a página anda onde o seu dedo está. Deslize em cima dos canais, da conversa ou dos membros, e cada parte rola separada. Vale também para outros programas com várias colunas.
+- **Atualize o aplicativo Callas OS no celular** para usar. A mesma atualização vale para controlar o PC com Windows. O mouse com um dedo e a rolagem com dois dedos continuam iguais.
+
 ## 4.2.38 — 2026-12-30
 
 - **Atualização automática não trava mais**: se o computador desligar no meio de uma atualização, a Central termina sozinha na próxima vez. A causa: a atualização pela metade bloqueava a automática até alguém terminar na mão.

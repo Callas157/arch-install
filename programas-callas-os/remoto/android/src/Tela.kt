@@ -142,6 +142,7 @@ class Tela : Activity(), Ligacao.Ouvinte, TextureView.SurfaceTextureListener {
             if (Build.VERSION.SDK_INT >= 26) botao.tooltipText = botao.contentDescription
         }
         dica.visibility = View.GONE
+        if (uso == Uso.ROLAR) explicar("Deslize em cima da parte que quer rolar. No Discord, cada coluna rola separada.")
         if (uso == Uso.MOVER && !Opcoes(this).moveu) explicar(
             if (!Ligacao.pc.pegaJanela) "Ponha o ponteiro na barra do topo da janela e deslize. Com a Central atualizada no PC, vale em qualquer ponto."
             else "Com o ponteiro na janela, deslize para mover." + if (Ligacao.pc.monitores.size > 1) " Toque em outro monitor para levá-la." else "")
@@ -424,9 +425,9 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
 
     private fun mandar() { if (!marcado) { marcado = true; relogio.postDelayed(envio, 12) } }
 
-    private fun mandarJa() {
+    private fun mandarJa(dedo: Boolean = false) {
         relogio.removeCallbacks(envio); marcado = false
-        Ligacao.dizer("mouse", "x" to x.toDouble(), "y" to y.toDouble())
+        Ligacao.dizer("mouse", "x" to x.toDouble(), "y" to y.toDouble(), "dedo" to dedo)
     }
 
     private fun apertar(botao: Int, sim: Boolean) { mandarJa(); Ligacao.dizer("botao", "b" to botao, "d" to sim) }
@@ -539,7 +540,7 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
         antesX = cx; antesY = cy
     }
 
-    // --- Rolar: a roda do mouse, onde o ponteiro está ---
+    // --- Rolar: a roda do mouse, onde o ponteiro está (com o botão Rolar, ele vai para baixo do dedo) ---
 
     private val rapidez = VelocityTracker.obtain()
     private val embalo = OverScroller(dona)
@@ -560,8 +561,16 @@ class Toque(private val dona: Tela, private val imagem: TextureView) : View(dona
 
     private fun comecarRolar(cx: Float, cy: Float) {
         modo = 1; deitado = abs(cx - inicioX) > abs(cy - inicioY) * 1.5f
+        if (uso == Uso.ROLAR) apontar(inicioX, inicioY)
         antesX = cx; antesY = cy
         dona.rolou()
+    }
+
+    /** Programas com várias colunas, como o Discord: a roda vai para a que está embaixo do dedo. */
+    private fun apontar(cx: Float, cy: Float) {
+        val px = (cx - origemX) / (larguraPc * escala); val py = (cy - origemY) / (alturaPc * escala)
+        if (px !in 0f..1f || py !in 0f..1f) return
+        x = px; y = py; mandarJa(true); invalidate()   // sem arrumar(): com zoom, a imagem pularia debaixo do dedo
     }
 
     private fun rolarAte(cx: Float, cy: Float) { rodar(antesX - cx, antesY - cy); antesX = cx; antesY = cy }

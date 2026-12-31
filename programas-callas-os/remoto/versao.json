@@ -1,11 +1,11 @@
 {
- "versao": 14,
+ "versao": 15,
  "nome": "2.2",
- "novidades": "Agora cabem até 3 computadores: cada um no seu quadro, com o botão de ligar verde (ligado) ou vermelho (desligado). Para renomear ou remover, toque nos três pontinhos.",
- "sha256": "34964ac8ce90742a01de11b981e56e1db6ff5a580ed5d19a42117f45a16c6458",
+ "novidades": "No Discord e em outros programas com várias colunas, ligue o botão Rolar e deslize em cima da coluna: rola a que está embaixo do dedo.",
+ "sha256": "ae44e107ffb6610955e029b4f6a4c6ba32fe8eeb59770a7d347337365220d6ad",
  "tamanho": 11531604,
  "arm64": {
-  "sha256": "6f4bbf83d25a1fa16401929a72a25e1563ed529cf5c5c2372a29fbf23e2bc22e",
+  "sha256": "cc9efae2bf52b4870d05ae21017192e7dcdda33ed6178483203c0b787e7b99d9",
   "tamanho": 6235273
  }
 }

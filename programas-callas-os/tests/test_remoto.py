@@ -256,8 +256,8 @@ class ScrollTests(unittest.TestCase):
     def window(self, *area, active=False, **more):
         return {'lugar': list(area), 'ativa': active, 'comum': True, 'menu': False, 'cheia': False, **more}
 
-    def place(self, pointer, *windows, click=None, screen=SCREEN):
-        return self.x.scroll_place(pointer, windows, screen, click)
+    def place(self, pointer, *windows, click=None, screen=SCREEN, finger=False):
+        return self.x.scroll_place(pointer, windows, screen, click, finger)
 
     def test_the_bar_of_a_browser_goes_straight_down_to_the_page(self):
         browser = self.window(0, 0, 1920, 1040, active=True)
@@ -273,6 +273,27 @@ class ScrollTests(unittest.TestCase):
         cover = self.window(1300, 400, 200, 300)
         x, y = self.place((50, 50), back, front, cover)
         self.assertFalse(1300 <= x < 1500 and 400 <= y < 700)
+
+    def test_the_finger_chooses_the_window_without_a_click_before(self):
+        browser, discord = self.window(0, 0, 960, 1040, active=True), self.window(960, 0, 960, 1040)
+        panel = self.window(0, 1040, 1920, 40, comum=False)
+        self.assertIsNone(self.place((1000, 500), browser, discord, finger=True))  # over its list of channels
+        self.assertEqual(self.place((1000, 60), browser, discord, finger=True), (1000, 590))  # from its top, straight down
+        self.assertEqual(self.place((1000, 1060), browser, discord, panel, finger=True), (480, 590))
+        self.assertEqual(self.place((1000, 500), browser, discord), (480, 590))  # with the mouse, the one in use
+
+    def test_the_finger_counts_until_the_mouse_moves_or_a_window_comes(self):
+        hands = self.x.Hands.__new__(self.x.Hands)
+        hands.input, hands.screen = Mock(held=set()), self.SCREEN
+        browser, discord = self.window(0, 0, 960, 1040, active=True), self.window(960, 0, 960, 1040)
+        hands.windows = Mock(look=lambda: ((1000, 500), [browser, discord]), pull=lambda *_: True)
+        finger = {'t': 'mouse', 'x': .52, 'y': .46, 'dedo': True}
+        for after, moves in ((None, 1), ({'t': 'mouse', 'x': .52, 'y': .46}, 3), ({'t': 'puxar', 'id': '{a}'}, 2)):
+            hands.input.move.reset_mock(); hands.do(finger)
+            if after:
+                with patch('builtins.print'): hands.do(after)
+            hands.wheel = 0; hands.do({'t': 'roda', 'y': 3})
+            self.assertEqual(hands.input.move.call_count, moves)
 
     def test_a_menu_and_the_other_screen_are_left_alone(self):
         front = self.window(100, 100, 800, 800, active=True)

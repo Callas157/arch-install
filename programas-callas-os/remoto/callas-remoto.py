@@ -55,7 +55,7 @@ WHEELS = {
     'aarch64': ('https://files.pythonhosted.org/packages/87/ce/f8bfcbffdda7a7d5d2aaf19839fcbeac5414b934b82c627add3875b22a96/iroh-2.0.0-py3-none-manylinux_2_28_aarch64.whl', '42489fbe94793e2b68cc941338a87504a682435ab0602882503e340fcf3aeb20'),
 }
 ALPN = b'callas-os/remoto/1'
-APP_VERSION = 14  # versionCode of callas-os.apk in this same folder of the repository
+APP_VERSION = 15  # versionCode of callas-os.apk in this same folder of the repository
 APP_URL = 'https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk'
 APP_NAME = 'io.github.callas157.remoto'
 # Only when the system has no adb. From Google, which publishes this SHA-1 in its own list (repository2-3.xml).
@@ -595,8 +595,11 @@ callDBus("%s", "/", "io.github.callas157.remoto", "Janelas", JSON.stringify({vei
 BAR = 140  # title, tabs, address and favorites of a browser: there the wheel turns and nothing moves
 
 
-def scroll_place(pointer, windows, screen, click=None):
-    """Where the pointer has to be for the wheel to reach the window in use, or None when it already is there."""
+def scroll_place(pointer, windows, screen, click=None, finger=False):
+    """Where the pointer has to be for the wheel to reach the window in use, or None when it already is there.
+
+    With finger, the phone put the pointer on what it wants to scroll: that window is the one, clicked before or not.
+    """
     def inside(place, area):
         return area[0] <= place[0] < area[0] + area[2] and area[1] <= place[1] < area[1] + area[3]
 
@@ -604,6 +607,8 @@ def scroll_place(pointer, windows, screen, click=None):
         return next((window for window in reversed(windows) if inside(place, window['lugar'])), None)
     active = next((window for window in windows if window['ativa'] and window['comum']), None)
     under = above(pointer)
+    if finger and under is not None and under['comum']:
+        active = under
     if active is None or under is not None and under['menu']:
         return None
     x, y, width, height = active['lugar']
@@ -629,6 +634,7 @@ class Hands:
     CARRY = {(2, BUTTONS[1]), (10, KEYS['super']), (10, KEYS['alt'])}
     windows = place = click = monitor = None
     wheel = silences = 0
+    finger = False
 
     def __init__(self):
         self.input, self.typist, self.layout = Input(), None, None
@@ -644,7 +650,7 @@ class Hands:
             self.windows = self.windows or Windows()
             if seen := self.windows.look():
                 self.silences = 0
-                if place := scroll_place(*seen, self.screen, self.click):
+                if place := scroll_place(*seen, self.screen, self.click, self.finger):
                     self.input.move(*place)
             else:
                 self.silences += 1
@@ -657,7 +663,7 @@ class Hands:
         try:
             self.windows = self.windows or Windows()
             if order['t'] == 'puxar':
-                self.click = None  # it was on another window
+                self.click, self.finger = None, False  # they were on another window
                 answer = {'t': 'puxada', 'certa': self.windows.pull(str(order['id'])[:60], self.monitor or '', self.screen)}
             else:
                 answer = {'t': 'janelas', 'janelas': self.windows.open()}
@@ -726,7 +732,7 @@ class Hands:
                 x, y, width, height = self.screen
                 self.place = x + min(max(float(order['x']), 0), 1) * (width - 1), y + min(max(float(order['y']), 0), 1) * (height - 1)
                 self.input.move(*self.place)
-                self.wheel = 0
+                self.wheel, self.finger = 0, bool(order.get('dedo'))
             case 'botao':
                 self.click, self.wheel = self.place, 0
                 self.input.press(2, BUTTONS[order['b']], bool(order['d']))

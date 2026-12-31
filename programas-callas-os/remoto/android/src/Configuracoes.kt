@@ -59,7 +59,7 @@ class Configuracoes : Activity(), Ligacao.Ouvinte {
         lista.cartao("Gestos na tela do computador") {
             for ((gesto, faz) in listOf("Deslizar um dedo" to "move o mouse", "Tocar" to "clica", "Segurar" to "botão direito",
                     "Segurar e deslizar" to "arrasta", "Deslizar dois dedos" to "rola a página", "Abrir dois dedos" to "aproxima a imagem")) linha(gesto, faz)
-            addView(texto("Botões na barra ao lado da tela: as duas setas fazem um dedo rolar a página, e as quatro setas fazem um dedo mover a janela que está embaixo do ponteiro. O botão das duas janelas, embaixo dos monitores, traz qualquer janela aberta para o monitor que você está vendo.", 13, CINZA), margem(10))
+            addView(texto("Botões na barra ao lado da tela: as duas setas fazem um dedo rolar o que está embaixo dele, e as quatro setas fazem um dedo mover a janela que está embaixo do ponteiro. O botão das duas janelas, embaixo dos monitores, traz qualquer janela aberta para o monitor que você está vendo.", 13, CINZA), margem(10))
         }
         lista.cartao("Computadores") {
             computadores = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }

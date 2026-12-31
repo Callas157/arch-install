@@ -39,6 +39,8 @@ Ponto a ponto por QUIC (iroh), criptografado de ponta a ponta. Quando a rede nã
 retransmissores públicos da n0, que não leem o conteúdo e têm limite de velocidade. Não abre porta no roteador.
 Pareamento por código de uso único, 10 minutos. Mensagens: tamanho (4 bytes) e JSON. Imagem: um fluxo por exibição, com o
 número dela (4 bytes) e, para cada quadro, tamanho, tipo (1 H.264, 2 JPEG) e se é inteiro.
+Com o botão Rolar, o aplicativo leva o ponteiro para baixo do dedo e manda `dedo: true` no `mouse`: o Linux rola a janela que
+está ali, mesmo sem clique antes. Sem ele, vale a janela em uso. O Windows ignora o campo: lá a roda já age sob o ponteiro.
 Ao abrir, o aplicativo não trava esperando a procura: o botão vale na hora, pelo último estado conhecido (pedido do usuário), e a
 conexão segue por trás. O `ola` leva `rele` e `enderecos` do computador, guardados para a conexão seguinte, e sai com os monitores
 da última vez; se mudaram, vai um segundo. Configurações mostra quanto a última conexão demorou.
