@@ -8,9 +8,31 @@
   Arch Linux com KDE Plasma Wayland, em português do Brasil, feito para jogar e usar todo dia.
 </p>
 
-## Links
+<p align="center">
+  <a href="#instalar-o-callas-os"><strong>⬇ Instalar o Callas OS</strong></a> ·
+  <a href="#instalar-só-a-central"><strong>⬇ Baixar só a Central</strong></a> ·
+  <a href="https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk"><strong>⬇ APK Android</strong></a>
+</p>
 
-**Instalar o Callas OS**, no terminal da [ISO oficial do Arch](https://archlinux.org/download/):
+<p align="center">
+  <a href="#área-de-trabalho">Área de trabalho</a> ·
+  <a href="#central-callas-os">Central</a> ·
+  <a href="#kernel-cachyos-eac">Kernel CachyOS EAC</a> ·
+  <a href="#aplicativo-android">Android</a> ·
+  <a href="#callas-periféricos">Periféricos</a> ·
+  <a href="#jogos-e-hardware">Jogos e hardware</a>
+</p>
+
+## Instalar o Callas OS
+
+> [!CAUTION]
+> **A instalação formata o disco escolhido: apaga todas as partições e todos os dados.**
+> Faça backup antes e confira o modelo e o tamanho do disco.
+
+> [!IMPORTANT]
+> O Callas OS tem suporte a **Secure Boot** e **TPM 2.0**, mas é preciso seguir o passo a passo: instale com o Secure Boot **desligado** e ative depois, como explicado em [Kernel CachyOS EAC](#kernel-cachyos-eac).
+
+No terminal da [ISO oficial do Arch](https://archlinux.org/download/), como `root`:
 
 ```bash
 bash <(curl -sL bit.ly/archcallas157)
@@ -22,45 +44,16 @@ O mesmo instalador pelo endereço completo:
 bash <(curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/instalar-arch.sh)
 ```
 
-**Instalar só a Central** em outra distribuição com KDE Plasma, sem `sudo`:
+1. Grave a [ISO oficial do Arch Linux](https://archlinux.org/download/) em um pendrive.
+2. Na BIOS, inicie em **UEFI**, deixe o **Secure Boot desligado** e ligue o **TPM 2.0**. Em máquina virtual, habilite EFI.
+3. Com internet, execute um dos comandos acima.
+4. Escolha o disco, informe usuário e senha e siga a tela. No fim, retire o pendrive e reinicie.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh | bash
-```
-
-**Desinstalar a Central**, sem `sudo`:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/desinstalar-central.sh | bash
-```
-
-**Aplicativo Android:** [⬇ baixar o APK](https://github.com/Callas157/arch-install/raw/main/programas-callas-os/remoto/callas-os.apk)
-
-<p align="center">
-  <a href="#instalação">Instalação</a> ·
-  <a href="#área-de-trabalho">Área de trabalho</a> ·
-  <a href="#central-callas-os">Central</a> ·
-  <a href="#aplicativo-android">Android</a> ·
-  <a href="#callas-periféricos">Periféricos</a> ·
-  <a href="#jogos-e-hardware">Jogos e hardware</a>
-</p>
+Para conferir a assinatura OpenPGP antes de executar, veja as [entregas assinadas](programas-callas-os/instrucoes/assinatura-entregas.md).
 
 <p align="center">
   <img src="assets/wallpapers/desktop/callas-wallpaper-black.jpg" alt="Wallpaper do tema Black: montanhas sob um eclipse" width="900">
 </p>
-
-## Instalação
-
-> [!CAUTION]
-> **A instalação apaga todas as partições e todos os dados do disco escolhido.**
-> Faça backup antes e confira o modelo e o tamanho do disco.
-
-1. Grave a [ISO oficial do Arch Linux](https://archlinux.org/download/) em um pendrive.
-2. Na BIOS, inicie em **UEFI** e deixe o **Secure Boot desligado**. Ligue o **TPM 2.0** se quiser usar o kernel do Fortnite depois. Em máquina virtual, habilite EFI.
-3. Com internet, execute um dos [comandos acima](#links) como `root`.
-4. Escolha o disco, informe usuário e senha e siga a tela. No fim, retire o pendrive e reinicie.
-
-Para conferir a assinatura OpenPGP antes de executar, veja as [entregas assinadas](programas-callas-os/instrucoes/assinatura-entregas.md).
 
 ## Área de trabalho
 
@@ -112,9 +105,25 @@ Um só lugar para instalar programas, atualizar, trocar o visual e cuidar do com
 | **Atualizar** | Atualiza o sistema e os programas, ou pausa os avisos de atualização da Central |
 | **Programas** | Instala, abre, atualiza e desinstala aplicativos |
 | **Aparência** | Temas, ícone do menu e wallpaper |
-| **Kernel e Driver de vídeo** | Versões em uso, troca de kernel e de driver, Secure Boot e preparo para Fortnite |
+| **Kernel e Driver de vídeo** | Versões em uso, troca de kernel e de driver, Secure Boot e [kernel CachyOS EAC](#kernel-cachyos-eac) |
 | **Monitores e janelas** | Tela principal, Hz, encaixe de janelas e o controle pelo celular |
 | **Limpeza e manutenção** | Limpeza segura, discos, backups, pacotes órfãos, reparo e diagnóstico de jogo |
+
+### Instalar só a Central
+
+Para quem já usa outra distribuição com KDE Plasma, como CachyOS, Bazzite ou Arch. **Não formata nada** e não precisa de `sudo`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/instalar-central.sh | bash
+```
+
+Para desinstalar:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Callas157/arch-install/main/programas-callas-os/central/desinstalar-central.sh | bash
+```
+
+A Central mostra o que funciona no seu sistema; kernel, driver e Secure Boot continuam nas ferramentas da própria distribuição. O desinstalador remove a Central e os temas dela, restaura a aparência anterior e preserva seus aplicativos e arquivos. No Callas OS a Central já vem instalada.
 
 ### Programas: nativo ou Flatpak
 
@@ -151,18 +160,34 @@ Um assistente de voz com IA: você chama pelo nome, pede e envia arquivos.
 
 Ele ocupa cerca de 2 GB e pede a chave de um serviço de IA na primeira abertura. O que você fala, os arquivos que ele ler e a foto da tela, quando pedida, podem ser enviados à IA que responder.
 
-### Aparência, kernel e manutenção
+### Aparência, telas e manutenção
+
+<p align="center">
+  <img src="assets/readme/central-aparencia.jpg" alt="Aparência" width="820">
+</p>
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="assets/readme/central-aparencia.jpg" alt="Aparência" width="430"><br><strong>Aparência</strong></td>
-    <td width="50%" align="center"><img src="assets/readme/central-kernel.png" alt="Kernel e Driver de vídeo" width="430"><br><strong>Kernel e Driver de vídeo</strong></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="assets/readme/central-monitores.png" alt="Monitores e janelas" width="430"><br><strong>Monitores e janelas</strong></td>
-    <td align="center"><img src="assets/readme/central-limpeza.png" alt="Limpeza e manutenção" width="430"><br><strong>Limpeza e manutenção</strong></td>
+    <td width="50%" align="center"><img src="assets/readme/central-monitores.png" alt="Monitores e janelas" width="430"><br><strong>Monitores e janelas</strong></td>
+    <td width="50%" align="center"><img src="assets/readme/central-limpeza.png" alt="Limpeza e manutenção" width="430"><br><strong>Limpeza e manutenção</strong></td>
   </tr>
 </table>
+
+### Kernel CachyOS EAC
+
+<p align="center">
+  <img src="assets/readme/central-kernel.png" alt="Aba Kernel Linux com o kernel CachyOS EAC em uso" width="820">
+</p>
+
+O Callas OS vem com os kernels **Linux** e **Linux LTS** do Arch. Para jogar **Fortnite** ele usa o **kernel CachyOS EAC** (`linux-cachyos-eac`), o kernel do CachyOS com os componentes do Easy Anti-Cheat. Ele é opcional e é ativado na Central, em **Kernel e Driver de vídeo → Kernel Linux**, onde também aparecem a versão em uso, o Secure Boot e o TPM.
+
+**Passo a passo:**
+
+1. Com o Callas OS instalado e o Secure Boot ainda desligado, clique em **Preparar para Fortnite**. A Central instala o kernel CachyOS EAC, prepara as chaves e pede para reiniciar na BIOS.
+2. Na BIOS, ative **TPM 2.0** e **IOMMU**, limpe as chaves do Secure Boot, deixe o **Secure Boot ligado** e salve. Em placas ASUS: **Boot → Secure Boot → Key Management → Clear Secure Boot Keys** e **OS Type → Windows UEFI Mode**. Não reinstale as chaves padrão.
+3. O sistema cadastra as chaves e passa a iniciar pelo CachyOS EAC. O menu de inicialização mantém o **Arch LTS** e o **Arch** para emergência.
+
+Quem decide se a partida abre é o Easy Anti-Cheat. Detalhes no [guia de Secure Boot e TPM](programas-callas-os/instrucoes/secure-boot-tpm2.md).
 
 ### Atualizações
 
@@ -173,10 +198,6 @@ A Central avisa quando há versão nova e mostra o que mudou antes de atualizar.
 </p>
 
 **[Versão atual](programas-callas-os/atualizador/VERSION)** · **[Histórico de mudanças](programas-callas-os/atualizador/CHANGELOG.md)** · [Detalhes sobre kernel e NVIDIA](programas-callas-os/instrucoes/atualizacao-kernel.md)
-
-### Em outra distribuição
-
-Use o [comando da Central](#links) em qualquer distribuição com KDE Plasma, como CachyOS, Bazzite ou Arch. Ela mostra o que funciona no seu sistema; kernel, driver e Secure Boot continuam nas ferramentas da própria distribuição. O desinstalador remove a Central e os temas dela, restaura a aparência anterior e preserva seus aplicativos e arquivos. No Callas OS a Central faz parte do sistema.
 
 ## Aplicativo Android
 
@@ -230,12 +251,6 @@ A bateria do fone, do mouse, do teclado e do controle em um só ícone ao lado d
 | Volante Logitech G920 | Driver nativo e troca do modo USB |
 
 Placas NVIDIA GTX 10 e anteriores não são atendidas pelo instalador.
-
-O sistema vem com os kernels **Linux** e **Linux LTS**, este último para recuperação.
-
-### Fortnite
-
-Em **Central → Kernel e Driver de vídeo → Kernel Linux**, o botão **Preparar para Fortnite** instala o kernel CachyOS com Easy Anti-Cheat e cuida das chaves do Secure Boot. É preciso entrar na BIOS uma vez para ligar o TPM 2.0 e o IOMMU, limpar as chaves e ativar o Secure Boot; a Central mostra cada passo. Depois, o menu de inicialização oferece também o Arch LTS para emergência. Quem decide se a partida abre é o Easy Anti-Cheat. [Guia de Secure Boot e TPM](programas-callas-os/instrucoes/secure-boot-tpm2.md)
 
 ## O que já vem instalado
 
