@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.3.1 — 2026-12-31
+
+- **Ultron usa mouse e teclado**: peça para clicar, escrever, apertar uma tecla ou rolar a página, um passo por vez. Para enviar, comprar ou apagar ele pede um sim, e senha é você que digita.
+
 ## 4.3.0 — 2026-12-31
 
 - **Ultron começa a falar mais cedo**: na conversa ao vivo ele fala o começo da resposta sem esperar a frase inteira. Uma IA da nuvem que demora para começar passa a vez para a próxima.

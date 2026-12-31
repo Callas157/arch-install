@@ -436,6 +436,7 @@ class Ears(desktop.Ears):
             log.info('Era a voz do próprio Ultron')
             return
         if desktop._STOP.match(text) or cerebro.DISMISS.match(text):
+            cerebro.ferramentas.halt()
             self.app.mouth.stop()
             self.app.conversing = False
             self.app.set_state('idle')

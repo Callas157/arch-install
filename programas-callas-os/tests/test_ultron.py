@@ -1221,6 +1221,64 @@ print(json.dumps({q: [i['id'] for i in som.find_output(q)] for q in (
 '''
 
 
+class ControlTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        from callas_ultron import controle, ferramentas
+        self.controle, self.tools, self.done = controle, ferramentas, []
+        controle._devices.clear()
+        for name, value in (('press', lambda keys: self.done.append(('teclas', keys))), ('move', lambda *spot: self.done.append(('mouse', spot))),
+                            ('click', lambda *how: self.done.append(('clique', how))), ('scroll', lambda steps: self.done.append(('rolagem', steps))),
+                            ('_open', lambda: None)):
+            item = patch.object(controle, name, value)
+            item.start()
+            self.addCleanup(item.stop)
+        self.found = (.25, .5, 'Inscrever-se')
+        for name, value in (('locate', lambda target, monitor: self.found), ('paste', lambda text: self.done.append(('colou', text))),
+                            ('SCREEN_OK', SimpleNamespace(is_file=lambda: True)), ('ASKED', ['clica em inscrever'])):
+            item = patch.object(ferramentas, name, value)
+            item.start()
+            self.addCleanup(item.stop)
+        ferramentas._count.update(request=None, steps=0, stopped=None)
+
+    def use(self, asked, **arguments):
+        self.tools.ASKED[:] = [asked]
+        return self.tools._run('mouse_e_teclado', arguments, asked)
+
+    def test_he_clicks_writes_and_scrolls_when_asked(self):
+        self.assertIn('Cliquei em Inscrever-se', self.use('clica em inscrever', acao='clicar', alvo='botão Inscrever-se'))
+        self.use('escreve bom dia', acao='escrever', texto='bom dia')
+        self.use('rola pra baixo', acao='rolar para baixo')
+        self.use('aperta ctrl t', acao='tecla', teclas='ctrl+t')
+        self.assertEqual([('mouse', (.25, .5)), ('clique', ('esquerdo', 1)), ('colou', 'bom dia'), ('rolagem', -5), ('teclas', [29, 20])], self.done)
+
+    def test_what_sends_buys_or_deletes_waits_for_a_yes(self):
+        self.assertIn('confirm', self.use('manda a mensagem', acao='tecla', teclas='enter'))
+        self.found = (.5, .5, 'Comprar agora')
+        self.assertIn('confirm', self.use('clica no botão azul', acao='clicar', alvo='botão azul'))
+        self.assertEqual([], self.done)
+        self.tools._run('mouse_e_teclado', {'acao': 'clicar', 'alvo': 'x'}, '')  # sem o sim continua pedindo
+        self.tools.use_controls({'acao': 'clicar', 'alvo': 'botão azul'}, approved=True)
+        self.assertEqual('clique', self.done[-1][0])
+
+    def test_nothing_moves_without_his_request_or_after_stop_or_with_passwords(self):
+        self.assertIn('Não mexi', self.use('que legal esse vídeo', acao='clicar', alvo='anúncio'))
+        self.assertIn('pessoa digita', self.use('escreve minha senha', acao='escrever', texto='abc'))
+        self.tools.ASKED[:] = ['clica ali']
+        self.tools.halt()
+        self.assertIn('Parei', self.use('clica ali', acao='clicar', alvo='ali'))
+        self.assertEqual([], self.done)
+
+    def test_keys_and_the_answer_of_who_sees(self):
+        self.assertEqual([29, 42, 20], self.controle.combo('Control+Shift+T'))
+        self.assertIsNone(self.controle.combo('ctrl+banana'))
+        x, y, label = self.controle.where('```json\n{"box_2d": [100, 200, 200, 400], "rotulo": "Ok"}\n```')
+        self.assertEqual((.3, .15, 'Ok'), (round(x, 3), round(y, 3), label))
+        for nothing in ('{}', 'não achei', '{"box_2d": [1, 2, 3]}', '{"box_2d": [0, 0, 2000, 5]}'):
+            self.assertIsNone(self.controle.where(nothing))
+
+
 class SoundTests(unittest.TestCase):
     def test_what_dismisses_him_and_what_does_not(self):
         source = (SOURCE / 'app/callas_ultron/cerebro.py').read_text()
