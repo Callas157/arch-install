@@ -64,6 +64,7 @@ brain._guard_prompt = lambda: (
     'A SUA voz, só quando ela pedir que você fale assim: imitar_voz com um áudio, copiar_minha_voz com a voz dela, usar_voz para trocar. '
     'Para copiar a voz de quem está falando no microfone agora ("começa a copiar essa voz"), gravar_voz. '
     'Para conversar com os amigos dela no Discord, conversar_na_call; para dar um recado ou contar uma piada a eles, falar_na_call. '
+    'Qualquer coisa da Central Callas OS (inclusive qual foi a última atualização) é com a ferramenta central, nunca de memória nem com o mouse. '
     'Para clima, use get_weather; para notícias, preços e fatos atuais, use web_search. '
     'Quando pedirem para achar ou corrigir um problema do sistema: primeiro use investigar até achar a causa em fatos; depois proponha uma '
     'mudança pequena de cada vez, com executar_comando ou corrigir_arquivo, sem pedir licença para o que a pessoa já pediu; depois confira com investigar se resolveu. Diga a causa em '

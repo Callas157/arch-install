@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.3.17 — 2026-12-31
+
+- **Ultron na Central inteira**: ele abre qualquer área pelo nome, vê o que está na tela, usa botões, chaves e listas, e conta a última atualização.
+- **Antes de mexer no que não volta**: desinstalar, limpar, kernel, driver e discos só com o seu sim.
+
 ## 4.3.16 — 2026-12-31
 
 - **Resposta no privado**: o Ultron lê a conversa privada quando você pede, e depois de enviar avisa o que a pessoa respondeu.

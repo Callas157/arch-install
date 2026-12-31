@@ -158,7 +158,7 @@ from shiboken6 import isValid
 from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSocketNotifier, QSize, QPointF, QRect, QRectF, QEvent, QDate, QDateTime, QLocale, QFileSystemWatcher, QProcess, QProcessEnvironment, QVariantAnimation, QEasingCurve, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QLinearGradient, QKeySequence, QPalette, QColor, QFont, QFontMetrics, QPixmap, QPainter, QPainterPath, QPen, QBrush, QImage, QRadialGradient, QRegion, QTextCursor
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractScrollArea, QApplication, QWidget, QVBoxLayout, QHBoxLayout, QSlider,
     QGridLayout, QPushButton, QComboBox, QLabel, QProgressBar, QPlainTextEdit, QFrame,
     QLineEdit, QMessageBox, QStyle, QStyleOptionButton, QStylePainter, QDialog, QCheckBox,
     QBoxLayout, QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QScrollArea, QStackedWidget, QToolButton, QButtonGroup, QSizePolicy)
@@ -10342,6 +10342,136 @@ class Window(QWidget):
 WINDOW_OPTIONS = {'--monitors': 'monitors', '--configuracoes': 'settings', '--atualizar': 'update', '--novidades': 'changes'}
 
 
+# --- o Ultron usa a Central -------------------------------------------------------------------
+# O assistente vê e aciona o que está na janela, como a pessoa faria, pelo mesmo canal que já abre a Central. Vale para
+# qualquer área, também as novas: nada aqui conhece uma aba em particular. As perguntas da própria Central continuam valendo.
+
+def control_name(widget):
+    if isinstance(widget, (QComboBox, QSlider, QLineEdit)):
+        own = widget.accessibleName() or widget.toolTip() or (widget.placeholderText() if isinstance(widget, QLineEdit) else '')
+    else:
+        own = widget.accessibleName() or widget.text().replace('&', '') or widget.toolTip()
+    if not own:  # botões desenhados à mão levam o nome em etiquetas dentro deles
+        own = ' '.join(label.text() for label in widget.findChildren(QLabel) if label.text())
+    return ' '.join(re.sub(r'<[^>]+>', ' ', own).split())[:90]
+
+
+def control_context(widget, own):
+    """O título do quadro onde o controle está, para saber qual "Instalar" é qual."""
+    parent = widget.parentWidget()
+    for _ in range(3):
+        if parent is None:
+            break
+        for label in parent.findChildren(QLabel):
+            text = ' '.join(re.sub(r'<[^>]+>', ' ', label.text()).split())
+            if text and not label.isHidden() and text != own:
+                return text[:60]
+        parent = parent.parentWidget()
+    return ''
+
+
+def central_controls(window):
+    """(raiz, controles) do que a pessoa poderia usar agora: com uma pergunta aberta, só as respostas dela."""
+    modal = QApplication.activeModalWidget()
+    root = modal or (window.notice if not window.notice.isHidden() else window)
+    found = []
+    for widget in root.findChildren(QWidget):
+        if not isinstance(widget, (QAbstractButton, QComboBox, QSlider, QLineEdit)) or not widget.isVisibleTo(root) or not widget.isEnabled():
+            continue
+        name = control_name(widget)
+        if name:
+            found.append((name, control_context(widget, name), widget))
+    return root, found
+
+
+def central_screen(window, wanted=''):
+    root, controls = central_controls(window)
+    words = re.findall(r'\w+', plain(wanted))
+    if words:  # numa página cheia, como Programas, só o que foi procurado
+        controls = [item for item in controls if all(word in plain(f'{item[0]} {item[1]}') for word in words)]
+    rows = []
+    for name, context, widget in controls[:90]:
+        row = {'nome': name, **({'em': context} if context else {})}
+        if isinstance(widget, QComboBox):
+            row.update(valor=widget.currentText(), opcoes=[widget.itemText(index) for index in range(min(widget.count(), 20))])
+        elif isinstance(widget, QSlider):
+            row.update(valor=widget.value(), de=widget.minimum(), ate=widget.maximum())
+        elif isinstance(widget, QLineEdit):
+            row['valor'] = widget.text() if widget.echoMode() == QLineEdit.Normal else ''
+        elif widget.isCheckable():
+            row['ligado'] = widget.isChecked()
+        rows.append(row)
+    texts = []
+    if not isinstance(window.active_page, RemotePage):  # ali aparecem o código e a chave de acesso pelo celular
+        for label in root.findChildren(QLabel):
+            text = ' '.join(re.sub(r'<[^>]+>', ' ', label.text()).split())
+            if text and label.isVisibleTo(root) and text not in texts:
+                texts.append(text[:200])
+    page = window.active_page
+    area = next((title for title, widget in window.areas.items() if widget is window.home_page.currentWidget()), '')
+    return {'pagina': type(page).__name__ if page is not None else area or 'início', 'textos': texts[:60], 'controles': rows,
+            'pergunta': root is not window}
+
+
+def central_request(window, data):
+    action, wanted = str(data.get('acao') or 'ver'), str(data.get('nome') or '')
+    if action == 'novidades':
+        try:
+            notes = read_notes(installed_program().with_name('CHANGELOG.md').read_text(encoding='utf-8'))
+        except OSError:
+            notes = {}
+        rows = [{'versao': number, 'data': date, 'mudancas': [f"{item['title']}: {item['text']}" for item in items][:8]}
+                for number, (date, items) in list(notes.items())[:int(data.get('quantas') or 3)]]
+        return {'instalada': installed_version(), 'versoes': rows}
+    if action in ('abrir', 'acionar') and (window.isMinimized() or not window.isVisible()):
+        window.showNormal()
+    if action == 'inicio':
+        window.return_home()
+        window.show_cover()
+    elif action == 'abrir':
+        asked = re.findall(r'\w+', plain(wanted))
+        ranked = sorted((rank, index, finding) for index, finding in enumerate(window.findings()) if asked and (rank := finding.rank(asked)) is not None)
+        if not ranked:
+            return {'erro': 'não achei', 'areas': list(window.areas) + ['Programas', 'Aparência', 'Ajustes', 'Histórico']}
+        QTimer.singleShot(0, window, ranked[0][2].open)
+        return {'abriu': ranked[0][2].title, 'onde': ranked[0][2].place}
+    elif action == 'acionar':
+        controls = central_controls(window)[1]
+        mine = plain(wanted)
+        fits = [item for item in controls if plain(item[0]) == mine]
+        if not fits:
+            words = re.findall(r'\w+', mine)
+            fits = [item for item in controls if words and all(word in plain(f'{item[0]} {item[1]}') for word in words)]
+        if len(fits) != 1:
+            return {'erro': 'não achei' if not fits else 'mais de um', 'parecidos': [f'{name} ({context})' if context else name
+                                                                                for name, context, _ in (fits or controls)[:25]]}
+        name, context, widget = fits[0]
+        value = data.get('valor')
+        value = '' if value is None else str(value)
+        if isinstance(widget, QComboBox):
+            index = next((index for index in range(widget.count()) if value and plain(value) in plain(widget.itemText(index))), -1)
+            if index < 0:
+                return {'erro': 'opção', 'opcoes': [widget.itemText(index) for index in range(widget.count())]}
+            widget.setCurrentIndex(index)
+            widget.activated.emit(index)
+        elif isinstance(widget, QSlider):
+            if not value.lstrip('-').isdigit():
+                return {'erro': 'valor', 'de': widget.minimum(), 'ate': widget.maximum()}
+            widget.setValue(int(value))
+            widget.sliderReleased.emit()
+        elif isinstance(widget, QLineEdit):
+            if widget.echoMode() != QLineEdit.Normal:
+                return {'erro': 'senha'}
+            widget.setText(value)
+        elif widget.isCheckable() and plain(value) in ('ligar', 'ligado', 'sim', 'marcar', 'desligar', 'desligado', 'nao', 'desmarcar'):
+            if widget.isChecked() != (plain(value) in ('ligar', 'ligado', 'sim', 'marcar')):
+                QTimer.singleShot(0, widget, widget.click)
+        else:
+            QTimer.singleShot(0, widget, widget.click)  # depois da resposta: uma pergunta na tela não segura o Ultron
+        return {'acionou': name, **({'em': context} if context else {})}
+    return central_screen(window, wanted if action == 'ver' else '')
+
+
 def main():
     app = QApplication(sys.argv)
     app.setStyle('Fusion')
@@ -10376,7 +10506,7 @@ def main():
             socket.waitForBytesWritten(1000)
         return 0
     QLocalServer.removeServer(name)
-    server = QLocalServer(); server.listen(name)
+    server = QLocalServer(); server.setSocketOptions(QLocalServer.UserAccessOption); server.listen(name)
     window = Window()
     actions = {'monitors': window.monitors, 'settings': window.settings, 'update': window.update_now, 'changes': window.show_changes}
     def activate():
@@ -10384,6 +10514,15 @@ def main():
         if connection:
             connection.waitForReadyRead(1000)
             requested, _, token = bytes(connection.readAll()).decode(errors='replace').partition('\n')
+            if requested == 'ultron':
+                try:
+                    answer = central_request(window, json.loads(token))
+                except Exception as error:  # um pedido estranho não derruba a Central
+                    answer = {'erro': str(error)[:200]}
+                connection.write(json.dumps(answer, ensure_ascii=False, default=str).encode())
+                connection.waitForBytesWritten(2000)
+                connection.disconnectFromServer()
+                return
             connection.close(); connection.deleteLater()
             if requested == 'quit' and window.close(): return
             if requested == 'updated':

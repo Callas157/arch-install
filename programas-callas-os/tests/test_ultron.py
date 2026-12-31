@@ -1514,6 +1514,17 @@ class DiscordTests(unittest.TestCase):
         self.assertEqual(('Zé', [('Zé', 'oi, tudo bem?'), ('Zé', 'bora , hoje')]),
                          (found['conversa'], [(item['autor'], item['texto']) for item in found['mensagens']]))
 
+    def test_the_central_asks_before_anything_that_removes(self):
+        from callas_ultron import ferramentas
+        sent = []
+        answers = {'ver': {'pagina': 'Programas', 'textos': [], 'controles': []}, 'acionar': {'acionou': 'x'}}
+        with patch.object(ferramentas, 'ASKED', ['desinstala o steam na central']), patch.object(ferramentas.time, 'sleep', lambda _: None), \
+                patch.object(ferramentas.central, 'ask', lambda request, _: sent.append(request['acao']) or dict(answers[request['acao']])):
+            self.assertIn('confirm', ferramentas.use_central({'acao': 'acionar', 'nome': 'Desinstalar Steam'}))
+            self.assertNotIn('acionar', sent)
+            ferramentas.use_central({'acao': 'acionar', 'nome': 'Desinstalar Steam'}, approved=True)
+        self.assertIn('acionar', sent)
+
     def test_after_reading_a_friends_message_nothing_else_runs(self):
         from callas_ultron import ferramentas
         with patch.object(ferramentas, 'ASKED', ['lê a resposta']), patch.dict(ferramentas.READ, request='lê a resposta'):
