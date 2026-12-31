@@ -80,12 +80,15 @@ class Call:
         self.app, self.mode, self.away = app, '', False
         self.history = collections.deque(maxlen=24)
         self.heard, self.wake = [], threading.Event()
-        self.talking = self.speaking = False   # alguém da call; o Ultron
+        self.talking = False   # alguém da call está falando
+        self.told = 0          # quantas falas já foram para a call
         self.said = collections.deque(maxlen=6)
-        self.lock = threading.Lock()
         self.last_answer, self.turns, self.number = 0, 0, 0
         self.copying = None   # a gravação de uma voz, enquanto ela acontece
-        self.players = som.Player(lambda: microfone.VOICE), som.Player(app.voice_sink)
+
+    @property
+    def speaking(self):
+        return self.app.mouth.sharing
 
     # --- entrar e sair ---
 
@@ -124,8 +127,8 @@ class Call:
         self.mode = ''
         self.number += 1
         self.wake.set()
-        for player in self.players:
-            player.stop()
+        if self.speaking:
+            self.app.mouth.hush()
         microfone.app_quietly(microfone.leave_calls)
         if self.turns >= 5:
             threading.Thread(target=self._remember, args=(list(self.history),), daemon=True).start()
@@ -137,35 +140,15 @@ class Call:
     # --- falar ---
 
     def tell(self, text):
-        """Fala na call e, ao mesmo tempo, no fone da pessoa."""
+        """Fala na call. É uma voz só: a pessoa ouve no fone a mesma fala."""
         text = re.sub(r'[*_`#>|]+', '', text).strip()
         if not text:
             return
         self.history.append({'role': 'assistant', 'content': text})
-        threading.Thread(target=self._speak, args=(text,), daemon=True).start()
-
-    def _speak(self, text):
-        with self.lock:
-            sound = self.app.mouth._voice(text)
-            if sound is None:
-                return
-            self.speaking = True
-            self.said.append((time.time(), text))
-            self.app.emit('na call', text)
-            if self.join():  # o Discord recria a captura ao trocar de canal
-                log.info('Call: ninguém está ouvindo a minha voz agora')
-            try:
-                wave, rate = sound
-                own = threading.Thread(target=self.players[1].play, args=(wave * min(1, self.app.s.get('voz_volume', 100) / 100), rate), daemon=True)
-                own.start()
-                self.players[0].play(wave, rate)
-                own.join(3)
-            except Exception:  # noqa: BLE001
-                log.warning('A fala na call falhou', exc_info=True)
-            finally:
-                self.speaking, self.last_answer = False, time.time()
-                if not self.mode:
-                    microfone.app_quietly(microfone.leave_calls)
+        self.said.append((time.time(), text))
+        self.told += 1
+        self.app.emit('na call', text)
+        self.app.mouth.say(text, shared=True)
 
     def say_once(self, text):
         """Um recado da pessoa para a call, sem entrar na conversa."""
@@ -274,8 +257,7 @@ class Call:
             quiet = 0 if loud else quiet + 1
             self.talking = quiet < 6
             if self.speaking and quiet == 0 and len(frames) > 22:  # falaram por cima dele: ele deixa a pessoa falar
-                for player in self.players:
-                    player.stop()
+                self.app.mouth.hush()
             if quiet >= 9 or len(frames) > 225:
                 if len(frames) - quiet > 6:
                     self._write(np.concatenate(frames).astype(np.float32) / 32768)

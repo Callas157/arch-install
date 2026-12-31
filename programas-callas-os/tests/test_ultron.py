@@ -633,8 +633,8 @@ class LiveTests(unittest.TestCase):
             self.skipTest(str(error))
         self.vivo, self.tools, self.shown = vivo, ferramentas, []
         self.spoken = []
-        mouth = SimpleNamespace(say=self.spoken.append, hush=lambda: self.spoken.append('(calou)'), busy=False, started=0.0, ended=0.0, speaking=False)
-        self.app = SimpleNamespace(s={}, history=[], mouth=mouth, voice_sink=lambda: '', emit=lambda *event: self.shown.append(event),
+        mouth = SimpleNamespace(say=lambda text, shared=False: self.spoken.append(text), hush=lambda: self.spoken.append('(calou)'), busy=False, started=0.0, ended=0.0, speaking=False)
+        self.app = SimpleNamespace(s={}, history=[], mouth=mouth, call=SimpleNamespace(mode='', told=0), voice_sink=lambda: '', emit=lambda *event: self.shown.append(event),
                                    learn_about=lambda text: self.learned.append(text))
         self.learned = []
         self.live = vivo.Live(self.app)
@@ -1052,17 +1052,30 @@ class CallTests(unittest.TestCase):
                      'abre o Discord', 'voltei', 'pega o áudio na pasta downloads e aplica no meu microfone'):
             self.check(said)
 
-    def test_his_voice_joins_the_call_without_touching_discord(self):
+    def test_his_voice_joins_the_call_without_creating_any_sound_device(self):
+        import numpy
         microphone, done = self.microphone, []
-        graph = [{'id': 40, 'type': 'PipeWire:Interface:Node', 'info': {'props': {'node.name': microphone.VOICE}}},
+        graph = [{'id': 40, 'type': 'PipeWire:Interface:Node', 'info': {'props': {'node.name': 'ultron_fala_1'}}},
                  {'id': 41, 'type': 'PipeWire:Interface:Port', 'info': {'props': {'node.id': 40, 'port.direction': 'out'}}},
                  {'id': 50, 'type': 'PipeWire:Interface:Node', 'info': {'props': {'object.serial': 7, 'media.class': 'Stream/Input/Audio'}}},
                  {'id': 51, 'type': 'PipeWire:Interface:Port', 'info': {'props': {'node.id': 50, 'port.direction': 'in'}}}]
-        with patch.object(microphone, 'in_calls', lambda which: [{'id': '7', 'mute': False}]), patch.object(microphone, 'modules', lambda names='': []), \
+        running = SimpleNamespace(poll=lambda: None, wait=lambda timeout: 0, terminate=lambda: done.append('parou'))
+        with patch.object(microphone, 'in_calls', lambda which: [{'id': '7', 'mute': False}]), \
                 patch.object(microphone.som, 'pactl', lambda *words, **_: done.append(words[0])), \
+                patch.object(microphone.subprocess, 'Popen', lambda command, **_: done.append(command[:2]) or running), \
                 patch.object(microphone, '_pipewire', lambda *words, **_: json.dumps(graph) if words[0] == 'pw-dump' else done.append(' '.join(words))):
             self.assertEqual((1, False), microphone.join_calls())
-        self.assertEqual(['load-module', 'pw-link 41 51'], done)
+            self.assertTrue(microphone.CallVoice().start(numpy.zeros(800, numpy.float32), 16000))
+        self.assertEqual([['pw-play', '--target=0'], 'pw-link 41 51'], done)
+
+    def test_a_line_for_the_call_is_said_once(self):
+        from callas_ultron import chamada
+        said = []
+        app = SimpleNamespace(emit=lambda *event: None, mouth=SimpleNamespace(say=lambda text, shared=False: said.append((text, shared)), sharing=False),
+                              voice_sink=lambda: '')
+        call = chamada.Call(app)
+        call.tell('E aí, **pessoal**!')
+        self.assertEqual(([('E aí, pessoal!', True)], 1), (said, call.told))
 
     def test_copying_a_voice_from_the_call(self):
         self.check('Ultron, copia essa voz pra mim do Discord, do Seu Neto', ('copy', 'Seu Neto', True))

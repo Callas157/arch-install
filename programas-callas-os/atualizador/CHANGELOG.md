@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.3.14 — 2026-12-31
+
+- **Uma voz só na call**: o que o Ultron fala na call é a mesma fala que você ouve, sem confirmação por cima; na conversa da call, as respostas a você também vão para lá.
+- **Discord sem aviso de saída nova**: a voz dele entra junto do seu microfone sem criar aparelho de som.
+- **Call que não ouve**: se ninguém puder ouvir, ele avisa em vez de dizer que falou.
+
 ## 4.3.13 — 2026-12-31
 
 - **Servidor e call na mesma frase**: "no servidor tal, entra na call tal" faz as duas coisas de uma vez.

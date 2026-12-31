@@ -307,19 +307,22 @@ class Mouth:
         self.words, self.ready = queue.Queue(), queue.Queue(maxsize=2)
         self.making = False
         self.wave = (0.0, [])  # quando a frase começou e a força da voz ao longo dela
-        self.player = som.Player(app.voice_sink)
+        self.player, self.call = som.Player(app.voice_sink), microfone.CallVoice()
+        self.sharing = False  # a frase que está saindo agora também vai para a call
         cerebro.ultron_voice.warm()
         threading.Thread(target=self._make, daemon=True, name='ultron-voz').start()
         threading.Thread(target=self._play, daemon=True, name='ultron-boca').start()
 
-    def say(self, text):
+    def say(self, text, shared=False):
+        """`shared`: a mesma fala, uma vez só, no fone da pessoa e na call. Avisos do aplicativo ficam só com ela."""
         text = re.sub(r'[*_`#>|]+', '', PHRASES.get(text, text)).strip()
         if re.search(r'[^\W_]', text):
-            self.words.put((self.gen, text))
+            self.words.put((self.gen, text, shared))
 
     def hush(self):
         self.gen += 1
         self.player.stop()
+        self.call.stop()
 
     def stop(self):
         self.hush()
@@ -350,14 +353,14 @@ class Mouth:
 
     def _make(self):
         while True:
-            gen, text = self.words.get()
+            gen, text, shared = self.words.get()
             if gen != self.gen:
                 continue
             self.making = True
             try:
                 audio = self._voice(text)
                 if audio is not None:
-                    self.ready.put((gen, text, audio))
+                    self.ready.put((gen, text, audio, shared))
             except Exception:  # noqa: BLE001
                 log.warning('A fala falhou', exc_info=True)
             finally:
@@ -365,7 +368,7 @@ class Mouth:
 
     def _play(self):
         while True:
-            gen, text, audio = self.ready.get()
+            gen, text, audio, shared = self.ready.get()
             if gen != self.gen:
                 continue
             self.busy, self.started = True, time.monotonic()
@@ -377,11 +380,24 @@ class Mouth:
                     self.app.asked_at = 0
                 self.wave = time.monotonic() + .12, som.strength(sound, rate)  # o som leva um instante para sair
                 self.app.emit('falando', None)
-                self.player.play(louder(sound, self.app.s.get('voz_volume', 100)), rate)
+                loud, joined = louder(sound, self.app.s.get('voz_volume', 100)), False
+                if shared:
+                    joined = self.call.start(loud, rate)
+                    self.sharing = joined
+                    if not joined and gen == self.gen:
+                        self.app.notice('Ninguém na call me ouviu: confira se você está em uma call e com o microfone ligado no Discord.')
+                        self.say('Não consegui falar na call. Vê se o seu microfone não está mudo no Discord.')
+                        continue
+                if gen == self.gen:
+                    self.player.play(loud, rate)
+                if joined:
+                    self.call.wait()
             except Exception:  # noqa: BLE001
                 log.warning('O som falhou', exc_info=True)
             finally:
-                self.busy, self.last_spoke, self.ended = False, time.time(), time.monotonic()
+                if shared and self.app.call.mode:
+                    self.app.call.last_answer = time.time()
+                self.busy, self.sharing, self.last_spoke, self.ended = False, False, time.time(), time.monotonic()
 
 
 class Ears(desktop.Ears):
@@ -783,8 +799,13 @@ class Engine:
             self.asked_at = time.monotonic()
             files = [Path(path) for path in files]
             self.attachments = (self.attachments + files)[-20:]
-            gen = self.mouth.gen
+            gen, told = self.mouth.gen, self.call.told
             answer = pending = ''
+
+            def reply(words):  # o que foi para a call já é a resposta: nada de confirmação por cima
+                if self.call.told == told:
+                    self.mouth.say(words, bool(self.call.mode))
+
             try:
                 quick = self._imitate_now(text, files)
                 pieces = [quick] if quick else self._think(text, files)
@@ -798,10 +819,10 @@ class Engine:
                     answer, pending = answer + piece, pending + re.sub(r'```.*?```', '', piece, flags=re.S)
                     self.emit('resposta', answer)
                     while found := re.match(r'^([\s\S]*?[.!?…])(\s+)', pending):
-                        self.mouth.say(found[1])
+                        reply(found[1])
                         pending = pending[found.end():]
                 if gen == self.mouth.gen:
-                    self.mouth.say(pending)
+                    reply(pending)
             except Exception as error:  # noqa: BLE001
                 log.warning('Pedido falhou', exc_info=True)
                 answer = answer or 'Não consegui: ' + str(error)[:200]

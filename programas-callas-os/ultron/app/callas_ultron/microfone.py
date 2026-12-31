@@ -6,6 +6,7 @@ import logging
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -15,7 +16,7 @@ from .som import plain
 
 log = logging.getLogger('ultron.callas')
 SINK, SOURCE = 'ultron_call', 'ultron_mic'
-VOICE = 'ultron_fala'  # a fala dele na call; é ligada por cima na entrada que o Discord já usa
+VOICE = 'ultron_fala'  # a fala dele na call: um som solto, ligado por cima na entrada que o Discord já usa
 CALLS = r'discord|vesktop|webcord|legcord|webrtc voiceengine'
 
 
@@ -35,21 +36,25 @@ def in_calls(which):
 
 
 def join_calls():
-    """Liga a fala do Ultron na captura dos programas de conversa, somada ao microfone da pessoa. Nada deles é trocado: o Discord
-    continua no mesmo microfone e no mesmo fone. Devolve (quantas capturas ouvem, se alguma está muda)."""
+    """Há quem ouvir a fala do Ultron? Devolve (quantas capturas dos programas de conversa existem, se estão todas mudas)."""
     calls = in_calls('source-outputs')
-    if not calls:
-        return 0, False
-    if not modules(VOICE):
-        som.pactl('load-module', 'module-null-sink', 'sink_name=' + VOICE, 'channels=1', 'channel_map=mono',
-                  'sink_properties=device.description=Fala_do_Ultron')
-        time.sleep(.3)
+    return len(calls), bool(calls) and all(item['mute'] for item in calls)
+
+
+def leave_calls():
+    """Até a 1.35 a fala passava por um aparelho de som próprio, e o Discord se oferecia para usá-lo. Se sobrou um, sai."""
+    for number, _ in modules(VOICE):
+        app_quietly(lambda number=number: som.pactl('unload-module', number))
+
+
+def _link(name):
+    """Liga o som `name` na captura de cada programa de conversa, somado ao microfone da pessoa. Devolve quantas ouvem."""
+    serials = {item['id'] for item in in_calls('source-outputs') if not item['mute']}
     graph = json.loads(_pipewire('pw-dump'))
     nodes = {item['id']: (item.get('info') or {}).get('props') or {} for item in graph if item.get('type') == 'PipeWire:Interface:Node'}
     ports = [(item['id'], (item.get('info') or {}).get('props') or {}) for item in graph if item.get('type') == 'PipeWire:Interface:Port']
-    voice = next((number for number, props in nodes.items() if props.get('node.name') == VOICE), None)
-    out = [number for number, props in ports if props.get('node.id') == voice and props.get('port.direction') == 'out']
-    serials = {item['id'] for item in calls}
+    voice = next((number for number, props in nodes.items() if props.get('node.name') == name), None)
+    out = [number for number, props in ports if voice is not None and props.get('node.id') == voice and props.get('port.direction') == 'out']
     heard = 0
     for node, props in nodes.items():
         if str(props.get('object.serial')) not in serials or props.get('media.class') != 'Stream/Input/Audio':
@@ -59,13 +64,46 @@ def join_calls():
             for target in into:
                 _pipewire('pw-link', str(source), str(target), already=True)
         heard += bool(out and into)
-    return heard, all(item['mute'] for item in calls)
+    return heard
 
 
-def leave_calls():
-    """Sem o aparelho dele, as ligações somem sozinhas."""
-    for number, _ in modules(VOICE):
-        app_quietly(lambda number=number: som.pactl('unload-module', number))
+class CallVoice:
+    """Uma fala dentro da call, sem criar aparelho de som nenhum: o Discord não tem o que oferecer e nada dele é trocado."""
+
+    def __init__(self):
+        self.process, self.file, self.count = None, None, 0
+
+    def start(self, wave, rate):
+        """Começa a tocar na call. False quando ninguém ia ouvir."""
+        import soundfile
+        self.count += 1
+        name = f'{VOICE}_{self.count}'
+        self.file = tempfile.NamedTemporaryFile(suffix='.wav', prefix='ultron-')
+        soundfile.write(self.file.name, wave, rate, subtype='PCM_16')
+        # --target=0: não se liga a nada sozinho, então não sai em fone nenhum e só começa a andar quando for ligado.
+        self.process = subprocess.Popen(
+            ['pw-play', '--target=0', '-P', f'{{ node.name={name} application.name=Ultron adapter.auto-port-config={{ mode=dsp }} }}',
+             self.file.name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        limit = time.monotonic() + 3  # o Discord recria a captura ao trocar de canal
+        while time.monotonic() < limit and self.process.poll() is None:
+            if app_quietly(lambda: _link(name)):
+                return True
+            time.sleep(.2)
+        log.info('Call: ninguém está ouvindo a minha voz agora')
+        self.stop()
+        return False
+
+    def wait(self):
+        process = self.process
+        if process:
+            try:
+                process.wait(120)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+    def stop(self):
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
 
 
 def _pipewire(*command, already=False):
@@ -229,8 +267,6 @@ class Studio:
             self.app.emit('lembrete', 'A troca de voz parou, então seu microfone voltou para a sua voz normal.')
         if self.kind:
             self.attach()
-        if self.app.call.mode:
-            app_quietly(join_calls)  # o Discord recria a captura ao trocar de canal
 
     def listen(self, on):
         """A pessoa ouve como a voz está saindo, para testar sem estar em uma call."""

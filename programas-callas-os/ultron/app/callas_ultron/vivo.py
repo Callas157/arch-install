@@ -287,6 +287,10 @@ class Live:
             asyncio.ensure_future(self._send({'toolResponse': {'functionResponses': [
                 {'id': item.get('id'), 'name': item['name'], 'response': {'result': 'ok'}, 'scheduling': 'SILENT'} for item in call['functionCalls']]}}))
         elif call:
+            if any(item.get('name') == 'falar_na_call' or item.get('name') == 'conversar_na_call' and (item.get('args') or {}).get('acao') != 'sair'
+                   for item in call.get('functionCalls') or []):
+                self.muted = True  # quem fala é a própria call: uma voz só
+                self.app.mouth.hush()
             self._speak(True)
             self._answered()
             self.used_tool = self.acted = True
@@ -356,7 +360,7 @@ class Live:
             if not self.given and self.voiced:
                 self.app.asked_at = self.voiced  # a boca registra quanto a primeira frase demorou
                 log.info('Primeiro pedaço do texto pronto %.1f s depois da fala', time.monotonic() - self.voiced)
-            self.app.mouth.say(rest.strip())
+            self.app.mouth.say(rest.strip(), bool(self.app.call.mode))
         self.given += len(rest)
 
     def _show(self):
@@ -421,6 +425,7 @@ class Live:
             time.sleep(.05)
         said = desktop._WAKE_PREFIX.sub('', self.heard.strip()).strip()
         self.app.emit('fazendo', {'type': 'tool', 'name': name, 'phase': 'start'})
+        told = self.app.call.told
         try:
             result = self._confirm(said) if name == CONFIRM['name'] else f'{ferramentas.today()} São {datetime.now():%H:%M}.' if name == CLOCK['name'] else self._use(name, arguments, said)
         except Exception as error:  # noqa: BLE001
@@ -428,6 +433,8 @@ class Live:
             result = 'Não deu certo: ' + str(error)[:200]
         finally:
             self.busy = False
+        if name in ('conversar_na_call', 'falar_na_call') and self.app.call.told == told:
+            self.muted = False  # nada foi dito na call: o motivo ela precisa ouvir
         if item.get('id') in self.cancelled:
             self.cancelled.discard(item['id'])
             return

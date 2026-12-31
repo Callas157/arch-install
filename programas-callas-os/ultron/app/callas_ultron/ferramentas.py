@@ -114,9 +114,11 @@ TOOLS = [
     tool('copiar_voz_da_call', 'Copia a voz de um amigo que está falando na call do Discord agora, sem falar nada na call. nome: de quem é. '
          'para: "microfone" para a pessoa usar, que é o normal, ou "ultron" quando ela quer que o Ultron fale com essa voz.',
          {'nome': 'string', 'para': choice('microfone', 'ultron')}),
-    tool('conversar_na_call', 'Só conversa: você passa a falar com os amigos da call onde a pessoa JÁ está, ou para de falar. Para ENTRAR em uma call (canal de voz) use discord.',
+    tool('conversar_na_call', 'Só conversa: você passa a falar com os amigos da call onde a pessoa JÁ está, ou para de falar. Para ENTRAR em uma call (canal de voz) use discord. '
+         'Ao entrar, a saudação na call já é a resposta: não diga nada antes nem depois.',
          {'acao': choice('entrar', 'sair'), 'so_quando_chamarem': 'boolean', 'pessoa_vai_sair': 'boolean'}, ['acao']),
-    tool('falar_na_call', 'Fala uma frase só para os amigos na call do Discord. Só quando a pessoa citar a call ou os amigos; uma piada para ela mesma você só responde.',
+    tool('falar_na_call', 'Fala uma frase só para os amigos na call do Discord. Só quando a pessoa citar a call ou os amigos; uma piada para ela mesma você só responde. '
+         'Ela ouve essa mesma fala: não confirme nem repita.',
          {'texto': 'string'}, ['texto']),
     tool('esquecer_turma', 'Apaga o que o Ultron lembra das conversas com os amigos na call.'),
     tool('usar_voz', 'Troca a voz com que o Ultron fala: "masculina", "feminina", "normal" (deixa de imitar) ou o nome de uma voz já aprendida.', {'nome': 'string'}, ['nome']),
@@ -570,6 +572,10 @@ def use_discord(arguments):
             return 'Cliquei em desconectar.'
         if action not in navegar.KINDS:
             return 'No Discord eu vou a um servidor, chat, call ou pessoa, saio da call, listo servidores, calls e chats, e escrevo mensagem.'
+        if action == 'call' and not server:  # "entrar na Casa do Neto" às vezes chega como se o servidor fosse a call
+            calls = navegar.read({'tipo': 'lista', 'de': 'call'}).get('nomes') or []
+            if acessivel.best(name, calls) is None and acessivel.best(name, navegar.read({'tipo': 'lista'}).get('nomes') or []) is not None:
+                action = 'servidor'
         result, sure = navegar.go(action, name, server, stopped)
         # A IA costuma pedir só o servidor quando ela disse o servidor e a call na mesma frase: o resto sai das palavras dela.
         if action == 'servidor' and _ENTER.search(asked):
