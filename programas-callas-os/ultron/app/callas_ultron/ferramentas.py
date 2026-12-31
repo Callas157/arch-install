@@ -77,6 +77,12 @@ TOOLS = [
          'onde o cursor está. teclas: como "enter", "ctrl+t" ou "alt+tab". monitor só quando ela disser qual.',
          {'acao': choice('clicar', 'clicar duas vezes', 'botão direito', 'escrever', 'tecla', 'rolar para baixo', 'rolar para cima'),
           'alvo': 'string', 'texto': 'string', 'teclas': 'string', 'monitor': 'integer'}, ['acao']),
+    tool('gerar_audio', 'Cria um ARQUIVO de áudio com uma voz falando um texto, quando a pessoa pede um áudio. Você escreve o texto inteiro em texto; para a '
+         'duração pedida use umas 2,5 palavras por segundo (20 segundos são umas 50 palavras). voz: o nome de uma voz aprendida, "ultron" para a sua voz '
+         'normal, vazio para a que você está usando. pasta: onde salvar, Downloads se ela não disser. nome: nome do arquivo.',
+         {'texto': 'string', 'voz': 'string', 'pasta': 'string', 'nome': 'string'}, ['texto']),
+    tool('ritmo_da_voz', 'Deixa a voz copiada falando mais rápido, mais devagar ou no ritmo normal, quando a pessoa reclamar da velocidade.',
+         {'acao': choice('mais rápido', 'mais devagar', 'normal')}, ['acao']),
     tool('youtube', 'Acha um vídeo ou uma música no YouTube e já abre tocando, no navegador da pessoa. É o certo para "toca tal música", "abre um '
          'vídeo de tal coisa" ou "bota uma música qualquer" (escolha você o que buscar). busca: o que procurar.', {'busca': 'string'}, ['busca']),
     tool('listar_pasta', 'Mostra o que há em uma pasta: Downloads, Documentos, Músicas ou qualquer caminho do sistema, como /etc, do mais novo ao mais antigo. '
@@ -522,6 +528,7 @@ def paste(text):
 
 def use_controls(arguments, approved=False):
     action = str(arguments.get('acao') or '').strip()
+    action = 'tecla' if action == 'teclas' else action
     target, typed = str(arguments.get('alvo') or '').strip(), str(arguments.get('texto') or '')
     asked = ASKED[-1] if ASKED else ''
     if not approved:
@@ -771,6 +778,12 @@ def _run(name, arguments, said):
             return media(text.get('acao', '').casefold())
         case 'abrir_programa':
             return open_program(text.get('nome', ''))
+        case 'gerar_audio':
+            if not re.search(r'[áa]udio|arquivo|grav|mp3|wav', ' '.join([said, *ASKED[-2:]]), re.I):
+                return 'Só crie um arquivo quando a pessoa pedir um áudio.'
+            return app.make_audio(text.get('texto', ''), text.get('voz', ''), folder_of(text.get('pasta') or 'downloads'), text.get('nome', ''))
+        case 'ritmo_da_voz':
+            return app.set_pace(text.get('acao', ''))
         case 'youtube':
             return play_youtube(text.get('busca', ''))
         case 'abrir_site':

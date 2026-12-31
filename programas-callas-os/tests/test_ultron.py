@@ -770,6 +770,10 @@ class LiveTests(unittest.TestCase):
             self.assertFalse(self.live.usable())
             ias.DOWN.update({('zai', model): time.time() + 60 for model in ias.PROVIDERS['zai']['models']})
             self.assertTrue(self.live.usable())
+            ias.MODE['first'] = ''
+            self.app.s, self.app.imitator = {'voz': 'Callas'}, SimpleNamespace(installed=lambda: True)
+            self.assertTrue(self.live.usable())  # com voz copiada a conversa continua ao vivo
+            ias.MODE['first'] = 'zai'
             ias.DOWN.clear()  # a escolhida voltou: a conversa aberta continua
             self.assertTrue(self.live.usable(True))
 
@@ -1221,6 +1225,54 @@ som.pactl = pactl
 print(json.dumps({q: [i['id'] for i in som.find_output(q)] for q in (
     'home theater', 'aquele home theater', 'saída P2', 'P2', 'fone', 'headset', 'monitor', 'outra', 'geladeira')}))
 '''
+
+
+class PaceTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        from callas_ultron import ritmo
+        self.pace = ritmo
+
+    def test_a_slow_copy_is_brought_to_conversation_pace(self):
+        sentence = 'Essa frase tem mais ou menos quarenta e cinco letras.'
+        self.assertEqual(self.pace.MOST, self.pace.factor(sentence, 7))
+        self.assertEqual(1.0, self.pace.factor(sentence, 3))
+        self.assertEqual(1.0, self.pace.factor('Opa!', 2))
+        self.assertEqual(self.pace.LIMITS[1], self.pace.factor(sentence, 7, 1.6))
+
+    def test_faster_without_changing_the_voice(self):
+        import numpy
+        rate = 24000
+        tone = (.3 * numpy.sin(numpy.arange(rate * 3) * 2 * numpy.pi * 220 / rate)).astype(numpy.float32)
+        quick = self.pace.stretch(tone, rate, 1.3)
+        self.assertAlmostEqual(3 / 1.3, len(quick) / rate, delta=.15)
+        spectrum = numpy.abs(numpy.fft.rfft(quick))
+        self.assertAlmostEqual(220, spectrum.argmax() * rate / len(quick), delta=3)  # o tom é o mesmo
+
+    def test_a_long_text_goes_in_parts_the_copier_can_take(self):
+        parts = self.pace.pieces('Primeira frase. ' * 30 + 'x' * 600)
+        self.assertTrue(all(len(part) <= 250 for part in parts))
+        self.assertEqual(('Primeira frase. ' * 30 + 'x' * 600).replace(' ', ''), ''.join(parts).replace(' ', ''))
+
+
+    def test_an_audio_file_in_the_copied_voice_at_the_right_pace(self):
+        import numpy
+        import soundfile
+        from callas_ultron import motor
+        said, done = [], threading.Event()
+        rate = 24000
+        engine = SimpleNamespace(s={'voz': 'Rafa'}, imitator=SimpleNamespace(installed=lambda: True), voices=lambda: ['Rafa'],
+                                 cloned=lambda text, sample: (numpy.ones(rate, numpy.float32) * .1, rate),
+                                 emit=lambda *event: None, mouth=SimpleNamespace(say=lambda text: said.append(text) or done.set()))
+        with tempfile.TemporaryDirectory() as folder:
+            answer = motor.Engine.make_audio(engine, 'Uma frase. ' * 30, '', Path(folder), 'recado')
+            self.assertIn('gerando', answer)
+            self.assertTrue(done.wait(20))
+            sound, _ = soundfile.read(Path(folder) / 'recado.wav')
+        self.assertGreater(len(sound), rate)
+        self.assertIn('recado.wav', said[0])
+        self.assertIn('Ainda não aprendi', motor.Engine.make_audio(engine, 'oi', 'Ninguém', Path('.'), ''))
 
 
 class NotesTests(unittest.TestCase):

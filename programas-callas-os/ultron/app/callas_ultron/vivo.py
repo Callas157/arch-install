@@ -119,10 +119,9 @@ class Live:
     def usable(self, started=False):
         """`started`: a conversa já está aberta. A IA escolhida voltar do limite não a fecha; vale para a próxima."""
         s = self.app.s
-        voice = s.get('voz')  # uma voz imitada é feita neste computador, a partir do texto
         first = ias.MODE['first']  # enquanto a IA escolhida está no limite, vale o automático
         chosen = first not in ('', 'gemini') and ias.usable(first) and not ias.rest(first)
-        return (s.get('ao_vivo', True) and not (voice and self.app.imitator.installed()) and ias.MODE['now'] != 'local' and ias.usable('gemini')
+        return (s.get('ao_vivo', True) and ias.MODE['now'] != 'local' and ias.usable('gemini')
                 and (started or not chosen) and time.time() - self.failed_at > 20 and bool(self.models()))
 
     @staticmethod

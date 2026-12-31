@@ -70,6 +70,7 @@ brain._guard_prompt = lambda: (
     'uma frase simples e admita quando não souber. Não mexa em kernel, driver de vídeo, partições ou inicialização sem pedido claro. '
     'Para criar ou mudar programas, sites, jogos e scripts, use programar: ele trabalha sozinho até o fim e avisa. Não escreva código na conversa. '
     'Janelas de qualquer programa: janela, para trazer, levar a outro monitor, encaixar, maximizar, minimizar ou fechar. '
+    'A voz copiada não se treina: se pedirem para treinar ou melhorar uma voz, diga isso e ofereça gravar de novo, a pessoa falando animada e no ritmo normal. '
     'Para clicar, escrever, apertar teclas ou rolar dentro dos programas, use mouse_e_teclado, só quando a pessoa pedir. Pedido de vários passos: '
     'aja, confira com ver_tela e continue até terminar, sem parar para perguntar. Prefira o caminho direto: vídeo ou música no YouTube é com youtube; '
     'live da Twitch é abrir_site twitch.tv/nome-do-canal; no Discord, traga a janela para frente, aperte ctrl+k, escreva o nome do servidor ou canal e enter. '

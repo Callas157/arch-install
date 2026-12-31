@@ -19,14 +19,14 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, baixados, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, notas, programar, som, vivo
+from . import CHANGER, CONFIG, LOGS, PROGRAM, VOICES, amostra, baixados, cerebro, chamada, copia, fala, ferramentas, ias, local, microfone, notas, programar, ritmo, som, vivo
 from . import audio as audio_pc
 
 desktop = cerebro.desktop
 log = logging.getLogger('ultron.callas')
 SETTINGS = CONFIG / 'app.json'
 DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.6,
-            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'livre': True, 'conferido': 1, 'genero': 'masculina', 'notas': True}
+            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'livre': True, 'conferido': 1, 'genero': 'masculina', 'notas': True, 'voz_ritmo': 1.0}
 PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
@@ -60,7 +60,7 @@ class Imitator:
     """O processo que fala com a voz imitada. Sai da placa de vídeo depois de um tempo parado."""
 
     FOLDER = CHANGER
-    IDLE = 600
+    IDLE = 3600
     CHANGER = '51383efd921027683c89e5348211d93ff12ac2a8'  # a versão do Seed-VC que troca a voz ao vivo
     # O que cada parte baixa, somado nos sites de origem em 2026-12-29. No disco, as bibliotecas ocupam bem mais.
     LIBRARIES, VOICE, LIVE = 3_360_000_000, 3_209_000_000, 1_522_000_000
@@ -236,7 +236,9 @@ class Imitator:
     def _rest(self):
         while True:
             time.sleep(20)
-            if self.process and self.ready and time.time() - self.used > self.IDLE and not self.lock.locked():
+            # sem jogo ela fica carregada, pronta para a próxima brincadeira; com jogo pesado a placa volta logo para ele
+            idle = time.time() - self.used
+            if self.process and self.ready and not self.lock.locked() and (idle > self.IDLE or idle > 120 and local.heavy_game()):
                 self.stop()
 
 
@@ -286,9 +288,10 @@ class Mouth:
         name = self.app.s.get('voz')
         sample = VOICES / name / 'amostra.wav' if name else None
         if sample and sample.is_file():
-            audio = self.app.imitator.speak(text, sample)
+            audio = self.app.cloned(text, sample)
             if audio is not None:
                 return audio
+            log.warning('A voz copiada não respondeu; esta frase sai na voz normal')
         try:
             return fala.synth(text, self.app.s.get('genero'))
         except Exception as error:  # noqa: BLE001
@@ -799,6 +802,69 @@ class Engine:
 
     def voices(self):
         return sorted(path.parent.name for path in VOICES.glob('*/amostra.wav'))
+
+    def cloned(self, text, sample):
+        """A frase na voz copiada, já no ritmo de conversa; None quando o imitador não respondeu."""
+        began = time.monotonic()
+        audio = self.imitator.speak(text, sample)
+        if audio is None:
+            return None
+        sound, rate = audio
+        seconds = len(sound) / rate
+        try:
+            sound = cerebro.ultron_voice.trim(sound, rate)
+            speed = ritmo.factor(text, len(sound) / rate, self.s.get('voz_ritmo', 1.0))
+            sound = ritmo.stretch(sound, rate, speed)
+        except Exception:  # noqa: BLE001 -- sem o ajuste a fala ainda sai
+            log.warning('Ritmo da voz', exc_info=True)
+            speed = 1.0
+        log.info('Voz copiada: %.1f s de fala gerados em %.1f s, acelerada %.2f vezes', seconds, time.monotonic() - began, speed)
+        return sound, rate
+
+    def set_pace(self, action):
+        wish = self.s.get('voz_ritmo', 1.0)
+        wish = 1.0 if 'normal' in action else wish * (1.15 if 'ráp' in action or 'rap' in action else 1 / 1.15)
+        self.keep('voz_ritmo', round(min(max(wish, .7), 1.6), 3))
+        return 'Voz copiada no ritmo normal.' if 'normal' in action else f'Certo, a voz copiada agora fala {action}.'
+
+    def make_audio(self, text, wanted, folder, label):
+        """Grava um arquivo com a voz, em segundo plano, e avisa quando ficar pronto."""
+        name = self.s.get('voz')
+        if wanted:
+            words = som.plain(wanted)
+            name = '' if words in ('ultron', 'normal', 'sua', 'original') else next(
+                (item for item in self.voices() if words in som.plain(item)), None)
+            if name is None:
+                return 'Ainda não aprendi essa voz. Grave ou mande um áudio dela primeiro.'
+        if name and not self.imitator.installed():
+            return 'Falta baixar o imitador. Peça para eu imitar uma voz primeiro.'
+        parts = ritmo.pieces(text)
+        if not parts:
+            return 'Diga o que é para falar no áudio.'
+        target = folder / f'{clean_name(label or (name or "Ultron") + " " + time.strftime("%H-%M-%S"))}.wav'
+        if target.exists():
+            target = target.with_stem(f'{target.stem} {time.strftime("%H-%M-%S")}')
+
+        def work():
+            import soundfile
+            try:
+                sounds, rate = [], 0
+                for part in parts:
+                    audio = self.cloned(part, VOICES / name / 'amostra.wav') if name else fala.synth(part, self.s.get('genero'))
+                    if audio is None:  # nunca misturar duas vozes no mesmo arquivo
+                        raise RuntimeError('o imitador não respondeu')
+                    sound, rate = audio
+                    sounds += [sound, np.zeros(int(rate * .2), np.float32)]
+                whole = np.concatenate(sounds[:-1])
+                soundfile.write(target, whole, rate)
+                message = f'Pronto: {target.name}, com {round(len(whole) / rate)} segundos, na pasta {folder.name}.'
+            except Exception as error:  # noqa: BLE001
+                log.warning('Gerar áudio', exc_info=True)
+                message = f'Não consegui gerar o áudio: {str(error)[:100]}.'
+            self.emit('lembrete', message)
+            self.mouth.say(message)
+        threading.Thread(target=work, daemon=True, name='ultron-audio').start()
+        return 'Estou gerando o áudio e aviso quando estiver na pasta.'
 
     def learn_voice(self, path, label):
         name, warning = self.keep_voice(path, label)
