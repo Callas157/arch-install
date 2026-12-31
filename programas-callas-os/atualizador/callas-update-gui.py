@@ -652,11 +652,18 @@ def reboot_reason(before, after):
             'e pode ficar para depois.')
 
 def program_stamp():
-    """Identify the installed Central, to know whether an update replaced the one that is open."""
+    """Identify the installed Central, to know whether an update replaced the one that is open.
+
+    Only what the open window has loaded counts: an update of another program never restarts the Central."""
+    program = installed_program()
     try:
-        return hashlib.sha256(installed_program().read_bytes()).digest()
+        digest = hashlib.sha256(program.read_bytes())
     except OSError:
         return None
+    for name in ('callas-lugares.py', 'callas-bandeja.py'):
+        try: digest.update(program.with_name(name).read_bytes())
+        except OSError: pass
+    return digest.digest()
 
 def progress_state(text):
     """Only use real percentages; activities without totals remain animated."""
@@ -5760,7 +5767,7 @@ def version_before(record, folder):
 
 def release_notes(path=None):
     """What each version brought: {version: (date, [note])}, from the history sent with the Central."""
-    try: return read_notes((path or Path(__file__).resolve().with_name('CHANGELOG.md')).read_text(encoding='utf-8'))
+    try: return read_notes((path or installed_program().with_name('CHANGELOG.md')).read_text(encoding='utf-8'))
     except (OSError, UnicodeDecodeError): return {}
 
 
@@ -10046,7 +10053,7 @@ class Window(QWidget):
                 self.live.show_progress(self.progress)
             return
         migration_status = read_json_file(OS_RELEASE, {}).get('status') if self.action == 'callas' else None
-        if self.action == 'callas':
+        if self.action == 'callas' or (self.action == 'central' and code == 0):
             self.show_version()
             # An update that did not change the window does not reopen it, and the icon beside the clock has to know.
             tray = load_tray()
@@ -10069,8 +10076,12 @@ class Window(QWidget):
             if self.action in ('central', 'callas'):
                 self.show_published(None)
             if self.action == 'central':
-                self.status.setText('Central atualizada. Ela reabre sozinha na nova versão.')
-                QTimer.singleShot(0, self, self.reopen_updated)
+                if self.program_changed():
+                    self.status.setText('Central atualizada. Ela reabre sozinha na nova versão.')
+                    QTimer.singleShot(0, self, self.reopen_updated)
+                else:
+                    self.status.setText('Atualização concluída. A Central não precisou reiniciar.')
+                    self.refresh_programs()
             try: after = package_state()
             except (OSError, subprocess.SubprocessError, RuntimeError): after = None
             if self.action.startswith('graphics:'):
@@ -10206,7 +10217,7 @@ class Window(QWidget):
             command = tray.command()
             QProcess.startDetached(command[0], [*command[1:], '--atualizada', self.version_before, version])
             # Without a new window to open, whoever is here has already seen it.
-            if self.action == 'callas' and self.isActiveWindow() and not self.program_changed(): self.seen()
+            if self.isActiveWindow() and not self.program_changed(): self.seen()
         elif (code or self.attention) and self.published:  # Also one that ended well and is still incomplete.
             self.alone_failed = self.published, time.monotonic() + tray.RETRY
             announce_version(self.published, True)

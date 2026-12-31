@@ -192,6 +192,8 @@ if command -v gdbus >/dev/null; then
     gdbus emit --session --object-path /KIconLoader --signal org.kde.KIconLoader.iconChanged 0 >/dev/null 2>&1 || true
 fi
 register_version "$version"
+# Os programas próprios já instalados recebem a versão nova e reiniciam sozinhos, sem a Central.
+"$app/venv/bin/python" "$app/callas-extras.py" --programas || true
 printf 'Central Callas OS %s instalada para %s. Abra-a pelo menu do KDE Plasma.\n' "$version" "$distribution"
 printf 'Instalação por usuário: %s\n' "$app"
 printf 'Revisão instalada: %s\n' "$commit"

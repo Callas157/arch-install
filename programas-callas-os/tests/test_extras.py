@@ -45,6 +45,77 @@ class ExtrasCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
 
+class OwnProgramUpdateTests(ExtrasCase):
+    """An update of a program of the Central restarts that program only, and only if it was open."""
+
+    def update(self, *, installed='1.0', packaged='2.0', open_=True, sinks='', sound='', fails=False, closes=True):
+        events = []
+        state = {'open': open_}
+
+        def query(argv, **_):
+            if argv[0] == 'pgrep':
+                return sound if 'client-name' in argv[-1] else '1\n' if state['open'] else ''
+            if argv[0] == 'pactl':
+                return sinks
+            if argv[0] == 'systemd-run':
+                events.append('start')
+            if argv[-1] == '--sair' and closes:
+                events.append('close')
+                state['open'] = False
+            return ''
+
+        def install(_platform):
+            events.append('install')
+            if fails:
+                raise RuntimeError('sem internet')
+
+        package = self.home / 'pacote'
+        package.touch()
+        for name, value in (('query', query), ('host', lambda: ARCH), ('ULTRON_PACKAGE', package),
+                            ('PERIPHERALS_PACKAGE', self.home / 'nenhum'), ('ultron_version', lambda: installed),
+                            ('packaged_ultron', lambda: packaged), ('install_ultron', install)):
+            self.put(name, value)
+        with patch.dict(os.environ), patch.object(self.x.time, 'sleep'):
+            self.x.update_programs()
+        return events
+
+    def test_open_program_is_updated_and_opened_again(self):
+        self.assertEqual(self.update(), ['close', 'install', 'start'])
+
+    def test_closed_program_stays_closed(self):
+        self.assertEqual(self.update(open_=False), ['install'])
+
+    def test_nothing_happens_without_a_new_version_or_without_the_program(self):
+        self.assertEqual(self.update(packaged='1.0'), [])
+        self.assertEqual(self.update(installed=''), [])
+
+    def test_ultron_using_the_microphone_is_left_alone(self):
+        for name in ('ultron_call', 'ultron_fala'):
+            self.assertIn(f"'{name}'", (Path(__file__).resolve().parents[1] / 'ultron/app/callas_ultron/microfone.py').read_text(encoding='utf-8'))
+            self.assertEqual(self.update(sinks=f'7\t{name}\tPipeWire\n'), [])
+        self.assertEqual(self.update(sound='2\n'), [])
+        # A session that crashed leaves it behind.
+        self.assertEqual(self.update(sinks='7\tultron_call\tPipeWire\n', open_=False), ['install'])
+
+    def test_failed_update_opens_it_again_and_does_not_stop_the_rest(self):
+        self.assertEqual(self.update(fails=True), ['close', 'install', 'start'])
+
+    def test_ultron_programming_is_left_alone_until_it_ends(self):
+        projects = self.home / 'Ultron/Projetos'
+        self.put('ULTRON', projects.parent)
+        (projects / '.copias').mkdir(parents=True)
+        copy, result = projects / '.copias/site-1.tar.gz', projects / '.ultron.json'
+        copy.touch(); result.touch()
+        now = self.x.time.time()
+        for started, ended, events in ((now, now - 60, []), (now - 60, now, ['close', 'install', 'start']),
+                                       (now - 3600, now - 7200, ['close', 'install', 'start'])):
+            os.utime(copy, (started, started)); os.utime(result, (ended, ended))
+            self.assertEqual(self.update(), events)
+
+    def test_program_that_does_not_close_keeps_its_files(self):
+        self.assertEqual(self.update(closes=False), [])
+
+
 class CatalogTests(ExtrasCase):
     def names(self, platform, *, nvidia=False, cooler=False):
         with patch.object(self.x, 'NVIDIA', self.home if nvidia else self.home / 'x'), \

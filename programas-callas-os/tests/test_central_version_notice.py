@@ -187,6 +187,7 @@ class VersionNoticeTests(unittest.TestCase):
                         patch.dict(os.environ):
                     window = self.window(module)
                     opened(window)
+                    window.program = b'antes'  # the update changed the Central
                     before = window.current_place()
                     with patch.object(window, 'page_busy', return_value=False), \
                             patch.object(window, 'programs_busy', return_value=False):
@@ -336,6 +337,7 @@ esac
                 self.assertEqual(window.current_place(), place)
                 self.assertIs(window.pages.currentWidget(), window.home_page)
                 window.version_before = '3.50.0'
+                window.program = b'antes'  # the update changed the Central
                 module.installed_version.return_value = '3.52.0'
                 self.assertTrue(wait_for(lambda: window.relaunch, 5000))
                 self.assertEqual(json.loads(os.environ[module.REOPENED_AT]), place)
@@ -746,12 +748,37 @@ esac
                 patch.object(portable_gui, 'package_state', return_value=None), \
                 patch.object(window, 'refresh_programs'), \
                 patch.object(portable_gui.subprocess, 'Popen', wraps=subprocess.Popen) as popen:
+            window.program = b'antes'  # the update changed the Central
             window.start('central')
             self.assertNotIn('/usr/bin/sudo', popen.call_args.args[0])
             self.assertTrue(wait_for(lambda: window.process is None, 5000))
             self.assertTrue(wait_for(lambda: window.relaunch, 2000))
         self.assertFalse(window.notice.isVisible())
         self.assertFalse(window.isVisible())
+
+    def test_an_update_that_leaves_the_central_alone_does_not_reopen_it(self):
+        for module in (gui, portable_gui):
+            window = self.window(module)
+            with patch.object(module, 'action_command', return_value=[shutil.which('true')]), \
+                    patch.object(module, 'package_state', return_value=None), \
+                    patch.object(module, 'write_log', return_value=True), patch.object(window, 'refresh_programs'):
+                window.start('central')
+                self.assertTrue(wait_for(lambda: window.process is None, 5000))
+                QTest.qWait(200)
+            self.assertFalse(window.relaunch)
+            self.assertIn('não precisou reiniciar', window.status.text())
+
+    def test_only_the_files_of_the_central_count_as_a_new_central(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            for name in ('callas-update-gui.py', 'callas-bandeja.py', 'callas-lugares.py', 'callas-ultron.tar.gz'):
+                (folder / name).write_bytes(b'1')
+            with patch.object(gui, 'installed_program', return_value=folder / 'callas-update-gui.py'):
+                before = gui.program_stamp()
+                (folder / 'callas-ultron.tar.gz').write_bytes(b'2')
+                self.assertEqual(gui.program_stamp(), before)
+                (folder / 'callas-bandeja.py').write_bytes(b'2')
+                self.assertNotEqual(gui.program_stamp(), before)
 
     def test_reopening_waits_for_other_work_and_keeps_the_window_state(self):
         for module in (gui, portable_gui):

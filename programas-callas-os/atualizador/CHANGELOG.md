@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.45 — 2026-12-31
+
+- **A Central não fecha por causa de outro programa**: quando a novidade é só do Ultron ou do Callas Periféricos, a Central baixa, instala e reinicia só o programa, se ele estiver aberto; fechado, ele recebe a versão nova e continua fechado. Ela só reabre quando a mudança é nela.
+- **Ultron atualizado junto**: não precisa mais fechar e abrir para pegar a versão nova. Se ele estiver falando, na call, mudando a sua voz ou programando, nada é interrompido: ele se atualiza pelo botão **Atualizar e reabrir** ou quando for aberto de novo.
+
 ## 4.2.44 — 2026-12-31
 
 - **Ultron mexe só no som que você pedir**: pedir a voz dele em outra saída muda só a voz dele. Pedir para trocar o áudio sem dizer de qual programa faz ele perguntar. O som do computador inteiro só muda se você pedir todo o som.
