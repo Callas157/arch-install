@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.3.23 — 2026-12-31
+
+- **Uma pergunta e um sim**: o Ultron escreve no Discord, pergunta uma vez, e o seu "pode" aperta Enter na hora, sem esperar a inteligência responder.
+- **Sem repetir**: mensagem já enviada não é escrita nem perguntada de novo, e se o Enter falhar ele clica no campo e tenta outra vez.
+- **Teclado e mouse no Discord**: pedir para usar o teclado e apertar Enter não é mais recusado.
+- **Mais rápido no Discord**: a leitura do campo fica ligada durante o pedido inteiro e o texto não é apagado à toa.
+
 ## 4.3.22 — 2026-12-31
 
 - **Ultron lembra das conversas**: fica guardado no computador e continua lá depois de reiniciar o Ultron ou o PC; é só perguntar.

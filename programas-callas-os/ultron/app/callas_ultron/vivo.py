@@ -35,6 +35,7 @@ CALL_ME = 90   # segundos calado, com a conversa aberta, até ele chamar a pesso
 NUDGE = ('(Aviso do aplicativo, não é fala da pessoa: ela está calada há um tempo. Chame-a em uma frase bem curta, zoando como amigo, '
          'no seu jeito, do tipo "fala, caralho, cadê tu?", variando as palavras. Não ofereça ajuda.)')
 TAIL = 2       # segundos de silêncio enviados depois de uma fala; daí em diante o microfone só volta a ir quando ela falar
+YES_AFTER = .6  # silêncio depois do "pode" até a mensagem sair
 KEEP = 100     # o serviço derruba a ligação parada aos 120: até lá, o próximo chamado já a encontra aberta
 CONVERSATION = 'callas'
 
@@ -86,7 +87,7 @@ def setup(model, history=(), handle=None):
         'realtimeInputConfig': {'automaticActivityDetection': {'silenceDurationMs': 500, 'prefixPaddingMs': 200}},
         **({'proactivity': {'proactiveAudio': True}} if PROACTIVE['on'] else {}),
         'inputAudioTranscription': {}, 'outputAudioTranscription': {},
-        'contextWindowCompression': {'triggerTokens': '24000', 'slidingWindow': {'targetTokens': '12000'}},  # a cota é por minuto e conta a conversa inteira
+        'contextWindowCompression': {'triggerTokens': '16000', 'slidingWindow': {'targetTokens': '10000'}},  # a cota é por minuto e conta a conversa inteira
         'sessionResumption': {'handle': handle} if handle else {}}}
 
 
@@ -397,10 +398,15 @@ class Live:
                 aprender.record(brain.redact(heard), list(ferramentas.CALLS), brain.redact(said), bool(ferramentas.FAILED))
         ferramentas.CALLS.clear()
         ferramentas.FAILED.clear()
+        draft = brain._DRAFTS.get(CONVERSATION)
         if self.asked_now:
             self.asked_now = False
-        elif heard and cerebro.discord_draft(draft := brain._DRAFTS.get(CONVERSATION)) and cerebro.says_yes(draft, heard):
-            self.work.submit(lambda: self.app.mouth.say(self._confirm(heard)))  # a IA não chamou nada: o sim não se perde
+        elif self.sending:
+            pass  # o envio já está saindo
+        elif heard and self._ready(heard):
+            self._send_now(heard)  # a IA não chamou nada: o sim não se perde
+        elif heard and cerebro.discord_draft(draft):
+            draft['velho'] = True  # falou de outra coisa: agora só uma ordem de envio vale, e a mensagem não se perde
         elif heard and brain._DRAFTS.pop(CONVERSATION, None):  # respondeu outra coisa: um "beleza" de daqui a pouco não pode valer como sim
             self.app.emit('pergunta', '')
         if heard and not (said or self.acted or self.closing):  # preferiu não responder: não era com ele
@@ -455,36 +461,88 @@ class Live:
             return
         self._run(self._send({'toolResponse': {'functionResponses': [{'id': item.get('id'), 'name': name, 'response': {'result': result}}]}}))
 
+    def _ready(self, said):
+        """Há uma mensagem do Discord esperando, a pergunta já foi feita e a pessoa mandou enviar."""
+        draft = brain._DRAFTS.get(CONVERSATION)
+        return (not self.asked_now and not self.sending and cerebro.discord_draft(draft)
+                and time.time() - draft.get('ts', 0) <= brain.PENDING_SECONDS and cerebro.says_yes(draft, desktop._WAKE_PREFIX.sub('', said)))
+
+    def _send_now(self, heard):
+        """O sim envia direto, sem esperar a IA. Quem conta é a voz do Ultron, e a IA só fica sabendo que já foi."""
+        self.sending = True
+        if self.heard.strip() == heard and not self.given:
+            self.muted = True  # uma voz só, e sem perguntar de novo
+
+        def work():
+            try:
+                result = self._confirm(heard)
+            except Exception as error:  # noqa: BLE001
+                log.warning('Enviar no Discord', exc_info=True)
+                result = 'Não deu certo: ' + str(error)[:200]
+            finally:
+                self.sending = False
+            self.app.mouth.say(re.split(r' (?:Diga|Não pergunte|Não escreva)\b', result)[0], bool(self.app.call.mode))
+        self.work.submit(work)
+
     def _use(self, name, arguments, said):
         before = [str(entry['content'])[:500] for entry in self.app.history if entry['role'] == 'user'][-1:]
         ferramentas.ASKED[:] = [*before, said] if said else before
         ferramentas.FOLLOW.clear()
         draft = brain._DRAFTS.get(CONVERSATION)
-        if said and cerebro.discord_draft(draft) and cerebro.says_yes(draft, said):
+        if said and self._ready(said):
             return self._confirm(said)  # ela disse sim e a IA tentou escrever de novo: o que vale é enviar o que já está lá
         action = str((arguments or {}).get('acao') or '') if name == 'discord' else ''
-        if action in ('enviar', 'confirmar_pedido') and cerebro.discord_draft(draft):
+        if name == 'mouse_e_teclado' and cerebro.discord_draft(draft) and str((arguments or {}).get('teclas') or '').strip().lower() in ('enter', 'return'):
+            action = 'enviar'  # "aperta Enter" com a mensagem escrita é o mesmo pedido
+        if action in ('enviar', 'confirmar_pedido') and (cerebro.discord_draft(draft) or self._told()):
             return self._confirm(said)
         if name in ferramentas.SOUND and not said:
             return 'Não ouvi direito o pedido. Peça para a pessoa repetir.'
-        if name != 'ver_tela' and action not in ('enviar', 'confirmar_pedido', 'ler rascunho', 'ler mensagens'):  # só olhar não desfaz a pergunta que espera um sim
+        if cerebro.discord_draft(draft) and name != 'discord':
+            pass  # volume, música ou uma pergunta no meio não desfazem a mensagem que espera
+        elif name != 'ver_tela' and action not in ('enviar', 'confirmar_pedido', 'ler rascunho', 'ler mensagens'):  # só olhar não desfaz a pergunta que espera um sim
             brain._DRAFTS.pop(CONVERSATION, None)
         result = brain._run_tool(CONVERSATION, name, arguments, said)
-        if draft := brain._DRAFTS.get(CONVERSATION):
+        if (new := brain._DRAFTS.get(CONVERSATION)) and new is not draft:
+            draft = new
             question, self.asked_now = brain._announce(draft), True
+            self.done = ('', 0.0)
             self.app.emit('lembrete', question)  # um comando ou uma mudança se lê na tela
             self.app.emit('pergunta', draft.get('action', ''))
+            if draft.get('action') == 'controle' and cerebro.discord_draft(draft):
+                odd = question.partition('.')[2].strip() if re.search(r'Não consegui ler|No campo ficou', question) else ''
+                return ('PRECISA DE UM SIM. O texto está escrito no Discord, à vista da pessoa, e ainda não foi enviado. Não leia a mensagem em voz alta. '
+                        f'Diga só uma vez, bem curto: "Escrevi, dá uma olhada. Posso enviar?" {odd}'.strip())
             return 'PRECISA DE UM SIM. Ainda não foi feito. Pergunte com as suas palavras, sem ler código: ' + question
         return str(brain._FINAL.pop(CONVERSATION, result))[:8000]
+
+    def _told(self):
+        """O sim já valeu há pouco: a IA pede a confirmação de novo porque não viu."""
+        result, at = self.done
+        return f'{result} Isto JÁ ESTÁ RESOLVIDO. Não pergunte nem fale mais dessa mensagem.' if result and time.monotonic() - at < 60 else ''
 
     def _confirm(self, said):
         """Quem decide são as palavras da pessoa, não a interpretação da IA."""
         draft = brain._DRAFTS.get(CONVERSATION)
         if not draft or time.time() - draft.get('ts', 0) > brain.PENDING_SECONDS:
-            return 'Não há nada esperando confirmação.'
+            return self._told() or 'Não há nada esperando confirmação.'
+        message = cerebro.discord_draft(draft)
+        if message and self.asked_now:
+            return 'A pessoa ainda não respondeu. Pergunte uma vez se pode enviar e espere.'
+        if message and draft['action'] == 'controle' and not draft.get('velho') and said.strip() and not cerebro.refuses(said):
+            said = 'sim'  # a IA ouviu um sim logo depois da pergunta, e nas palavras não há recusa
         ferramentas.FOLLOW.clear()
         done = brain._approved(CONVERSATION, draft, said)
         log.info('Confirmação de %s: %s', draft.get('action'), 'sem um sim claro' if done is None else 'feita')
+        if done is None and message:
+            draft['velho'] = True
+            return ('A pessoa pediu outra coisa, não o envio. A mensagem segue no campo, sem enviar. Faça o que ela pediu agora. '
+                    'NÃO pergunte de novo se pode enviar: quando ela quiser, ela manda.')
+        if message and ferramentas.NOT_SENT in done:
+            draft.update(velho=True, ts=time.time())  # não saiu: quando ela mandar de novo, tenta de novo sem reescrever
+            return done
+        if message:
+            self.done = (done, time.monotonic())
         if done is None:
             return 'A pessoa não disse um sim claro. Nada foi feito. Pergunte de novo, pedindo um sim ou um não.'
         brain._DRAFTS.pop(CONVERSATION, None)
@@ -494,7 +552,8 @@ class Live:
 
     # --- a conversa --------------------------------------------------------------------
 
-    busy = answered_once = asked_now = False
+    busy = answered_once = asked_now = sending = False
+    done = ('', 0.0)  # o que deu a última confirmação do Discord, e quando
     lost = ''
     heard_at = finished = last = 0.0
     tokens = 0
@@ -555,6 +614,8 @@ class Live:
                     quiet += chunk
                     noise = noise if deaf else noise * .98 + level * .02
                 piece = np.zeros(len(piece), np.int16) if deaf else piece.astype(np.int16)
+                if quiet > YES_AFTER and self.heard.strip() and now - self.heard_at > .25 and not self.busy and self._ready(self.heard.strip()):
+                    self._send_now(self.heard.strip())
                 if self.closing:
                     pass
                 elif quiet < TAIL or speaking or self.answering or self.busy or not self.answered_once:
@@ -575,7 +636,7 @@ class Live:
                 if speaking or self.busy or self.answering:
                     self.finished = now
                 elif (not called and not in_call and self.answered_once and not self.closing and self.socket
-                      and now - max(self.voiced, self.finished) > CALL_ME):
+                      and now - max(self.voiced, self.finished) > CALL_ME and not brain._DRAFTS.get(CONVERSATION)):  # com uma pergunta no ar, chamar seria perguntar de novo
                     called = True
                     self._run(self._send({'realtimeInput': {'text': NUDGE}}))
                 if self.closing and not speaking and (not self.answering or now - self.finished > 6):

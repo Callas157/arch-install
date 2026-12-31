@@ -1546,7 +1546,7 @@ class DiscordTests(unittest.TestCase):
 
     def test_saying_it_was_sent_without_sending_is_corrected(self):
         from callas_ultron import ferramentas, vivo
-        with patch.object(ferramentas, 'CALLS', [('discord', {})]), patch.object(ferramentas, 'SENT', {'at': float('-inf')}):
+        with patch.object(ferramentas, 'CALLS', [('discord', {})]), patch.dict(ferramentas.SENT, at=float('-inf')):
             self.assertTrue(vivo.false_claim('Pronto, mandei a mensagem.'))
             self.assertFalse(vivo.false_claim('Ainda não mandei.'))
             ferramentas.SENT['at'] = time.monotonic()
@@ -1597,6 +1597,98 @@ class DiscordTests(unittest.TestCase):
             self.assertIn('fala 299', arquivo.search('')[-1])
         self.assertTrue(cerebro.says_yes({'args': {}}, 'Aperta enter'))
 
+    def conversation(self):
+        """A conversa ao vivo por cima do Discord de mentira: as falas dele entram, e as chamadas são as que a IA fez de verdade."""
+        ferramentas, state = self.fake_discord()
+        from callas_ultron import navegar, vivo
+        brain, spoken = vivo.brain, []
+        app = SimpleNamespace(history=[], mouth=SimpleNamespace(say=lambda text, *_: spoken.append(text), hush=lambda: None, busy=False, started=0),
+                              call=SimpleNamespace(mode='', told=0), emit=lambda *_: None, learn_about=lambda *_: None)
+        live = vivo.Live(app)
+        live.talking = True
+        live.work = SimpleNamespace(submit=lambda work, *a: work(*a))
+        for change in (patch.object(navegar, 'go', lambda *a: ('Já estou na conversa com Zé.', True)), patch.object(navegar, 'title', lambda: '@Zé - Discord'),
+                       patch.object(navegar, 'watch', lambda *a: None), patch.object(brain, 'log_action', lambda *a: None),
+                       patch.object(vivo.aprender, 'record', lambda *a: None), patch.object(ferramentas, 'app', app)):
+            change.start()
+            self.addCleanup(change.stop)
+        self.addCleanup(brain._DRAFTS.clear)
+
+        def turn(heard, *calls, answer=''):
+            live.heard = heard
+            results = []
+            for name, arguments in calls:
+                live.acted = True
+                results.append(live._confirm(heard) if name == 'confirmar_pedido' else live._use(name, arguments, heard))
+            live.said = answer
+            live._finish()
+            return results
+        return live, state, spoken, turn
+
+    WRITE = ('discord', {'acao': 'pessoa', 'nome': 'Zé', 'texto': 'bora jogar'})
+
+    def test_he_says_yes_once_and_the_message_goes_out_once(self):
+        for said, calls in (('Pode', ()), ('Pode, agora tu pode.', (('confirmar_pedido', {}),)), ('Já falei que sim, porra', (('discord', {'acao': 'enviar'}),)),
+                            ('Pô de', (('confirmar_pedido', {}),)), ('Envia', (self.WRITE,)), ('Usa o meu teclado e aperta enter', (('mouse_e_teclado', {'acao': 'tecla', 'teclas': 'enter'}),)),
+                            ('Pode mandar', (self.WRITE, self.WRITE, ('confirmar_pedido', {})))):
+            with self.subTest(said):
+                live, state, spoken, turn = self.conversation()
+                self.assertIn('Posso enviar?', turn('Manda pro Zé: bora jogar', self.WRITE, answer='Escrevi, dá uma olhada. Posso enviar?')[0])
+                self.assertEqual(('bora jogar', ['oi errado']), (state['campo'], state['mensagens']))  # nada sai antes do sim
+                results = turn(said, *calls)
+                self.assertEqual(('', ['oi errado', 'bora jogar']), (state['campo'], state['mensagens']))
+                self.assertFalse([text for text in results if 'PRECISA' in text or 'Pergunte' in text], results)
+                late = turn('beleza', self.WRITE, ('confirmar_pedido', {}))  # a IA insiste: não reescreve nem pergunta
+                self.assertEqual(('', 2), (state['campo'], len(state['mensagens'])), late)
+                self.assertFalse([text for text in late if 'PRECISA' in text], late)
+
+    def test_what_is_not_a_yes_does_not_send_and_the_message_waits(self):
+        live, state, spoken, turn = self.conversation()
+        turn('Manda pro Zé: bora jogar', self.WRITE, ('confirmar_pedido', {}))  # a IA não pode responder por ele
+        self.assertEqual(['oi errado'], state['mensagens'])
+        for said in ('Não, espera', 'Calma, muda o final'):
+            result = turn(said, ('confirmar_pedido', {}))[0]
+            self.assertNotIn('Pergunte de novo', result)
+        turn('Que horas são?')
+        turn('Beleza')  # depois de outro assunto, um "beleza" solto não envia
+        self.assertEqual(['oi errado'], state['mensagens'])
+        turn('Agora manda')
+        self.assertEqual(['oi errado', 'bora jogar'], state['mensagens'])
+
+    def test_enter_that_does_nothing_is_tried_again_and_told_without_a_loop(self):
+        live, state, spoken, turn = self.conversation()
+        turn('Manda pro Zé: bora jogar', self.WRITE)
+        tools = self.fake_module = __import__('callas_ultron.ferramentas', fromlist=['x'])
+        works, tries = tools.controle.press, []
+        with patch.object(tools.controle, 'press', lambda codes: tries.append(codes)), \
+                patch.object(tools.time, 'monotonic', iter(range(0, 9000, 1)).__next__):
+            result = turn('Pode', ('confirmar_pedido', {}))[0]
+        self.assertEqual(2, len(tries))
+        self.assertIn('NÃO foi enviada', result)
+        with patch.object(tools.controle, 'press', works):
+            turn('Manda de novo')
+            turn('Envia')
+        self.assertEqual(['oi errado', 'bora jogar'], state['mensagens'])
+
+    def test_the_unread_counter_is_not_another_conversation(self):
+        from callas_ultron import navegar
+        for seen in ('(3) @Zé - Discord', '• @Zé - Discord', '@Zé - Discord'):
+            self.assertEqual('@Zé - Discord', navegar.same_place(seen))
+
+    def test_two_readers_do_not_turn_the_reading_off_for_each_other(self):
+        from callas_ultron import navegar
+        switched = []
+        with patch.object(navegar.subprocess, 'run', lambda *a, **k: SimpleNamespace(stdout='{"data": false}')), \
+                patch.object(navegar, '_switch', switched.append), patch.dict(navegar._awake, users=0, ours=False, timer=None):
+            with navegar.awake():
+                with navegar.awake():
+                    pass
+                navegar._sleep_now()
+                self.assertEqual([True], switched)
+            navegar._awake['timer'].cancel()
+            navegar._sleep_now()
+        self.assertEqual([True, False], switched)
+
     def test_the_central_asks_before_anything_that_removes(self):
         from callas_ultron import ferramentas
         sent = []
@@ -1642,6 +1734,7 @@ class DiscordTests(unittest.TestCase):
                        patch.object(navegar, 'in_front', lambda: True), patch.object(navegar, 'click_on', lambda *a: ('campo', True)),
                        patch.object(ferramentas.controle, '_open', lambda: None), patch.object(ferramentas.controle, 'press', press),
                        patch.object(ferramentas, 'paste', paste), patch.object(ferramentas.time, 'sleep', lambda _: None),
+                       patch.object(ferramentas, 'DRAFT_FILE', Path(tempfile.mkdtemp(), 'rascunho.txt')), patch.dict(ferramentas.SENT, at=float('-inf'), texto=''),
                        patch.dict(ferramentas.DRAFT, texto='')):
             change.start()
             self.addCleanup(change.stop)

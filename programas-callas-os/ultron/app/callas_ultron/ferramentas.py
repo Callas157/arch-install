@@ -80,7 +80,7 @@ TOOLS = [
          {'acao': choice('clicar', 'clicar duas vezes', 'botão direito', 'escrever', 'tecla', 'rolar para baixo', 'rolar para cima'),
           'alvo': 'string', 'texto': 'string', 'teclas': 'string', 'monitor': 'integer'}, ['acao']),
     tool('discord', 'Anda pelo Discord da pessoa pelo NOME, quando ela pede: ir a um servidor, abrir um chat de texto, entrar em uma call (canal de voz), '
-         'abrir a conversa com alguém, sair da call, listar os servidores, as calls ou os chats, ou escrever uma mensagem (ela confirma antes de enviar). É o certo para tudo '
+         'abrir a conversa com alguém, sair da call, listar os servidores, as calls ou os chats, ou escrever uma mensagem (ela confirma antes de enviar). Usa o teclado e o mouse da pessoa. O Discord não bloqueia nada: se algo falhar, diga o motivo que a ferramenta deu, sem inventar outro. É o certo para tudo '
          'do Discord; não use mouse_e_teclado para isso. nome: do servidor, canal ou pessoa. servidor: quando ela disser em qual servidor está o chat ou a '
          'call. Em nome e servidor mande só o nome, curto, como está escrito ("Callzinha", "Call SUB", "Casa do Neto"), sem "primeira" nem "de 10 pessoas". '
          'texto: a mensagem a enviar no chat ou para a pessoa. ler mensagens: lê a conversa privada (nome: com quem; vazio é a que está aberta); para responder, acao pessoa com texto. Texto ainda não enviado que ela quer mudar: acao pessoa com o texto novo inteiro (o rascunho é trocado) '
@@ -662,7 +662,32 @@ def set_draft(text):
         DRAFT_FILE.write_text(text, encoding='utf-8')
     except OSError:
         pass
-SENT = {'at': float('-inf')}  # quando uma mensagem saiu de verdade
+
+
+SENT = {'at': float('-inf'), 'texto': ''}  # quando uma mensagem saiu de verdade, e qual
+NOT_SENT = ' NÃO foi enviada; o texto continua no campo. Diga só isso, em uma frase. Não escreva de novo.'
+
+
+def just_sent(message, seconds=120):
+    return time.monotonic() - SENT['at'] < seconds and _same(SENT.get('texto'), message)
+
+
+def press_send(text):
+    """Enter no campo do Discord, conferindo que o texto saiu. Se o cursor não estava no campo, clica nele e tenta mais uma vez.
+    True: saiu. None: apertou e não deu para conferir. False: o texto continua lá."""
+    for turn in range(2):
+        if turn:
+            navegar.click_on('campo', 'campo da mensagem', lambda: False)
+        controle.press(controle.combo('enter'))
+        limit = time.monotonic() + 2.5
+        while time.monotonic() < limit:
+            time.sleep(.15)
+            there = navegar.written()
+            if there is None:
+                return None  # sem ler, um segundo Enter seria no escuro
+            if not _same(there, text):
+                return True
+    return False
 
 
 def send_draft(asked):
@@ -702,7 +727,13 @@ def write_draft(message, stopped):
         return {}, ' Não consegui ler o campo para conferir: olhe antes de dizer sim.'
     if there and not _same(there, DRAFT['texto']) and not _same(there, message):
         raise RuntimeError(f'Já há um texto não enviado no campo: "{there[:200]}". Não mexi. Pergunte se é para apagar (acao apagar rascunho).')
-    empty_composer(stopped)
+    if there and _same(there, message):  # já está escrito: não apaga para escrever igual
+        set_draft(there)
+        return {'texto': there}, ''
+    if there:
+        empty_composer(stopped)
+    else:
+        navegar.click_on('campo', 'campo da mensagem', stopped)
     paste(message)
     got = navegar.written()
     if not got:
@@ -813,6 +844,14 @@ def read_messages(name, stopped, asked):
 
 
 def use_discord(arguments):
+    try:
+        with navegar.awake():  # uma vez só para o pedido inteiro
+            return _use_discord(arguments)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return _use_discord(arguments)
+
+
+def _use_discord(arguments):
     action = str(arguments.get('acao') or '').strip()
     name, server, message = (str(arguments.get(key) or '').strip() for key in ('nome', 'servidor', 'texto'))
     asked = ASKED[-1] if ASKED else ''
@@ -824,6 +863,8 @@ def use_discord(arguments):
         message = other
     if action == 'confirmar_pedido':
         action = 'enviar'
+    if action in ('pessoa', 'chat') and message and just_sent(message) and not re.search(r'de novo|outra vez|novamente|repet|mais uma', asked, re.I):
+        return 'Essa mensagem JÁ FOI ENVIADA agora há pouco. Não escrevi de novo. Não pergunte mais sobre ela.'
     stopped = lambda: bool(asked) and _count['stopped'] == asked  # noqa: E731
     open_app = lambda: run('abrir_programa', {'nome': 'Discord'}, asked)  # noqa: E731
     try:
@@ -893,6 +934,18 @@ def use_discord(arguments):
         return str(error)
 
 
+def write_here(message):
+    """Escreve na conversa que já está aberta no Discord."""
+    try:
+        controle._open()
+        written, note = write_draft(message, lambda: False)
+    except RuntimeError as error:
+        return str(error)
+    where = navegar.title()
+    return confirm(f'Escrevi "{message}" em {where}.{note} Posso enviar?', 'controle',
+                   {'acao': 'tecla', 'teclas': 'enter', 'janela': 'discord', 'titulo': where, **written})
+
+
 def _discord_in_front():
     try:
         return navegar.in_front()
@@ -925,33 +978,42 @@ def use_controls(arguments, approved=False):
             except RuntimeError:
                 pass
         if not approved or not navegar.in_front() or navegar.title() != arguments.get('titulo'):
-            return 'O Discord mudou de tela ou saiu da frente, então não enviei. A mensagem ficou escrita lá.'
-        if 'texto' in arguments and not _same(navegar.written(), arguments['texto']):
-            return 'O que está no campo não é mais o que você confirmou, então não enviei.'
-    elif action in ('escrever', 'tecla') and _discord_in_front():
-        return 'No Discord eu só escrevo e envio pela ferramenta discord, que confere o chat e pede o sim. Não apertei nada.'
+            return 'A conversa aberta no Discord não é mais a da pergunta.' + NOT_SENT
+        there = navegar.written() if 'texto' in arguments else None
+        if there is not None and not _same(there, arguments['texto']):  # None: não deu para ler, mas a conversa é a mesma
+            if not there and just_sent(arguments['texto']):
+                return 'A mensagem JÁ FOI ENVIADA. Não pergunte mais sobre ela.'
+            return ('O campo está vazio: a pessoa já enviou ou apagou o texto. Não pergunte mais sobre ela.' if not there else
+                    'O texto no campo mudou desde a pergunta. NÃO enviei. Diga só isso, em uma frase.')
+    elif action == 'escrever' and typed and _discord_in_front():
+        return write_here(typed)  # "usa o teclado": escreve na conversa aberta, com a mesma conferência
+    elif action == 'tecla' and keys == [controle.KEYS['enter']] and _discord_in_front():
+        return use_discord({'acao': 'enviar'})
     if action == 'tecla':
         if not keys:
             return 'Não conheço essa tecla.'
         sends = controle.KEYS['enter'] in keys or controle.KEYS['delete'] in keys
         if not approved and sends and (_RISK.search(asked) or keys == [controle.KEYS['shift'], controle.KEYS['delete']]):
             return confirm(f'Posso apertar {arguments["teclas"]}? Isso envia ou apaga de vez.', 'controle', arguments)
-        controle.press(keys)
-        if approved and arguments.get('janela') == 'discord':
-            SENT['at'] = time.monotonic()
-        if approved and arguments.get('janela') == 'discord' and 'texto' in arguments:
-            time.sleep(1)
-            if navegar.written():
-                return 'Apertei para enviar, mas o texto continua no campo. Confira no Discord.'
-            set_draft('')
+        if not (approved and arguments.get('janela') == 'discord'):
+            controle.press(keys)
+            return f'Apertei {arguments["teclas"]}.'
+        sent = press_send(arguments['texto']) if 'texto' in arguments else controle.press(keys)
+        if sent is False:
+            return 'Apertei Enter duas vezes e o Discord não enviou.' + NOT_SENT
+        SENT.update(at=time.monotonic(), texto=arguments.get('texto') or DRAFT['texto'])
+        set_draft('')
+        if sent is None:
+            return 'Apertei Enter para enviar, mas não consegui conferir. Diga para a pessoa olhar. Não pergunte de novo.'
+        if 'texto' in arguments:
             if arguments.get('resposta'):
                 said = navegar.read({'tipo': 'mensagens'}).get('mensagens') or []
                 if not any(item.get('resposta') and _same(item['texto'], arguments['texto']) for item in said[-4:]):
                     return 'Enviei, mas não consegui confirmar que saiu como resposta àquela mensagem. Confira no Discord.'
-        if approved and arguments.get('janela') == 'discord' and app and (person := navegar.private()):
+        if app and (person := navegar.private()):
             navegar.watch(person, lambda text: app.tell_later(f'{person} respondeu: {text}. Quer que eu responda?'))
-            return f'Enviei. Vou ficar de olho na resposta de {person} por {navegar.MINUTES} minutos, enquanto essa conversa estiver aberta.'
-        return f'Apertei {arguments["teclas"]}.'
+            return 'Enviei.'
+        return 'Enviei.'
     if action == 'escrever':
         if not typed:
             return 'Diga o que escrever.'

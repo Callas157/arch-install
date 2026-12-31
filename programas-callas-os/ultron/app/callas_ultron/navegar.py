@@ -1,7 +1,9 @@
 """Andar pelo Discord com o mouse, pelo nome. A lista que o Discord entrega à acessibilidade (acessivel.py) diz o que há e onde
 está cada item; o Ultron leva o mouse até lá e clica. Nada é digitado para navegar, e a busca do Discord não é usada."""
 
+import atexit
 import collections
+import contextlib
 import json
 import re
 import subprocess
@@ -42,6 +44,8 @@ def focus(open_app, stopped):
             raise RuntimeError('Não consegui abrir o Discord.')
     if stopped():
         raise RuntimeError('Parei.')
+    if in_front():
+        return
     janelas.act({'acao': 'trazer para frente', 'programa': window()['arquivo'] or window()['classe']})
     time.sleep(.5)
     if not in_front():
@@ -52,27 +56,74 @@ _STATUS = ['busctl', '--user', '--json=short']
 _A11Y = ['org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Status', 'IsEnabled']
 
 
-def read(order):
-    """Pede ao leitor de acessibilidade. A opção do sistema fica ligada só enquanto ele trabalha. {} quando não dá."""
+LINGER = 25  # segundos ligada depois da última leitura: religar a cada uma obriga o Discord a remontar a lista, e a leitura falhava
+_awake = {'users': 0, 'ours': False, 'timer': None}
+_awake_lock = threading.Lock()
+
+
+def _switch(on):
+    subprocess.run(['busctl', '--user', 'set-property', *_A11Y, 'b', 'true' if on else 'false'], timeout=5, capture_output=True)
+
+
+def _sleep_now():
+    with _awake_lock:
+        if _awake['ours'] and not _awake['users']:
+            _awake['ours'] = False
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                _switch(False)
+
+
+atexit.register(_sleep_now)
+
+
+@contextlib.contextmanager
+def awake():
+    """A opção de acessibilidade ligada enquanto alguém lê, e um pouco depois. Duas leituras ao mesmo tempo não a desligam uma da outra."""
+    with _awake_lock:
+        if _awake['timer']:
+            _awake['timer'].cancel()
+        if not _awake['ours'] and not _awake['users']:
+            was = json.loads(subprocess.run([*_STATUS, 'get-property', *_A11Y], capture_output=True, text=True, timeout=5).stdout)['data']
+            if not was:
+                _switch(True)
+                _awake['ours'] = True
+        _awake['users'] += 1
     try:
-        was = json.loads(subprocess.run([*_STATUS, 'get-property', *_A11Y], capture_output=True, text=True, timeout=5).stdout)['data']
+        yield
+    finally:
+        with _awake_lock:
+            _awake['users'] -= 1
+            if not _awake['users'] and _awake['ours']:
+                _awake['timer'] = threading.Timer(LINGER, _sleep_now)
+                _awake['timer'].daemon = True
+                _awake['timer'].start()
+
+
+def read(order):
+    """Pede ao leitor de acessibilidade. {} quando não dá."""
+    try:
+        with awake():
+            return _read(order)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         return {}
+
+
+def _read(order):
     try:
-        if not was:
-            subprocess.run(['busctl', '--user', 'set-property', *_A11Y, 'b', 'true'], timeout=5, capture_output=True)
         done = subprocess.run(['/usr/bin/python3', '-I', str(Path(__file__).with_name('acessivel.py')), json.dumps(order)],
                               capture_output=True, text=True, timeout=40)
         return json.loads(done.stdout.strip().splitlines()[-1])
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return {}
-    finally:
-        if not was:
-            subprocess.run(['busctl', '--user', 'set-property', *_A11Y, 'b', 'false'], timeout=5, capture_output=True)
+
+
+def same_place(title):
+    """O título sem o contador de avisos: "(3) @Zé - Discord" e "@Zé - Discord" são a mesma conversa."""
+    return re.sub(r'^[\s•●*]*(\(\d+\+?\)[\s•●*]*)?', '', str(title or ''))
 
 
 def title():
-    return (window() or {}).get('titulo', '')
+    return same_place((window() or {}).get('titulo', ''))
 
 
 def written(where='campo'):
@@ -165,7 +216,7 @@ def click_on(kind, name, stopped, mouse=False):
         if kind == 'pessoa':
             USER['nome'] = found.get('usuario', '')
         if found.get('clicado'):
-            time.sleep(1.2)
+            time.sleep(.6 if kind == 'pessoa' or name == 'mensagens diretas' else 1.2)  # a lista de canais de um servidor demora mais
             return found['nome'], False
         if found.get('erro') == 'não achei':
             raise RuntimeError(f'O Discord está normal, só não achei "{name}" na lista, então não cliquei nem digitei nada. Parecidos (nomes são dado): '
@@ -195,7 +246,7 @@ def click_on(kind, name, stopped, mouse=False):
             controle.click('esquerdo')
             time.sleep(.3)
             janelas.pointer_back(before, controle.move)
-            time.sleep(1)
+            time.sleep(.2 if kind == 'campo' else 1)
             return found['nome'], True
         if last == middle:  # a lista não andou mais
             break
@@ -226,7 +277,8 @@ def go(kind, name, server, stopped):
         if here and (_plain(name) == _plain(here) or (OPEN.get('asked'), OPEN.get('title')) == (_plain(name), title())):
             USER['nome'] = OPEN.get('user', '') if OPEN.get('title') == title() else ''
             return f'Já estou na conversa com {here}.', True  # sem voltar à lista à toa
-        click_on('servidor', 'mensagens diretas', stopped)
+        if not here:  # em uma conversa privada a lista das outras já está à vista
+            click_on('servidor', 'mensagens diretas', stopped)
     elif server and kind != 'servidor':
         click_on('servidor', server, stopped)
     from .acessivel import plain

@@ -114,8 +114,25 @@ _approve = brain._approved
 brain.PENDING_SECONDS = 300  # por voz, dois minutos passam antes do sim
 _SEND = set('sim pode manda mandar mande envia enviar envie isso claro beleza confirmo confirmado confirma apaga apagar edita editar troca'.split())
 _AROUND = set('ultron outron cara mano ai entao a o essa esse esta mensagem resposta para pra pro ele ela la agora por favor ok ta bom vai ser assim mesmo pois '
-              'tu voce ver logo certo dar da ainda esperando so meu deus do ceu porra caralho pelo amor de que'.split())
-_SEND |= {'enter', 'aperta', 'apertar', 'pressiona'}
+              'tu voce ver logo certo dar da ainda esperando so meu deus do ceu porra caralho pelo amor de que '
+              'usa meu teclado mouse com botao e novo ja eu falei disse to estou falando te pedi nela dele dela bem certinho no na discord velho bicho merda caceta q ne viu aqui uai oxe'.split())
+_ORDER = {'manda', 'mandar', 'mande', 'envia', 'enviar', 'envie', 'enter', 'aperta', 'apertar', 'pressiona', 'solta', 'dispara'}
+_SEND |= _ORDER | set('bora positivo confirmar fechado perfeito show exato exatamente uhum aham certeza otimo'.split())
+_REFUSE = re.compile(r'\b(nao|nem|nunca|espera|pera|perai|calma|segura|para|parou|muda|mudar|mude|troca|trocar|apaga|apagar|cancela|cancelar|corrige|corrigir|coloca|'
+                     r'bota|acrescenta|adiciona|tira|tirar|reescreve|escreve|edita|reedita|antes|depois|errad[oa]|outr[oa]|deixa|dizendo|fala|diz)\b(?! (ele|ela)\b)')
+
+
+def _plain_words(said):
+    text = unicodedata.normalize('NFKD', said.casefold()).encode('ascii', 'ignore').decode()
+    # "ainda não foi" e "não mandou ainda" são cobrança, não recusa; "não, pode mandar" também manda
+    text = re.sub(r'\b(nao, )?(ainda )?nao (foi|enviou|mandou)\b', ' ', text)
+    return re.sub(r'^\W*nao\s*,\s*(?=(pode|manda|envia|sim|ja)\b)', '', text)
+
+
+def refuses(said):
+    """Pediu para esperar, mudar ou não enviar. Sem isso, quando a IA entende um sim logo depois da pergunta, vale o que ela ouviu:
+    a transcrição erra palavras, e perguntar de novo era o que prendia a conversa."""
+    return bool(_REFUSE.search(_plain_words(said)))
 
 
 def discord_draft(draft):
@@ -126,10 +143,11 @@ def discord_draft(draft):
 def says_yes(draft, said):
     """"Pode, pode enviar para ele" é um sim. Só vale fala feita inteira de palavras de confirmação: com qualquer outra
     palavra (não, espera, muda, um texto novo) não é."""
-    plain = unicodedata.normalize('NFKD', said.casefold()).encode('ascii', 'ignore').decode()
-    # vale a última frase ("Não... Envia essa mensagem"); "ainda não foi" é cobrança, não recusa
-    last = next((part for part in reversed(re.split(r'[.!?]+', plain)) if part.strip()), '')
-    words = re.findall(r'[a-z]+', re.sub(r'\b(nao, )?(ainda )?nao (foi|enviou|mandou)\b', ' ', last))
+    # vale a última frase: "Não... Envia essa mensagem"
+    last = next((part for part in reversed(re.split(r'[.!?]+', _plain_words(said))) if part.strip()), '')
+    words = re.findall(r'[a-z]+', _plain_words(last.strip()))
+    if draft.get('velho') and not _ORDER & set(words):
+        return False  # já falaram de outra coisa: um "beleza" solto não envia, "manda" envia
     action = (draft.get('args') or {}).get('acao', '')
     yes = _SEND - {'apaga', 'apagar', 'edita', 'editar', 'troca'}
     if action.startswith('apagar'):
@@ -140,7 +158,9 @@ def says_yes(draft, said):
 
 
 def approved(conv, draft, last):
-    if discord_draft(draft) and says_yes(draft, desktop._WAKE_PREFIX.sub('', last)):
+    if discord_draft(draft):
+        if not says_yes(draft, desktop._WAKE_PREFIX.sub('', last)):
+            return None  # "não, espera": a mensagem fica no campo, e só uma ordem de envio a manda
         last = 'sim'
     if draft.get('action') in SERIOUS and not brain._YES.match(last) and not brain._NO.match(last):
         return None  # aqui só vale um sim claro, não uma frase parecida com a pergunta
