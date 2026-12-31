@@ -12,6 +12,8 @@ import importlib.util
 import io
 import tempfile
 import urllib
+import http.client
+import urllib.request
 import json
 import math
 import os
@@ -471,6 +473,7 @@ CENTRAL_FILES = ('programas-callas-os/atualizador/callas-update-gui.py',
                  'programas-callas-os/atualizador/CHANGELOG.md')
 CENTRAL_VERSION = 'programas-callas-os/atualizador/VERSION'
 CENTRAL_REPOSITORY = 'https://github.com/Callas157/arch-install.git'
+CENTRAL_RAW = 'https://raw.githubusercontent.com/Callas157/arch-install/{}/{}'
 RELEASE_HELPER = Path('/usr/local/libexec/callas-release')
 RELEASE_KEYRING = Path('/etc/callas-os/release-keyring.gpg')
 NEEDS_SYSTEM = 3
@@ -484,6 +487,36 @@ def system_files():
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
     return set(module.FILES)
+
+
+def download_central(commit, expected):
+    """{path: data} of the files, telling how much arrived and how fast; {} when this way does not work.
+
+    Each file has to be exactly the one of the commit that git already verified: expected is {path: blob id}."""
+    def ask(name, method):
+        return urllib.request.urlopen(urllib.request.Request(
+            CENTRAL_RAW.format(commit, name), method=method,
+            headers={'User-Agent': 'CallasOS-Updater', 'Accept-Encoding': 'identity'}), timeout=30)
+    try:
+        total = 0
+        for name in expected:
+            with ask(name, 'HEAD') as answer:
+                total += int(answer.headers['Content-Length'])
+        files, done, start = {}, 0, time.monotonic()
+        for name, blob in expected.items():
+            data = bytearray()
+            with ask(name, 'GET') as answer:
+                while part := answer.read(16384):
+                    data += part; done += len(part)
+                    if len(data) > 8 * 1024**2: return {}
+                    if os.environ.get('CALLAS_PROGRESS') == '1':
+                        speed = int(done / max(.2, time.monotonic() - start))
+                        print(f'CALLAS_DOWNLOAD {done} {total} {speed}', flush=True)
+            if hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest() != blob: return {}
+            files[name] = bytes(data)
+        return files
+    except (OSError, ValueError, TypeError, http.client.HTTPException):
+        return {}
 
 
 def update_central():
@@ -520,7 +553,12 @@ def update_central():
             print('A Central já está na versão mais nova.', flush=True)
             return 0
         print('==> Baixando a Central…', flush=True)
-        files = {Path(name).name: git('show', f'{commit}:{name}') for name in CENTRAL_FILES}
+        found = {}
+        if CENTRAL_REPOSITORY.startswith('https://github.com/'):
+            listed = git('ls-tree', '-z', commit, '--', *CENTRAL_FILES).decode().split('\0')
+            found = download_central(commit, {name: entry.split()[2] for entry, _, name in
+                                              (line.partition('\t') for line in listed if line)})
+        files = {Path(name).name: found[name] if name in found else git('show', f'{commit}:{name}') for name in CENTRAL_FILES}
     for name, data in files.items():
         if name.endswith('.py'):
             compile(data, name, 'exec')
@@ -554,26 +592,33 @@ def update_alone():
     lock = open(tray.UPDATE_LOCK, 'a')
     try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError: return tray.BUSY
-    if tray.held(tray.WINDOW_LOCK) or not tray.automatic() or tray.paused_until() or unfinished_update():
+    if (tray.held(tray.WINDOW_LOCK) or not tray.automatic() or tray.paused_until()
+            or tray.held(tray.SYSTEM_LOCK)):
         return tray.BUSY
-    before, action = installed_version(), 'central'
+    # One that stopped halfway, by a shutdown for example, is resumed by the complete update.
+    resuming = unfinished_update()
+    before, action = installed_version(), 'callas' if resuming else 'central'
     environment = {**os.environ, 'PYTHONUNBUFFERED': '1', 'TERM': 'dumb'}
 
     def run(command):
         return subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, check=False)
-    result = run(action_command(action))
-    if result.returncode == NEEDS_SYSTEM and not PORTABLE:
-        action = 'callas'
-        result = run(['/usr/bin/sudo', '-n', '--', *action_command(action)])
+    system = lambda: run(['/usr/bin/sudo', '-n', '--', *action_command('callas')])
+    result = system() if resuming else run(action_command(action))
+    if action == 'central' and result.returncode == NEEDS_SYSTEM and not PORTABLE:
+        action, result = 'callas', system()
     code, after = result.returncode, installed_version()
-    if code == 0 and not newer_version(after, before):
-        code = 1 if unfinished_update() else tray.BUSY  # The published one was already here.
+    if code == 0 and unfinished_update():
+        code = 1
+    elif code == 0 and not resuming and not newer_version(after, before):
+        code = tray.BUSY  # The published one was already here.
     if action == 'central' and code != tray.BUSY:  # Callas OS Update leaves its own record.
         summary = 'Central atualizada sozinha, em segundo plano.' if code == 0 else 'A atualização automática não terminou.'
         write_log(operation_record(OPERATIONS[action][0], code, summary, before=before)
                   + result.stdout.decode(errors='replace'), 'Central' if PORTABLE else 'Callas OS Update')
-    if code == 0:
+    if code == 0 and not newer_version(after, before):
+        tray.tell_window('updated')  # Resumed, and already in the version of before: there is nothing new to tell.
+    elif code == 0:
         tray.mark_updated(before, after)
         # A window opened meanwhile is still the old one, and so is the icon.
         tray.tell_window('updated')
@@ -637,10 +682,13 @@ def amount(number, unit):
 
 
 def size_label(value):
-    return f'{value / 1e9:.1f} GB'.replace('.', ',') if value >= 999.5e6 else f'{value / 1e6:.0f} MB'
+    if value >= 999.5e6: return f'{value / 1e9:.1f} GB'.replace('.', ',')
+    if 0 < value < 999.5e3: return f'{value / 1e3:.0f} KB'
+    return f'{value / 1e6:.1f} MB'.replace('.', ',') if 0 < value < 9.95e6 else f'{value / 1e6:.0f} MB'
 
 
 def speed_label(value):
+    if 0 < value < 99.5e3: return f'{value / 1e3:.0f} KB/s'
     return f'{value / 1e6:.0f} MB/s' if value >= 9.95e6 else f'{value / 1e6:.1f} MB/s'.replace('.', ',')
 
 
@@ -670,6 +718,16 @@ DOWNLOAD_SIZE = re.compile(rf'(?:Total Download Size|Tamanho total (?:de|do) dow
 PACKAGE_STEP = re.compile(r'\(\s*(\d+)/(\d+)\)\s')
 
 
+# What the two updates of the Central print, in the order they print it, and how far each line is from the start.
+CENTRAL_STEPS = ((r'Verificando (?:o que mudou|a versão publicada)', 3), (r'Baixando a Central', 10),
+                 (r'Central Callas OS \S+ instalada para', 97))
+CALLAS_STEPS = ((r'Completando arquivos', 8), (r'Verificando etapas alteradas', 12),
+                *((rf'(?:Etapa|etapa alterada:) {phase}\b', value) for phase, value in (
+                    ('appearance', 16), ('storage', 22), ('security', 28), ('apps', 46), ('desktop', 58), ('tools', 62),
+                    ('boot', 68), ('flatpaks', 76), ('browser', 82), ('session', 88))),
+                (r'Verificação de kernel/boot:', 92), (r'Configurações atualizadas:', 97))
+
+
 class Progress:
     """How far an operation is, from what the program prints and, when it says nothing, from the network."""
     POINTS = 60  # One reading per second in the small graph.
@@ -681,7 +739,29 @@ class Progress:
         self.told = -10.0  # When the program itself last said the speed.
         self.network = self.moment = None
         self.package_line = ''
+        self.steps = ()  # Set for an update of the Central: then the percent is of the whole update.
+        self.floor, self.ceiling, self.kept, self.received = 0, 100, 0, 0
         self.next_stage()
+
+    def follow_steps(self, steps, start=0):
+        self.steps, self.floor, self.kept, self.percent = steps, start, start, start
+        self.ceiling = self.step_after(start)
+        self.downloading = True
+
+    def step_after(self, value):
+        return min((step for _pattern, step in self.steps if step > value), default=100)
+
+    def whole(self):
+        """Put the percent of the step inside the percent of the update, which never goes back."""
+        target = self.floor
+        if self.percent is not None and self.percent != self.kept:
+            target += max(0, self.ceiling - 1 - self.floor) * self.percent // 100
+        self.kept = self.percent = max(self.kept, target)
+
+    def complete(self):
+        self.kept = self.percent = 100
+        self.speed = 0
+        if self.total: self.done = self.total
 
     def next_stage(self):
         self.percent, self.done, self.total, self.about = None, 0, 0, False
@@ -693,6 +773,15 @@ class Progress:
 
     def line(self, text):
         """True for what only moves a bar, which the saved text does not need."""
+        moving = self.read_line(text)
+        if self.steps:
+            for pattern, value in self.steps:
+                if value > self.floor and re.search(pattern, text):
+                    self.floor, self.ceiling, self.percent = value, self.step_after(value), None
+            self.whole()
+        return moving
+
+    def read_line(self, text):
         found = DOWNLOAD_TOLD.match(text)
         if found:
             self.done, self.total, speed = map(int, found.groups())
@@ -771,13 +860,18 @@ class Progress:
         if self.moment is not None:
             arrived = max(0, received - self.network)
             if now - self.told > 3:
-                self.speed = arrived / (now - self.moment) if self.downloading else 0
+                self.speed = arrived / (now - self.moment) if self.downloading or self.steps else 0
                 if self.speed < 1e5: self.speed = 0  # What any idle computer receives.
+                if self.speed and self.steps: self.received += arrived
                 self.peak = max(self.peak, self.speed)
                 if self.about and self.total and not self.parts:
                     self.done = min(self.total * .99, self.done + arrived)
                     self.percent = int(self.done * 100 / self.total)
             self.speeds = [*self.speeds, self.speed][-self.POINTS:]
+            if self.steps:
+                self.whole()
+                # A step that says nothing still moves, without reaching the next one.
+                if self.percent < self.ceiling - 1: self.kept = self.percent = self.percent + 1
         self.moment, self.network = now, received
 
     @property
@@ -5558,19 +5652,21 @@ class DownloadPanel(QWidget):
         super().resizeEvent(event)
         self.layout().setSpacing(26 if self.width() >= 560 else 14)
 
-    def show_progress(self, progress):
+    def show_progress(self, progress, percent=None):
+        percent = progress.percent if percent is None else percent
         left = progress.remaining()
         peak = f' · máx. {speed_label(progress.peak)}' if progress.peak and self.width() >= 560 else ''
         for name, title, value in (
                 ('speed', ('Internet do PC' if progress.whole_network else 'Velocidade') + peak, speed_label(progress.speed) if progress.downloading or progress.speed else ''),
-                ('done', 'Baixado', f"{size_label(progress.done)} de {'até ' if progress.parts else ''}{size_label(progress.total)}" if progress.total else ''),
+                ('done', 'Baixado' if progress.total else 'Baixado pelo PC', f"{size_label(progress.done)} de {'até ' if progress.parts else ''}{size_label(progress.total)}" if progress.total else
+                                    size_label(progress.received) if progress.received else ''),
                 ('left', 'Falta', time_label(left) if left and progress.speed else '')):
             for label, text in zip(self.facts[name], (title, value)):
                 label.setText(text); label.setVisible(bool(value))
-        self.percent.setText(f'{progress.percent}%'); self.percent.setVisible(progress.percent is not None)
+        self.percent.setText(f'{percent}%'); self.percent.setVisible(percent is not None)
         self.graph.show_speeds(progress.speeds)
         self.graph.setVisible(any(progress.speeds) and progress.downloading and self.width() >= 560)
-        self.setVisible(progress.percent is not None or progress.speed > 0)
+        self.setVisible(percent is not None or progress.speed > 0)
 
 
 STATE_COLORS = {'running': '#91e3ff', 'new': '#57cff4', 'done': '#7fe0b5', 'failed': '#ff9dac', 'cancelled': '#aeb8c2'}
@@ -6209,6 +6305,8 @@ class OperationView(QWidget):
         self.bar.setRange(0, 100)
         self.bar.hide()
         layout.addWidget(self.bar)
+        self.counted = self.counting_to = 0
+        self.counter = QTimer(self); self.counter.setInterval(10); self.counter.timeout.connect(self.count_percent)
         self.download = DownloadPanel()
         layout.addWidget(self.download)
         self.headline = QLabel('', objectName='noteLead')
@@ -6279,11 +6377,27 @@ class OperationView(QWidget):
         footer.addWidget(self.cancel_button)
         layout.addLayout(footer)
 
+    def count_percent(self):
+        """One by one up to where the update is."""
+        if self.counted >= self.counting_to:
+            self.counter.stop(); return
+        self.counted += 1
+        self.bar.setValue(self.counted)
+        self.download.percent.setText(f'{self.counted}%')
+
     def show_progress(self, progress):
         """While it runs; None when it is over."""
         self.bar.setVisible(progress is not None)
         if progress is None:
-            self.download.hide(); return
+            self.counter.stop(); self.download.hide(); return
+        if progress.steps:
+            self.counting_to = progress.percent
+            self.counted = min(self.counted, self.counting_to)
+            self.bar.setRange(0, 100); self.bar.setValue(self.counted)
+            self.download.show_progress(progress, self.counted)
+            if self.counted < self.counting_to and not self.counter.isActive(): self.counter.start()
+            return
+        self.counter.stop()
         self.bar.setRange(0, 0 if progress.percent is None else 100)
         if progress.percent is not None: self.bar.setValue(progress.percent)
         self.download.show_progress(progress)
@@ -6346,26 +6460,25 @@ class OperationView(QWidget):
         QTimer.singleShot(2000, self.copy_button, lambda: self.copy_button.setText('Copiar'))
 
 
-class NewsView(OperationView):
-    """What a new version brings, read before installing it. Nothing begins until the button is clicked."""
+class UpdateControls(QWidget):
+    """Above the card of the history: update now, and the switch that does it alone. Both act on the click."""
     def __init__(self):
         super().__init__()
-        card = QFrame(objectName='noteCard')
-        row = QHBoxLayout(card); row.setContentsMargins(16, 12, 16, 12); row.setSpacing(16)
+        row = QHBoxLayout(self); row.setContentsMargins(20, 14, 20, 0); row.setSpacing(10)
+        self.install = QPushButton('Atualizar', objectName='primary')
+        self.install.setStyleSheet('padding: 7px 16px;')
+        row.addWidget(self.install)
+        row.addSpacing(8)
         self.automatic = Switch('Atualizar automaticamente')
-        self.automatic_cell = OptionCell('Atualizar sozinha', self.automatic, AUTOMATIC_TEXT, AUTOMATIC_TEXT)
-        self.automatic_cell.setToolTip(AUTOMATIC_TEXT)
-        row.addWidget(self.automatic_cell, 1)
-        self.install = QPushButton('Atualizar agora', objectName='primary')
-        self.install.setStyleSheet('padding: 9px 20px;')
-        row.addWidget(self.install, alignment=Qt.AlignVCenter)
-        self.layout().addWidget(card)
+        self.about = QLabel('Automático', objectName='optionTitle')
+        for widget in (self.automatic, self.about):
+            widget.setToolTip(AUTOMATIC_TEXT)
+            row.addWidget(widget)
+        row.addStretch()
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        # In a small window, the room belongs to the news; the explanation stays in the tip and in Configurações.
-        self.automatic_cell.about.setVisible(self.width() >= 720)
 
+class NewsView(OperationView):
+    """What a new version brings, read before installing it. Nothing begins before a click or the automatic choice."""
     def tell(self, text):
         """While the list is not here."""
         self.show_sections('', [])
@@ -7411,6 +7524,8 @@ class SettingsPage(HelperPage):
                 start_tray(self.tray)
             else:
                 self.tray.stop()
+            begin = getattr(self.window(), 'begin_automatic', None)
+            if choice == 'set_automatic' and on and begin: begin()
         self.show_choices()
 
 
@@ -8870,10 +8985,14 @@ class Window(QWidget):
         card = QFrame(objectName='card')
         inside = QVBoxLayout(card)
         inside.setContentsMargins(0, 0, 0, 0)
+        self.update_controls = UpdateControls()
+        inside.addWidget(self.update_controls)
         self.operation_views = QStackedWidget()
         inside.addWidget(self.operation_views)
         body.addWidget(card, 5)
         self.live, self.record, self.guest, self.preview = OperationView(), OperationView(), OperationView(), NewsView()
+        self.preview.install, self.preview.automatic = self.update_controls.install, self.update_controls.automatic
+        self.operation_views.currentChanged.connect(self.show_update_controls)
         self.preview.install.clicked.connect(self.install_update)
         self.preview.automatic.clicked.connect(self.set_automatic)
         for view in (self.live, self.record, self.guest, self.preview):
@@ -8928,13 +9047,25 @@ class Window(QWidget):
         view.stage.setText(self.published_label)
         same = version_name(version) == version_name(installed_version())
         view.status.setText('Veja o que muda antes de atualizar.' + ('' if same else f' Você está na versão {version_name(installed_version())}.'))
-        tray = load_tray()
-        view.automatic_cell.setVisible(tray is not None)
-        view.automatic.setChecked(tray is not None and tray.automatic())
         if version in self.news: view.show_news(self.news[version])
         else: self.read_news(version)
         if self.operation_views.currentWidget() is not view:
             view.show_complete(False); self.operation_views.setCurrentWidget(view)
+        self.show_update_controls()
+
+    def show_update_controls(self, *_):
+        """Where the updates of the Central are: its filter, the news and the update that is running."""
+        controls, shown = self.update_controls, self.operation_views.currentWidget()
+        running = self.process is not None and self.action in ('central', 'callas')
+        controls.setVisible(self.history_kind == 'Central' or shown is self.preview or (running and shown is self.live))
+        tray = load_tray()
+        for widget in (controls.automatic, controls.about): widget.setVisible(tray is not None)
+        controls.automatic.setChecked(tray is not None and tray.automatic())
+        running = running or (tray is not None and tray.held(tray.UPDATE_LOCK))
+        controls.install.setText('Atualizando…' if running else
+                                 'Atualizar' if not self.published else
+                                 'Continuar atualização' if self.published_label == 'Continuar atualização' else 'Atualizar agora')
+        controls.install.setEnabled(not running)
 
     def read_news(self, version):
         """The list of changes of the published version: the one of this computer ends in the installed version."""
@@ -8970,6 +9101,13 @@ class Window(QWidget):
         else:
             if tray.background(): start_tray(tray)
         self.preview.automatic.setChecked(tray.automatic())
+        if on and tray.automatic(): self.begin_automatic()
+
+    def begin_automatic(self):
+        """Just turned on: what is waiting starts now, without another click."""
+        self.alone_failed = '', 0
+        if self.published: self.update_by_itself()
+        else: self.check_version(quiet=True)
 
     def show_changes(self):
         """What the last update of the Central brought, in its own record of the history."""
@@ -9023,6 +9161,7 @@ class Window(QWidget):
         self.history_kind = kind
         for name, button in self.history_filters.items(): button.setChecked(name == kind)
         self.fill_history()
+        self.show_update_controls()
 
     def running_guests(self):
         """What runs outside the operation of this window: the page Programas and the downloads of Ultron."""
@@ -9043,6 +9182,7 @@ class Window(QWidget):
 
     def follow_guests(self):
         """Once a second: the list changes only when something begins or ends, and the bar all the time."""
+        if self.pages.currentWidget() is self.activity_page: self.show_update_controls()
         if not self.isVisible(): return
         before, self.guests = self.guests, self.running_guests()
         changed = {key: guest['title'] for key, guest in before.items()} != {key: guest['title'] for key, guest in self.guests.items()}
@@ -9281,15 +9421,20 @@ class Window(QWidget):
     def automatic_ready(self):
         """The automatic update is on and did not fail a short time ago with this version."""
         tray = load_tray()
-        return (tray is not None and tray.automatic() and not unfinished_update()
-                and (self.alone_failed[0] != self.published or time.monotonic() >= self.alone_failed[1]))
+        # A resume that failed is left to the person: it would fail again every hour.
+        return (tray is not None and tray.automatic()
+                and (self.alone_failed[0] != self.published
+                     or (not unfinished_update() and time.monotonic() >= self.alone_failed[1])))
 
     def update_by_itself(self):
         """With the window open: the person stays in the page, and the new version opens in the same one."""
         tray = load_tray()
-        if (self.news_waiting() and self.automatic_ready() and not self.operation_busy() and not self.pending_confirmation
-                and not self.notice.isVisible() and QApplication.activeModalWidget() is None and not tray.held(tray.UPDATE_LOCK)):
-            self.start_update('central', alone=True)
+        resuming = bool(self.published and unfinished_update())
+        # follow_pause() leaves the offer to continue on the screen during a pause; doing it alone waits for its end.
+        if ((self.news_waiting() or resuming) and self.automatic_ready() and not tray.paused_until() and not self.operation_busy()
+                and not self.pending_confirmation and not self.notice.isVisible() and QApplication.activeModalWidget() is None
+                and not tray.held(tray.UPDATE_LOCK) and not tray.held(tray.SYSTEM_LOCK)):
+            self.start_update('callas' if resuming else 'central', alone=True)
 
     def start_update(self, action, alone=False):
         """Followed in the history, and the page behind it stays the one the person was in."""
@@ -9322,6 +9467,7 @@ class Window(QWidget):
             # Whoever is reading a record stays in it.
             item = self.history_list.currentItem()
             self.fill_history(item.data(Qt.UserRole) if item is not None else None)
+        if hasattr(self, 'update_controls'): self.show_update_controls()
 
     def follow_known_version(self):
         """The version already announced, here or by the icon beside the clock, lights the button at once.
@@ -9758,6 +9904,10 @@ class Window(QWidget):
         self.removing, self.unused = remove, ()
         self.details.clear(); self.pending = ''; self.decoder.reset()
         self.progress = Progress(); self.reader = OutputReader(self.progress)
+        self.full_since = 0
+        if action in ('central', 'callas'):
+            self.progress.follow_steps(CENTRAL_STEPS if action == 'central' else CALLAS_STEPS)
+            self.live.counted = 0
         self.stage.setText(self.live_title if action in ('clean', 'report', 'orphans') else
                            'Preparando as entradas assinadas' if action == 'secure-boot-prepare' else
                            'Preparando o HD500G' if action == 'hd500' else
@@ -9865,6 +10015,12 @@ class Window(QWidget):
             return
         code = self.process.returncode
         self.read_output()
+        if code == 0 and self.progress.steps and not self.cancelling and self.live.isVisible() and not (
+                self.action == 'callas' and read_json_file(OS_RELEASE, {}).get('status') in ('pending', 'incomplete', 'incompatible-boot')):
+            # The bar reaches 100% and stays there a moment before the result takes its place.
+            self.progress.complete(); self.live.show_progress(self.progress)
+            if self.live.counted >= 100: self.full_since = self.full_since or time.monotonic()
+            if not self.full_since or time.monotonic() - self.full_since < .4: return
         self.details.moveCursor(QTextCursor.MoveOperation.End); self.details.insertPlainText(self.reader.rest())
         self.live.show_progress(None)
         self.timer.stop(); self.notifier.setEnabled(False); self.notifier.deleteLater(); self.notifier = None
@@ -9881,7 +10037,13 @@ class Window(QWidget):
             return
         if self.action == 'central' and code == NEEDS_SYSTEM and not PORTABLE:
             # The same answer goes on to the complete update, the only part that asks for the password.
+            reached = self.progress.percent
             self.start_update('callas', self.alone)
+            if self.process is not None:
+                # The same update goes on: the bar does not go back to zero.
+                self.progress.follow_steps(CALLAS_STEPS, reached)
+                self.live.counted = reached
+                self.live.show_progress(self.progress)
             return
         migration_status = read_json_file(OS_RELEASE, {}).get('status') if self.action == 'callas' else None
         if self.action == 'callas':
@@ -10011,6 +10173,7 @@ class Window(QWidget):
             if not write_log(header + self.details.toPlainText(), category):
                 self.status.setText(self.status.text() + ' Não foi possível salvar o log em Documentos.')
         self.live_time = (self.live_time[0], time.time())
+        self.show_update_controls()
         short = ('Cancelado. Nada ficou pendente' if self.cancelling else
                  'Reinicie para concluir' if self.reboot_pending else
                  self.status.text().split('. ')[0].rstrip('.') if self.action == 'clean' and code == 0 else
@@ -10044,7 +10207,7 @@ class Window(QWidget):
             QProcess.startDetached(command[0], [*command[1:], '--atualizada', self.version_before, version])
             # Without a new window to open, whoever is here has already seen it.
             if self.action == 'callas' and self.isActiveWindow() and not self.program_changed(): self.seen()
-        elif code and self.published:
+        elif (code or self.attention) and self.published:  # Also one that ended well and is still incomplete.
             self.alone_failed = self.published, time.monotonic() + tray.RETRY
             announce_version(self.published, True)
 

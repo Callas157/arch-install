@@ -64,6 +64,51 @@ class ProgressTests(unittest.TestCase):
         progress.line('==> Instalando')
         self.assertEqual((progress.percent, progress.downloading), (None, False))
 
+    def test_update_of_the_central_never_goes_back_and_only_success_is_100(self):
+        progress = gui.Progress(); progress.follow_steps(gui.CENTRAL_STEPS)
+        seen = [progress.percent]
+        for line in ('==> Verificando o que mudou nesta versão…', '==> Baixando a Central…',
+                     *(f'CALLAS_DOWNLOAD {done} 1000000 500000' for done in range(0, 1000001, 50000)),
+                     'CALLAS_DOWNLOAD 10 1000000 500000', 'uma linha qualquer 5%'):
+            progress.line(line); seen.append(progress.percent)
+        self.assertEqual(seen, sorted(seen))
+        self.assertEqual((seen[2], seen[-1]), (10, 96))
+        progress.line('Central Callas OS 4.2.37 instalada para Callas OS.')
+        self.assertEqual(progress.percent, 97)
+        with patch.object(gui, 'network_received', return_value=0):
+            for second in range(300):
+                with patch.object(gui.time, 'monotonic', return_value=1e6 + second): progress.tick()
+        self.assertEqual(progress.percent, 99)
+        progress.complete()
+        self.assertEqual(progress.percent, 100)
+
+    def test_complete_update_moves_by_its_steps_and_silent_ones_wait_before_the_next(self):
+        progress = gui.Progress(); progress.follow_steps(gui.CALLAS_STEPS, 4)
+        seen = [progress.percent]
+        def tell(line): progress.line(line); seen.append(progress.percent)
+        tell('Verificando etapas alteradas e pendências; etapas concluídas serão preservadas.')
+        tell('Etapa appearance já aplicada; preservada.'); tell('Etapa storage já aplicada; preservada.')
+        tell('==> Aplicando etapa alterada: security')
+        self.assertEqual(seen, [4, 12, 16, 22, 28])
+        with patch.object(gui, 'network_received', return_value=0):
+            for second in range(60):
+                with patch.object(gui.time, 'monotonic', return_value=1e6 + second): progress.tick()
+                seen.append(progress.percent)
+        self.assertEqual(progress.percent, 45)  # Not the 46 of the next step.
+        for package in range(1, 5): tell(f'({package}/4) installing x')
+        tell('Etapa apps já aplicada; preservada.'); tell('==> Baixando X…'); tell('CALLAS_DOWNLOAD 50 100 10')
+        self.assertEqual(progress.percent, 46 + 11 * 50 // 100)
+        tell('Etapa security já aplicada; preservada.')  # An earlier step does not bring it back.
+        tell('Configurações atualizadas: Callas OS v4.2.37 (Arch Linux)')
+        self.assertEqual((seen, progress.percent), (sorted(seen), 97))
+
+    def test_portable_update_uses_the_same_bar(self):
+        progress = gui.Progress(); progress.follow_steps(gui.CENTRAL_STEPS)
+        for line, percent in (('Verificando a versão publicada no GitHub...', 3),
+                              ('Baixando a Central, os temas e os wallpapers do Callas OS...', 10),
+                              ('Central Callas OS 4.2.37 instalada para Fedora. Abra-a pelo menu do KDE Plasma.', 97)):
+            progress.line(line); self.assertEqual(progress.percent, percent)
+
     def test_a_question_without_end_of_line_is_seen(self):
         reader = gui.OutputReader(gui.Progress())
         self.assertEqual((reader.feed('a\nContinuar? [s/N] '), reader.pending), ('a\n', 'Continuar? [s/N] '))

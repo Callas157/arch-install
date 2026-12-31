@@ -1,6 +1,9 @@
 """On Callas OS, a version that changes only the Central and a theme need no password."""
 import ast
+import contextlib
+import http.server
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -133,6 +137,49 @@ class CopyTests(unittest.TestCase):
         with self.assertRaises(SyntaxError):
             gui.update_central()
         self.assertEqual(gui.installed_version(), '3.88.0')
+
+    def test_download_tells_how_much_arrived_and_only_accepts_the_files_of_the_commit(self):
+        large = "print('3.89.0')\n" + '#' * 40000 + '\n'
+        commit = self.publish('3.89.0', {GUI: large})
+        served = {}
+
+        class Files(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                data = served.get(self.path.removeprefix(f'/{commit}/'))
+                self.send_response(200 if data is not None else 404)
+                self.send_header('Content-Length', str(len(data or b''))); self.end_headers()
+                if self.command == 'GET': self.wfile.write(data or b'')
+            do_HEAD = do_GET
+            def log_message(self, *_): pass
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Files)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+        right = {name: (self.repository / name).read_bytes() for name in gui.CENTRAL_FILES}
+        blobs = {name: self.git('rev-parse', f'{commit}:{name}') for name in gui.CENTRAL_FILES}
+        # The address of GitHub, answered by the local repository.
+        github = 'https://github.com/Callas157/arch-install.git'
+        (self.root / 'bin/git').write_text(f'#!/bin/sh\nGIT_ALLOW_PROTOCOL=file exec "{shutil.which("git", path="/usr/bin:/bin")}" '
+                                           f'-c url.{self.repository.as_uri()}.insteadOf={github} "$@"\n')
+        with patch.object(gui, 'CENTRAL_REPOSITORY', github), patch.object(gui, 'CENTRAL_RAW', f'http://127.0.0.1:{server.server_port}/{{}}/{{}}'), \
+                patch.dict(os.environ, CALLAS_PROGRESS='1', no_proxy='127.0.0.1'):
+            # Missing or different: git, which is verified, gives the same files.
+            for files in ({}, {**right, GUI: b'print("outro")\n'}):
+                served.clear(); served.update(files)
+                with contextlib.redirect_stdout(io.StringIO()): self.assertEqual(gui.download_central(commit, blobs), {})
+            told = io.StringIO()
+            with contextlib.redirect_stdout(told): self.assertEqual(gui.update_central(), 0)
+            self.assertEqual((gui.central_copy() / 'callas-update-gui.py').read_text(), large)
+            shutil.rmtree(gui.central_copy())
+            served.clear(); served.update(right)
+            told = io.StringIO()
+            with contextlib.redirect_stdout(told), patch.object(gui, 'download_central', wraps=gui.download_central) as download:
+                self.assertEqual(gui.update_central(), 0)
+            download.assert_called_once_with(commit, blobs)
+        self.assertEqual((gui.central_copy() / 'callas-update-gui.py').read_text(), large)
+        steps = [tuple(map(int, line.split()[1:3])) for line in told.getvalue().splitlines() if line.startswith('CALLAS_DOWNLOAD ')]
+        total = sum(map(len, right.values()))
+        self.assertEqual((steps, steps[-1]), (sorted(steps), (total, total)))
+        self.assertGreater(len(steps), len(right))
 
     def test_icon_follows_the_same_choice(self):
         tray = load('without_password_tray', ROOT / 'central/callas-bandeja.py')

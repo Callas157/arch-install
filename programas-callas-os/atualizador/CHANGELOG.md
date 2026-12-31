@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.2.38 — 2026-12-30
+
+- **Atualização automática não trava mais**: se o computador desligar no meio de uma atualização, a Central termina sozinha na próxima vez. A causa: a atualização pela metade bloqueava a automática até alguém terminar na mão.
+- **Atualizar e Automático no alto do Histórico**: em Central, os dois ficam acima do quadro. Ligar o Automático já vale no clique e começa a versão que estiver esperando.
+- **Barra de 1% a 100% na atualização da Central**: a barra enche de um em um, com a velocidade e o quanto foi baixado.
+
 ## 4.2.37 — 2026-12-30
 
 - **Registro da bateria do mouse**: o Callas Periféricos passa a anotar o que o Attack Shark X6 informa, com e sem o cabo, para acompanhar por dias. Na página do mouse, em Luz e energia, dá para abrir o arquivo e ligar **Perguntar ao mouse de hora em hora** (vem desligado).

@@ -525,7 +525,7 @@ class UpdaterGuiTests(unittest.TestCase):
                 with patch.object(gui, 'package_state', return_value=packages), \
                      patch.object(gui, 'OS_RELEASE', Path('/nonexistent')), \
                      patch.object(gui.Path, 'exists', return_value=False), \
-                     patch.object(gui, 'load_tray', return_value=Mock(paused_until=Mock(return_value=0))), \
+                     patch.object(gui, 'load_tray', return_value=Mock(paused_until=Mock(return_value=0), automatic=Mock(return_value=False), held=Mock(return_value=False))), \
                      patch.object(gui, 'start_tray') as tray, \
                      patch.object(window, 'refresh_programs'):
                     window.poll()

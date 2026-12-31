@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 ROOT = Path(__file__).resolve().parents[1]
@@ -504,6 +504,64 @@ mark = Path({str(self.tray.UPDATED)!r}); mark.write_text('{{"de": "3.80.0", "par
         used = next(line for line in Path(f'/proc/{process.pid}/smaps_rollup').read_text().splitlines()
                     if line.startswith('Private_Dirty'))
         self.assertLess(int(used.split()[1]), 16 * 1024)
+
+
+class ResumeTests(Folder):
+    """An update of Callas OS that was cut, for example by turning the computer off."""
+    def setUp(self):
+        super().setUp()
+        (self.app / 'portable.json').unlink()
+        for name, value in (('RELEASE', self.root / 'release.json'), ('SYSTEM_LOCK', self.root / 'system.lock')):
+            change = patch.object(self.tray, name, value); change.start(); self.addCleanup(change.stop)
+        self.state('incomplete')
+        self.tray.set_automatic(True)
+        change = patch.object(self.tray.subprocess, 'Popen'); self.popen = change.start(); self.addCleanup(change.stop)
+        self.popen.return_value.poll.return_value = None
+        self.icon = self.new_icon()
+
+    def state(self, status, version='3.80.0'):
+        self.tray.RELEASE.write_text(json.dumps({'version': version, 'target': '3.81.0', 'status': status}))
+
+    def new_icon(self):
+        icon = self.tray.Tray(Mock()); icon.published = '3.81.0'
+        return icon
+
+    def end(self, code):
+        self.popen.return_value.poll.return_value = self.popen.return_value.returncode = code
+        self.icon.finish_children()
+        self.popen.return_value.poll.return_value = None
+
+    def test_resumes_once_and_a_failure_waits_for_the_person(self):
+        self.assertEqual(self.icon.new_version(), '')  # Nothing is offered while it is going to be resumed alone.
+        for _ in range(3): self.icon.update_alone()
+        self.popen.assert_called_once()
+        self.assertEqual(self.popen.call_args.args[0][-1], '--atualizar-sozinha')
+        self.end(1)
+        self.assertEqual(self.icon.new_version(), '3.81.0')
+        self.icon.failed = self.icon.failed[0], 0  # The hour of waiting is over.
+        for _ in range(3): self.icon.update_alone()
+        self.popen.assert_called_once()
+        self.icon.published = '3.82.0'; self.icon.update_alone()  # A newer version may have the correction.
+        self.assertEqual(self.popen.call_count, 2)
+
+    def test_resumes_also_with_nothing_newer_published(self):
+        self.state('pending', '3.81.0')
+        self.icon.update_alone()
+        self.popen.assert_called_once()
+        self.state('complete', '3.81.0'); self.end(0)
+        self.icon.update_alone()
+        self.popen.assert_called_once()
+
+    def test_never_beside_another_update_nor_against_a_choice(self):
+        for path in (self.tray.SYSTEM_LOCK, self.tray.WINDOW_LOCK, self.tray.UPDATE_LOCK):
+            with open(path, 'a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.icon.update_alone()
+        self.tray.set_pause(7); self.icon.update_alone()
+        self.assertEqual(self.icon.new_version(), '3.81.0')
+        self.tray.set_pause(0); self.tray.set_automatic(False); self.icon.update_alone()
+        self.assertEqual(self.icon.new_version(), '3.81.0')
+        self.popen.assert_not_called()
 
 
 class SettingsPageTests(Folder):

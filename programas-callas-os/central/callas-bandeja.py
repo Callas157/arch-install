@@ -29,6 +29,7 @@ ANNOUNCED = STATE / 'versao-avisada'
 UPDATED = STATE / 'atualizada-sozinha'  # The Central updated by itself and the person has not opened it since.
 AUTOSTART = CONFIG / 'autostart/io.github.Callas157.Central.Bandeja.desktop'
 LOCK = RUNTIME / 'callas-bandeja.lock'
+SYSTEM_LOCK = Path('/run/put-update.lock')  # Held by a Callas OS Update, also one started in the terminal.
 WINDOW_LOCK = RUNTIME / 'callas-update-gui.lock'  # Held by the open window.
 UPDATE_LOCK = RUNTIME / 'callas-atualizacao.lock'  # Held by the update made without a window.
 PORTABLE = HERE / 'portable.json'
@@ -537,8 +538,10 @@ class Tray:
 
     def new_version(self):
         current, unfinished = installed()
+        if unfinished and (not automatic() or paused_until() or self.failed[0] == self.published):
+            return self.published  # Waits for the person.
         if unfinished:
-            return self.published
+            return ''  # Resumed alone in a moment.
         if not newer(self.published, current) or paused_until():
             return ''
         # What will be installed alone is told when it is ready, not before.
@@ -759,9 +762,12 @@ class Tray:
     def update_alone(self):
         """Install the new version without a window. The open one does it by itself, and comes back on the screen."""
         current, unfinished = installed()
-        if (self.updating is not None or not automatic() or unfinished or paused_until() or not newer(self.published, current)
-                or (self.failed[0] == self.published and time.monotonic() < self.failed[1])
-                or held(WINDOW_LOCK) or held(UPDATE_LOCK)):
+        # One that stopped halfway (the computer was turned off) is resumed, also with nothing newer published.
+        if (self.updating is not None or not automatic() or paused_until() or not self.published
+                or not (unfinished or newer(self.published, current))
+                # A resume that failed waits for the next session or for the person: it would fail every hour.
+                or (self.failed[0] == self.published and (unfinished or time.monotonic() < self.failed[1]))
+                or held(WINDOW_LOCK) or held(UPDATE_LOCK) or held(SYSTEM_LOCK)):
             return
         try:
             self.updating = self.published, subprocess.Popen(

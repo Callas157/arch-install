@@ -1,4 +1,5 @@
 """New-version question of the Central, on Callas OS and on other distributions."""
+import fcntl
 import importlib.util
 from io import BytesIO
 import json
@@ -377,6 +378,98 @@ esac
         self.assertEqual(popen.call_args.args[0][-3:], ['--atualizada', '3.50.0', '3.52.0'])
         self.assertEqual(tray.updated(), {'de': '3.50.0', 'para': '3.52.0'})
 
+    def test_automatic_update_resumes_the_one_that_stopped_halfway(self):
+        tray = self.automatic(gui)
+        runtime = tempfile.TemporaryDirectory(); self.addCleanup(runtime.cleanup)
+        def run(code, unfinished, versions):
+            tray.UPDATED.unlink(missing_ok=True)
+            with patch.multiple(tray, UPDATE_LOCK=Path(runtime.name) / 'a', WINDOW_LOCK=Path(runtime.name) / 'b',
+                                SYSTEM_LOCK=Path(runtime.name) / 'c', tell_window=Mock()), \
+                    patch.object(gui, 'load_tray', return_value=tray), patch.object(gui.os, 'geteuid', return_value=1000), \
+                    patch.object(gui, 'unfinished_update', side_effect=unfinished), \
+                    patch.object(gui, 'installed_version', side_effect=versions), patch.object(gui, 'write_log') as log, \
+                    patch.object(gui.subprocess, 'run', return_value=Mock(returncode=code, stdout=b'')) as done, \
+                    patch.object(gui.subprocess, 'Popen') as popen:
+                answer = gui.update_alone()
+            log.assert_not_called()
+            if done.called:  # Only what the system already allows without the password, and never asking for it.
+                done.assert_called_once()
+                self.assertEqual(done.call_args.args[0], ['/usr/bin/sudo', '-n', '--', str(gui.RELEASE_HELPER)])
+            return answer, done.called, popen.called, tray.updated()
+        self.assertEqual(run(0, [True, False], ['3.50.0', '3.52.0']), (0, True, True, {'de': '3.50.0', 'para': '3.52.0'}))
+        self.assertEqual(run(1, [True, True], ['3.50.0', '3.50.0']), (1, True, False, {}))
+        self.assertEqual(run(0, [True, True], ['3.50.0', '3.50.0']), (1, True, False, {}))  # Ended well and is still halfway.
+        self.assertEqual(run(0, [True, False], ['3.50.0', '3.50.0']), (0, True, False, {}))  # Nothing new to tell.
+        for name in 'abc':
+            with open(Path(runtime.name) / name, 'a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.assertEqual(run(0, [True, False], ['3.50.0', '3.52.0']), (tray.BUSY, False, False, {}))
+
+    def test_resume_with_the_window_open_is_tried_once(self):
+        self.automatic(gui)
+        with tempfile.TemporaryDirectory() as temporary:
+            release = Path(temporary) / 'release.json'; release.write_text('{"version": "3.50.0", "status": "incomplete"}')
+            for program in ('false', 'true'):  # The second ends well and leaves it halfway.
+                window = self.window()
+                with patch.object(gui, 'OS_RELEASE', release), patch.object(gui, 'RELEASE_HELPER', release), self.answering(gui, temporary, '3.52.0', self.CHANGES), \
+                        patch.object(gui, 'package_state', return_value=None), patch.object(gui, 'write_log', return_value=True), \
+                        patch.object(gui.subprocess, 'Popen', side_effect=lambda argv, real=subprocess.Popen, **options:
+                                     real([shutil.which(program)], **options)) as popen:
+                    for _ in range(3):
+                        window.version_timer.timeout.emit()
+                        self.assertTrue(wait_for(lambda: window.version_query is None and window.process is None, 5000))
+                    self.assertTrue(wait_for(lambda: window.live_title and window.process is None, 5000))
+                self.assertEqual([call.args[0] for call in popen.call_args_list], [['/usr/bin/sudo', '-n', '--', str(release)]])
+                self.assertEqual(window.alone_failed[0], '3.52.0')
+
+    def test_history_has_the_button_and_the_switch_that_starts_what_is_waiting(self):
+        tray = self.automatic(gui); tray.set_automatic(False)
+        window = self.window(); window.resize(1200, 800)
+        controls = window.update_controls
+        window.open_history(); window.filter_history('Central')
+        self.assertTrue(controls.isVisible() and controls.install.isVisible() and controls.automatic.isVisible())
+        self.assertFalse(controls.automatic.isChecked())
+        self.assertLess(controls.mapTo(window, QPoint()).y(), window.operation_views.mapTo(window, QPoint()).y())
+        window.filter_history('Sistema'); self.assertFalse(controls.isVisible())
+        window.filter_history('Central')
+        with patch.object(window, 'check_version') as check:
+            QTest.mouseClick(controls.install, Qt.LeftButton)
+            check.assert_called_once_with(asked=True)
+        window.show_published('3.52.0'); window.update_wanted = False
+        with patch.object(window, 'start') as start:
+            QTest.mouseClick(controls.automatic, Qt.LeftButton)
+            self.assertTrue(tray.automatic() and tray.background() and controls.automatic.isChecked())
+            start.assert_called_once_with('central', stay=True, alone=True)
+            start.reset_mock()
+            QTest.mouseClick(controls.automatic, Qt.LeftButton)
+            self.assertFalse(tray.automatic() or controls.automatic.isChecked())
+            start.assert_not_called()
+            QTest.mouseClick(controls.install, Qt.LeftButton)
+            start.assert_called_once_with('central', stay=True)
+        with patch.object(tray, 'held', return_value=True), patch.object(gui, 'load_tray', return_value=tray):
+            window.show_update_controls()
+            self.assertEqual((controls.install.text(), controls.install.isEnabled()), ('Atualizando…', False))
+
+    def test_bar_fills_one_by_one_and_only_success_reaches_100(self):
+        for code, last in ((0, 100), (1, None)):
+            window = self.window(); shown = []
+            window.live.bar.valueChanged.connect(shown.append)
+            script = ("echo '==> Verificando o que mudou nesta versão…'; echo '==> Baixando a Central…'; "
+                      "for n in 1 2 3 4; do echo CALLAS_DOWNLOAD $((n*250000)) 1000000 500000; sleep .15; done; "
+                      f"exit {code}")
+            with patch.object(gui, 'action_command', return_value=['/bin/sh', '-c', script]), patch.object(gui, 'write_log', return_value=True), \
+                    patch.object(gui, 'package_state', return_value=None), patch.object(window, 'reopen_updated'):
+                window.start_update('central')
+                self.assertTrue(window.live.isVisible())
+                self.assertTrue(wait_for(lambda: window.live.download.facts['done'][1].text() == '1,0 MB de 1,0 MB', 5000))
+                self.assertEqual((window.live.bar.minimum(), window.live.bar.maximum()), (0, 100))
+                self.assertEqual(window.live.download.facts['speed'][1].text(), '0,5 MB/s')
+                self.assertTrue(wait_for(lambda: window.process is None, 8000))
+            rising = shown[:shown.index(max(shown)) + 1]
+            self.assertEqual(rising, list(range(rising[0], rising[-1] + 1)))
+            self.assertEqual(max(shown) == 100, last == 100, shown)
+            self.assertFalse(window.live.bar.isVisible())
+
     def test_automatic_update_waits_for_other_work_and_for_the_pause(self):
         tray = self.automatic(gui)
         window = self.window()
@@ -384,12 +477,20 @@ esac
         with patch.object(window, 'start') as start:
             with patch.object(window, 'operation_busy', return_value=True): window.update_by_itself()
             window.tell('Pergunta', ''); window.update_by_itself(); window.notice.hide()
-            with patch.object(gui, 'unfinished_update', return_value=True): window.update_by_itself()
             tray.set_pause(7); window.follow_pause(); window.update_by_itself()
             start.assert_not_called()
             tray.set_pause(0); window.follow_pause(); window.show_published('3.52.0')
             window.update_by_itself()
             start.assert_called_once_with('central', stay=True, alone=True)
+            # One that stopped halfway is resumed by the complete update, once; after a failure it waits for the person.
+            start.reset_mock()
+            with patch.object(gui, 'unfinished_update', return_value=True):
+                tray.set_pause(7); window.follow_pause(); window.update_by_itself()
+                start.assert_not_called()
+                tray.set_pause(0); window.update_by_itself()
+                window.alone_failed = window.published, 0
+                window.update_by_itself()
+            start.assert_called_once_with('callas', stay=True, alone=True)
 
     def test_check_uses_the_published_file_and_offline_stays_silent(self):
         with tempfile.TemporaryDirectory() as temporary:
