@@ -1,14 +1,15 @@
 //! O desenho da janela. Cada tela só lê o estado e devolve ações.
 
 use crate::{
-    app::{Act, App, Dialog, NEW, View, project_key},
-    engine,
+    app::{Act, App, Dialog, NEW, Tab, View, Voice, project_key},
+    engine::{self, Answer},
     providers::{ModelInfo, Pid},
-    store::{Attachment, Message, Role},
+    store::{Access, Attachment, Call, Message, Role, Round},
     theme::*,
+    tools, voice,
 };
 use eframe::egui::{self, *};
-use std::time::Duration;
+use std::{sync::atomic::Ordering, time::Duration};
 
 const COLUMN: f32 = 740.0;
 /// Canto da janela, altura da faixa de cima e largura dos três botões dela.
@@ -105,6 +106,63 @@ fn resize_edges(ui: &mut Ui, whole: Rect) {
         if r.drag_started_by(PointerButton::Primary) {
             ui.ctx().send_viewport_cmd(ViewportCommand::BeginResize(dir));
         }
+    }
+}
+
+fn access_text(a: Access) -> (&'static str, &'static str) {
+    match a {
+        Access::Full => ("Acesso total", "Faz sem perguntar: arquivos, programas, configurações e repositórios. Só a senha de administrador continua sendo pedida."),
+        Access::Ask => ("Perguntar antes", "Mostra cada ação e espera você deixar."),
+        Access::Off => ("Só conversar", "Não mexe em nada no computador."),
+    }
+}
+
+/// Tudo o que a pessoa precisa ver antes de deixar.
+fn details(call: &Call) -> String {
+    let get = |k: &str| call.args[k].as_str().unwrap_or("");
+    let folder = if get("pasta").is_empty() { String::new() } else { format!("\n\nPasta: {}", get("pasta")) };
+    let more = match call.name.as_str() {
+        "escrever_arquivo" => format!("\n\n{}", get("conteudo")),
+        "editar_arquivo" => format!("\n\nSai:\n{}\n\nEntra:\n{}", get("antigo"), get("novo")),
+        _ => folder,
+    };
+    tools::describe(call) + &more
+}
+
+fn action(ui: &mut Ui, call: &Call, live: bool) {
+    let c = pal(ui);
+    let id = ui.scope_id().with(&call.id);
+    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    let what = tools::describe(call);
+    let line = what.lines().next().unwrap_or_default();
+    r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Ação: {line}")));
+    if r.hovered() || r.has_focus() || open {
+        ui.painter().rect_filled(rect, 8.0, c.raised);
+    }
+    let at = rect.left_center() + vec2(15.0, 0.0);
+    match call.ok {
+        None if live => {
+            Spinner::new().size(14.0).color(c.accent).paint_at(ui, Rect::from_center_size(at, Vec2::splat(14.0)));
+        }
+        None => icon(ui.painter(), at, 16.0, Icon::Term, c.faint),
+        Some(true) => icon(ui.painter(), at, 16.0, Icon::Check, c.faint),
+        Some(false) => icon(ui.painter(), at, 16.0, Icon::Close, c.danger),
+    }
+    clipped(ui, rect.left_center() + vec2(32.0, 0.0), rect.width() - 60.0, line, mono(12.5), c.soft);
+    icon(ui.painter(), rect.right_center() - vec2(15.0, 0.0), 15.0, if open { Icon::Up } else { Icon::Down }, c.faint);
+    if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        open = !open;
+        ui.data_mut(|d| d.insert_temp(id, open));
+    }
+    if open {
+        Frame::new().fill(c.raised).corner_radius(8.0).inner_margin(12.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ScrollArea::vertical().id_salt("saida").max_height(280.0).show(ui, |ui| {
+                let t = format!("{}\n\n{}", details(call), call.output);
+                ui.add(Label::new(RichText::new(t.trim()).font(mono(12.5)).color(c.soft)).wrap().selectable(true));
+            });
+        });
     }
 }
 
@@ -230,6 +288,14 @@ impl App {
             self.st.settings.sidebar = true;
             ctx.memory_mut(|m| m.request_focus(Id::unique("busca")));
         }
+        if let Some(key) = self.composer_key() {
+            if hit(Key::D) {
+                acts.push(Act::Mic(key));
+            }
+            if matches!(self.voice, Some((_, Voice::Recording(_)))) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                acts.push(Act::MicCancel);
+            }
+        }
         let pasted = ctx.input(|i| {
             i.events.iter().find_map(|e| if let egui::Event::PasteImage(p) = e { Some(p.clone()) } else { None })
         });
@@ -250,6 +316,11 @@ impl App {
         Panel::bottom("lateral-fim").show_separator_line(false).frame(Frame::new().inner_margin(Margin { top: 6, ..Margin::ZERO })).show(
             ui,
             |ui| {
+                if let Some(v) = &self.ready
+                    && row(ui, Some(Icon::Retry), &format!("Reiniciar no Canto {v}"), false, Some(c.accent)).clicked()
+                {
+                    acts.push(Act::Restart);
+                }
                 let name = self.st.settings.name.trim();
                 let label = if name.is_empty() { "Ajustes".to_string() } else { format!("{name} · Ajustes") };
                 if row(ui, Some(Icon::Gear), &label, self.view == View::Settings, None).clicked() {
@@ -452,15 +523,25 @@ impl App {
             if self.focus && self.dialog.is_none() && self.edit.is_none() {
                 edit.request_focus();
                 self.focus = false;
+                // Sem cursor guardado, ele iria para o começo: depois de um ditado, continua-se do fim.
+                let end = text::CCursor::new(draft.text.chars().count());
+                let mut state = TextEdit::load_state(ui.ctx(), edit.id).unwrap_or_default();
+                state.cursor.set_char_range(Some(text::CCursorRange::one(end)));
+                state.store(ui.ctx(), edit.id);
             }
             paste_menu(&edit);
             let ready = !draft.text.trim().is_empty() || !draft.files.is_empty();
             let enter = edit.has_focus() && ui.input(|i| i.key_pressed(Key::Enter) && i.modifiers.is_none());
             ui.add_space(4.0);
+            if self.voice.as_ref().is_some_and(|v| v.0 == key) {
+                self.voice_strip(ui, key, acts);
+                return;
+            }
             ui.horizontal(|ui| {
                 if icon_button(ui, Icon::Clip, "Anexar imagem, texto ou código").clicked() {
                     acts.push(Act::Attach(key.into()));
                 }
+                self.access_menu(ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if running {
                         if round_button(ui, Icon::Stop, "Parar resposta", true).clicked() {
@@ -471,11 +552,123 @@ impl App {
                     {
                         acts.push(Act::Send(key.into()));
                     }
-                    ui.add_space(4.0);
+                    if icon_button(ui, Icon::Mic, "Falar em vez de digitar (Ctrl+D)").clicked() {
+                        acts.push(Act::Mic(key.into()));
+                    }
                     self.model_menu(ui, current.as_ref(), acts);
                 });
             });
         });
+    }
+
+    /// O microfone aberto, o texto sendo reconhecido ou o primeiro download.
+    fn voice_strip(&self, ui: &mut Ui, key: &str, acts: &mut Vec<Act>) {
+        let c = pal(ui);
+        let Some((_, v)) = &self.voice else { return };
+        ui.ctx().request_repaint_after(Duration::from_millis(60));
+        ui.horizontal(|ui| {
+            let (label, cancel, done) = match v {
+                Voice::Recording(r) => {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 7.0 + 8.0 * r.level(), c.accent.gamma_multiply(0.35));
+                    ui.painter().circle_filled(rect.center(), 5.0, c.accent);
+                    let s = r.seconds();
+                    (format!("Ouvindo… {}:{:02}", s / 60, s % 60), true, true)
+                }
+                Voice::Thinking => {
+                    ui.add(Spinner::new().size(18.0).color(c.accent));
+                    ("Escrevendo o que você falou…".into(), false, false)
+                }
+                Voice::Loading(percent, _) => {
+                    ui.add(Spinner::new().size(18.0).color(c.accent));
+                    (format!("Baixando o reconhecimento de voz… {}%", percent.load(Ordering::Relaxed)), true, false)
+                }
+            };
+            ui.label(RichText::new(label).font(sans(14.0)).color(c.soft));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if done && round_button(ui, Icon::Check, "Transformar em texto", true).clicked() {
+                    acts.push(Act::Mic(key.into()));
+                }
+                if cancel && icon_button(ui, Icon::Close, "Cancelar ditado").clicked() {
+                    acts.push(Act::MicCancel);
+                }
+            });
+        });
+    }
+
+    fn access_menu(&mut self, ui: &mut Ui) {
+        let c = pal(ui);
+        let now = self.st.settings.access;
+        let name = access_text(now).0;
+        let wide = ui.available_width() > 420.0;
+        let g = ui.painter().layout_no_wrap(if wide { name.into() } else { String::new() }, sans(13.0), c.soft);
+        let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + if wide { 34.0 } else { 30.0 }, 32.0), Sense::click());
+        r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Acesso ao computador: {name}")));
+        if r.hovered() || r.has_focus() {
+            ui.painter().rect_filled(rect, 8.0, c.hover);
+        }
+        let ink = if now == Access::Full { c.accent } else { c.faint };
+        icon(ui.painter(), rect.left_center() + vec2(15.0, 0.0), 17.0, Icon::Term, ink);
+        ui.painter().galley(pos2(rect.left() + 28.0, rect.center().y - g.size().y / 2.0), g, c.soft);
+        let r = r.on_hover_text("O que as IAs podem fazer no computador");
+        Popup::menu(&r).show(|ui| {
+            ui.set_width(310.0);
+            self.access_choices(ui);
+        });
+    }
+
+    fn access_choices(&mut self, ui: &mut Ui) {
+        if !self.runs.is_empty() {
+            muted(ui, "A resposta em andamento segue como começou. Para interromper, use o botão de parar.");
+        }
+        let now = self.st.settings.access;
+        for a in [Access::Full, Access::Ask, Access::Off] {
+            let (name, about) = access_text(a);
+            if row(ui, (a == now).then_some(Icon::Check), name, a == now, None).clicked() {
+                self.st.settings.access = a;
+                self.st.save_settings();
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.vertical(|ui| muted(ui, about));
+            });
+            ui.add_space(4.0);
+        }
+    }
+
+    /// O que a IA fez no computador: uma linha por ação, com a saída ao abrir.
+    fn round(&mut self, ui: &mut Ui, r: &Round, live: bool) {
+        if !r.text.trim().is_empty() {
+            ui.scope(|ui| self.md.show(ui, &r.text));
+        }
+        for (n, call) in r.calls.iter().enumerate() {
+            ui.push_id(("acao", n), |ui| action(ui, call, live));
+        }
+        ui.add_space(6.0);
+    }
+
+    fn permission(&self, ui: &mut Ui, id: &str, call: &Call, acts: &mut Vec<Act>) {
+        let c = pal(ui);
+        Frame::new().fill(c.raised).stroke(Stroke::new(1.0, c.accent)).corner_radius(12.0).inner_margin(14.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let t = if tools::is_admin(call) { "Posso fazer isto como administrador?" } else { "Posso fazer isto no seu computador?" };
+            ui.label(RichText::new(t).font(medium(14.5)));
+            ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                ui.add(Label::new(RichText::new(details(call)).font(mono(12.5)).color(c.soft)).wrap());
+            });
+            ui.horizontal(|ui| {
+                if primary(ui, "Permitir").clicked() {
+                    acts.push(Act::Answer(id.into(), Answer::Yes));
+                }
+                if ui.button("Permitir sempre").on_hover_text("Liga o acesso total: as IAs não perguntam mais").clicked() {
+                    acts.push(Act::Answer(id.into(), Answer::Always));
+                }
+                if ui.button("Não permitir").clicked() {
+                    acts.push(Act::Answer(id.into(), Answer::No));
+                }
+            });
+        });
+        ui.add_space(8.0);
     }
 
     fn model_menu(&mut self, ui: &mut Ui, current: Option<&(Pid, ModelInfo)>, acts: &mut Vec<Act>) {
@@ -483,7 +676,7 @@ impl App {
         let Some((pid, model)) = current else {
             let t = RichText::new("Conectar uma IA").color(c.accent).font(medium(13.5));
             if ui.add(Button::new(t).frame(false)).clicked() {
-                self.settings_ai = true;
+                self.tab = Tab::Ai;
                 acts.push(Act::Go(View::Settings));
             }
             return;
@@ -584,7 +777,7 @@ impl App {
                     muted(ui, "Para começar, conecte pelo menos uma IA com a sua chave de API.");
                     ui.add_space(4.0);
                     if primary(ui, "Colocar chaves de API").clicked() {
-                        self.settings_ai = true;
+                        self.tab = Tab::Ai;
                         acts.push(Act::Go(View::Settings));
                     }
                 });
@@ -657,7 +850,7 @@ impl App {
                 if let Some(chat) = self.st.chat_mut(id) {
                     chat.messages = messages;
                 }
-                self.live(ui, id);
+                self.live(ui, id, acts);
                 if let Some(e) = self.errors.get(id) {
                     let e = e.clone();
                     Frame::new().stroke(Stroke::new(1.0, c.danger.gamma_multiply(0.6))).corner_radius(12.0).inner_margin(14.0).show(ui, |ui| {
@@ -666,10 +859,10 @@ impl App {
                         ui.add(Label::new(RichText::new(e).font(sans(13.0)).color(c.soft)).wrap());
                         ui.horizontal(|ui| {
                             if ui.button("Tentar de novo").clicked() {
-                                acts.push(Act::Regenerate(id.into()));
+                                acts.push(Act::Retry(id.into()));
                             }
                             if ui.button("Abrir Ajustes").clicked() {
-                                self.settings_ai = true;
+                                self.tab = Tab::Ai;
                                 acts.push(Act::Go(View::Settings));
                             }
                         });
@@ -684,6 +877,9 @@ impl App {
         let c = pal(ui);
         if m.role == Role::Assistant {
             self.notice(ui, &m.notice);
+            for (n, r) in m.rounds.iter().enumerate() {
+                ui.push_id(("rodada", n), |ui| self.round(ui, r, false));
+            }
             ui.scope(|ui| self.md.show(ui, &m.text));
             if !m.note.is_empty() {
                 muted(ui, &m.note);
@@ -770,11 +966,23 @@ impl App {
     }
 
     /// A resposta que ainda está chegando.
-    fn live(&mut self, ui: &mut Ui, id: &str) {
+    fn live(&mut self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
         let c = pal(ui);
         let Some(run) = self.runs.get(id) else { return };
         let who = run.pid.map_or("A IA", Pid::short);
+        let (rounds, asked) = (run.rounds.clone(), run.ask.as_ref().map(|a| a.0));
         self.notice(ui, &run.notice);
+        for (n, r) in rounds.iter().enumerate() {
+            ui.push_id(("rodada", n), |ui| self.round(ui, r, asked.is_none()));
+        }
+        if let Some(call) = asked.and_then(|n| rounds.last()?.calls.get(n)) {
+            return self.permission(ui, id, call, acts);
+        }
+        if rounds.last().is_some_and(|r| r.calls.iter().any(|c| c.ok.is_none())) {
+            ui.add_space(14.0);
+            return;
+        }
+        let Some(run) = self.runs.get(id) else { return };
         if run.text.is_empty() {
             let t = if run.summarizing {
                 format!("{who} está resumindo o começo da conversa para ela caber…")
@@ -931,6 +1139,31 @@ impl App {
         let c = pal(ui);
         card(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let folder = self.st.project(id).map(|p| p.folder.clone()).unwrap_or_default();
+            ui.label(RichText::new("Pasta de trabalho").font(medium(14.5)));
+            if folder.is_empty() {
+                muted(ui, "Escolha a pasta ou o repositório em que as IAs trabalham neste projeto.");
+            } else {
+                ui.add(Label::new(RichText::new(&folder).font(mono(12.5)).color(c.soft)).truncate()).on_hover_text(&folder);
+                if !std::path::Path::new(&folder).is_dir() {
+                    ui.label(RichText::new("Esta pasta não existe mais.").font(sans(13.0)).color(c.danger));
+                }
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Escolher pasta").clicked() {
+                    acts.push(Act::PickFolder(id.into()));
+                }
+                if !folder.is_empty() && ui.button("Tirar").clicked() {
+                    if let Some(p) = self.st.project_mut(id) {
+                        p.folder.clear();
+                    }
+                    self.st.save_projects();
+                }
+            });
+        });
+        ui.add_space(8.0);
+        card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.label(RichText::new("Instruções").font(medium(14.5)));
             muted(ui, "Valem para toda conversa do projeto, em qualquer IA.");
             let mut save = false;
@@ -987,20 +1220,24 @@ impl App {
                 title(ui, "Ajustes");
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    for (v, t) in [(false, "Geral"), (true, "IAs e chaves")] {
-                        if ui.selectable_label(self.settings_ai == v, t).clicked() {
-                            self.settings_ai = v;
+                    for (v, t) in [(Tab::General, "Geral"), (Tab::Ai, "IAs e chaves"), (Tab::Computer, "Computador")] {
+                        if ui.selectable_label(self.tab == v, t).clicked() {
+                            self.tab = v;
                         }
                     }
                 });
                 ui.add_space(12.0);
-                if self.settings_ai { self.settings_keys(ui, acts) } else { self.settings_general(ui) }
+                match self.tab {
+                    Tab::General => self.settings_general(ui, acts),
+                    Tab::Ai => self.settings_keys(ui, acts),
+                    Tab::Computer => self.settings_computer(ui, acts),
+                }
                 ui.add_space(30.0);
             });
         });
     }
 
-    fn settings_general(&mut self, ui: &mut Ui) {
+    fn settings_general(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         let mut save = false;
         let s = &mut self.st.settings;
         ui.label(RichText::new("Como as IAs devem chamar você").font(medium(14.5)));
@@ -1021,12 +1258,93 @@ impl App {
             }
         });
         ui.add_space(16.0);
-        muted(ui, "Atalhos: Ctrl+N nova conversa · Ctrl+K buscar · Ctrl+B barra lateral · Ctrl+, ajustes · Shift+Enter nova linha");
+        muted(ui, "Atalhos: Ctrl+N nova conversa · Ctrl+K buscar · Ctrl+D falar · Ctrl+B barra lateral · Ctrl+, ajustes · Shift+Enter nova linha");
         ui.add_space(6.0);
         muted(ui, format!("Canto {}. As conversas ficam só neste computador.", env!("CARGO_PKG_VERSION")));
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if let Some(v) = &self.ready {
+                if primary(ui, &format!("Reiniciar no Canto {v}")).clicked() {
+                    acts.push(Act::Restart);
+                }
+            } else if self.updating {
+                ui.add(Spinner::new().size(16.0));
+                ui.label("Procurando e instalando…");
+            } else if ui.button("Atualizar o Canto").clicked() {
+                acts.push(Act::Update);
+            }
+        });
         if save {
             self.st.save_settings();
         }
+    }
+
+    fn settings_computer(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        let c = pal(ui);
+        card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("O que as IAs podem fazer no computador").font(medium(14.5)));
+            muted(ui, "Vale para qualquer IA que estiver respondendo.");
+            ui.add_space(4.0);
+            self.access_choices(ui);
+        });
+        ui.add_space(6.0);
+        card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("GitHub").font(medium(14.5)));
+            if let Some(g) = self.st.github.clone() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("Conectado como {}", g.login)).color(c.soft));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Desconectar").clicked() {
+                            self.st.github = None;
+                            self.st.save_github();
+                        }
+                    });
+                });
+                muted(ui, "As IAs baixam, alteram e enviam os seus repositórios. Num projeto, escolha a pasta do repositório.");
+                return;
+            }
+            muted(ui, "Com a sua chave, as IAs baixam, alteram e enviam os seus repositórios.");
+            let checking = self.github_state == Some(Ok(()));
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 194.0;
+                let r = ui.add_enabled(
+                    !checking,
+                    TextEdit::singleline(&mut self.github_input).password(true).hint_text("Chave do GitHub").margin(Margin::symmetric(12, 8)).desired_width(w),
+                );
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                paste_menu(&r);
+                if ui.add_enabled(!checking, Button::new("Colar")).clicked() {
+                    paste_into(&r);
+                }
+                if checking {
+                    ui.add(Spinner::new().size(18.0).color(c.accent));
+                } else if primary(ui, "Conectar").clicked() || enter {
+                    acts.push(Act::SaveGitHub);
+                }
+            });
+            if ui.link(RichText::new("Criar uma chave no site").font(sans(13.0))).clicked() {
+                ui.ctx().open_url(OpenUrl::new_tab("https://github.com/settings/tokens/new?scopes=repo,workflow&description=Canto"));
+            }
+            if let Some(Err(e)) = &self.github_state {
+                ui.add(Label::new(RichText::new(e).font(sans(13.0)).color(c.danger)).wrap());
+            }
+        });
+        ui.add_space(6.0);
+        card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Ditado").font(medium(14.5)));
+            muted(ui, "O microfone vira texto neste computador, com qualquer IA. O áudio não sai daqui nem é guardado.");
+            ui.horizontal(|ui| {
+                for (v, t) in [(false, "Rápido"), (true, "Mais preciso")] {
+                    if ui.selectable_label(self.st.settings.voice_precise == v, format!("{t} ({} MB)", voice::model(v).megabytes)).clicked() {
+                        self.st.settings.voice_precise = v;
+                        self.st.save_settings();
+                    }
+                }
+            });
+        });
     }
 
     fn settings_keys(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
@@ -1231,6 +1549,12 @@ impl App {
                     muted(ui, format!("O Canto esquece a chave de {}. Ela continua valendo no site da IA.", p.name()));
                     ok = ("Remover", true, true);
                 }
+                Dialog::GetVoice(_) => {
+                    head(ui, "Ativar o ditado?");
+                    let mb = voice::model(self.st.settings.voice_precise).megabytes;
+                    muted(ui, format!("Na primeira vez, o Canto baixa o reconhecimento de voz ({mb} MB). Depois ele funciona sem internet, e o seu áudio não sai do computador."));
+                    ok = ("Baixar e falar", false, true);
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.set_max_height(36.0);
@@ -1263,6 +1587,7 @@ impl App {
                     self.key_state.remove(&p);
                     self.cool.clear(p);
                 }
+                Dialog::GetVoice(key) => self.act(ctx, Act::GetVoice(key)),
             }
         } else if !done && !m.should_close() {
             self.dialog = Some(d);

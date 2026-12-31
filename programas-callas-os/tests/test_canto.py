@@ -57,6 +57,11 @@ class CantoTests(ExtrasCase):
         (self.x.CANTO / 'VERSION').write_text('0.9.0\n', encoding='utf-8')
         self.x.update_programs()
         self.assertEqual(self.x.canto_version(), self.x.packaged_canto())
+        # Canto updated itself to something newer: the packaged one does not undo it.
+        (self.x.CANTO / 'VERSION').write_text('99.10.0\n', encoding='utf-8')
+        self.x.update_programs()
+        self.assertEqual(self.x.canto_version(), '99.10.0')
+        self.assertTrue(self.x.already_current({'name': 'canto', 'version': '99.10.0'}, ARCH))
 
     def test_a_system_that_cannot_run_it_keeps_what_it_had(self):
         def broken(_argv, **_options):

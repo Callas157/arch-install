@@ -6,18 +6,33 @@ Aplicativo nativo para Linux, escrito em Rust. Não usa navegador nem servidor.
 
 A Central instala, atualiza e remove em **Programas → Canto**. As chaves de API entram em **Ajustes → IAs e chaves**. Conversas e chaves ficam em `~/.local/share/canto` (o arquivo de chaves só é lido pelo seu usuário) e continuam lá se o Canto for removido.
 
+## No computador
+
+Qualquer uma das IAs pode executar comandos, criar e editar arquivos e usar o git. O botão ao lado do clipe, ou **Ajustes → Computador**, escolhe entre **Acesso total**, **Perguntar antes** (o padrão) e **Só conversar**. Comandos de administrador passam pela janela de senha do sistema. Se uma IA cai no meio do trabalho, a próxima continua do que já foi feito.
+
+- **GitHub**: com uma chave em **Ajustes → Computador**, as IAs baixam e enviam repositórios. A chave fica em `github.json`, só vale para o github.com e é apagada de tudo o que é mostrado à IA. Cada projeto pode ter a sua pasta de trabalho.
+- **Ditado**: o microfone do campo de mensagem (ou Ctrl+D) vira texto com o Whisper, no próprio computador e com qualquer IA. O primeiro uso baixa 190 MB. Precisa de processador com AVX2 (de 2013 para cá).
+- **Atualização**: em **Ajustes → Geral**, ou pedindo à IA, o Canto instala a versão publicada aqui ou uma que ela mesma compilou. A anterior fica em `~/.local/share/callas-canto/callas-canto.anterior`. A Central só troca o Canto por uma versão mais nova.
+
 ## Desenvolvimento
 
 | Arquivo | O que faz |
 | --- | --- |
 | `src/providers.rs` | APIs das quatro IAs e tradução dos erros delas |
 | `src/engine.rs` | Troca de IA, espera depois do limite e resumo de conversa longa |
+| `src/tools.rs` | O que as IAs podem fazer no computador |
+| `src/voice.rs` | Gravação e ditado |
+| `src/update.rs` | Atualização do próprio aplicativo |
 | `src/store.rs` | Conversas, projetos, ajustes e chaves em disco |
 | `src/app.rs`, `src/view.rs`, `src/theme.rs`, `src/md.rs` | Janela |
+
+Para compilar é preciso ter Rust, cmake e clang, por causa do Whisper.
 
 ```bash
 cargo test
 ```
+
+Com `CANTO_VOZ` (modelo) e `CANTO_FALA` (áudio cru, 16 kHz, mono, dizendo "projeto" e "GitHub"), o teste do ditado usa o Whisper de verdade.
 
 ```bash
 python3 empacotar.py

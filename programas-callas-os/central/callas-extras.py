@@ -1651,7 +1651,7 @@ def update_programs():
 
     def canto():
         # An open window keeps the old file until it closes, so nothing being answered is lost.
-        if CANTO_PACKAGE.is_file() and canto_version() and canto_version() != packaged_canto():
+        if CANTO_PACKAGE.is_file() and canto_version() and not canto_current():
             install_canto()
 
     for title, update in (('Callas Periféricos', peripherals), ('Ultron', ultron), ('Canto', canto)):
@@ -2230,6 +2230,15 @@ def packaged_canto():
         return package.extractfile('app/VERSION').read().decode().strip()
 
 
+def canto_current():
+    """Canto also updates itself: a newer version than the packaged one is never replaced by it."""
+    try:
+        installed, packaged = ([int(n) for n in v.split('.')] for v in (canto_version(), packaged_canto()))
+    except ValueError:
+        return False
+    return installed >= packaged
+
+
 def install_canto():
     first = not canto_version()
     with tempfile.TemporaryDirectory(prefix='callas-canto-') as scratch:
@@ -2270,7 +2279,8 @@ NOTICES = {
     'perifericos': 'O ícone fica ao lado do relógio e inicia com o sistema. Funciona com Logitech G733, Attack Shark X6, '
                    'FreeWolf F75 e controle Xbox no receptor USB.' + password(' A senha é pedida para liberar o acesso aos aparelhos.'),
     'canto': 'Usa as suas chaves de API de Claude, ChatGPT, Gemini e Grok; o uso é cobrado por cada uma. '
-             'As conversas e as chaves ficam só neste computador.',
+             'As conversas e as chaves ficam só neste computador. A IA pergunta antes de mexer no sistema, até você liberar o acesso total. '
+             'O ditado baixa 190 MB no primeiro uso.',
     'ultron': 'Ocupa cerca de 2 GB, tudo em Documentos, na pasta Ultron. Ao abrir, ele pede a chave gratuita de uma IA: Groq, Google, NVIDIA ou OpenRouter; '
               'com mais de uma, quando uma chega no limite a próxima continua. '
               'O que você fala vira texto neste computador, ou na Groq se você escolher só a nuvem; o texto, os arquivos e registros que ele ler e a foto da tela, quando você pedir, '
@@ -2326,7 +2336,7 @@ def rows(platform):
         add('ultron', 'Ultron', 'callas-ultron', 'Assistente de voz com IA: chame pelo nome, peça e envie arquivos', bool(version), version,
             origin='Callas OS', desktop=str(ULTRON_ENTRY), needs=[] if version else ['venv', 'som', 'voz-reserva'])
         version = canto_version()
-        add('canto', 'Canto', 'callas-canto', 'Claude, ChatGPT, Gemini e Grok num chat só: uma no limite, a próxima continua', bool(version),
+        add('canto', 'Canto', 'callas-canto', 'Claude, ChatGPT, Gemini e Grok num chat só, com acesso ao computador e ditado', bool(version),
             version, origin='Callas OS', desktop=str(CANTO_ENTRY))
     if NVIDIA.exists() and x86 or NVIBRANT.exists():
         packaged = family == 'arch' and not native and query(['pacman', '-Si', '--', NVIBRANT_PACKAGE], optional=True)
@@ -2385,7 +2395,7 @@ def already_current(row, platform):
             # Who installed it before the spare voice existed receives the voice here.
             return row['version'] == packaged_ultron() and (not platform.get('native') or dependency_present('voz-reserva'))
         case 'canto':
-            return row['version'] == packaged_canto()
+            return canto_current()
         case 'perifericos':
             return peripherals_current()
         case 'risemode':

@@ -2,12 +2,18 @@
 //! dentro do tamanho que cada modelo aguenta.
 
 use crate::{
-    providers::{self, ApiError, Kind, ModelInfo, Net, Pid, Request, Turn},
-    store::{Chat, Message, Project, Role, Settings},
+    providers::{self, ApiError, Kind, ModelInfo, Net, Pid, Reply, Request, Turn},
+    store::{Access, Call, Chat, GitHub, Message, Project, Role, Round, Settings},
+    tools::{self, Desk, Tool},
 };
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Mutex, atomic::AtomicBool},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{RecvTimeoutError, Sender, channel},
+    },
     time::{Duration, Instant},
 };
 
@@ -45,6 +51,15 @@ pub struct Job {
     /// Conversa terminando na mensagem da pessoa.
     pub chat: Chat,
     pub project: Option<Project>,
+    pub github: Option<GitHub>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Answer {
+    Yes,
+    /// Sim, e não perguntar mais.
+    Always,
+    No,
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +67,12 @@ pub enum Event {
     /// Uma IA começou. O que veio antes, se veio, é descartado.
     Start { pid: Pid, model: String, notice: String },
     Text(String),
+    /// A IA vai agir: o texto que veio até aqui fica junto das ações.
+    Round(Round),
+    /// Espera a pessoa deixar.
+    Ask { call: usize, reply: Sender<Answer> },
+    /// Terminou a ação deste número, da última rodada.
+    Result { call: usize, output: String, ok: bool },
     /// Está resumindo a parte antiga.
     Summarizing,
     Summary { text: String, upto: u64 },
@@ -110,8 +131,12 @@ fn message_text(m: &Message) -> String {
     t + &m.text
 }
 
+fn round_cost(r: &Round) -> usize {
+    tokens(&r.text) + r.calls.iter().map(|c| tokens(&c.args.to_string()) + tokens(&c.output)).sum::<usize>()
+}
+
 fn cost(m: &Message) -> usize {
-    tokens(&message_text(m)) + m.attachments.iter().filter(|a| a.is_image()).count() * 1600
+    tokens(&message_text(m)) + m.rounds.iter().map(round_cost).sum::<usize>() + m.attachments.iter().filter(|a| a.is_image()).count() * 1600
 }
 
 fn system(job: &Job, summary: &str) -> String {
@@ -138,6 +163,10 @@ fn system(job: &Job, summary: &str) -> String {
             .collect();
         add("Arquivos do projeto", &files);
     }
+    if job.settings.access != Access::Off {
+        let folder = tools::work_folder(job.project.as_ref().map_or("", |p| &p.folder));
+        add("O computador", &tools::briefing(&folder, job.settings.access == Access::Full, job.github.as_ref()));
+    }
     add("Resumo da parte anterior desta conversa", summary);
     s
 }
@@ -146,18 +175,24 @@ fn system(job: &Job, summary: &str) -> String {
 pub fn turns(messages: &[Message]) -> Vec<Turn> {
     let mut out: Vec<Turn> = Vec::new();
     for m in messages {
+        let started = !out.is_empty();
+        for r in m.rounds.iter().filter(|_| started) {
+            // Do que já passou basta o essencial; se precisar, a IA olha de novo.
+            let calls = r.calls.iter().map(|c| Call { output: tools::shorten(&c.output, 4_100), ..c.clone() }).collect();
+            out.push(Turn { calls, ..Turn::new(Role::Assistant, r.text.clone()) });
+        }
         let text = message_text(m);
         let images: Vec<_> = m.attachments.iter().filter(|a| a.is_image()).cloned().collect();
         if text.trim().is_empty() && images.is_empty() || out.is_empty() && m.role == Role::Assistant {
             continue;
         }
         match out.last_mut() {
-            Some(l) if l.role == m.role => {
+            Some(l) if l.role == m.role && l.calls.is_empty() => {
                 l.text += "\n\n";
                 l.text += &text;
                 l.images.extend(images);
             }
-            _ => out.push(Turn { role: m.role, text, images }),
+            _ => out.push(Turn { images, ..Turn::new(m.role, text) }),
         }
     }
     out
@@ -170,7 +205,21 @@ struct Runner<'a> {
     send: &'a dyn Fn(Event),
     summary: String,
     upto: u64,
+    tools: Vec<Tool>,
+    /// A pessoa liberou tudo, nos Ajustes ou durante esta resposta.
+    full: bool,
+    /// O que já foi feito nesta resposta. Se uma IA cair, a próxima continua daqui.
+    work: Vec<Done>,
 }
+
+struct Done {
+    round: Round,
+    /// Resposta original e de qual modelo; só ele entende.
+    raw: Option<(Pid, String, Value)>,
+}
+
+/// Rodadas de ações numa resposta só. Passou disso, a pessoa decide se segue.
+const ROUNDS: usize = 150;
 
 impl Runner<'_> {
     fn pending(&self) -> &[Message] {
@@ -213,7 +262,7 @@ impl Runner<'_> {
                 "Resumo até aqui:\n{}\n\nContinuação da conversa:\n{chunk}\n\nEscreva o resumo atualizado.",
                 if summary.is_empty() { "(nenhum)" } else { &summary }
             );
-            let t = [Turn { role: Role::User, text: ask, images: vec![] }];
+            let t = [Turn::new(Role::User, ask)];
             let mut out = String::new();
             let q = Request {
                 pid,
@@ -223,6 +272,7 @@ impl Runner<'_> {
                          objetivo, decisões, fatos, nomes, trechos de código e caminhos exatos, e o que falta fazer. \
                          Responda só com o resumo, no idioma da conversa.",
                 turns: &t,
+                tools: &[],
             };
             providers::stream(self.net, &q, self.cancel, &mut |t| out.push_str(t))?;
             if out.trim().is_empty() {
@@ -235,6 +285,9 @@ impl Runner<'_> {
         for m in &msgs[..start] {
             let who = if m.role == Role::User { "Pessoa" } else { "Assistente" };
             let mut line = format!("{who}: {}\n\n", message_text(m));
+            for c in m.rounds.iter().rev().flat_map(|r| r.calls.iter().rev()) {
+                line.insert_str(0, &format!("[Ação: {}]\n{}\n\n", tools::describe(c), tools::shorten(&c.output, 1_500)));
+            }
             while chunk.len() + line.len() > piece {
                 let mut cut = piece.saturating_sub(chunk.len());
                 while !line.is_char_boundary(cut) {
@@ -253,30 +306,136 @@ impl Runner<'_> {
         Ok(())
     }
 
-    fn answer(&mut self, pid: Pid, model: &ModelInfo) -> Result<String, ApiError> {
+    /// Conversa mais o que já foi feito agora, com o raciocínio original se ele ainda serve inteiro.
+    fn all_turns(&self, pid: Pid, model: &ModelInfo) -> Vec<Turn> {
+        let mut t = turns(self.pending());
+        let same = self.work.iter().all(|d| d.raw.as_ref().is_some_and(|r| r.0 == pid && r.1 == model.id));
+        for d in &self.work {
+            let raw = d.raw.as_ref().filter(|_| same).map(|r| r.2.clone());
+            t.push(Turn { calls: d.round.calls.clone(), raw, ..Turn::new(Role::Assistant, d.round.text.clone()) });
+        }
+        t
+    }
+
+    /// Tira as saídas mais antigas desta resposta até ela caber.
+    fn trim(&mut self, room: usize) {
+        let mut total: usize = self.work.iter().map(|d| round_cost(&d.round)).sum();
+        if total <= room {
+            return;
+        }
+        // Mudou o passado: o raciocínio assinado deixa de valer.
+        self.work.iter_mut().for_each(|d| d.raw = None);
+        let last = self.work.len() - 1;
+        for (n, d) in self.work.iter_mut().enumerate() {
+            for c in &mut d.round.calls {
+                if total <= room * 2 / 3 {
+                    return;
+                }
+                let before = tokens(&c.output);
+                c.output = tools::shorten(&c.output, if n == last { 6_000 } else { 200 });
+                total -= before - tokens(&c.output).min(before);
+            }
+        }
+    }
+
+    fn ask(&mut self, pid: Pid, model: &ModelInfo) -> Result<(String, Reply), ApiError> {
         let key = &self.job.keys[&pid];
         let mut budget = model.context * 7 / 10;
         for attempt in 0.. {
+            let mut said = String::new();
             let done = self.shrink(pid, key, model, budget).and_then(|()| {
                 let sys = system(self.job, &self.summary);
-                let t = turns(self.pending());
-                let q = Request { pid, key, model, system: &sys, turns: &t };
-                providers::stream(self.net, &q, self.cancel, &mut |t| (self.send)(Event::Text(t.into())))
+                let used = tokens(&sys) + self.pending().iter().map(cost).sum::<usize>();
+                self.trim(budget.saturating_sub(used).max(budget / 4));
+                let t = self.all_turns(pid, model);
+                let q = Request { pid, key, model, system: &sys, turns: &t, tools: &self.tools };
+                providers::stream(self.net, &q, self.cancel, &mut |t| {
+                    said.push_str(t);
+                    (self.send)(Event::Text(t.into()));
+                })
             });
             match done {
-                Err(e) if e.kind == Kind::Context && attempt < 2 => budget /= 2,
-                other => return other,
+                Err(e) if e.kind == Kind::Context && attempt < 2 => {
+                    budget /= 2;
+                    self.work.iter_mut().for_each(|d| d.raw = None);
+                }
+                other => return other.map(|r| (said, r)),
             }
         }
         unreachable!()
+    }
+
+    fn allowed(&mut self, call: usize) -> bool {
+        if self.full {
+            return true;
+        }
+        let (reply, wait) = channel();
+        (self.send)(Event::Ask { call, reply });
+        loop {
+            match wait.recv_timeout(Duration::from_millis(100)) {
+                Ok(a) => {
+                    self.full = a == Answer::Always;
+                    return a != Answer::No;
+                }
+                Err(RecvTimeoutError::Timeout) if !self.cancel.load(Ordering::Relaxed) => {}
+                Err(_) => return false,
+            }
+        }
+    }
+
+    fn answer(&mut self, pid: Pid, model: &ModelInfo) -> Result<String, ApiError> {
+        let desk = Desk {
+            folder: tools::work_folder(self.job.project.as_ref().map_or("", |p| &p.folder)),
+            net: self.net,
+            github: self.job.github.as_ref(),
+            secrets: self.job.keys.values().cloned().chain(self.job.github.iter().map(|g| g.token.clone())).collect(),
+            cancel: self.cancel,
+        };
+        loop {
+            let (text, reply) = self.ask(pid, model)?;
+            if reply.calls.is_empty() {
+                return Ok(reply.note);
+            }
+            let raw = reply.raw.map(|r| (pid, model.id.clone(), r));
+            let round = Round { text, calls: reply.calls };
+            (self.send)(Event::Round(round.clone()));
+            let mut calls = round.calls;
+            for (n, c) in calls.iter_mut().enumerate() {
+                let (output, ok) = if c.args.get("invalido").is_some() {
+                    ("Os campos chegaram incompletos. Mande a ação de novo.".into(), false)
+                } else if self.allowed(n) {
+                    desk.run(c)
+                } else {
+                    ("A pessoa não autorizou esta ação.".into(), false)
+                };
+                if self.cancel.load(Ordering::Relaxed) {
+                    return Err(ApiError::new(Kind::Stopped, ""));
+                }
+                (self.send)(Event::Result { call: n, output: output.clone(), ok });
+                (c.output, c.ok) = (output, Some(ok));
+            }
+            self.work.push(Done { round: Round { text: round.text, calls }, raw });
+            if self.work.len() >= ROUNDS {
+                return Ok(format!("Parei depois de {ROUNDS} passos. Escreva “continue” para seguir."));
+            }
+        }
     }
 }
 
 pub fn run(job: &Job, net: &Net, cool: &Cooldowns, cancel: &AtomicBool, send: &dyn Fn(Event)) {
     let list = candidates(job, cool);
     let mut failures: Vec<(Pid, ApiError)> = Vec::new();
-    let mut runner =
-        Runner { job, net, cancel, send, summary: job.chat.summary.clone(), upto: job.chat.summary_upto };
+    let mut runner = Runner {
+        job,
+        net,
+        cancel,
+        send,
+        summary: job.chat.summary.clone(),
+        upto: job.chat.summary_upto,
+        tools: if job.settings.access == Access::Off { vec![] } else { tools::all() },
+        full: job.settings.access == Access::Full,
+        work: vec![],
+    };
     // A escolhida está de castigo desde antes: contar por que não foi ela.
     let mut why = job
         .chat
@@ -284,25 +443,39 @@ pub fn run(job: &Job, net: &Net, cool: &Cooldowns, cancel: &AtomicBool, send: &d
         .filter(|p| !list.contains(p))
         .and_then(|p| Some(format!("{} {}.", p.short(), cool.get(p)?.1.reason())))
         .unwrap_or_default();
-    for pid in list {
-        let model = model_for(pid, &job.chat, &job.settings, &job.models);
-        let notice = if why.is_empty() { String::new() } else { format!("{why} {} continuou a conversa.", pid.short()) };
-        send(Event::Start { pid, model: model.name.clone(), notice });
-        match runner.answer(pid, &model) {
-            Ok(note) => {
-                cool.clear(pid);
-                return send(Event::Done { note });
-            }
-            Err(e) if e.kind == Kind::Stopped => return,
-            Err(e) => {
-                cool.punish(pid, &e);
-                if !why.is_empty() {
-                    why.push(' ');
+    // Trabalho pela metade não se joga fora por um limite de um minuto: espera e tenta de novo.
+    for attempt in 0.. {
+        for pid in list.iter().copied() {
+            let model = model_for(pid, &job.chat, &job.settings, &job.models);
+            let notice = if why.is_empty() { String::new() } else { format!("{why} {} continuou a conversa.", pid.short()) };
+            send(Event::Start { pid, model: model.name.clone(), notice });
+            match runner.answer(pid, &model) {
+                Ok(note) => {
+                    cool.clear(pid);
+                    return send(Event::Done { note });
                 }
-                why += &format!("{} {}.", pid.short(), e.kind.reason());
-                failures.push((pid, e));
+                Err(e) if e.kind == Kind::Stopped => return,
+                Err(e) => {
+                    cool.punish(pid, &e);
+                    if !why.is_empty() {
+                        why.push(' ');
+                    }
+                    why += &format!("{} {}.", pid.short(), e.kind.reason());
+                    failures.push((pid, e));
+                }
             }
         }
+        let pause = failures.iter().filter(|f| matches!(f.1.kind, Kind::Limit | Kind::Offline)).map(|f| f.1.retry.unwrap_or(30)).min();
+        let Some(secs) = pause.filter(|s| *s <= 90 && attempt < 3 && !runner.work.is_empty()) else { break };
+        let until = Instant::now() + Duration::from_secs(secs.max(1));
+        while Instant::now() < until {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        why.clear();
+        failures.clear();
     }
     send(Event::Failed(failures));
 }

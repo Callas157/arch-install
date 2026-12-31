@@ -175,6 +175,8 @@ pub fn apply(ctx: &Context, dark: bool) {
 pub enum Icon {
     Plus, Search, Folder, Dots, Pin, Trash, Pencil, Gear, Send, Stop, Clip, Copy, Retry, Side, Down, Up, Close, Check,
     Chat, File, Swap, Back, Min, Max, Restore, Eye, EyeOff,
+    Mic,
+    Term,
 }
 
 /// Traços numa grade de 24, no estilo de linha fina.
@@ -230,6 +232,12 @@ fn strokes(i: Icon) -> &'static [&'static [(f32, f32)]] {
             &[(5.5, 9.), (15., 9.), (15., 18.5), (5.5, 18.5), (5.5, 9.)],
             &[(9., 9.), (9., 5.5), (18.5, 5.5), (18.5, 15.), (15., 15.)],
         ],
+        Icon::Mic => &[
+            &[(9., 6.), (9., 12.), (10., 14.), (12., 15.), (14., 14.), (15., 12.), (15., 6.), (14., 4.), (12., 3.), (10., 4.), (9., 6.)],
+            &[(5.5, 11.5), (6.5, 15.), (9., 17.5), (12., 18.2), (15., 17.5), (17.5, 15.), (18.5, 11.5)],
+            &[(12., 18.2), (12., 21.5)],
+        ],
+        Icon::Term => &[&[(3., 5.), (21., 5.), (21., 19.), (3., 19.), (3., 5.)], &[(7., 9.5), (10., 12.), (7., 14.5)], &[(12.5, 15.), (17., 15.)]],
         Icon::Gear | Icon::Dots | Icon::Stop => &[],
     }
 }

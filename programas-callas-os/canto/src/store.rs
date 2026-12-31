@@ -3,6 +3,7 @@
 
 use crate::providers::{ModelInfo, Pid};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -30,6 +31,65 @@ pub struct Attachment {
     pub data: String,
 }
 
+/// Uma ação que a IA fez no computador e o que voltou dela.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Call {
+    pub id: String,
+    pub name: String,
+    pub args: Value,
+    pub output: String,
+    /// Vazio enquanto não terminou.
+    pub ok: Option<bool>,
+}
+
+/// O que a IA escreveu antes de agir e as ações que fez de uma vez.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Round {
+    pub text: String,
+    pub calls: Vec<Call>,
+}
+
+/// O quanto as IAs podem mexer no computador.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    Off,
+    #[default]
+    Ask,
+    Full,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitHub {
+    pub token: String,
+    pub login: String,
+    pub id: u64,
+}
+
+impl GitHub {
+    /// Faz o git usar a chave só com o github.com, sem gravar nada na configuração da pessoa.
+    pub fn env(&self) -> Vec<(String, String)> {
+        let mut config = vec![
+            ("credential.https://github.com.helper", String::new()),
+            ("credential.https://github.com.helper", "!f() { echo username=x-access-token; echo \"password=$GH_TOKEN\"; }; f".into()),
+        ];
+        let known = std::process::Command::new("git").args(["config", "--global", "user.email"]).output();
+        if !known.is_ok_and(|o| o.status.success() && !o.stdout.is_empty()) {
+            config.push(("user.name", self.login.clone()));
+            config.push(("user.email", format!("{}+{}@users.noreply.github.com", self.id, self.login)));
+        }
+        let mut env = vec![("GH_TOKEN".into(), self.token.clone()), ("GIT_CONFIG_COUNT".into(), config.len().to_string())];
+        for (n, (k, v)) in config.into_iter().enumerate() {
+            env.push((format!("GIT_CONFIG_KEY_{n}"), k.into()));
+            env.push((format!("GIT_CONFIG_VALUE_{n}"), v));
+        }
+        env
+    }
+}
+
 impl Attachment {
     pub fn is_image(&self) -> bool {
         !self.mime.is_empty()
@@ -53,6 +113,9 @@ pub struct Message {
     /// Observação no fim da resposta (interrompida, cortada...).
     #[serde(default)]
     pub note: String,
+    /// O que foi feito no computador antes do texto final.
+    #[serde(default)]
+    pub rounds: Vec<Round>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -94,6 +157,8 @@ pub struct Project {
     pub name: String,
     pub description: String,
     pub instructions: String,
+    /// Pasta onde as IAs trabalham neste projeto. Vazia: a pasta pessoal.
+    pub folder: String,
     pub files: Vec<Attachment>,
     pub pinned: bool,
     pub updated: u64,
@@ -111,6 +176,9 @@ pub struct Settings {
     pub models: BTreeMap<Pid, String>,
     pub last: Option<Pid>,
     pub sidebar: bool,
+    pub access: Access,
+    /// Ditado com o modelo maior, mais certeiro e mais lento.
+    pub voice_precise: bool,
 }
 
 impl Default for Settings {
@@ -125,6 +193,8 @@ impl Default for Settings {
             models: BTreeMap::new(),
             last: None,
             sidebar: true,
+            access: Access::Ask,
+            voice_precise: false,
         }
     }
 }
@@ -140,9 +210,10 @@ pub fn new_id() -> String {
 }
 
 pub struct Store {
-    dir: PathBuf,
+    pub dir: PathBuf,
     pub settings: Settings,
     pub keys: BTreeMap<Pid, String>,
+    pub github: Option<GitHub>,
     pub models: BTreeMap<Pid, Vec<ModelInfo>>,
     pub projects: Vec<Project>,
     pub chats: Vec<Chat>,
@@ -189,6 +260,7 @@ impl Store {
         let mut s = Self {
             settings: read(&dir, "ajustes.json", &mut problem),
             keys: read(&dir, "chaves.json", &mut problem),
+            github: read(&dir, "github.json", &mut problem),
             models: read(&dir, "modelos.json", &mut problem),
             projects: read(&dir, "projetos.json", &mut problem),
             chats,
@@ -219,6 +291,10 @@ impl Store {
     pub fn save_keys(&mut self) {
         let v = self.keys.clone();
         self.write("chaves.json", &v);
+    }
+    pub fn save_github(&mut self) {
+        let v = self.github.clone();
+        self.write("github.json", &v);
     }
     pub fn save_models(&mut self) {
         let v = self.models.clone();

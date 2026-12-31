@@ -1,4 +1,4 @@
-use canto::{app::{App, Bg}, providers::Net, store::{self, Store}};
+use canto::{app::{App, Bg}, providers::Net, store::{self, Store}, update};
 use eframe::egui;
 use std::{
     fs::{self, File, TryLockError},
@@ -96,5 +96,8 @@ fn main() {
     drop(lock);
     if let Err(e) = done {
         fail(&format!("Não consegui abrir a janela: {e}"));
+    }
+    if update::RESTART.load(std::sync::atomic::Ordering::Relaxed) {
+        update::restart();
     }
 }

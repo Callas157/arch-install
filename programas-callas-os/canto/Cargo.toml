@@ -1,6 +1,6 @@
 [package]
 name = "callas-canto"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 description = "Claude, ChatGPT/Codex, Gemini e Grok num chat só"
 
@@ -16,12 +16,15 @@ path = "src/main.rs"
 base64 = "0.23.1"
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "wayland", "x11", "accesskit", "system_fonts", "clipboard", "links"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+libc = "0.2.192"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
+sha2 = "0.11.3"
 syntect = { version = "5.3.0", default-features = false, features = ["default-fancy"] }
 ureq = { version = "3.6.1", features = ["json"] }
+whisper-rs = { version = "0.16.0", default-features = false }
 
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["wgpu"] }

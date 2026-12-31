@@ -1,11 +1,12 @@
 //! O estado do aplicativo e o que cada ação faz. O desenho fica em `view`.
 
 use crate::{
-    engine::{self, Cooldowns, Event, Job},
+    engine::{self, Answer, Cooldowns, Event, Job},
     md,
     providers::{self, ApiError, ModelInfo, Net, Pid},
-    store::{self, Attachment, Chat, Message, Project, Role, Store},
-    theme,
+    store::{self, Attachment, Chat, GitHub, Message, Project, Role, Round, Store},
+    theme, tools, update,
+    voice::{self, Ear, Recording},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use eframe::egui::{self, Context, TextureHandle};
@@ -15,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc::{Receiver, Sender, TryRecvError, channel},
     },
     time::{Duration, Instant},
@@ -30,6 +31,20 @@ pub enum View {
     Settings,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tab {
+    General,
+    Ai,
+    Computer,
+}
+
+/// O ditado, do clique no microfone até virar texto.
+pub enum Voice {
+    Loading(Arc<AtomicU32>, Arc<AtomicBool>),
+    Recording(Recording),
+    Thinking,
+}
+
 /// Uma resposta em andamento.
 pub struct Run {
     rx: Receiver<Event>,
@@ -37,6 +52,9 @@ pub struct Run {
     /// Quantas mensagens ficam; a resposta nova entra depois delas.
     pub keep: usize,
     pub text: String,
+    pub rounds: Vec<Round>,
+    /// Ação esperando a pessoa deixar.
+    pub ask: Option<(usize, Sender<Answer>)>,
     pub pid: Option<Pid>,
     pub model: String,
     pub notice: String,
@@ -56,11 +74,18 @@ pub enum Dialog {
     /// Sem id é projeto novo.
     Project(Option<String>, String, String),
     RemoveKey(Pid),
+    /// Baixar o reconhecimento de voz antes do primeiro ditado.
+    GetVoice(String),
 }
 
 pub enum Bg {
     Files(String, Vec<Result<Attachment, String>>),
     Key(Pid, String, Result<Vec<ModelInfo>, ApiError>),
+    GitHub(Result<GitHub, String>),
+    Folder(String, PathBuf),
+    VoiceReady(String, Result<(), String>),
+    Heard(String, Result<String, String>),
+    Updated(Result<String, String>),
     /// O aplicativo foi aberto de novo: trazer esta janela para a frente.
     Focus,
     /// A Central pediu para fechar antes de desinstalar.
@@ -82,6 +107,16 @@ pub enum Act {
     Move(String, Option<String>),
     SaveKey(Pid),
     Refresh(Pid),
+    Answer(String, Answer),
+    Retry(String),
+    /// Começa a gravar ou, se já está gravando, transforma em texto.
+    Mic(String),
+    MicCancel,
+    GetVoice(String),
+    SaveGitHub,
+    PickFolder(String),
+    Update,
+    Restart,
 }
 
 pub struct App {
@@ -103,7 +138,16 @@ pub struct App {
     /// Chaves à mostra e chaves sendo trocadas; some ao sair dos Ajustes.
     pub shown: HashSet<Pid>,
     pub changing: HashSet<Pid>,
-    pub settings_ai: bool,
+    pub tab: Tab,
+    pub voice: Option<(String, Voice)>,
+    pub ear: Arc<Ear>,
+    pub recorders: Vec<Vec<String>>,
+    pub github_input: String,
+    /// Conferindo a chave do GitHub, ou por que ela não serviu.
+    pub github_state: Option<Result<(), String>>,
+    pub updating: bool,
+    /// Versão nova já instalada, esperando reiniciar.
+    pub ready: Option<String>,
     pub focus: bool,
     pub toast: Option<(String, Instant)>,
     pub heights: HashMap<(String, u64), (f32, f32)>,
@@ -139,7 +183,14 @@ impl App {
             checking: HashSet::new(),
             shown: HashSet::new(),
             changing: HashSet::new(),
-            settings_ai: false,
+            tab: Tab::General,
+            voice: None,
+            ear: Default::default(),
+            recorders: voice::recorders(),
+            github_input: String::new(),
+            github_state: None,
+            updating: false,
+            ready: None,
             focus: true,
             toast: None,
             heights: HashMap::new(),
@@ -200,6 +251,48 @@ impl App {
                         }
                     }
                 }
+                Bg::GitHub(Ok(g)) => {
+                    self.say(format!("GitHub conectado como {}.", g.login));
+                    self.st.github = Some(g);
+                    self.st.save_github();
+                    self.github_input.clear();
+                    self.github_state = None;
+                }
+                Bg::GitHub(Err(e)) => self.github_state = Some(Err(e)),
+                Bg::Folder(id, path) => {
+                    if let Some(p) = self.st.project_mut(&id) {
+                        p.folder = path.to_string_lossy().into_owned();
+                        self.st.save_projects();
+                    }
+                }
+                Bg::VoiceReady(key, done) => {
+                    self.voice = None;
+                    match done {
+                        Ok(()) => self.record(key),
+                        Err(e) => self.say(e),
+                    }
+                }
+                Bg::Heard(key, done) => {
+                    self.voice = None;
+                    match done {
+                        Ok(t) => {
+                            let d = &mut self.drafts.entry(key).or_default().text;
+                            if !d.is_empty() && !d.ends_with(char::is_whitespace) {
+                                d.push(' ');
+                            }
+                            d.push_str(&t);
+                            self.focus = true;
+                        }
+                        Err(e) => self.say(e),
+                    }
+                }
+                Bg::Updated(done) => {
+                    self.updating = false;
+                    match done {
+                        Ok(v) => self.ready = Some(v),
+                        Err(e) => self.say(e),
+                    }
+                }
                 Bg::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 Bg::Focus => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -224,6 +317,25 @@ impl App {
                         run.summarizing = false;
                         run.text += &t;
                     }
+                    Ok(Event::Round(r)) => {
+                        run.text.clear();
+                        run.rounds.push(r);
+                    }
+                    Ok(Event::Ask { call, reply }) => {
+                        run.ask = Some((call, reply));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+                    }
+                    Ok(Event::Result { call, output, ok }) => {
+                        run.ask = None;
+                        if let Some(c) = run.rounds.last_mut().and_then(|r| r.calls.get_mut(call)) {
+                            // A tela e o histórico ficam com o essencial; a IA recebeu tudo.
+                            (c.output, c.ok) = (tools::shorten(&output, 4_000), Some(ok));
+                            if ok && c.name == "atualizar_canto" {
+                                let v = std::fs::read_to_string(update::folder().join("VERSION")).unwrap_or_default();
+                                self.ready = Some(v.trim().into());
+                            }
+                        }
+                    }
                     Ok(Event::Summarizing) => run.summarizing = true,
                     Ok(Event::Summary { text, upto }) => {
                         if let Some(c) = self.st.chat_mut(&id) {
@@ -236,7 +348,9 @@ impl App {
                         break;
                     }
                     Ok(Event::Failed(list)) => {
-                        self.runs.remove(&id);
+                        // O que já foi feito no computador fica registrado na conversa.
+                        run.text.clear();
+                        self.finish(&id, "");
                         let lines: Vec<String> =
                             list.iter().map(|(p, e)| format!("{} {}.\n{}", p.name(), e.kind.reason(), e.message)).collect();
                         self.errors.insert(id.clone(), lines.join("\n\n"));
@@ -256,7 +370,7 @@ impl App {
     fn finish(&mut self, id: &str, note: &str) {
         let Some(run) = self.runs.remove(id) else { return };
         run.cancel.store(true, Ordering::Relaxed);
-        if run.text.trim().is_empty() && note.is_empty() || run.pid.is_none() {
+        if run.text.trim().is_empty() && note.is_empty() && run.rounds.is_empty() || run.pid.is_none() {
             return;
         }
         if let Some(c) = self.st.chat_mut(id) {
@@ -270,6 +384,7 @@ impl App {
                 model: run.model,
                 notice: run.notice,
                 note: note.into(),
+                rounds: run.rounds,
             };
             self.heights.remove(&(id.to_string(), m.id));
             c.messages.push(m);
@@ -292,6 +407,7 @@ impl App {
             models: self.st.models.clone(),
             chat,
             project,
+            github: self.st.github.clone(),
         };
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -311,6 +427,8 @@ impl App {
             cancel,
             keep,
             text: String::new(),
+            rounds: vec![],
+            ask: None,
             pid: None,
             model: String::new(),
             notice: String::new(),
@@ -325,6 +443,10 @@ impl App {
                 self.edit = None;
                 self.shown.clear();
                 self.changing.clear();
+                // Trocar de tela com o microfone aberto gravaria sem a pessoa ver.
+                if matches!(self.voice, Some((_, Voice::Recording(_)))) {
+                    self.voice = None;
+                }
                 self.focus = true;
                 self.view = v;
             }
@@ -403,12 +525,102 @@ impl App {
                     self.key_state.insert(p, Err("Cole uma chave de API válida.".into()));
                 }
             }
+            Act::Answer(id, a) => {
+                self.focus = true;
+                if a == Answer::Always {
+                    self.st.settings.access = store::Access::Full;
+                    self.st.save_settings();
+                }
+                if let Some((_, reply)) = self.runs.get_mut(&id).and_then(|r| r.ask.take()) {
+                    let _ = reply.send(a);
+                }
+            }
+            Act::Retry(id) => {
+                // Com trabalho pela metade, continua dele em vez de fazer tudo outra vez.
+                if self.st.chat(&id).and_then(|c| c.messages.last()).is_some_and(|m| m.role == Role::Assistant) {
+                    let draft = std::mem::take(self.drafts.entry(id.clone()).or_default());
+                    self.drafts.insert(id.clone(), Draft { text: "Continue de onde parou.".into(), files: vec![] });
+                    self.send(ctx, &id);
+                    self.drafts.insert(id, draft);
+                } else {
+                    self.act(ctx, Act::Regenerate(id));
+                }
+            }
+            Act::Mic(key) => match self.voice.take() {
+                Some((key, Voice::Recording(r))) => self.understand(ctx, key, r),
+                None if voice::model(self.st.settings.voice_precise).path(&self.st.dir).is_file() => self.record(key),
+                None => self.dialog = Some(Dialog::GetVoice(key)),
+                busy => self.voice = busy,
+            },
+            Act::MicCancel => {
+                if let Some((_, Voice::Loading(_, cancel))) = &self.voice {
+                    cancel.store(true, Ordering::Relaxed);
+                } else if matches!(self.voice, Some((_, Voice::Recording(_)))) {
+                    self.voice = None;
+                }
+            }
+            Act::GetVoice(key) => {
+                let (percent, cancel): (Arc<AtomicU32>, Arc<AtomicBool>) = Default::default();
+                self.voice = Some((key.clone(), Voice::Loading(percent.clone(), cancel.clone())));
+                let (dir, base, model) = (self.st.dir.clone(), self.net.voice.clone(), voice::model(self.st.settings.voice_precise));
+                self.background(ctx, move || Bg::VoiceReady(key, model.download(&dir, &base, &percent, &cancel)));
+            }
+            Act::SaveGitHub => {
+                let token: String = self.github_input.split_whitespace().collect();
+                if token.is_empty() || !token.is_ascii() {
+                    self.github_state = Some(Err("Cole uma chave do GitHub.".into()));
+                } else if self.github_state != Some(Ok(())) {
+                    self.github_state = Some(Ok(()));
+                    let net = self.net.clone();
+                    self.background(ctx, move || Bg::GitHub(providers::github(&net, &token)));
+                }
+            }
+            Act::PickFolder(id) => {
+                let (tx, ctx) = (self.bg.0.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    if let Some(p) = rfd::FileDialog::new().set_title("Pasta do projeto").pick_folder() {
+                        let _ = tx.send(Bg::Folder(id, p));
+                        ctx.request_repaint();
+                    }
+                });
+            }
+            Act::Update => {
+                if !std::mem::replace(&mut self.updating, true) {
+                    let net = self.net.clone();
+                    self.background(ctx, move || Bg::Updated(update::install_published(&net, &update::folder())));
+                }
+            }
+            Act::Restart => {
+                update::RESTART.store(true, Ordering::Relaxed);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             Act::Refresh(p) => {
                 if let Some(k) = self.st.keys.get(&p).cloned() {
                     self.check_key(ctx, p, k);
                 }
             }
         }
+    }
+
+    fn background(&self, ctx: &Context, work: impl FnOnce() -> Bg + Send + 'static) {
+        let (tx, ctx) = (self.bg.0.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+            ctx.request_repaint();
+        });
+    }
+
+    fn record(&mut self, key: String) {
+        match Recording::start(&self.recorders) {
+            Ok(r) => self.voice = Some((key, Voice::Recording(r))),
+            Err(e) => self.say(e),
+        }
+    }
+
+    fn understand(&mut self, ctx: &Context, key: String, r: Recording) {
+        self.voice = Some((key.clone(), Voice::Thinking));
+        let (ear, path) = (self.ear.clone(), voice::model(self.st.settings.voice_precise).path(&self.st.dir));
+        self.background(ctx, move || Bg::Heard(key, ear.listen(&path, &r.finish())));
     }
 
     fn check_key(&mut self, ctx: &Context, p: Pid, key: String) {
@@ -467,6 +679,7 @@ impl App {
             model: String::new(),
             notice: String::new(),
             note: String::new(),
+            rounds: vec![],
         });
         let keep = c.messages.len();
         self.st.touch_chat(&id);
@@ -539,8 +752,13 @@ impl App {
     /// Ao fechar, o que já tinha chegado não se perde.
     pub fn close(&mut self) {
         let ids: Vec<String> = self.runs.keys().cloned().collect();
+        let busy = !ids.is_empty();
         for id in ids {
             self.finish(&id, "Resposta interrompida.");
+        }
+        if busy {
+            // Tempo de encerrar o comando que a IA estava executando.
+            std::thread::sleep(Duration::from_millis(200));
         }
         self.st.save_projects();
         self.st.save_settings();

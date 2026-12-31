@@ -1,6 +1,9 @@
 //! Conversa com as quatro APIs e traduz os erros delas para o mesmo idioma.
 
-use crate::store::{Attachment, Role};
+use crate::{
+    store::{Attachment, Call, GitHub, Role},
+    tools::{Tool, shorten},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -119,6 +122,10 @@ pub struct Net {
     pub openai: String,
     pub gemini: String,
     pub grok: String,
+    pub github_api: String,
+    pub github_raw: String,
+    /// De onde vem o modelo do ditado.
+    pub voice: String,
     pub agent: ureq::Agent,
 }
 
@@ -139,6 +146,9 @@ impl Default for Net {
             openai: "https://api.openai.com".into(),
             gemini: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
             grok: "https://api.x.ai/v1".into(),
+            github_api: "https://api.github.com".into(),
+            github_raw: "https://raw.githubusercontent.com".into(),
+            voice: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1".into(),
             agent,
         }
     }
@@ -150,6 +160,24 @@ pub struct Turn {
     pub role: Role,
     pub text: String,
     pub images: Vec<Attachment>,
+    /// Ações desta fala, já com o resultado. Só em falas da IA.
+    pub calls: Vec<Call>,
+    /// A mesma fala no formato original da API, com o raciocínio assinado.
+    pub raw: Option<Value>,
+}
+
+impl Turn {
+    pub fn new(role: Role, text: String) -> Self {
+        Self { role, text, images: vec![], calls: vec![], raw: None }
+    }
+}
+
+/// O que veio de uma resposta, além do texto.
+#[derive(Default)]
+pub struct Reply {
+    pub note: String,
+    pub calls: Vec<Call>,
+    pub raw: Option<Value>,
 }
 
 pub struct Request<'a> {
@@ -158,6 +186,7 @@ pub struct Request<'a> {
     pub model: &'a ModelInfo,
     pub system: &'a str,
     pub turns: &'a [Turn],
+    pub tools: &'a [Tool],
 }
 
 /// Pega código e mensagem de qualquer formato: a Gemini embrulha numa lista,
@@ -355,22 +384,32 @@ fn has_fallback(model: &str) -> bool {
         .contains(&model)
 }
 
+fn result(c: &Call) -> &str {
+    if c.output.is_empty() { "(interrompido antes de terminar)" } else { &c.output }
+}
+
 fn claude_body(q: &Request) -> Value {
-    let messages: Vec<Value> = q
-        .turns
-        .iter()
-        .map(|t| {
-            let mut c: Vec<Value> = t
-                .images
+    let mut messages: Vec<Value> = Vec::new();
+    for t in q.turns {
+        let mut c: Vec<Value> = t
+            .images
+            .iter()
+            .map(|a| json!({"type":"image","source":{"type":"base64","media_type":a.mime,"data":a.data}}))
+            .collect();
+        if !t.text.trim().is_empty() {
+            c.push(json!({"type":"text","text":t.text}));
+        }
+        c.extend(t.calls.iter().map(|k| json!({"type":"tool_use","id":k.id,"name":k.name,"input":k.args})));
+        messages.push(json!({"role": role(t.role), "content": t.raw.clone().unwrap_or(json!(c))}));
+        if !t.calls.is_empty() {
+            let r: Vec<Value> = t
+                .calls
                 .iter()
-                .map(|a| json!({"type":"image","source":{"type":"base64","media_type":a.mime,"data":a.data}}))
+                .map(|k| json!({"type":"tool_result","tool_use_id":k.id,"content":result(k),"is_error":k.ok != Some(true)}))
                 .collect();
-            if !t.text.is_empty() {
-                c.push(json!({"type":"text","text":t.text}));
-            }
-            json!({"role": role(t.role), "content": c})
-        })
-        .collect();
+            messages.push(json!({"role":"user","content":r}));
+        }
+    }
     let mut b = json!({
         "model": q.model.id,
         "max_tokens": q.model.max_out.min(64_000),
@@ -379,6 +418,9 @@ fn claude_body(q: &Request) -> Value {
         "stream": true,
         "cache_control": {"type": "ephemeral"},
     });
+    if !q.tools.is_empty() {
+        b["tools"] = q.tools.iter().map(|t| json!({"name":t.name,"description":t.about,"input_schema":t.schema})).collect();
+    }
     if has_fallback(&q.model.id) {
         b["fallbacks"] = json!("default");
     }
@@ -386,25 +428,60 @@ fn claude_body(q: &Request) -> Value {
 }
 
 fn openai_body(q: &Request) -> Value {
-    let input: Vec<Value> = q
-        .turns
-        .iter()
-        .map(|t| {
+    let mut input: Vec<Value> = Vec::new();
+    for t in q.turns {
+        if let Some(Value::Array(items)) = &t.raw {
+            input.extend(items.iter().cloned());
+        } else {
             let mut c: Vec<Value> =
                 t.images.iter().map(|a| json!({"type":"input_image","image_url":data_url(a)})).collect();
-            if !t.text.is_empty() {
+            if !t.text.trim().is_empty() {
                 let kind = if t.role == Role::User { "input_text" } else { "output_text" };
                 c.push(json!({"type":kind,"text":t.text}));
             }
-            json!({"role": role(t.role), "content": c})
-        })
-        .collect();
-    json!({"model": q.model.id, "instructions": q.system, "input": input, "stream": true, "store": false})
+            if !c.is_empty() {
+                input.push(json!({"role": role(t.role), "content": c}));
+            }
+            input.extend(
+                t.calls.iter().map(|k| json!({"type":"function_call","call_id":k.id,"name":k.name,"arguments":k.args.to_string()})),
+            );
+        }
+        input.extend(t.calls.iter().map(|k| json!({"type":"function_call_output","call_id":k.id,"output":result(k)})));
+    }
+    let mut b = json!({"model": q.model.id, "instructions": q.system, "input": input, "stream": true, "store": false});
+    if !q.tools.is_empty() {
+        b["tools"] = q
+            .tools
+            .iter()
+            .map(|t| json!({"type":"function","name":t.name,"description":t.about,"parameters":t.schema,"strict":false}))
+            .collect();
+        // Sem guardar nada na OpenAI, o raciocínio entre uma ação e outra volta cifrado por aqui.
+        b["include"] = json!(["reasoning.encrypted_content"]);
+    }
+    b
 }
 
 fn chat_body(q: &Request) -> Value {
     let mut messages = vec![json!({"role":"system","content":q.system})];
     for t in q.turns {
+        if !t.calls.is_empty() {
+            let calls = t.raw.clone().unwrap_or_else(|| {
+                t.calls
+                    .iter()
+                    .map(|k| {
+                        let mut c = json!({"id":k.id,"type":"function","function":{"name":k.name,"arguments":k.args.to_string()}});
+                        if q.pid == Pid::Gemini {
+                            // A Gemini exige a assinatura dela; este valor é o previsto para ações feitas por outra IA.
+                            c["extra_content"] = json!({"google":{"thought_signature":"skip_thought_signature_validator"}});
+                        }
+                        c
+                    })
+                    .collect()
+            });
+            messages.push(json!({"role":"assistant","content":t.text,"tool_calls":calls}));
+            messages.extend(t.calls.iter().map(|k| json!({"role":"tool","tool_call_id":k.id,"content":result(k)})));
+            continue;
+        }
         let content = if t.images.is_empty() {
             json!(t.text)
         } else {
@@ -417,7 +494,136 @@ fn chat_body(q: &Request) -> Value {
         };
         messages.push(json!({"role": role(t.role), "content": content}));
     }
-    json!({"model": q.model.id, "messages": messages, "stream": true})
+    let mut b = json!({"model": q.model.id, "messages": messages, "stream": true});
+    if !q.tools.is_empty() {
+        b["tools"] = q
+            .tools
+            .iter()
+            .map(|t| json!({"type":"function","function":{"name":t.name,"description":t.about,"parameters":t.schema}}))
+            .collect();
+    }
+    b
+}
+
+/// Junta os pedaços das ações que a IA pediu, no formato de cada API.
+#[derive(Default)]
+struct Parts {
+    /// Claude: blocos da resposta. OpenAI: itens. As outras: chamadas.
+    items: Vec<Value>,
+    /// Argumentos ainda em texto, um por item.
+    args: Vec<String>,
+    /// Só com o fim normal da resposta as ações estão completas.
+    act: bool,
+}
+
+fn append(v: &mut Value, more: &str) {
+    if let Value::String(s) = v {
+        s.push_str(more);
+    } else {
+        *v = json!(more);
+    }
+}
+
+impl Parts {
+    fn slot(&mut self, n: usize) -> usize {
+        // Um índice absurdo não pode reservar memória à toa.
+        let n = n.min(255);
+        while self.items.len() <= n {
+            self.items.push(Value::Null);
+            self.args.push(String::new());
+        }
+        n
+    }
+
+    fn feed(&mut self, p: Pid, v: &Value) {
+        let kind = v["type"].as_str().unwrap_or("");
+        match p {
+            Pid::Claude => match kind {
+                "content_block_start" => {
+                    let n = self.slot(v["index"].as_u64().unwrap_or(0) as usize);
+                    self.items[n] = v["content_block"].clone();
+                }
+                "content_block_delta" => {
+                    let n = self.slot(v["index"].as_u64().unwrap_or(0) as usize);
+                    let d = &v["delta"];
+                    match d["type"].as_str() {
+                        Some("text_delta") => append(&mut self.items[n]["text"], &text(d, "text")),
+                        Some("thinking_delta") => append(&mut self.items[n]["thinking"], &text(d, "thinking")),
+                        Some("signature_delta") => append(&mut self.items[n]["signature"], &text(d, "signature")),
+                        Some("input_json_delta") => self.args[n] += &text(d, "partial_json"),
+                        _ => {}
+                    }
+                }
+                "message_delta" => self.act = v["delta"]["stop_reason"] == "tool_use",
+                _ => {}
+            },
+            Pid::Openai => match kind {
+                "response.output_item.done" => {
+                    let n = self.slot(v["output_index"].as_u64().unwrap_or(0) as usize);
+                    self.args[n] = text(&v["item"], "arguments");
+                    self.items[n] = v["item"].clone();
+                }
+                "response.completed" => self.act = true,
+                _ => {}
+            },
+            Pid::Gemini | Pid::Grok => {
+                let c = &v["choices"][0];
+                for d in c["delta"]["tool_calls"].as_array().into_iter().flatten() {
+                    let id = text(d, "id");
+                    let mut n = d["index"].as_u64().unwrap_or(0) as usize;
+                    // A Gemini às vezes repete o índice para ações diferentes.
+                    let other = |i: &Value| !id.is_empty() && !i["id"].is_null() && i["id"] != *id;
+                    if self.items.get(n).is_some_and(other) {
+                        n = self.items.iter().position(|i| i["id"] == *id).unwrap_or(self.items.len());
+                    }
+                    let n = self.slot(n);
+                    let item = &mut self.items[n];
+                    if item.is_null() {
+                        *item = json!({"type":"function","id":id,"function":{"name":""}});
+                    }
+                    append(&mut item["function"]["name"], &text(&d["function"], "name"));
+                    if let Some(x) = d.get("extra_content") {
+                        item["extra_content"] = x.clone();
+                    }
+                    self.args[n] += &text(&d["function"], "arguments");
+                }
+                if let Some(end) = c["finish_reason"].as_str() {
+                    self.act = matches!(end, "tool_calls" | "stop" | "function_call");
+                }
+            }
+        }
+    }
+
+    fn close(mut self, p: Pid) -> (Vec<Call>, Option<Value>) {
+        let mut calls = Vec::new();
+        for (n, item) in self.items.iter_mut().enumerate() {
+            let args = if self.args[n].trim().is_empty() { "{}" } else { &self.args[n] };
+            let parsed: Value = serde_json::from_str(args).ok().filter(Value::is_object).unwrap_or_else(|| json!({"invalido": shorten(args, 500)}));
+            let (id, name) = match p {
+                Pid::Claude if item["type"] == "tool_use" => {
+                    item["input"] = parsed.clone();
+                    (text(item, "id"), text(item, "name"))
+                }
+                Pid::Openai if item["type"] == "function_call" => (text(item, "call_id"), text(item, "name")),
+                Pid::Gemini | Pid::Grok if !item.is_null() => {
+                    item["function"]["arguments"] = json!(parsed.to_string());
+                    if text(item, "id").is_empty() {
+                        item["id"] = json!(format!("acao_{}", crate::store::new_id()));
+                    }
+                    (text(item, "id"), text(&item["function"], "name"))
+                }
+                _ => continue,
+            };
+            calls.push(Call { id, name, args: parsed, output: String::new(), ok: None });
+        }
+        if !self.act || calls.is_empty() {
+            return (vec![], None);
+        }
+        self.items.retain(|i| !i.is_null() && !(i["type"] == "text" && text(i, "text").is_empty()));
+        // Depois de uma troca interna de modelo, o raciocínio de antes não vale mais: segue só o conteúdo.
+        let whole = !self.items.iter().any(|i| i["type"] == "fallback");
+        (calls, whole.then_some(Value::Array(self.items)))
+    }
 }
 
 const CUT: &str = "A resposta parou no tamanho máximo do modelo.";
@@ -440,6 +646,7 @@ fn step(p: Pid, v: &Value) -> Vec<Step> {
                 Some("max_tokens") => vec![Step::Note(CUT.into())],
                 Some("model_context_window_exceeded") => vec![Step::Note(CUT.into())],
                 Some("refusal") => vec![Step::Note("O Claude recusou este pedido.".into())],
+                Some("pause_turn") => vec![Step::Note("O Claude fez uma pausa. Peça para continuar.".into())],
                 _ => vec![],
             },
             "message_stop" => vec![Step::End],
@@ -473,12 +680,12 @@ fn step(p: Pid, v: &Value) -> Vec<Step> {
     }
 }
 
-/// Manda a conversa e entrega o texto aos pedaços. Devolve a observação final.
-pub fn stream(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Result<String, ApiError> {
+/// Manda a conversa e entrega o texto aos pedaços. Devolve o que sobrou: observação e ações pedidas.
+pub fn stream(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Result<Reply, ApiError> {
     stream_inner(net, q, cancel, on_text).map_err(|e| hide(e, q.key))
 }
 
-fn stream_inner(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Result<String, ApiError> {
+fn stream_inner(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Result<Reply, ApiError> {
     let bearer = format!("Bearer {}", q.key);
     let r = match q.pid {
         Pid::Claude => {
@@ -509,6 +716,7 @@ fn stream_inner(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn F
     let mut reader = BufReader::new(check(r)?.into_body().into_reader());
     let (mut note, mut ended, mut wrote) = (String::new(), false, false);
     let mut line = Vec::new();
+    let mut parts = Parts::default();
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(ApiError::new(Kind::Stopped, ""));
@@ -527,6 +735,7 @@ fn stream_inner(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn F
             break;
         }
         let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+        parts.feed(q.pid, &v);
         for s in step(q.pid, &v) {
             match s {
                 Step::Text(t) if !t.is_empty() => {
@@ -543,8 +752,22 @@ fn stream_inner(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn F
     if !ended {
         return Err(ApiError::new(Kind::Offline, "A conexão caiu no meio da resposta."));
     }
-    if !wrote && note.is_empty() {
+    let (calls, raw) = parts.close(q.pid);
+    if !wrote && note.is_empty() && calls.is_empty() {
         return Err(ApiError::new(Kind::Other, "A resposta veio vazia."));
     }
-    Ok(note)
+    Ok(Reply { note, calls, raw })
+}
+
+/// Confere a chave do GitHub e descobre de quem ela é.
+pub fn github(net: &Net, token: &str) -> Result<GitHub, String> {
+    let r = net.agent.get(format!("{}/user", net.github_api)).header("authorization", format!("Bearer {token}")).call();
+    let mut r = r.map_err(|e| format!("Sem conexão com o GitHub: {e}"))?;
+    match r.status().as_u16() {
+        200 => {}
+        401 | 403 => return Err("O GitHub recusou esta chave. Crie outra e cole de novo.".into()),
+        n => return Err(format!("O GitHub respondeu {n}. Tente de novo.")),
+    }
+    let v: Value = r.body_mut().read_json().map_err(|e| format!("Resposta inesperada do GitHub: {e}"))?;
+    Ok(GitHub { token: token.into(), login: text(&v, "login"), id: v["id"].as_u64().unwrap_or(0) })
 }

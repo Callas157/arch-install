@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.3.31 — 2026-12-31
+
+- **Canto 1.1, a IA trabalha no computador**: Claude, ChatGPT, Gemini e Grok agora executam comandos, criam e editam arquivos e instalam programas. Ela pergunta antes de cada ação; em "Permitir sempre" o acesso fica total. Se uma chega no limite no meio do trabalho, a próxima continua do que já foi feito.
+- **GitHub no Canto**: com a sua chave em Ajustes → Computador, qualquer IA baixa, altera e envia os seus repositórios.
+- **Ditado no Canto**: o microfone vira texto com qualquer IA, sem o áudio sair do computador. O primeiro uso baixa 190 MB.
+- **O Canto se atualiza sozinho**: pelo botão nos Ajustes ou pedindo à IA, que também pode mudar o próprio aplicativo. A Central não desfaz uma versão mais nova.
+
 ## 4.3.30 — 2026-12-31
 
 - **Programa novo aparece na hora**: quando a Central se atualizava em segundo plano enquanto a janela abria, a lista de Programas continuava a antiga, e um programa novo, como o Canto, só aparecia depois de fechar e abrir. Agora a lista é lida de novo sozinha.

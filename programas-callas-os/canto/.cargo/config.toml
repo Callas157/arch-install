@@ -1,0 +1,10 @@
+# O programa roda em outros computadores: nada de instruções só deste processador.
+# AVX2 existe em todo processador de 2013 para cá; sem ele, só o ditado fica desligado.
+[env]
+GGML_NATIVE = "OFF"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+GGML_BMI2 = "ON"
+GGML_OPENMP = "OFF"

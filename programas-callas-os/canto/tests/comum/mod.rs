@@ -26,6 +26,9 @@ pub fn start() -> (Net, Log) {
         openai: format!("{base}/openai"),
         gemini: format!("{base}/gemini"),
         grok: format!("{base}/grok"),
+        github_api: format!("{base}/github"),
+        github_raw: format!("{base}/raw"),
+        voice: format!("{base}/voz"),
         ..Net::default()
     };
     (net, log)
@@ -60,6 +63,12 @@ fn serve(mut s: TcpStream, log: Log) {
     let who = path.split('/').nth(1).unwrap().to_string();
     log.lock().unwrap().push((who.clone(), body.clone()));
 
+    if who == "raw" && path.ends_with(".tar.gz") {
+        let b = std::fs::read(std::env::temp_dir().join(format!("canto-pacote-{}.tar.gz", std::process::id()))).unwrap();
+        let _ = write!(s, "HTTP/1.1 200 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", b.len());
+        let _ = s.write_all(&b);
+        return;
+    }
     let list = path.contains("/models");
     let (status, extra, reply) = match (key.as_str(), who.as_str()) {
         ("limite", "gemini") => (429, "", r#"[{"error":{"code":429,"message":"You exceeded your current quota, please check billing. GenerateRequestsPerMinutePerProject. Please retry in 12.3s.","status":"RESOURCE_EXHAUSTED"}}]"#.to_string()),
@@ -73,7 +82,15 @@ fn serve(mut s: TcpStream, log: Log) {
         ("errada", _) => (401, "", r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#.into()),
         ("fora", _) => (529, "", r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#.into()),
         ("pequena", _) if body.len() > 20_000 => (400, "", r#"{"error":{"message":"This model's maximum context length is 10 tokens","code":"context_length_exceeded"}}"#.into()),
+        ("ghp_boa", "github") => (200, "", r#"{"login":"fulano","id":77}"#.into()),
+        (_, "github") if path.ends_with("/commits/main") => (200, "", format!(r#"{{"sha":"{}"}}"#, "a".repeat(40))),
+        (_, "github") => (401, "", "{}".into()),
+        (_, "raw") => (200, "", "[package]\nversion = \"99.0.0\"\n".into()),
+        (_, "voz") => (200, "", "arquivo com defeito".into()),
         _ if list => (200, "", models(&who)),
+        // Pede uma ação; quando o resultado chega, responde (ou sai do ar, para outra continuar).
+        ("age" | "agecai", _) if !body.contains("MARCA-42") => (200, "", act(&who)),
+        ("agecai", _) => (529, "", r#"{"error":{"message":"Overloaded"}}"#.into()),
         ("cai", _) => (200, "", sse(&who, &["Comecei a respond"], false)),
         _ if body.contains("Resuma a conversa") => (200, "", sse(&who, &["RESUMO-", "CURTO"], true)),
         _ => (200, "", sse(&who, &[&format!("Oi, aqui é {who}. "), "Tudo certo, **pronto**."], true)),
@@ -113,4 +130,49 @@ fn sse(who: &str, parts: &[&str], end: bool) -> String {
         };
     }
     o
+}
+
+/// O pedido de uma ação como cada API manda, com o raciocínio assinado e os campos em pedaços.
+fn act(who: &str) -> String {
+    let (a, b) = (r#""{\"comando\":\"echo MARCA""#, r#""-$((40+2))\"}""#);
+    match who {
+        "claude" => format!(r#"data: {{"type":"content_block_start","index":0,"content_block":{{"type":"thinking","thinking":"","signature":""}}}}
+
+data: {{"type":"content_block_delta","index":0,"delta":{{"type":"signature_delta","signature":"ASSINADO"}}}}
+
+data: {{"type":"content_block_start","index":1,"content_block":{{"type":"text","text":""}}}}
+
+data: {{"type":"content_block_delta","index":1,"delta":{{"type":"text_delta","text":"Vou olhar."}}}}
+
+data: {{"type":"content_block_start","index":2,"content_block":{{"type":"tool_use","id":"id1","name":"executar","input":{{}}}}}}
+
+data: {{"type":"content_block_delta","index":2,"delta":{{"type":"input_json_delta","partial_json":{a}}}}}
+
+data: {{"type":"content_block_delta","index":2,"delta":{{"type":"input_json_delta","partial_json":{b}}}}}
+
+data: {{"type":"message_delta","delta":{{"stop_reason":"tool_use"}}}}
+
+data: {{"type":"message_stop"}}
+
+"#),
+        "openai" => format!(r#"data: {{"type":"response.output_item.done","output_index":0,"item":{{"type":"reasoning","id":"rs","summary":[],"encrypted_content":"ASSINADO"}}}}
+
+data: {{"type":"response.output_item.done","output_index":1,"item":{{"type":"function_call","id":"fc","call_id":"id1","name":"executar","arguments":{}}}}}
+
+data: {{"type":"response.completed","response":{{}}}}
+
+"#, format!("{a}{b}").replace("\"\"-", "-")),
+        "gemini" => format!(r#"data: {{"choices":[{{"delta":{{"tool_calls":[{{"index":0,"id":"id1","type":"function","function":{{"name":"executar","arguments":{}}},"extra_content":{{"google":{{"thought_signature":"ASSINADO"}}}}}}]}},"finish_reason":"stop"}}]}}
+
+data: [DONE]
+
+"#, format!("{a}{b}").replace("\"\"-", "-")),
+        _ => format!(r#"data: {{"choices":[{{"delta":{{"tool_calls":[{{"index":0,"id":"id1","type":"function","function":{{"name":"executar","arguments":{a}}}}}]}},"finish_reason":null}}]}}
+
+data: {{"choices":[{{"delta":{{"tool_calls":[{{"index":0,"function":{{"arguments":{b}}}}}]}},"finish_reason":"tool_calls"}}]}}
+
+data: [DONE]
+
+"#),
+    }
 }

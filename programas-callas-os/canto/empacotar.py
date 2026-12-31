@@ -2,6 +2,7 @@
 """Compila o Canto e refaz o pacote determinístico que a Central instala."""
 import gzip
 import io
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -24,10 +25,12 @@ def pacote():
 
 
 if __name__ == '__main__':
-    # Sem o caminho da pasta de quem compilou dentro do programa.
+    # Sem o caminho da pasta de quem compilou dentro do programa, no Rust e no C++ do Whisper.
     casa = str(Path.home())
-    subprocess.run(['cargo', 'build', '--release', '--locked', '--config', f'build.rustflags=["--remap-path-prefix={casa}=/casa"]'],
-                   cwd=base, check=True)
+    troca = f'-ffile-prefix-map={casa}=/casa -ffile-prefix-map={base}=/canto'
+    ambiente = {**os.environ, 'CFLAGS': troca, 'CXXFLAGS': troca}
+    subprocess.run(['cargo', 'build', '--release', '--locked', '--config', f'build.rustflags=["--remap-path-prefix={casa}=/casa", "--remap-path-prefix={base}=/canto"]'],
+                   cwd=base, check=True, env=ambiente)
     simbolos = subprocess.run(['objdump', '-T', base / 'target/release/callas-canto'], capture_output=True, text=True, check=True).stdout
     novos = [linha for linha in simbolos.splitlines() if ' w ' not in linha
              and any(int(n) > 39 for n in re.findall(r'GLIBC_2\.(\d+)', linha))]

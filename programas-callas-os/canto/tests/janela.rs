@@ -1,7 +1,7 @@
 //! Usa a janela como uma pessoa: clica, digita e confere o que aparece.
 //! As fotos vão para target/fotos.
 mod comum;
-use canto::{app::{App, View}, providers::{Net, Pid}, store::Store};
+use canto::{app::{App, Tab, View, Voice}, providers::{Net, Pid}, store::{Access, Store}};
 use eframe::egui::{self, Key, Modifiers, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};
 use std::{path::PathBuf, time::Duration};
@@ -28,7 +28,7 @@ fn open(name: &str, net: Net, prepare: impl FnOnce(&mut Store)) -> (H, PathBuf) 
 fn settle(h: &mut H) {
     for _ in 0..300 {
         h.step();
-        if h.state().runs.is_empty() && h.state().checking.is_empty() {
+        if h.state().runs.values().all(|r| r.ask.is_some()) && h.state().checking.is_empty() {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -190,7 +190,7 @@ fn colar_imagem_e_botao_colar() {
     let files = &h.state().drafts["novo"].files;
     assert_eq!((files.len(), files[0].mime.as_str()), (1, "image/png"));
     h.state_mut().view = View::Settings;
-    h.state_mut().settings_ai = true;
+    h.state_mut().tab = Tab::Ai;
     h.run_steps(4);
     h.get_all_by_label("Colar").next().unwrap().click();
     h.step();
@@ -231,11 +231,11 @@ fn projeto_com_instrucoes_e_tema_claro() {
     click(&mut h, "Projetos");
     photo(&mut h, "10-projetos");
     h.state_mut().view = View::Settings;
-    h.state_mut().settings_ai = false;
+    h.state_mut().tab = Tab::General;
     h.run_steps(4);
     click(&mut h, "Claro");
     photo(&mut h, "11-ajustes-claro");
-    h.state_mut().settings_ai = true;
+    h.state_mut().tab = Tab::Ai;
     h.run_steps(4);
     photo(&mut h, "12-ias-claro");
     let c = h.state().st.chats[0].id.clone();
@@ -270,5 +270,102 @@ fn todas_no_limite_mostra_o_motivo_e_parar_guarda_o_pedaco() {
     click(&mut h, "Tentar de novo");
     settle(&mut h);
     assert_eq!(h.state().st.chats[0].messages.len(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn pede_permissao_mostra_o_que_fez_e_guarda() {
+    let (net, _) = comum::start();
+    let n2 = net.clone();
+    let (mut h, dir) = open("permissao", net, |s| {
+        keys(s, &n2);
+        s.keys.insert(Pid::Claude, "age".into());
+    });
+    write(&mut h, "Veja o sistema");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    settle(&mut h);
+    photo(&mut h, "16-permissao");
+    click(&mut h, "Permitir sempre");
+    settle(&mut h);
+    assert_eq!(h.state().st.settings.access, Access::Full);
+    let saved = Store::open(dir.clone()).unwrap();
+    let m = saved.chats[0].messages[1].clone();
+    assert_eq!((m.rounds[0].calls[0].output.as_str(), m.rounds[0].text.as_str()), ("MARCA-42", "Vou olhar."));
+    h.get_by_label_contains("Ação: echo").click();
+    h.run_steps(4);
+    photo(&mut h, "17-acao-aberta");
+    // Com acesso total não pergunta mais.
+    h.state_mut().focus = true;
+    h.run_steps(2);
+    write(&mut h, "De novo");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    settle(&mut h);
+    assert_eq!(h.state().st.chats[0].messages.len(), 4);
+    h.get_by_label_contains("Acesso ao computador").click();
+    h.run_steps(4);
+    photo(&mut h, "18-acesso");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dita_conecta_github_e_mostra_ajustes_do_computador() {
+    let (net, _) = comum::start();
+    let (mut h, dir) = open("ditado", net, |_| {});
+    click(&mut h, "Falar em vez de digitar (Ctrl+D)");
+    photo(&mut h, "19-ativar-ditado");
+    click(&mut h, "Baixar e falar");
+    for _ in 0..200 {
+        h.step();
+        if h.state().voice.is_none() { break; }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(h.state().voice.is_none(), "download com defeito não pode começar a gravar");
+    // Com o modelo no lugar: grava, mostra e avisa quando não ouve nada.
+    let model = canto::voice::model(false).path(&dir);
+    std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+    std::fs::write(&model, "").unwrap();
+    h.state_mut().recorders = vec![vec!["sh".into(), "-c".into(), "head -c 64000 /dev/zero; sleep 9".into()]];
+    h.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    h.run_steps(3);
+    std::thread::sleep(Duration::from_millis(200));
+    h.run_steps(2);
+    photo(&mut h, "20-ouvindo");
+    assert!(matches!(h.state().voice, Some((_, Voice::Recording(_)))));
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().voice.is_none());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    h.run_steps(3);
+    std::thread::sleep(Duration::from_millis(200));
+    click(&mut h, "Transformar em texto");
+    std::thread::sleep(Duration::from_millis(200));
+    h.run_steps(3);
+    photo(&mut h, "21-nao-ouvi");
+    assert!(h.state().voice.is_none() && h.query_by_label_contains("Não ouvi nada").is_some());
+
+    // Depois do ditado, continua-se a escrever do fim.
+    h.state_mut().drafts.entry("novo".into()).or_default().text = "ditado".into();
+    h.state_mut().focus = true;
+    h.run_steps(3);
+    write(&mut h, " e mais");
+    assert_eq!(h.state().drafts["novo"].text, "ditado e mais");
+
+    h.state_mut().view = View::Settings;
+    h.state_mut().tab = Tab::Computer;
+    h.state_mut().github_input = " ghp_boa ".into();
+    h.run_steps(4);
+    photo(&mut h, "22-computador");
+    click(&mut h, "Conectar");
+    for _ in 0..100 {
+        h.step();
+        if h.state().st.github.is_some() { break; }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(Store::open(dir.clone()).unwrap().github.unwrap().login, "fulano");
+    h.state_mut().ready = Some("9.9.9".into());
+    h.run_steps(4);
+    photo(&mut h, "23-github-e-reiniciar");
     std::fs::remove_dir_all(dir).unwrap();
 }
