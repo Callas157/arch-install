@@ -26,7 +26,7 @@ desktop = cerebro.desktop
 log = logging.getLogger('ultron.callas')
 SETTINGS = CONFIG / 'app.json'
 DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.6,
-            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'livre': True, 'conferido': 1, 'genero': 'masculina', 'notas': True, 'voz_ritmo': 1.0}
+            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'livre': True, 'conferido': 1, 'genero': 'masculina', 'notas': True, 'voz_ritmo': 1.0, 'mic_ganho': 2.0}
 PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
@@ -492,7 +492,7 @@ class Ears(desktop.Ears):
                 self.restart.wait(1)
                 continue
             try:
-                with som.Microphone() as stream:
+                with som.Microphone(gain=lambda: self.app.s.get('mic_ganho', 2.0)) as stream:
                     self.stream = stream
                     self._loop(stream, wake, stt)
             except Exception as error:  # noqa: BLE001 -- microfone tirado, som reiniciado

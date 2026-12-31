@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.3.5 — 2026-12-31
+
+- **Ultron escuta o nome de mais longe**: o microfone dele ficou mais sensível, sem mexer no seu nos outros programas. Dá para ajustar em Sensibilidade do microfone.
+- **Configurações numa engrenagem**: microfone, voz, chaves e as outras opções foram para o topo da janela, e o átomo fica no meio.
+
 ## 4.3.4 — 2026-12-31
 
 - **Voz copiada mais rápida no Ultron**: a conversa ao vivo continua ligada com ela, e ela fala no ritmo de conversa. Diga Fala mais rápido ou Fala mais devagar para ajustar.

@@ -31,7 +31,8 @@ def strength(sound, rate):
 class Microphone:
     """O microfone padrão do sistema, com a mesma leitura que o OpenUltron espera."""
 
-    def __init__(self, rate=16000):
+    def __init__(self, rate=16000, gain=lambda: 1.0):
+        self.gain = gain  # quanto reforçar o que entra: com mais, ele escuta o nome de mais longe
         self.process = subprocess.Popen(
             ['parec', '--raw', '--format=s16le', '--channels=1', f'--rate={rate}', '--latency-msec=60',
              '--client-name=Ultron', '--stream-name=Ouvindo'],
@@ -50,6 +51,8 @@ class Microphone:
         if len(data) < count * 2:
             raise OSError('O microfone parou de responder.')
         sound = np.frombuffer(data, np.int16)
+        if (gain := self.gain()) != 1:
+            sound = np.clip(sound.astype(np.float32) * gain, -32768, 32767).astype(np.int16)
         self.level = min(1.0, float(np.sqrt(np.mean(sound.astype(np.float32) ** 2))) / 4000) ** .7
         return sound.reshape(-1, 1), False
 

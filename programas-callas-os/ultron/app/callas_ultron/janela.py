@@ -211,6 +211,13 @@ def glyph(name, color='#c9cddb'):
     elif name == 'menu':
         for x in (12, 24, 36):
             path.addEllipse(QPointF(x, 24), 1.6, 1.6)
+    elif name == 'engrenagem':
+        for step in range(8):
+            angle = step * math.pi / 4
+            path.moveTo(24 + 12 * math.cos(angle), 24 + 12 * math.sin(angle))
+            path.lineTo(24 + 18 * math.cos(angle), 24 + 18 * math.sin(angle))
+        path.addEllipse(QPointF(24, 24), 12, 12)
+        path.addEllipse(QPointF(24, 24), 4, 4)
     elif name == 'chave':
         path.addEllipse(QPointF(16, 31), 8, 8)
         path.moveTo(22, 25)
@@ -291,6 +298,11 @@ class TitleBar(QWidget):
         self.using = QLabel(objectName='usando', toolTip='A inteligência que responde agora')
         row.addWidget(self.using, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch()
+        self.gear = QToolButton(icon=glyph('engrenagem'), iconSize=QSize(18, 18), toolTip='Configurações', objectName='controle', visible=False,
+                                cursor=Qt.CursorShape.PointingHandCursor)
+        self.gear.setAccessibleName('Configurações')
+        self.gear.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        row.addWidget(self.gear)
         for icon, tip, action in (('minimizar', 'Minimizar', window.showMinimized), ('maximizar', 'Maximizar', window.toggle_size), ('fechar', 'Fechar', window.close)):
             button = QToolButton(icon=glyph(icon), iconSize=QSize(18, 18), toolTip=tip, objectName='fechar' if icon == 'fechar' else 'controle')
             button.setAccessibleName(tip)
@@ -658,24 +670,28 @@ class Window(QWidget):
         box = QVBoxLayout(page)
         box.setContentsMargins(18, 14, 18, 16)
         box.setSpacing(10)
+        box.addSpacing(18)
+        self.above = QWidget()  # sem conversa na tela, o átomo fica no meio da janela
+        box.addWidget(self.above, 1)
         self.orb = Orb(132)
         box.addWidget(self.orb, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.status = QLabel(STATES[''][0], objectName='situacao', wordWrap=True, alignment=Qt.AlignmentFlag.AlignCenter)
         box.addWidget(self.status)
-        bar = QFrame(objectName='barra')
-        top = QHBoxLayout(bar)
-        top.setContentsMargins(10, 4, 10, 4)
-        top.setSpacing(12)
-        self.mic = self.tool('microfone', 'Ligar ou desligar o microfone', self.toggle_mic)
-        self.minds = self.tool('chave', 'Inteligências e chaves de API', self.show_minds)
-        self.voice = self.tool('voz', 'Escolher a voz')
-        self.voice.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.voice.setMenu(QMenu(self))
-        self.voice.menu().aboutToShow.connect(self.fill_voices)
-        more = self.tool('menu', 'Mais opções')
-        more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)
-        menu.addAction('Inteligências e chaves de API', self.show_minds)
+        self.mic = menu.addAction(glyph('microfone'), 'Desligar o microfone', self.toggle_mic)
+        sense = menu.addMenu('Sensibilidade do microfone')
+        self.sense = QActionGroup(sense)
+        for title, gain in (('Normal', 1.0), ('Alta', 2.0), ('Muito alta', 3.5)):
+            action = sense.addAction(title)
+            action.setCheckable(True)
+            action.setData(gain)
+            self.sense.addAction(action)
+            action.triggered.connect(lambda _=False, gain=gain: self.engine and self.engine.keep('mic_ganho', gain))
+        sense.aboutToShow.connect(self.show_sense)
+        self.voice = menu.addMenu(glyph('voz'), 'Voz')
+        self.voice.aboutToShow.connect(self.fill_voices)
+        menu.addAction(glyph('chave'), 'Inteligências e chaves de API', self.show_minds)
+        menu.addSeparator()
         self.start_action = QAction('Iniciar com o sistema', self, checkable=True, checked=AUTOSTART.is_file())
         self.start_action.toggled.connect(set_autostart)
         menu.addAction(self.start_action)
@@ -693,10 +709,7 @@ class Window(QWidget):
         menu.addSeparator()
         menu.addAction('Fechar o Ultron', self.leave)
         menu.addAction('Versão ' + VERSION).setEnabled(False)
-        more.setMenu(menu)
-        for button in (self.mic, self.voice, self.minds, more):
-            top.addWidget(button)
-        box.addWidget(bar, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.bar.gear.setMenu(menu)
         self.scroll = QScrollArea(widgetResizable=True, horizontalScrollBarPolicy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget(objectName='conversa')
         self.messages = QVBoxLayout(body)
@@ -705,7 +718,10 @@ class Window(QWidget):
         self.messages.addStretch()
         self.scroll.setWidget(body)
         self.scroll.verticalScrollBar().rangeChanged.connect(lambda _low, high: self.scroll.verticalScrollBar().setValue(high))
-        box.addWidget(self.scroll, 1)
+        box.addWidget(self.scroll, 3)
+        self.scroll.hide()
+        self.below = QWidget()
+        box.addWidget(self.below, 1)
         self.progress = QLabel(objectName='pequeno', visible=False, wordWrap=True)
         box.addWidget(self.progress)
         self.news = QWidget(visible=False)
@@ -756,6 +772,7 @@ class Window(QWidget):
 
     def begin(self):
         self.pages.setCurrentIndex(1)
+        self.bar.gear.show()
         self.key_back.show()
         self.text.setFocus()
         if self.engine or self.starting:
@@ -783,8 +800,6 @@ class Window(QWidget):
                 self.engine = value
                 self.show_mic()
                 self.show_using()
-                if self.messages.count() == 1:
-                    self.add('Ultron online. Pode me chamar pelo nome, escrever ou soltar um arquivo aqui.', False)
                 self.engine.start()
                 self.top = topo.Top(self, value)
                 self.free_action.setChecked(value.s.get('livre', True))
@@ -865,6 +880,7 @@ class Window(QWidget):
         row.addWidget(bubble)
         row.insertStretch(0 if mine else 1)
         self.messages.addLayout(row)
+        self.show_talk(True)
         while self.messages.count() > 121:  # uma conversa longa não pesa
             self.drop_row(1)
         return bubble
@@ -877,7 +893,7 @@ class Window(QWidget):
                 item.widget().deleteLater()
 
     def bubble_limit(self):
-        return max(240, int((self.scroll.viewport().width() or 440) * .84))
+        return max(240, int((self.width() - 46) * .84))  # pela janela: a conversa vazia fica escondida e não sabe a própria largura
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -888,6 +904,7 @@ class Window(QWidget):
     def clear(self):
         while self.messages.count() > 1:
             self.drop_row(1)
+        self.show_talk(False)
         self.answer = None
         if self.engine:
             self.engine.history = []
@@ -986,14 +1003,28 @@ class Window(QWidget):
         name = ias.current(live.talking or live.usable())
         self.bar.using.setText(f'Usando: {name}' if name else 'Sem IA no momento')
 
+    def show_sense(self):
+        now = self.engine.s.get('mic_ganho', 2.0) if self.engine else 2.0
+        for action in self.sense.actions():
+            action.setChecked(action.data() == now)
+
+    def show_talk(self, any_):
+        """Com conversa, ela ocupa a janela; sem, o átomo vai para o meio."""
+        self.scroll.setVisible(any_)
+        self.above.setVisible(not any_)
+        self.below.setVisible(not any_)
+
     def show_mic(self):
         on = self.engine.s['listening'] and not self.engine.s.get('mic_mudo')
         self.mic.setIcon(glyph('microfone' if on else 'microfone-desligado', '#c9cddb' if on else '#ff6b62'))
-        self.mic.setToolTip('Desligar o microfone' if on else 'Ligar o microfone')
-        self.mic_action.setText(self.mic.toolTip())
+        self.mic.setText('Desligar o microfone' if on else 'Ligar o microfone')
+        self.mic_action.setText(self.mic.text())
+        # o botão do microfone agora fica dentro do menu: a engrenagem avisa quando ele está desligado
+        self.bar.gear.setIcon(glyph('engrenagem', '#c9cddb' if on else '#ff6b62'))
+        self.bar.gear.setToolTip('Configurações' if on else 'Configurações (microfone desligado)')
 
     def fill_voices(self):
-        menu = self.voice.menu()
+        menu = self.voice
         menu.clear()
         if not self.engine:
             return

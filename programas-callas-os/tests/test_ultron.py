@@ -1275,6 +1275,22 @@ class PaceTests(unittest.TestCase):
         self.assertIn('Ainda não aprendi', motor.Engine.make_audio(engine, 'oi', 'Ninguém', Path('.'), ''))
 
 
+class MicrophoneTests(unittest.TestCase):
+    def test_the_gain_is_only_his_and_never_clips_around(self):
+        import numpy
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        from callas_ultron import som
+        data = numpy.array([100, -300, 20000, -20000], numpy.int16).tobytes()
+
+        def heard(**options):
+            with patch.object(som.subprocess, 'Popen', lambda *a, **k: SimpleNamespace(stdout=SimpleNamespace(read=lambda count: data), terminate=lambda: None, wait=lambda: None)):
+                with som.Microphone(**options) as microphone:
+                    return microphone.read(4)[0][:, 0].tolist()
+        self.assertEqual([200, -600, 32767, -32768], heard(gain=lambda: 2.0))
+        self.assertEqual([100, -300, 20000, -20000], heard())  # gravar uma voz não leva reforço
+
+
 class NotesTests(unittest.TestCase):
     def setUp(self):
         sys.path.insert(0, str(SOURCE / 'app'))
