@@ -26,7 +26,7 @@ desktop = cerebro.desktop
 log = logging.getLogger('ultron.callas')
 SETTINGS = CONFIG / 'app.json'
 DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.6,
-            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'livre': True, 'conferido': 1, 'voz_ao_vivo': 'Charon'}
+            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'livre': True, 'conferido': 1, 'genero': 'masculina'}
 PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
@@ -51,6 +51,9 @@ def save_settings(settings):
 
 def clean_name(label):
     return ' '.join(re.findall(r'[\w-]+', label))[:40].strip() or 'voz'
+
+
+GENDERS = {'masculina': ('masculina', 'masculino', 'homem'), 'feminina': ('feminina', 'feminino', 'mulher')}
 
 
 class Imitator:
@@ -203,6 +206,9 @@ class Imitator:
     def speak(self, text, sample):
         """(áudio, taxa), ou None quando a voz normal precisa responder."""
         self.start()
+        limit = time.monotonic() + 20  # carregando: esperar é melhor do que falar com outra voz no meio da conversa
+        while not self.ready and self.process and self.process.poll() is None and time.monotonic() < limit:
+            time.sleep(.1)
         if not self.ready:
             return None
         import soundfile
@@ -245,6 +251,7 @@ class Mouth:
 
     def __init__(self, app):
         self.app, self.gen, self.busy, self.last_spoke = app, 0, False, 0.0
+        self.started = self.ended = 0.0  # relógio monotônico, para quem escuta
         self.said = collections.deque(maxlen=8)
         self.words, self.ready = queue.Queue(), queue.Queue(maxsize=2)
         self.making = False
@@ -259,9 +266,12 @@ class Mouth:
         if re.search(r'[^\W_]', text):
             self.words.put((self.gen, text))
 
-    def stop(self):
+    def hush(self):
         self.gen += 1
         self.player.stop()
+
+    def stop(self):
+        self.hush()
         if self.app.live:
             self.app.live.stop()
 
@@ -270,7 +280,7 @@ class Mouth:
 
     @property
     def speaking(self):
-        return self.busy or self.making or not self.words.empty() or not self.ready.empty() or bool(self.app.live and self.app.live.speaking)
+        return self.busy or self.making or not self.words.empty() or not self.ready.empty()
 
     def _voice(self, text):
         name = self.app.s.get('voz')
@@ -280,18 +290,10 @@ class Mouth:
             if audio is not None:
                 return audio
         try:
-            return fala.synth(text)
-        except Exception as error:  # noqa: BLE001 -- sem internet ainda há a voz simples
+            return fala.synth(text, self.app.s.get('genero'))
+        except Exception as error:  # noqa: BLE001
             log.warning('Voz da internet falhou: %s', type(error).__name__)
-        espeak = shutil.which('espeak-ng') or shutil.which('espeak')
-        if espeak:
-            import io
-
-            import soundfile
-            result = subprocess.run([espeak, '-v', 'pt-br', '--stdout'], input=text.encode(), capture_output=True, timeout=30)
-            if result.returncode == 0:
-                return soundfile.read(io.BytesIO(result.stdout), dtype='float32')
-        self.app.notice('O serviço de voz não respondeu. Desta vez, só por escrito.')
+        self.app.notice('O serviço de voz não respondeu. Desta vez, só por escrito.')  # nunca outra voz no lugar
         return None
 
     def _make(self):
@@ -314,7 +316,7 @@ class Mouth:
             gen, text, audio = self.ready.get()
             if gen != self.gen:
                 continue
-            self.busy = True
+            self.busy, self.started = True, time.monotonic()
             self.said.append((time.time(), text))
             try:
                 sound, rate = audio
@@ -327,7 +329,7 @@ class Mouth:
             except Exception:  # noqa: BLE001
                 log.warning('O som falhou', exc_info=True)
             finally:
-                self.busy, self.last_spoke = False, time.time()
+                self.busy, self.last_spoke, self.ended = False, time.time(), time.monotonic()
 
 
 class Ears(desktop.Ears):
@@ -559,7 +561,7 @@ class Engine:
         self.emit('lembrete', text)
         self.history = [*self.history, {'role': 'assistant', 'content': text}][-14:]
         for _ in range(240):
-            if self.state in ('idle', 'follow', 'paused') and not self.mouth.speaking and not self.live.speaking:
+            if self.state in ('idle', 'follow', 'paused') and not self.mouth.speaking:
                 break
             time.sleep(.5)
         self.mouth.say(text)
@@ -818,7 +820,7 @@ class Engine:
         try:
             time.sleep(1)
             for _ in range(400):  # o aviso precisa terminar de sair, na voz que for
-                if not (self.mouth.speaking or self.live.speaking or self.live.talking or self.turn.locked()):
+                if not (self.mouth.speaking or self.live.talking or self.turn.locked()):
                     break
                 time.sleep(.1)
             self.emit('andamento', f'Gravando {"a voz de " + name if name else "a sua voz"}')
@@ -866,6 +868,12 @@ class Engine:
 
     def choose_voice(self, wanted):
         words = som.plain(wanted)
+        if kind := next((kind for kind, names in GENDERS.items() if words.removeprefix('voz ').removeprefix('de ') in names), None):
+            self.s.update(voz='', genero=kind)
+            save_settings(self.s)
+            self.imitator.stop()
+            self.emit('voz', '')
+            return f'Pronto, agora eu falo com a voz {kind}.'
         if words in ('', 'normal', 'original', 'ultron', 'padrao'):
             self.s['voz'] = ''
             save_settings(self.s)

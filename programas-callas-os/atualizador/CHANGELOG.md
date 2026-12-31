@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.43 — 2026-12-31
+
+- **Uma voz só no Ultron**: ele fala sempre com a mesma voz, na conversa ao vivo e com qualquer inteligência, sem sotaque de Portugal. No menu de voz há duas opções, masculina e feminina, e você também pode pedir falando.
+- **Conversa ao vivo um pouco mais lenta**: o Gemini continua ouvindo e pensando, mas quem fala é a voz do Ultron, frase por frase.
+
 ## 4.2.42 — 2026-12-31
 
 - **Mais IAs no Ultron**: o botão Adicionar mais IAs mostra o lugar da chave do OpenCode, Mistral, Cerebras e Cohere. A que tiver chave fica sempre à vista. No OpenCode, só os modelos pagos funcionam fora dele.

@@ -161,6 +161,8 @@ INSTANT = [
     rule(r'(?:guard|salv|fa[zç])\w* (?:(?:um|uma|a|o) )?(?:(?:sua|tua) (?:c[óo]pia|mem[óo]ria)|backup|c[óo]pia (?:de seguran[çc]a|sua|tua|de voc[êe]|de ti|do ultron))'
          r'(?: de seguran[çc]a| seu| teu| sua| tua| de voc[êe]| de ti| do ultron)?(?: (?:n[oa]|em|para o|pro) (?:meu |outro )?(.{2,40}))?',
          lambda m: ('copia_de_seguranca', {'acao': 'guardar', 'disco': m[1] or ''})),
+    rule(r'(?:usa|use|muda|mude|troca|troque|volta|coloca|coloque|bota|fala|fale)(?: (?:para|pra|com|a))*(?: (?:sua|tua|uma))? voz (?:de )?(feminina|masculina|mulher|homem)',
+         lambda m: ('usar_voz', {'nome': m[1]})),
     rule(r'(?:fal|us)\w+ (?:com )?(?:a )?minha (?:pr[óo]pria )?voz', lambda m: own_voice()),
     rule(r'(?:volta|usa|volte|use)(?: (?:para|pra|com))? (?:a )?(?:sua |tua )?voz (?:normal|original|de antes)|volta a falar normal',
          lambda m: ('usar_voz', {'nome': 'normal'})),

@@ -26,8 +26,8 @@ brain, desktop = cerebro.brain, cerebro.desktop
 ADDRESS = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 # Conferido em 30/12/2026: no plano gratuito, o 4 não tem limite por dia e o 1 aceita 20 pedidos por dia.
 MODELS = ('gemini-4-live', 'gemini-live-1', 'gemini-3.8-live')
-VOICES = {'Charon': 'Grave e calma', 'Algenib': 'Rouca', 'Orus': 'Firme', 'Fenrir': 'Agitada', 'Iapetus': 'Limpa', 'Gacrux': 'Madura'}
-MIC, OUT = 16000, 24000
+MIC = 16000
+SENTENCE = re.compile(r'(?:(?<!\d)\.|[.!?…]*[!?…])[.!?…"”)]*(?=\s|$)')  # o ponto depois de um número espera o resto
 FOLLOW = 1800  # quem encerra a conversa é a pessoa; isto só vale se ela saiu e esqueceu dele, contado da última resposta
 IN_CALL = 8    # numa call o microfone fica fechado para os amigos enquanto ela fala com ele: aqui a conversa não pode ficar aberta
 ECHO = .6      # na caixa de som, o microfone continua fechado este tempo depois que a fala acaba: o som ainda está saindo
@@ -77,11 +77,10 @@ def functions():
     return [*made, END, IGNORE, CLOCK, CONFIRM]
 
 
-def setup(model, voice, history=(), handle=None):
+def setup(model, history=(), handle=None):
     return {'setup': {
         'model': 'models/' + model,
-        'generationConfig': {'responseModalities': ['AUDIO'], 'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {
-            'voiceName': voice if voice in VOICES else next(iter(VOICES))}}}},
+        'generationConfig': {'responseModalities': ['AUDIO'], 'speechConfig': {'languageCode': 'pt-BR'}},  # o som é jogado fora: quem fala é a voz do Ultron, lendo a transcrição
         'systemInstruction': {'parts': [{'text': prompt(history)}]},
         'tools': [{'functionDeclarations': functions()}],
         'realtimeInputConfig': {'automaticActivityDetection': {'silenceDurationMs': 500, 'prefixPaddingMs': 200}},
@@ -94,31 +93,6 @@ def setup(model, voice, history=(), handle=None):
 PROACTIVE = {'on': True}  # ele pode decidir que a fala não era com ele; sai se o modelo não aceitar
 
 
-class Metal:
-    """O timbre metálico do Ultron, pedaço a pedaço, sem emenda entre um e outro."""
-
-    def __init__(self, rate=OUT, amount=.45):
-        from scipy.signal import butter, lfilter
-        self.filter, self.rate, self.amount, self.at = lfilter, rate, amount, 0
-        ring = int(rate * .0085)
-        self.comb = np.zeros(ring + 1)
-        self.comb[0], self.comb[ring] = 1, -.5
-        self.late = np.zeros(int(rate * .021) + 1)
-        self.late[-1] = 1
-        self.low = butter(2, 260 / (rate / 2))
-        self.memory = [np.zeros(ring), np.zeros(len(self.late) - 1), np.zeros(2)]
-
-    def __call__(self, sound):
-        k = self.amount
-        comb, self.memory[0] = self.filter([1.0], self.comb, sound, zi=self.memory[0])
-        late, self.memory[1] = self.filter(self.late, [1.0], sound, zi=self.memory[1])
-        low, self.memory[2] = self.filter(*self.low, sound, zi=self.memory[2])
-        hum = sound * np.sin(2 * np.pi * 46 * (self.at + np.arange(len(sound))) / self.rate)
-        self.at += len(sound)
-        mixed = sound + k * (.32 * comb + .28 * late + .55 * low + .12 * hum)
-        return (np.tanh(mixed / (1 + k)) * .98).astype(np.float32)
-
-
 class Refused(Exception):
     pass
 
@@ -129,9 +103,7 @@ class Live:
         self.loop = None
         self.socket = None        # a ligação pronta
         self.opening = None       # a tentativa em andamento
-        self.model, self.handle, self.voice = '', None, ''
-        self.speaker = som.Stream(app.voice_sink, OUT)
-        self.metal = None
+        self.model, self.handle = '', None
         self.talking = False      # o microfone está indo para a nuvem
         self.closing = False      # termina assim que ele acabar de falar
         self.waiting = collections.deque()  # o que a pessoa falou antes de a ligação abrir
@@ -153,10 +125,6 @@ class Live:
     @staticmethod
     def models():
         return [name for name in MODELS if ias.DOWN.get(('gemini', name), 0) <= time.time()]
-
-    @property
-    def speaking(self):
-        return self.speaker.speaking
 
     # --- a ligação ---------------------------------------------------------------------
 
@@ -187,7 +155,7 @@ class Live:
             web = aiohttp.ClientSession(trust_env=True)
             try:
                 socket = await asyncio.wait_for(web.ws_connect(self.address(), headers={'x-goog-api-key': ias.key_of('gemini')}, ssl=secure, max_msg_size=0), 6)
-                await socket.send_json(setup(model, self.app.s.get('voz_ao_vivo'), self.app.history, handle))
+                await socket.send_json(setup(model, self.app.history, handle))
                 first = await asyncio.wait_for(socket.receive(), 8)
                 if first.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
                     raise Refused(f'{socket.close_code} {first.extra or ""}')
@@ -201,7 +169,7 @@ class Live:
                 if not handle and not self._refused(model, error):
                     break
                 continue
-            self.model, self.voice, self.used = model, self.app.s.get('voz_ao_vivo'), time.monotonic()
+            self.model, self.used = model, time.monotonic()
             self.socket = socket
             log.info('Ao vivo: %s, ligação em %.1f s', model, time.monotonic() - began)
             while self.waiting:
@@ -270,6 +238,7 @@ class Live:
 
     def _new_turn(self):
         self.heard = self.said = ''
+        self.given, self.muted = 0, False  # quanto da resposta já foi para a voz, e se mandaram calar
         self.shown = self.answering = self.used_tool = self.acted = False
 
     async def _listen(self, web, socket):
@@ -310,6 +279,7 @@ class Live:
             asyncio.ensure_future(self._send({'toolResponse': {'functionResponses': [
                 {'id': item.get('id'), 'name': item['name'], 'response': {'result': 'ok'}, 'scheduling': 'SILENT'} for item in call['functionCalls']]}}))
         elif call:
+            self._speak(True)
             self._answered()
             self.used_tool = self.acted = True
             for item in call.get('functionCalls') or []:
@@ -324,17 +294,23 @@ class Live:
                 self.heard += text
             self.heard_at = time.monotonic()
             self.answered_once = True
+            mouth = self.app.mouth
+            if mouth.busy and self.voiced > mouth.started + .4:  # falou por cima de uma resposta que o serviço já tinha terminado
+                mouth.hush()
         if content.get('interrupted'):
-            log.info('Ao vivo: interrompido, %.1f s de fala ainda por tocar', max(0.0, self.speaker.ends - time.monotonic()))
-            self.speaker.flush()
+            log.info('Ao vivo: interrompido')
+            self.muted = True
+            self.app.mouth.hush()
             self._finish()
         for part in (content.get('modelTurn') or {}).get('parts') or []:
             if part.get('inlineData', {}).get('data'):
                 self._answered()
-                self._play(base64.b64decode(part['inlineData']['data']))
         if text := (content.get('outputTranscription') or {}).get('text'):
             self.said += text
             self._show()
+            self._speak()
+        if content.get('generationComplete'):
+            self._speak(True)
         if content.get('turnComplete'):
             if self.used_tool:  # a resposta ainda vem, em outra volta, quando a ferramenta terminar
                 self.used_tool = False
@@ -348,13 +324,23 @@ class Live:
             if self.voiced:
                 log.info('Ao vivo: respondeu %.1f s depois da fala', time.monotonic() - self.voiced)
 
-    def _play(self, data):
-        if not self.talking and not self.closing:
+    def _speak(self, all=False):
+        """Entrega à voz do Ultron as frases que já chegaram inteiras; com `all`, o que sobrou também."""
+        if self.muted or not (self.talking or self.closing):
             return
-        sound = np.frombuffer(data, np.int16).astype(np.float32) / 32768
-        self.metal = self.metal or Metal()
-        gain = self.app.s.get('voz_volume', 100) / 100
-        self.speaker.feed(np.clip(self.metal(sound) * gain, -1, 1))
+        rest = self.said[self.given:]
+        if not all:
+            ends = [found.end() for found in SENTENCE.finditer(rest)]
+            if not ends and len(rest) > 90:  # frase comprida: começa a falar pela primeira parte
+                ends = [found.end() for found in re.finditer(r',(?=\s)', rest)]
+            if not ends:
+                return
+            rest = rest[:ends[-1]]
+        if rest.strip():
+            if not self.given and self.voiced:
+                self.app.asked_at = self.voiced  # a boca registra quanto a primeira frase demorou
+            self.app.mouth.say(rest.strip())
+        self.given += len(rest)
 
     def _show(self):
         if self.heard.strip() and not self.shown:
@@ -369,6 +355,7 @@ class Live:
         self.used = self.finished = time.monotonic()
 
     def _finish(self):
+        self._speak(True)
         heard, said = self.heard.strip(), self.said.strip()
         if self.asked_now:
             self.asked_now = False
@@ -460,14 +447,10 @@ class Live:
     def talk(self, stream, frames, noise):
         """Conversa até a pessoa parar. Devolve None, ou o que ouviu quando a ligação não abriu e outro precisa responder."""
         app, chunk = self.app, desktop.CHUNK / desktop.SR
-        if self.voice != app.s.get('voz_ao_vivo') and self.socket:
-            self._run(self._close())
-            self.socket, self.handle = None, None
-        self.speaker.flush()
         self._new_turn()
         self.waiting.clear()
         self.talking, self.closing, self.answered_once, self.busy = True, False, False, False
-        self.metal, private = None, app.private_sound()
+        private = app.private_sound()
         able, checked, turns = True, time.monotonic(), 0
         before, sending, said_at = collections.deque(maxlen=8), True, time.monotonic()
         called = False
@@ -479,7 +462,7 @@ class Live:
             self._push(np.concatenate(kept).astype(np.int16).tobytes())
             while True:
                 piece = stream.read(desktop.CHUNK)[0][:, 0]
-                now, speaking = time.monotonic(), self.speaker.speaking or app.mouth.speaking  # o aviso de um trabalho pronto usa a outra voz
+                now, speaking = time.monotonic(), app.mouth.speaking
                 if now - checked > 1:
                     able, checked, turns = self.usable(), now, turns + 1
                     if not turns % 5 and quiet > .5:  # ela pode ter entrado em uma call, ou trocado de fone
@@ -501,7 +484,7 @@ class Live:
                 if self.answering and not speaking and not self.busy and now - self.last > 8:
                     self._finish()  # ele não disse mais nada
                 # Na caixa de som ele ouviria a si mesmo e se interromperia: fica surdo enquanto fala, nas pausas entre os pedaços e no eco do fim.
-                deaf = self.closing or not private and (speaking or self.answering and not self.busy or now - self.speaker.ended < ECHO)
+                deaf = self.closing or not private and (speaking or self.answering and not self.busy or now - app.mouth.ended < ECHO)
                 level = float(np.sqrt(np.mean(piece.astype(np.float32) ** 2)))
                 loud.append(not deaf and level > max(noise * 2.5, 400))
                 if sum(loud) > 1:
@@ -538,7 +521,7 @@ class Live:
                 if now - (max(self.voiced, self.finished) if follow == IN_CALL else self.finished) > follow and self.answered_once:
                     return None
                 app.set_state('speaking' if speaking else 'hearing' if quiet < .5 else
-                              'thinking' if self.busy or self.answering or self.voiced > self.speaker.ended and quiet < 3 else 'follow')
+                              'thinking' if self.busy or self.answering or self.voiced > app.mouth.ended and quiet < 3 else 'follow')
         finally:
             self.talking = False
             self.used = time.monotonic()
@@ -548,11 +531,10 @@ class Live:
             app.set_state('idle')
 
     def stop(self):
-        """Cala na hora."""
-        self.speaker.flush()
+        """Mandaram calar: o resto desta resposta não é falado."""
+        self.muted = True
 
     def close(self):
-        self.closing = True
-        self.speaker.flush()
+        self.closing = self.muted = True
         if self.loop:
             self._run(self._close())

@@ -91,10 +91,10 @@ def main():
                 if not len(self.left):
                     self.left, self.calm = None, now
                 return out.reshape(-1, 1), False
-            if live.speaking or live.answering or live.busy or live.voiced > live.speaker.ended and now - live.voiced < 8:
+            if live.app.mouth.speaking or live.answering or live.busy or live.voiced > live.app.mouth.ended and now - live.voiced < 8:
                 self.calm = now
             if self.next < len(SPEECH):
-                middle = SPEECH[self.next][1] == 'no meio' and live.speaking and now - live.speaker.wave[0] > 2.5
+                middle = SPEECH[self.next][1] == 'no meio' and live.app.mouth.speaking and now - live.app.mouth.wave[0] > 2.5
                 if middle or now - self.calm > (SILENCE if 'muito tempo' in SPEECH[self.next][1] else 1.5):
                     print(f'{now - start:6.2f} FALA ({SPEECH[self.next][1]}) {SPEECH[self.next][0]}', flush=True)
                     self.left = sounds[self.next]

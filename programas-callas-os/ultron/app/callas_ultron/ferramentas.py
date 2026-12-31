@@ -91,7 +91,7 @@ TOOLS = [
     tool('falar_na_call', 'Fala uma frase só para os amigos na call do Discord. Só quando a pessoa citar a call ou os amigos; uma piada para ela mesma você só responde.',
          {'texto': 'string'}, ['texto']),
     tool('esquecer_turma', 'Apaga o que o Ultron lembra das conversas com os amigos na call.'),
-    tool('usar_voz', 'Troca a voz com que o Ultron fala: "normal" ou o nome de uma voz já aprendida.', {'nome': 'string'}, ['nome']),
+    tool('usar_voz', 'Troca a voz com que o Ultron fala: "masculina", "feminina", "normal" (deixa de imitar) ou o nome de uma voz já aprendida.', {'nome': 'string'}, ['nome']),
     tool('inteligencias', 'As inteligências (IAs) do Ultron: "situacao" diz qual responde e quais estão no limite; "abrir" mostra a tela onde a pessoa '
          'põe ou troca as chaves de API; "usar nuvem", "usar local" e "automatico" ou o nome de uma IA escolhem quem pensa.',
          {'acao': choice('situacao', 'abrir', 'usar nuvem', 'usar local', 'automatico', 'usar groq', 'usar gemini', 'usar nvidia', 'usar openrouter', 'usar deepseek', 'usar zai', 'usar opencode', 'usar mistral', 'usar cerebras', 'usar cohere')}),

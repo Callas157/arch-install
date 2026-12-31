@@ -603,7 +603,9 @@ class LiveTests(unittest.TestCase):
         except ImportError as error:
             self.skipTest(str(error))
         self.vivo, self.tools, self.shown = vivo, ferramentas, []
-        self.app = SimpleNamespace(s={'voz_ao_vivo': 'Charon'}, history=[], voice_sink=lambda: '', emit=lambda *event: self.shown.append(event))
+        self.spoken = []
+        mouth = SimpleNamespace(say=self.spoken.append, hush=lambda: self.spoken.append('(calou)'), busy=False, started=0.0, ended=0.0, speaking=False)
+        self.app = SimpleNamespace(s={}, history=[], mouth=mouth, voice_sink=lambda: '', emit=lambda *event: self.shown.append(event))
         self.live = vivo.Live(self.app)
         self.live.talking = True
         self.sent = []
@@ -611,7 +613,6 @@ class LiveTests(unittest.TestCase):
         async def send(data):
             self.sent.append(data)
         self.live._send = send
-        self.live._play = lambda data: None
 
     def words(self, side, text):
         self.live._receive({'serverContent': {side + 'Transcription': {'text': text}}})
@@ -680,10 +681,27 @@ class LiveTests(unittest.TestCase):
                     tools.change_volume({'acao': 'aumentar', 'alvo': 'pc'}, {'nivel': 30})
         self.assertEqual([(30, None), (None, 30)], done)
 
+    def test_the_answer_is_said_by_his_own_voice_sentence_by_sentence(self):
+        self.words('output', 'Fala, chefe. O céu é azul por causa ')
+        self.assertEqual(['Fala, chefe.'], self.spoken)
+        self.words('output', 'da atmosfera. Custa 3.5 reais')
+        self.live._receive({'serverContent': {'generationComplete': True}})
+        self.finish()
+        self.assertEqual(['Fala, chefe.', 'O céu é azul por causa da atmosfera.', 'Custa 3.5 reais'], self.spoken)
+        sound = self.vivo.setup('gemini-4-live')['setup']['generationConfig']
+        self.assertEqual({'languageCode': 'pt-BR'}, sound['speechConfig'])  # o serviço não escolhe a voz
+
     def test_interrupting_silences_him(self):
-        self.live.speaker.ends = time.monotonic() + 9
+        self.words('output', 'Então, o que acontece ')
         self.live._receive({'serverContent': {'interrupted': True}})
-        self.assertFalse(self.live.speaking)
+        self.assertEqual(['(calou)'], self.spoken)
+
+    def test_told_to_shut_up_he_drops_the_rest(self):
+        self.words('output', 'Primeira frase. Segunda ')
+        self.live.stop()
+        self.words('output', 'frase. Terceira.')
+        self.finish()
+        self.assertEqual(['Primeira frase.'], self.spoken)
 
     def test_speech_for_somebody_else_leaves_no_trace(self):
         self.words('input', 'Fala, mano, já vou entrar')
@@ -698,6 +716,14 @@ class LiveTests(unittest.TestCase):
         self.assertEqual([], self.app.history)
         self.assertEqual('SILENT', self.sent[0]['toolResponse']['functionResponses'][0]['scheduling'])
         self.assertFalse(self.live.closing)
+
+    def test_one_voice_for_each_choice_and_never_another_accent(self):
+        from callas_ultron import fala
+        for kind, voice in (('masculina', 'pt-BR-AntonioNeural'), ('feminina', 'pt-BR-FranciscaNeural'), ('', 'pt-BR-AntonioNeural')):
+            self.assertEqual({voice}, {item[0] for item in fala.variations(kind)})
+        source = (SOURCE / 'app/callas_ultron/motor.py').read_text() + (SOURCE / 'app/callas_ultron/fala.py').read_text()
+        self.assertNotIn('pt-PT', source)
+        self.assertNotIn('espeak', source)
 
     def test_recording_somebody_keeps_the_voice_under_their_name(self):
         heard = []
