@@ -273,6 +273,7 @@ SUBJECTS = (
     (r'\b(program\w*|c[óo]dig\w*|sites?|p[áa]ginas?|jogos?|scripts?|apps?|aplicativ\w+|projet\w+|cri\w+|fa[zç]\w*|desenvolv\w+|bot|abr\w+|par\w+|desfa\w+)\b', ('programar',)),
     (r'\b(cli[cq]\w*|escrev\w*|digit\w*|apert\w*|tecl\w*|mouse|atalho|rol[ae]\w*|desc[ea]\w*|sob[ea]\w*|preench\w*|pesquis\w*|mand\w*|envi\w*|respond\w*|'
      r'coment\w*|post\w*|abr[ae]\w*|fech\w*|selecion\w*|play|paus\w*|pul[ae]\w*|volt\w*|curt\w*|inscrev\w*)\b', ('mouse_e_teclado',)),
+    (r'\b(discord|servidor\w*|server|canal|chat|call|mensagem)\b', ('discord',)),
     (r'\b(c[óo]pias?|backup|guard\w+|salv\w+|hd|disco)\b', ('copia_de_seguranca',)),
 )
 

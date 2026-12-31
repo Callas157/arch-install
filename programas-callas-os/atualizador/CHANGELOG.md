@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.3.9 — 2026-12-31
+
+- **O Ultron anda pelo Discord**: peça pelo nome para ir a um servidor, abrir um chat, entrar ou sair de uma call, listar os servidores ou escrever uma mensagem, que ele só envia depois do seu sim.
+- **Outros programas**: ele passa a preferir os atalhos de teclado antes de tentar clicar.
+
 ## 4.3.8 — 2026-12-31
 
 - **Configurações do Ultron em uma tela**: a engrenagem abre uma tela própria, com tudo à vista, no lugar do menu.

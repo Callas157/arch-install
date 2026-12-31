@@ -1401,6 +1401,63 @@ class LearningTests(unittest.TestCase):
         self.assertEqual((1, 0, 1), self.learn.score())
 
 
+class Node:
+    def __init__(self, role, name, *children, done=None):
+        self.role, self.name, self.children, self.done = role, name, children, done
+
+    def get_name(self):
+        return self.name
+
+    def get_role_name(self):
+        return self.role
+
+    def get_child_count(self):
+        return len(self.children)
+
+    def get_child_at_index(self, index):
+        return self.children[index]
+
+    def do_action(self, _index):
+        self.done.append(self.name)
+
+
+class DiscordTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        from callas_ultron import acessivel
+        self.reader, self.done = acessivel, []
+        done = self.done
+        self.tree = Node('application', 'Discord',
+                         Node('landmark', 'Barra lateral dos servidores', Node('tree', 'Servidores', Node('tree item', '1 menção, Turma do Neto', done=done),
+                                                                              Node('tree item', 'Jogos', done=done))),
+                         Node('list', 'Canais', Node('link', 'geral (canal de texto)', done=done), Node('button', '𝓒𝓸𝓷𝓿𝓮𝓻𝓼𝓪𝓼 (canal de voz)', done=done),
+                              Node('button', 'Geral (canal de voz)', done=done)),
+                         Node('button', 'Desconectar', done=done))
+
+    def ask(self, **order):
+        return self.reader.run(order, lambda: self.tree, settle=lambda _: None)
+
+    def test_servers_channels_and_calls_are_clicked_by_their_names(self):
+        self.assertEqual(['1 menção, Turma do Neto', 'Jogos'], [item[2] for item in self.reader.choose('servidor', list(self.reader.walk(self.tree)))])
+        self.assertIn('clicou', self.ask(tipo='servidor', nome='turma do neto'))
+        self.ask(tipo='call', nome='conversas')
+        self.ask(tipo='chat', nome='geral')
+        self.ask(tipo='sair da call')
+        self.assertEqual(['1 menção, Turma do Neto', '𝓒𝓸𝓷𝓿𝓮𝓻𝓼𝓪𝓼 (canal de voz)', 'geral (canal de texto)', 'Desconectar'], self.done)
+
+    def test_an_unknown_name_clicks_nothing(self):
+        self.assertEqual('não achei', self.ask(tipo='servidor', nome='xadrez')['erro'])
+        self.assertEqual([], self.done)
+
+    def test_the_tool_needs_his_request_and_call_phrases_are_not_a_chat_with_friends(self):
+        from callas_ultron import ferramentas, microfone
+        with patch.object(ferramentas, 'ASKED', ['que legal esse servidor']):
+            self.assertIn('Não mexi', ferramentas.use_discord({'acao': 'servidor', 'nome': 'Jogos'}))
+        self.assertIsNone(re.search(microfone._TALK, microfone.plain('entra na call Geral')))
+        self.assertIsNotNone(re.search(microfone._TALK, microfone.plain('entra na call')))
+
+
 class NotesTests(unittest.TestCase):
     def setUp(self):
         sys.path.insert(0, str(SOURCE / 'app'))

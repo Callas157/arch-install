@@ -268,7 +268,7 @@ _BACK = (r'\b(volt\w+|tir[ae]|deslig\w+|pare|par[ae](?= (?:de|com|essa|esta)\b)|
          r'\bminha voz (normal|de volta|original|de verdade)\b|\b(me )?(tira|desliga) (essa|esta) voz\b')
 _PEOPLE = r'(pessoal|galera|rapaziada|turma|amigos|gurizada|povo|eles|call|discord|mocada|grupo|(?<=com a )gente)'
 _TALK = (rf'\b(convers\w+|fal[ae]\w*|bat[ae]\w* (um )?papo|troc\w+ (uma )?ideia|interag\w+|brinc\w+|distrai\w*|entret\w+|enrol\w+)\b( \w+){{0,3}} '
-         rf'(com )?(o|a|os|as) {_PEOPLE}\b|\b(entra|participa|fica)\w*( \w+){{0,2}} (na|da) (call|conversa)\b')
+         rf'(com )?(o|a|os|as) {_PEOPLE}\b|\b(entra|participa|fica)\w*( \w+){{0,2}} (na|da) (call|conversa)\b(?! (?!com\b|e\b|ai\b|agora\b|comigo\b|la\b|pra\b|para\b|enquanto\b)\w)')  # "entra na call Geral" é ir até ela
 _LEAVE = (rf'\b(par[ae]|sai[ar]?|cheg[ae]|encerr\w+|termin\w+)\b.*\b(convers\w*|call|falar com|{_PEOPLE[1:-1]})\b')
 _CAME = r'^(ultron )?(ja |to |tou |estou |eu |oi )*(voltei|cheguei|de volta)\b'
 _AWAY = r'\b(enquanto|banheiro|ja volto|vou ali|to indo|ja venho|no meu lugar|por mim|vou sair|vou pegar)\b'
@@ -302,6 +302,8 @@ def understand(said, app):
         return call.copy(who(said), not re.search(r'\b(para|pra) (voce|ti|tu)\b|\b(tu|voce) (fal\w+|us\w+)\b', text))
     if call.mode and (re.search(_CAME, text) or re.search(_LEAVE, text)):
         return call.stop(bool(re.search(_CAME, text)))
+    if re.search(r'\b(servidor|canal)\b', text):
+        return None  # é para andar pelo Discord, e quem faz isso é a ferramenta dele
     if re.search(r'\b(nao|sem) (conversa|fala)\b', text):
         return None
     if re.search(_TALK, text) and not re.search(r'\b(que eu|para (eles|o pessoal)|pro pessoal|pra (galera|rapaziada|turma))\b.*\bque\b', text):
