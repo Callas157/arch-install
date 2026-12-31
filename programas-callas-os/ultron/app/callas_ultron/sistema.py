@@ -185,6 +185,8 @@ def ask_command(arguments, free=False):
         command, admin = re.sub(r'\b(sudo|pkexec|doas)\s+(-\w+\s+)*', '', command), True
     if _NEVER.search(command):
         return 'Recusado: esse comando pode apagar o disco ou pastas inteiras, ou roda algo baixado sem conferir. Proponha outro caminho.'
+    if re.search(r'\bset-default-source\b[^;&|]*\.monitor', command):
+        return 'Recusado: isso é o som que sai, não um microfone. Para o microfone, use o nome de uma entrada de verdade.'
     if secret(command) or any(secret(os.path.expanduser(word)) for word in re.split(r'[\s"\'=]+', command) if '/' in word):
         return 'Recusado: esse comando mexe com senhas ou chaves.'
     if free and not admin and not _RISKY.search(command) and not overwrites(command):

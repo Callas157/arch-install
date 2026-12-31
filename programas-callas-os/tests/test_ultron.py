@@ -691,6 +691,13 @@ class LiveTests(unittest.TestCase):
         self.assertEqual('SILENT', self.sent[0]['toolResponse']['functionResponses'][0]['scheduling'])
         self.assertFalse(self.live.closing)
 
+    def test_recording_somebody_keeps_the_voice_under_their_name(self):
+        heard = []
+        with patch.object(self.tools, 'app', SimpleNamespace(record_voice=lambda *words: heard.append(words) or 'Vou gravar.')):
+            self.tools._run('gravar_voz', {'nome': 'Rafa'}, 'copia a voz do Rafa')
+            self.tools._run('gravar_voz', {'destino': 'meu microfone', 'segundos': 90}, 'grava')
+        self.assertEqual([('Rafa', 'guardar', 15), ('', 'meu microfone', 30)], heard)
+
     def test_when_the_service_refuses_the_next_model_enters(self):
         ias = self.vivo.ias
         with patch.object(ias, 'DOWN', {}), patch.object(ias, 'key_of', lambda who: 'chave-secreta'), self.assertLogs('ultron.callas') as log:
@@ -1205,6 +1212,16 @@ class SystemTests(unittest.TestCase):
             self.assertIn('Recusado', sistema.ask_command({'comando': 'cat ~/.ssh/id_rsa', 'motivo': 'ver'}, True))
             self.assertIn('confirm', sistema.ask_command({'comando': 'npm install', 'motivo': 'testar'}))
             self.assertEqual(common, ran)
+
+    def test_the_sound_that_goes_out_is_never_the_microphone(self):
+        sys.path.insert(0, str(SOURCE / 'app'))
+        self.addCleanup(sys.path.remove, str(SOURCE / 'app'))
+        try:
+            from callas_ultron import sistema
+        except ImportError as error:
+            self.skipTest(str(error))
+        for free in (True, False):
+            self.assertIn('Recusado', sistema.ask_command({'comando': 'pactl set-default-source alsa_output.usb_G733.monitor', 'motivo': 'x'}, free))
 
     def test_with_permission_files_change_at_once_except_what_starts_alone(self):
         sys.path.insert(0, str(SOURCE / 'app'))

@@ -6,7 +6,7 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import ClassInfo, QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QEvent, ClassInfo, QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtDBus import QDBusConnection
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen,
                            QPixmap, QRadialGradient)
@@ -33,16 +33,23 @@ STATES = {  # texto, cor da esfera, agitação
     'error': ('Não encontrei o microfone', '#b45cff', .2),
     'sem modelo': ('Baixando o reconhecimento de voz', '#8a8fa3', .5),
 }
-DOING = {'copiar_minha_voz': 'Preparando a gravação', 'voz_no_microfone': 'Preparando a voz', 'conversar_na_call': 'Entrando na conversa', 'falar_na_call': 'Falando na call', 'ver_tela': 'Olhando a tela', 'web_search': 'Pesquisando', 'get_weather': 'Vendo o tempo', 'listar_pasta': 'Olhando a pasta',
+DOING = {'copiar_minha_voz': 'Preparando a gravação', 'gravar_voz': 'Preparando a gravação', 'voz_no_microfone': 'Preparando a voz', 'conversar_na_call': 'Entrando na conversa', 'falar_na_call': 'Falando na call', 'ver_tela': 'Olhando a tela', 'web_search': 'Pesquisando', 'get_weather': 'Vendo o tempo', 'listar_pasta': 'Olhando a pasta',
          'ler_arquivo': 'Lendo o arquivo', 'ouvir_audio': 'Ouvindo o áudio', 'trocar_saida_de_som': 'Trocando o som',
          'investigar': 'Investigando', 'corrigir_arquivo': 'Preparando a correção', 'mover_som_de_programa': 'Trocando o som',
          'programar': 'Começando a programar', 'janela': 'Mexendo nas janelas', 'executar_comando': 'Rodando o comando', 'abrir_programa': 'Abrindo', 'abrir_site': 'Abrindo'}
 STYLE = '''
 * { font-size: 14px; color: #eceef5; }
-#fundo { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #170b10, stop:.45 #0c0d14, stop:1 #090a10); }
+#moldura { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1d0c12, stop:.4 #0d0d15, stop:1 #07080d); border: 1px solid #3a1d25; border-radius: 18px; }
+#moldura[cheia="sim"] { border: none; border-radius: 0; }
+#marca { font-size: 12px; font-weight: 700; letter-spacing: 6px; color: #ff6a5c; }
+#controle { border-radius: 13px; padding: 4px; }
+#controle:hover, #controle:focus { background: #262b3b; }
+#fechar { border-radius: 13px; padding: 4px; }
+#fechar:hover, #fechar:focus { background: #c92a2a; }
+#barra { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.07); border-radius: 21px; }
 QLabel { background: transparent; }
 #titulo { font-size: 21px; font-weight: 700; letter-spacing: 3px; }
-#situacao { color: #b4b9c9; }
+#situacao { color: #c3b4b8; }
 #nome { font-size: 19px; font-weight: 600; }
 #cartao { background: #141722; border: 1px solid #262b3b; border-radius: 12px; }
 #cartao QLineEdit { padding: 8px; }
@@ -207,6 +214,16 @@ def glyph(name, color='#c9cddb'):
         path.lineTo(38, 9)
         path.moveTo(32, 15)
         path.lineTo(38, 21)
+    elif name == 'minimizar':
+        path.moveTo(14, 24)
+        path.lineTo(34, 24)
+    elif name == 'maximizar':
+        path.addRoundedRect(QRectF(14, 14, 20, 20), 4, 4)
+    elif name == 'fechar':
+        path.moveTo(15, 15)
+        path.lineTo(33, 33)
+        path.moveTo(33, 15)
+        path.lineTo(15, 33)
     elif name == 'parar':
         path.addRoundedRect(QRectF(15, 15, 18, 18), 3, 3)
     painter.drawPath(path)
@@ -253,13 +270,43 @@ class Answers(QObject):
         self.windows.receive(text)
 
 
+EDGE = 5  # a faixa em volta da moldura que estica a janela
+
+
+class TitleBar(QWidget):
+    """A barra de cima é dele: arrasta a janela, minimiza, maximiza e fecha."""
+
+    def __init__(self, window):
+        super().__init__()
+        self.window_ = window
+        self.setFixedHeight(40)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(18, 8, 10, 0)
+        row.setSpacing(4)
+        row.addWidget(QLabel('ULTRON', objectName='marca'))
+        row.addStretch()
+        for icon, tip, action in (('minimizar', 'Minimizar', window.showMinimized), ('maximizar', 'Maximizar', window.toggle_size), ('fechar', 'Fechar', window.close)):
+            button = QToolButton(icon=glyph(icon), iconSize=QSize(18, 18), toolTip=tip, objectName='fechar' if icon == 'fechar' else 'controle')
+            button.setAccessibleName(tip)
+            button.clicked.connect(lambda _=False, action=action: action())
+            row.addWidget(button)
+
+    def mousePressEvent(self, event):
+        handle = self.window_.windowHandle()
+        if event.button() == Qt.MouseButton.LeftButton and handle:
+            handle.startSystemMove()
+
+    def mouseDoubleClickEvent(self, event):
+        self.window_.toggle_size()
+
+
 class Window(QWidget):
     event_in = Signal(str, object)
 
     def __init__(self, engine_factory=None):
-        super().__init__()
-        self.setObjectName('fundo')
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        super().__init__(None, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)  # moldura e botões são os dele, não os do KDE
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setMouseTracking(True)  # para o cursor avisar que a borda estica
         self.setWindowTitle('Ultron')
         self.setAcceptDrops(True)
         self.resize(480, 760)
@@ -269,9 +316,16 @@ class Window(QWidget):
         self.saved, self.disks, self.restarting, self.starting = [], [], False, False
         self.event_in.connect(self.receive)
         self.pages = QStackedWidget()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.pages)
+        self.edge = QVBoxLayout(self)
+        self.edge.setContentsMargins(EDGE, EDGE, EDGE, EDGE)
+        self.frame = QFrame(objectName='moldura')
+        self.frame.setCursor(Qt.CursorShape.ArrowCursor)
+        self.edge.addWidget(self.frame)
+        inside = QVBoxLayout(self.frame)
+        inside.setContentsMargins(1, 1, 1, 1)
+        inside.setSpacing(0)
+        inside.addWidget(TitleBar(self))
+        inside.addWidget(self.pages, 1)
         self.pages.addWidget(self.key_page())
         self.pages.addWidget(self.chat_page())
         self.pages.addWidget(self.minds_page())
@@ -587,17 +641,14 @@ class Window(QWidget):
         box = QVBoxLayout(page)
         box.setContentsMargins(18, 14, 18, 16)
         box.setSpacing(10)
-        top = QHBoxLayout()
-        self.orb = Orb(84)
-        top.addWidget(self.orb)
-        names = QVBoxLayout()
-        names.setSpacing(1)
-        names.addStretch()
-        names.addWidget(QLabel('ULTRON', objectName='titulo'))
-        self.status = QLabel(STATES[''][0], objectName='situacao', wordWrap=True)
-        names.addWidget(self.status)
-        names.addStretch()
-        top.addLayout(names, 1)
+        self.orb = Orb(132)
+        box.addWidget(self.orb, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.status = QLabel(STATES[''][0], objectName='situacao', wordWrap=True, alignment=Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(self.status)
+        bar = QFrame(objectName='barra')
+        top = QHBoxLayout(bar)
+        top.setContentsMargins(10, 4, 10, 4)
+        top.setSpacing(12)
         self.mic = self.tool('microfone', 'Ligar ou desligar o microfone', self.toggle_mic)
         self.minds = self.tool('chave', 'Inteligências e chaves de API', self.show_minds)
         self.voice = self.tool('voz', 'Escolher a voz')
@@ -627,8 +678,8 @@ class Window(QWidget):
         menu.addAction('Versão ' + VERSION).setEnabled(False)
         more.setMenu(menu)
         for button in (self.mic, self.voice, self.minds, more):
-            top.addWidget(button, alignment=Qt.AlignmentFlag.AlignTop)
-        box.addLayout(top)
+            top.addWidget(button)
+        box.addWidget(bar, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.scroll = QScrollArea(widgetResizable=True, horizontalScrollBarPolicy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget(objectName='conversa')
         self.messages = QVBoxLayout(body)
@@ -1069,6 +1120,40 @@ class Window(QWidget):
 
     def toggle(self):
         self.hide() if self.isVisible() and self.isActiveWindow() else self.bring()
+
+    def edges(self, point):
+        found = Qt.Edge(0)
+        if not self.isMaximized():
+            grab = EDGE + 6
+            for near, edge in ((point.x() < grab, Qt.Edge.LeftEdge), (point.x() > self.width() - grab, Qt.Edge.RightEdge),
+                               (point.y() < grab, Qt.Edge.TopEdge), (point.y() > self.height() - grab, Qt.Edge.BottomEdge)):
+                if near:
+                    found |= edge
+        return found
+
+    def mouseMoveEvent(self, event):
+        edges = self.edges(event.position())
+        side = bool(edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge))
+        high = bool(edges & (Qt.Edge.TopEdge | Qt.Edge.BottomEdge))
+        falling = edges in (Qt.Edge.LeftEdge | Qt.Edge.TopEdge, Qt.Edge.RightEdge | Qt.Edge.BottomEdge)
+        self.setCursor((Qt.CursorShape.SizeFDiagCursor if falling else Qt.CursorShape.SizeBDiagCursor) if side and high else
+                       Qt.CursorShape.SizeHorCursor if side else Qt.CursorShape.SizeVerCursor if high else Qt.CursorShape.ArrowCursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and (edges := self.edges(event.position())) and self.windowHandle():
+            self.windowHandle().startSystemResize(edges)
+
+    def toggle_size(self):
+        self.showNormal() if self.isMaximized() else self.showMaximized()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and hasattr(self, 'frame'):
+            full = self.isMaximized()
+            self.edge.setContentsMargins(*[0 if full else EDGE] * 4)
+            self.frame.setProperty('cheia', 'sim' if full else '')
+            self.frame.style().unpolish(self.frame)
+            self.frame.style().polish(self.frame)
 
     def bring(self):
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)

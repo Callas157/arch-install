@@ -256,7 +256,7 @@ def effort_of(who, model):
 # As ferramentas de cada assunto. Para quem tem pouco espaço vão só as do assunto da conversa, e cabem mais pedidos por minuto.
 SUBJECTS = (
     (r'\b(vo[zc]\w*|imit\w+|copi\w+|clon\w+|grav\w+|calls?|discord|microfone|amig\w+|galera|turma|pessoal|caras|fal[ae]\w*|piada|recado|efeito)\b',
-     ('voz_no_microfone', 'imitar_voz', 'copiar_voz_da_call', 'conversar_na_call', 'falar_na_call', 'copiar_minha_voz', 'usar_voz', 'esquecer_turma')),
+     ('voz_no_microfone', 'imitar_voz', 'copiar_voz_da_call', 'conversar_na_call', 'falar_na_call', 'copiar_minha_voz', 'gravar_voz', 'usar_voz', 'esquecer_turma')),
     (r'\b(som|sons|[áa]udio|volume|sa[íi]das?|fones?|headset|home|p ?2|caixas?|falantes?|microfone|mic|mut\w+|mudo|alto|baix\w+|ouv\w+|escut\w+|aument\w+|'
      r'abaix\w+|diminu\w+|monitor|tv|m[úu]sica|spotify|youtube|joga|troca|muda|coloca|passa|mais|menos)\b',
      ('volume', 'microfone', 'mover_som_de_programa', 'trocar_saida_de_som', 'nomear_saida_de_som', 'saida_da_voz', 'listar_saidas_de_som')),

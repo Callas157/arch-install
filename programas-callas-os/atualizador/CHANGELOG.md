@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 4.2.41 — 2026-12-31
+
+- **Ultron com cara nova**: moldura própria, cantos arredondados, botões de minimizar, maximizar e fechar dele, e a esfera grande no meio.
+- **Ultron para de cortar a própria fala**: na caixa de som, o microfone fica fechado enquanto ele fala. A causa provável: ele ouvia a própria voz e achava que era você interrompendo. No fone continua dando para interromper.
+- **Ultron fala como amigo**: nada de "se precisar, estou aqui". Se você ficar calado um tempo com a conversa aberta, ele chama do jeito dele, uma vez.
+- **Copiar voz ao vivo**: peça "começa a copiar essa voz", diga de quem é, e ele grava pelo microfone. A voz fica guardada com esse nome.
+- **Microfone certo**: o Ultron não põe mais o som que sai do fone como microfone.
+
 ## 4.2.40 — 2026-12-31
 
 - **Rolar o Discord pelo celular**: o Discord ignorava a rolagem que vinha do celular. A Central agora usa uma roda de mouse virtual, que ele aceita, nos servidores, nos canais, na conversa e nos membros. Não precisa atualizar o aplicativo. Se o celular estiver conectado durante a atualização, saia da tela do computador e entre de novo.

@@ -800,37 +800,49 @@ class Engine:
         return f'Guardei a voz. {warning} Falta o programa que fala com ela, um download de {size}. {started}'.replace('  ', ' ')
 
     def record_owner(self):
-        """Grava a pessoa falando no microfone dela, para o Ultron aprender a voz."""
+        return self.record_voice('', 'ultron')
+
+    def record_voice(self, label, destination, seconds=15):
+        """Grava quem estiver falando no microfone, para aprender a voz."""
         if self.hud_listening:
             return 'Já estou gravando.'
         if self.s.get('mic_mudo'):
             return 'Seu microfone está mudo. Ligue e me peça de novo.'
-        self.hud_listening, self.conversing = True, False  # enquanto grava, nada do que a pessoa diz é um pedido
-        threading.Thread(target=self._record_owner, daemon=True).start()
-        return ('Vou gravar a sua voz por quinze segundos. Quando eu terminar esta frase, fale normalmente, '
-                'por exemplo contando como foi o seu dia.')
+        self.hud_listening, self.conversing = True, False  # enquanto grava, nada do que se diz é um pedido
+        name = clean_name(label) if label.strip() else ''
+        threading.Thread(target=self._record_voice, args=(name, destination, seconds), daemon=True).start()
+        return (f'Vou gravar {"a voz de " + name if name else "a sua voz"} por {seconds} segundos. Quando eu terminar esta frase, é só falar normalmente, '
+                'contando qualquer coisa, sem música ou gente falando junto.')
 
-    def _record_owner(self):
+    def _record_voice(self, name, destination, seconds):
         try:
             time.sleep(1)
-            for _ in range(400):
-                if not self.mouth.speaking and not self.turn.locked():
+            for _ in range(400):  # o aviso precisa terminar de sair, na voz que for
+                if not (self.mouth.speaking or self.live.speaking or self.live.talking or self.turn.locked()):
                     break
                 time.sleep(.1)
-            self.emit('andamento', 'Gravando a sua voz')
+            self.emit('andamento', f'Gravando {"a voz de " + name if name else "a sua voz"}')
             with som.Microphone(24000) as microphone:
-                pieces = [microphone.read(2400)[0].reshape(-1) for _ in range(155)]
+                pieces = [microphone.read(2400)[0].reshape(-1) for _ in range(seconds * 10 + 5)]
             self.emit('andamento', '')
             import soundfile
+            label = name or chamada.owner()
             with tempfile.TemporaryDirectory(prefix='ultron-') as scratch:
                 file = Path(scratch) / 'voz.wav'
                 soundfile.write(file, np.concatenate(pieces[3:]), 24000)
-                text = 'Gravei. ' + self.learn_voice(file, chamada.owner())
+                if destination == 'guardar':
+                    saved, warning = self.keep_voice(file, label)
+                    text = f'Gravei e guardei a voz {saved}. {warning} Peça para eu falar com ela, ou para colocar no seu microfone.'
+                else:
+                    text = 'Gravei. ' + self.use_file(file, label, microphone=destination == 'meu microfone')
+                    if destination == 'ultron':
+                        text += ' Com voz copiada eu não converso ao vivo e respondo mais devagar; para voltar, peça a voz normal.'
         except (RuntimeError, OSError, ValueError) as error:
             self.emit('andamento', '')
-            text = 'Não consegui aprender a sua voz. ' + str(error)
+            text = 'Não consegui copiar a voz. ' + str(error)
         finally:
             self.hud_listening = False
+        text = ' '.join(text.split())
         self.emit('lembrete', text)
         self.mouth.say(text)
 

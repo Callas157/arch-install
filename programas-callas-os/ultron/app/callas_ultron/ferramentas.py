@@ -76,6 +76,9 @@ TOOLS = [
          'assim; se ela não disser de quem é a vez, use voz_no_microfone. nome é como a voz vai se chamar.',
          {'arquivo': 'string', 'pasta': 'string', 'nome': 'string'}, ['arquivo']),
     tool('copiar_minha_voz', 'O próprio ULTRON aprende a voz da pessoa, gravando uns segundos pelo microfone dela, e passa a falar com ela.'),
+    tool('gravar_voz', 'Grava agora pelo microfone quem estiver falando, a pessoa ou alguém ao lado dela, e guarda essa voz. nome: de quem é; vazio é a própria '
+         'pessoa. destino: "guardar" (padrão), "ultron" (você passa a falar com ela) ou "meu microfone" (a pessoa fala com ela). segundos: de 10 a 30.',
+         {'nome': 'string', 'destino': choice('guardar', 'ultron', 'meu microfone'), 'segundos': 'integer'}),
     tool('voz_no_microfone', 'Muda a voz da PESSOA no microfone dela, para os amigos ouvirem na call, como o Voicemod. voz: "normal", um efeito (robô, monstro, '
          'gigante, esquilo, criança, velhinho, locutor, telefone, alienígena, caverna) ou o nome de uma voz já guardada. Para a voz de um '
          'arquivo de áudio ou vídeo, preencha arquivo e pasta, e em voz o nome da pessoa, se ela disser.',
@@ -618,6 +621,12 @@ def _run(name, arguments, said):
         case 'imitar_voz':
             path = find_file(text.get('arquivo'), text.get('pasta', ''), AUDIOS)
             return {'final': app.use_file(path, text.get('nome') or path.stem, microphone=False)}
+        case 'gravar_voz':
+            try:
+                seconds = int(float(arguments.get('segundos') or 15))
+            except (TypeError, ValueError):
+                seconds = 15
+            return app.record_voice(text.get('nome', ''), text.get('destino') or 'guardar', max(10, min(30, seconds)))
         case 'copiar_minha_voz':
             if not app.imitator.installed():
                 return {'final': 'Para falar com a sua voz falta um programa, um download de uns 6,5 GB. ' + app.install_imitator()}
