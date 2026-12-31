@@ -806,6 +806,11 @@ def use_controls(arguments, approved=False):
         return 'Senha, código e cartão a pessoa digita. Não escrevi nada.'
     keys = controle.combo(arguments.get('teclas') or '') if action == 'tecla' else None
     if arguments.get('janela') == 'discord':
+        if approved and not navegar.in_front():
+            try:
+                navegar.focus(lambda: None, lambda: False)  # ela disse o sim olhando outra janela
+            except RuntimeError:
+                pass
         if not approved or not navegar.in_front() or navegar.title() != arguments.get('titulo'):
             return 'O Discord mudou de tela ou saiu da frente, então não enviei. A mensagem ficou escrita lá.'
         if 'texto' in arguments and not _same(navegar.written(), arguments['texto']):

@@ -3,6 +3,7 @@
 import collections
 import os
 import re
+import unicodedata
 import subprocess
 import sys
 from datetime import datetime
@@ -108,9 +109,32 @@ brain._ANNOUNCED = re.compile(
     r'\b(vou|irei) (abrir|trocar|aumentar|diminuir|baixar|fechar|pausar|tocar|verificar|olhar|buscar|procurar|ver|ler|ouvir)\b', re.I)
 
 _approve = brain._approved
+brain.PENDING_SECONDS = 300  # por voz, dois minutos passam antes do sim
+_SEND = set('sim pode manda mandar mande envia enviar envie isso claro beleza confirmo confirmado confirma apaga apagar edita editar troca'.split())
+_AROUND = set('ultron outron cara mano ai entao a o essa esse esta mensagem resposta para pra pro ele ela la agora por favor ok ta bom vai ser assim mesmo pois'.split())
+
+
+def discord_draft(draft):
+    """Uma mensagem esperando o sim: para enviar, editar ou apagar no Discord."""
+    return bool(draft) and (draft.get('action') == 'discord_mensagem' or (draft.get('args') or {}).get('janela') == 'discord')
+
+
+def says_yes(draft, said):
+    """"Pode, pode enviar para ele" é um sim. Só vale fala feita inteira de palavras de confirmação: com qualquer outra
+    palavra (não, espera, muda, um texto novo) não é."""
+    words = re.findall(r'[a-z]+', unicodedata.normalize('NFKD', said.casefold()).encode('ascii', 'ignore').decode())
+    action = (draft.get('args') or {}).get('acao', '')
+    yes = _SEND - {'apaga', 'apagar', 'edita', 'editar', 'troca'}
+    if action.startswith('apagar'):
+        yes |= {'apaga', 'apagar'}
+    elif action.startswith('editar'):
+        yes |= {'edita', 'editar', 'troca'}
+    return bool(words) and len(words) <= 20 and any(word in yes for word in words) and all(word in yes | _AROUND for word in words)
 
 
 def approved(conv, draft, last):
+    if discord_draft(draft) and says_yes(draft, desktop._WAKE_PREFIX.sub('', last)):
+        last = 'sim'
     if draft.get('action') in SERIOUS and not brain._YES.match(last) and not brain._NO.match(last):
         return None  # aqui só vale um sim claro, não uma frase parecida com a pergunta
     result = _approve(conv, draft, last)

@@ -386,6 +386,8 @@ class Live:
         ferramentas.FAILED.clear()
         if self.asked_now:
             self.asked_now = False
+        elif heard and cerebro.discord_draft(draft := brain._DRAFTS.get(CONVERSATION)) and cerebro.says_yes(draft, heard):
+            self.work.submit(lambda: self.app.mouth.say(self._confirm(heard)))  # a IA não chamou nada: o sim não se perde
         elif heard and brain._DRAFTS.pop(CONVERSATION, None):  # respondeu outra coisa: um "beleza" de daqui a pouco não pode valer como sim
             self.app.emit('pergunta', '')
         if heard and not (said or self.acted or self.closing):  # preferiu não responder: não era com ele
@@ -444,6 +446,9 @@ class Live:
         before = [str(entry['content'])[:500] for entry in self.app.history if entry['role'] == 'user'][-1:]
         ferramentas.ASKED[:] = [*before, said] if said else before
         ferramentas.FOLLOW.clear()
+        draft = brain._DRAFTS.get(CONVERSATION)
+        if said and cerebro.discord_draft(draft) and cerebro.says_yes(draft, said):
+            return self._confirm(said)  # ela disse sim e a IA tentou escrever de novo: o que vale é enviar o que já está lá
         if name in ferramentas.SOUND and not said:
             return 'Não ouvi direito o pedido. Peça para a pessoa repetir.'
         if name != 'ver_tela':  # só olhar não desfaz a pergunta que espera um sim
@@ -463,6 +468,7 @@ class Live:
             return 'Não há nada esperando confirmação.'
         ferramentas.FOLLOW.clear()
         done = brain._approved(CONVERSATION, draft, said)
+        log.info('Confirmação de %s: %s', draft.get('action'), 'sem um sim claro' if done is None else 'feita')
         if done is None:
             return 'A pessoa não disse um sim claro. Nada foi feito. Pergunte de novo, pedindo um sim ou um não.'
         brain._DRAFTS.pop(CONVERSATION, None)

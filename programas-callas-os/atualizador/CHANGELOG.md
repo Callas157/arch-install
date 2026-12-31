@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.3.19 — 2026-12-31
+
+- **"Pode enviar" envia**: o Ultron entende o seu sim do jeito que você fala, sem escrever a mensagem de novo e perguntar outra vez.
+
 ## 4.3.18 — 2026-12-31
 
 - **Reescrever antes de enviar**: o Ultron troca o rascunho em vez de juntar o texto novo ao antigo, e também o apaga.

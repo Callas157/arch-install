@@ -1574,6 +1574,16 @@ class DiscordTests(unittest.TestCase):
             ferramentas.write_draft('outra', lambda: False)
         self.assertEqual('isto ele digitou', state['campo'])
 
+    def test_the_ways_he_says_yes_send_the_message_and_anything_else_does_not(self):
+        from callas_ultron import cerebro
+        draft = {'action': 'controle', 'args': {'janela': 'discord'}}
+        for said in ('Sim', 'Pode', 'Manda', 'Pode enviar', 'Pode, pode enviar para ele.', 'Pode, pode. Outron, pode enviar a mensagem.',
+                     'Sim, pode enviar', 'Pode mandar', 'Manda aí', 'Envia', 'Isso, manda'):
+            self.assertTrue(cerebro.says_yes(draft, said), said)
+        for said in ('não', 'pode não', 'espera aí', 'calma, pode mudar', 'muda para boa noite', 'manda mensagem dizendo oi', 'apaga', 'para ele'):
+            self.assertFalse(cerebro.says_yes(draft, said), said)
+        self.assertFalse(cerebro.discord_draft({'action': 'energia', 'args': {}}))
+
     def test_reply_picks_the_message_and_hovers_when_the_button_is_hidden(self):
         from callas_ultron import acessivel
 
