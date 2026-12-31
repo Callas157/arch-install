@@ -29,27 +29,47 @@ def words(text):
     return {word for word in re.findall(r'[a-z0-9]+', plain) if word not in _STOP}
 
 
+def _trusted(item):
+    """Das lições antigas ficam só as que usaram uma ferramenta que não se enganava."""
+    calls = item.get('chamadas') or []
+    return item.get('v') == 2 or bool(calls) and not any(call[0] in UNPROVEN for call in calls)
+
+
 def load():
     try:
-        return [item for item in json.loads(FILE.read_text(encoding='utf-8')) if isinstance(item, dict) and item.get('pedido')]
+        return [item for item in json.loads(FILE.read_text(encoding='utf-8')) if isinstance(item, dict) and item.get('pedido') and _trusted(item)]
     except (OSError, ValueError, TypeError):
         return []
 
 
 def _save(items):
     CONFIG.mkdir(parents=True, exist_ok=True)
+    kept = FILE.with_name('licoes-antigas.json')
+    if FILE.is_file() and not kept.exists():
+        kept.write_bytes(FILE.read_bytes())  # a limpeza não apaga o que havia sem deixar uma cópia
     temporary = FILE.with_suffix('.novo')
     temporary.write_text(json.dumps(items[-MOST:], ensure_ascii=False, indent=1), encoding='utf-8')
     temporary.replace(FILE)
 
 
-def record(said, calls, answer):
-    """O que a nuvem fez com um pedido. O mesmo pedido de novo substitui a lição antiga."""
+# Reclamação: o que veio antes não deu certo, e não serve de exemplo.
+COMPLAINT = re.compile(r'\b(n[ãa]o (era|foi) (isso|nada disso)|n[ãa]o (entrou|abriu|fez|funcionou|deu certo|consegu\w+)|deu errado|t[áa] errado|errou|bug\w*)\b', re.I)
+# Pedido para fazer algo: só vira lição com a ferramenta que fez. Conversa solta em cima dele é promessa vazia.
+ACTION = re.compile(r'\b(abr[ae]\w*|entr[ae]\w*|vai|fech\w+|coloc\w+|bot[ae]|toca|p[õo]e|mand\w+|cli[cq]\w+|escrev\w+|conect\w+|sai[ar]?|muda|troca|aument\w+|abaix\w+|procur\w+|pesquis\w+)\b', re.I)
+UNPROVEN = ('discord', 'janela', 'mouse_e_teclado', 'conversar_na_call')  # o que as versões antigas marcavam como certo sem ter feito
+
+
+def record(said, calls, answer, failed=False):
+    """O que a nuvem fez com um pedido e deu certo. O mesmo pedido de novo substitui a lição antiga."""
     said, answer = ' '.join(str(said).split()), ' '.join(str(answer).split())
-    if not 3 <= len(said) <= 300 or not words(said) or not (calls or answer):
+    if COMPLAINT.search(said):
+        with _lock:
+            _save(load()[:-1])
+        return
+    if failed or not 3 <= len(said) <= 300 or not words(said) or not (calls or answer) or not calls and ACTION.search(said):
         return
     lesson = {'pedido': said, 'chamadas': [[name, {key: str(value)[:120] for key, value in (arguments or {}).items()}] for name, arguments in calls[:3]],
-              'resposta': answer[:240], 'acertou': None, 'quando': int(time.time())}
+              'resposta': answer[:240], 'acertou': None, 'quando': int(time.time()), 'v': 2}
     with _lock:
         _save([*(item for item in load() if words(item['pedido']) != words(said)), lesson])
 

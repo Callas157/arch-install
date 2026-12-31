@@ -1387,6 +1387,11 @@ class LearningTests(unittest.TestCase):
         self.assertTrue(with_them[-1]['content'].endswith('abre aí o navegador'))
         self.assertEqual(messages[0], with_them[0])
         self.assertEqual((2, 0, 0), self.learn.score())
+        self.learn.record('entra na callzinha', [], 'Deu uma bugada, já vou.')  # promessa sem ferramenta
+        self.learn.record('abre o chat geral', [('discord', {})], 'Abri.', failed=True)
+        self.assertEqual(2, self.learn.score()[0])
+        self.learn.record('não entrou não', [], 'Desculpa.')
+        self.assertEqual(1, self.learn.score()[0])
 
     def test_practice_only_happens_with_the_card_free_and_keeps_the_score(self):
         self.learn.record('abre o navegador', [('abrir_programa', {'nome': 'Brave'})], 'Abrindo.')
@@ -1459,6 +1464,16 @@ class DiscordTests(unittest.TestCase):
         from callas_ultron import ferramentas
         for said in ('conecte na call', 'navega até a casa do neto', 'acessa a casa do neto'):
             self.assertIsNotNone(ferramentas._GO.search(said), said)
+
+    def test_his_whole_sentence_enters_the_call_even_if_only_the_server_was_asked(self):
+        from callas_ultron import ferramentas, navegar
+        said = 'no servidor Casa do Neto, entra na callzinha, a primeira lá, que tem espaço para 10 pessoas'
+        went = []
+        with patch.object(ferramentas, 'ASKED', [said]), patch.object(ferramentas.controle, '_open', lambda: None), \
+                patch.object(navegar, 'focus', lambda *a: None), patch.object(navegar, 'go', lambda *a: went.append(a[:2]) or ('feito.', True)), \
+                patch.object(navegar, 'read', lambda order: {'nomes': ['Recepção', 'Callzinha', 'Call SUB (trancada)']}):
+            ferramentas.use_discord({'acao': 'servidor', 'nome': 'Casa do Neto'})
+        self.assertEqual([('servidor', 'Casa do Neto'), ('call', 'Callzinha')], went)
 
     def test_an_unknown_name_only_offers_the_closest_ones(self):
         answer = self.ask(tipo='servidor', nome='xadrez')

@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.3.13 — 2026-12-31
+
+- **Servidor e call na mesma frase**: "no servidor tal, entra na call tal" faz as duas coisas de uma vez.
+- **O Ultron volta ao híbrido**: reclamar de demora não troca mais de IA.
+- **Lições só do que deu certo**: enrolação, falha ou reclamação não ensinam mais a IA do computador, e as lições duvidosas saem (com cópia guardada).
+
 ## 4.3.12 — 2026-12-31
 
 - **Calls do Discord no Ultron**: ele lista as calls e os chats do servidor, pergunta qual quando você não diz, e entende "conecte", "acessa" e "navega".

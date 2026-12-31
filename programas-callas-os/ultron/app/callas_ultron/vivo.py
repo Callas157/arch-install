@@ -377,8 +377,9 @@ class Live:
         if heard and (said or self.acted):
             self.app.learn_about(heard)
             if not self.closing:
-                aprender.record(brain.redact(heard), list(ferramentas.CALLS), brain.redact(said))
+                aprender.record(brain.redact(heard), list(ferramentas.CALLS), brain.redact(said), bool(ferramentas.FAILED))
         ferramentas.CALLS.clear()
+        ferramentas.FAILED.clear()
         if self.asked_now:
             self.asked_now = False
         elif heard and brain._DRAFTS.pop(CONVERSATION, None):  # respondeu outra coisa: um "beleza" de daqui a pouco não pode valer como sim

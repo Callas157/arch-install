@@ -18,7 +18,7 @@ from urllib.parse import quote_plus
 import httpx
 from ultron.server import assistant_tools, pc_control
 
-from . import navegar, CONFIG, FOLDER, VOICES, audio, controle, copia, ias, janelas, local, notas, programar, sistema, som
+from . import acessivel, navegar, CONFIG, FOLDER, VOICES, audio, controle, copia, ias, janelas, local, notas, programar, sistema, som
 
 SCREEN_OK = CONFIG / 'tela-permitida-nuvem'
 IMAGES = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'}
@@ -471,6 +471,9 @@ _WANTS = re.compile(r'\b(cli[cq]\w*|escrev\w*|digit\w*|apert\w*|press\w*|tecl\w*
                     r'busc\w*|mand\w*|envi\w*|respond\w*|comenta\w*|publi\w*|post\w*|abr[ae]\w*|fech\w*|entr[ae]\w*|selecion\w*|marc\w*|coloc\w*|bot[ae]|'
                     r'd[áa] (um )?(play|enter|ok)|play|paus\w*|pul[ae]\w*|volt\w*|avan[çc]\w*|curt\w*|inscrev\w*|segu\w*)\b', re.I)
 _GO = re.compile(r'\b(vai|v[áa]|ir|muda|troca|lista\w*|quais|conec\w*|conect\w*|desconec\w*|naveg\w*|acess\w*|sai[ar]?|chama|abr[ae]\w*|entr[ae]\w*)\b', re.I)
+_MIND = re.compile(r'\b(nuvem|local|locais|computador|autom[áa]tic\w+|h[íi]brid\w+|offline|online|gro\w+|[gj]emini\w*|google|nvidia|open ?router|deep ?se\w+|'
+                   r'mistral|cerebras|cohere|open ?code|z ?ai|glm)\b', re.I)
+_ENTER = re.compile(r'\b(entr[ae]\w*|conect\w*|conec[tc]\w*|vai pra|vai para)\b.*\b(call\w*|canal de voz|bate.?papo de voz)', re.I)
 _RISK = re.compile(r'\b(compr\w+|pag(ar|ue|a|amento)|assinar?|apag\w+|exclu\w+|delet\w+|remov\w+|envi\w+|mand[ae]r?|publi\w+|post(ar|e|a)?|transmit\w+|'
                    r'sair da conta|desconectar|cancelar (a )?(assinatura|conta)|send|buy|delete|purchase)\b', re.I)
 _SECRET = re.compile(r'\b(senhas?|password|pin|cvv|c[óo]digo de (verifica\w+|seguran[çc]a)|n[úu]mero do cart[ãa]o)\b', re.I)
@@ -568,6 +571,12 @@ def use_discord(arguments):
         if action not in navegar.KINDS:
             return 'No Discord eu vou a um servidor, chat, call ou pessoa, saio da call, listo servidores, calls e chats, e escrevo mensagem.'
         result, sure = navegar.go(action, name, server, stopped)
+        # A IA costuma pedir só o servidor quando ela disse o servidor e a call na mesma frase: o resto sai das palavras dela.
+        if action == 'servidor' and _ENTER.search(asked):
+            calls = navegar.read({'tipo': 'lista', 'de': 'call'}).get('nomes') or []
+            index = acessivel.best(asked, [item.removesuffix(' (trancada)') for item in calls])
+            if index is not None:
+                return result + ' ' + navegar.go('call', calls[index].removesuffix(' (trancada)'), '', stopped)[0]
         if not message or action not in ('chat', 'pessoa'):
             return result
         if _SECRET.search(asked):
@@ -806,9 +815,22 @@ def free():
 CALLS = []  # o que foi usado neste pedido, para a IA daqui aprender com a da nuvem
 
 
+FAILED = []  # as que não deram certo neste pedido: essas não viram lição
+_DIDNT = re.compile(r'(N[ãa]o |Parei|Diga |Falta |Outra janela|O Discord n[ãa]o|O KDE n[ãa]o)|.*n[ãa]o d[áa] para garantir', re.S)
+
+
 def run(name, arguments, said):
     CALLS.append((name, dict(arguments or {})))
     del CALLS[:-6]
+    result = _checked(name, arguments, said)
+    words = result.get('final') if isinstance(result, dict) else result
+    if isinstance(words, str) and _DIDNT.match(words):
+        FAILED.append(name)
+        del FAILED[:-6]
+    return result
+
+
+def _checked(name, arguments, said):
     if name in SOUND:
         if ASKED and not audio.asked(name, ASKED):
             return 'Não mudei nada no som: a pessoa não pediu isso, só comentou. Não fale de som nem de saída; responda ao que ela disse.'
@@ -935,6 +957,8 @@ def _run(name, arguments, said):
         case 'inteligencias':
             if text.get('acao') == 'abrir':
                 return open_minds()
+            if ASKED and not _MIND.search(' '.join(ASKED[-2:])):  # reclamar de demora não é pedir outra IA
+                return 'Não troquei de IA: a pessoa não pediu uma pelo nome.'
             if mode := {'usar nuvem': 'nuvem', 'usar local': 'local', 'automatico': 'auto', 'usar groq': 'groq', 'usar gemini': 'gemini',
                            'usar nvidia': 'nvidia', 'usar openrouter': 'openrouter',
                            'usar deepseek': 'deepseek', 'usar zai': 'zai', 'usar opencode': 'opencode', 'usar mistral': 'mistral',

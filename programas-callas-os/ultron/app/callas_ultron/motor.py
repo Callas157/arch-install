@@ -27,7 +27,7 @@ log = logging.getLogger('ultron.callas')
 SETTINGS = CONFIG / 'app.json'
 CONVERSATION = CONFIG / 'conversa.json'
 DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.6,
-            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'livre': True, 'conferido': 2, 'genero': 'masculina', 'notas': True, 'voz_ritmo': 1.0, 'mic_ganho': 2.0, 'aprender': True}
+            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'livre': True, 'conferido': 3, 'genero': 'masculina', 'notas': True, 'voz_ritmo': 1.0, 'mic_ganho': 2.0, 'aprender': True}
 PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
@@ -47,10 +47,11 @@ def load_settings():
         data = json.loads(SETTINGS.read_text(encoding='utf-8'))
         if isinstance(data, dict) and data.get('pause_s') == 1.1:  # até a 1.10 ele cortava quem parava para pensar
             data['pause_s'] = DEFAULTS['pause_s']
-        if isinstance(data, dict) and data.get('conferido', 0) < 2:  # só a IA local é bem mais fraca: volta ao automático, e quem quiser escolhe de novo
-            data['conferido'] = 2
-            if data.get('cerebro') == 'local':
-                data['cerebro'] = 'auto'
+        if isinstance(data, dict) and data.get('conferido', 0) < 3:
+            # só a IA local é bem mais fraca; e até a 1.34 uma reclamação de demora podia trocar o híbrido pela Groq
+            if data.get('conferido', 0) < 2 and data.get('cerebro') == 'local' or data.get('cerebro') == 'nuvem' and data.get('preferida') == 'groq':
+                data.update(cerebro='auto', preferida='')
+            data['conferido'] = 3
         return {**DEFAULTS, **data} if isinstance(data, dict) else dict(DEFAULTS)
     except (OSError, ValueError):
         return dict(DEFAULTS)
@@ -808,8 +809,9 @@ class Engine:
                 self.mouth.say(answer)
             self.history = [*self.history, {'role': 'assistant', 'content': answer.strip() or '...'}][-14:]
             if not files and text and ias.LAST['who'] != ias.LOCAL and not answer.startswith('Não consegui'):
-                aprender.record(cerebro.brain.redact(text), list(ferramentas.CALLS), cerebro.brain.redact(answer))
+                aprender.record(cerebro.brain.redact(text), list(ferramentas.CALLS), cerebro.brain.redact(answer), bool(ferramentas.FAILED))
             ferramentas.CALLS.clear()
+            ferramentas.FAILED.clear()
             self.emit('fim', answer)
             self.emit('pergunta', cerebro.brain._DRAFTS.get('callas', {}).get('action', ''))
         if self.state == 'thinking':
