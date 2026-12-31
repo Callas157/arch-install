@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.48 — 2026-12-31
+
+- **Barra de download redesenhada**: a porcentagem fica grande no canto de cima, na linha de "Baixando a atualização". A velocidade em MB/s e o que já baixou ficam em cima da barra, à direita. A barra tem um brilho que corre e, embaixo dela, o gráfico da rede em movimento.
+- **Passos em português**: a atualização diz o que está fazendo, como "Aplicando a aparência".
+
 ## 4.2.47 — 2026-12-31
 
 - **Copiar voz no Ultron**: copiar a sua voz, a de um áudio ou a de alguém na call voltou a funcionar. A causa: com o sistema em português, a peça que lê o áudio travava numa mensagem interna com acento.
