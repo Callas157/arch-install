@@ -1,5 +1,10 @@
 # Histórico do Callas OS
 
+## 4.2.49 — 2026-12-31
+
+- **Ultron ouve até você dispensar**: não precisa repetir o nome no meio da conversa. Para dispensar, diga por exemplo Valeu, Ultron, Tá dispensado ou Pode descansar, e ele volta para a bandeja.
+- **Reiniciar o Ultron**: peça Se reinicia e ele fecha e abre sozinho. O computador só reinicia se você falar no computador.
+
 ## 4.2.48 — 2026-12-31
 
 - **Barra de download redesenhada**: a porcentagem fica grande no canto de cima, na linha de "Baixando a atualização". A velocidade em MB/s e o que já baixou ficam em cima da barra, à direita. A barra tem um brilho que corre e, embaixo dela, o gráfico da rede em movimento.

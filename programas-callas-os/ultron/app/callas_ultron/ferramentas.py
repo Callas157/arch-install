@@ -117,7 +117,8 @@ TOOLS = [
          {'acao': choice('fazer', 'situacao', 'parar', 'abrir', 'desfazer'), 'pedido': 'string', 'pasta': 'string'}, ['acao']),
     tool('desfazer_correcao', 'Desfaz a última mudança que o Ultron fez em um arquivo.'),
     tool('bloquear_pc', 'Bloqueia a tela.'),
-    tool('energia', 'Suspende, reinicia ou desliga o computador (pergunta antes).',
+    tool('reiniciar_ultron', 'Fecha e abre só o Ultron, você mesmo. É o certo para "reinicia", "se reinicia" ou "fecha e abre de novo".'),
+    tool('energia', 'Suspende, reinicia ou desliga o COMPUTADOR (pergunta antes). Só quando a pessoa falar do computador, PC ou sistema.',
          {'acao': choice('suspender', 'reiniciar', 'desligar')}, ['acao']),
     *_BORROWED.values(),
 ]
@@ -691,10 +692,14 @@ def _run(name, arguments, said):
         case 'bloquear_pc':
             call(['loginctl', 'lock-session'])
             return 'Tela bloqueada.'
+        case 'reiniciar_ultron':
+            return app.restart_app()
         case 'energia':
             action = text.get('acao', '')
             if action not in ('suspender', 'reiniciar', 'desligar'):
                 return 'Posso suspender, reiniciar ou desligar.'
+            if action == 'reiniciar' and ASKED and not re.search(r'\b(pc|computador|sistema|m[áa]quina|notebook)\b', ' '.join(ASKED), re.I):
+                return 'Não mexi no computador. Se é para reiniciar você, use reiniciar_ultron; se é o computador, pergunte.'
             return confirm(f'Vou {action} o computador. O que não foi salvo pode se perder. Posso?', 'energia', {'acao': action})
     return f'Ferramenta desconhecida: {name}'
 

@@ -320,6 +320,7 @@ class Window(QWidget):
         self.engine, self.factory, self.top = None, engine_factory, None
         self.files, self.answer, self.quitting, self.busy = [], None, False, False
         self.saved, self.disks, self.restarting, self.starting = [], [], False, False
+        self.hidden = False
         self.event_in.connect(self.receive)
         self.pages = QStackedWidget()
         self.edge = QVBoxLayout(self)
@@ -774,6 +775,10 @@ class Window(QWidget):
 
     def receive(self, kind, value):
         match kind:
+            case 'dispensado':
+                self.hide()  # fica só na bandeja até ser chamado
+            case 'reiniciar':
+                QTimer.singleShot(4000, self.restart)  # dá tempo de ele dizer que vai e volta
             case 'motor':
                 self.engine = value
                 self.show_mic()
@@ -1197,6 +1202,7 @@ class Window(QWidget):
 
     def restart(self):
         self.restarting = True
+        self.hidden = not self.isVisible()  # volta como estava: aberto, ou só na bandeja
         self.leave()
 
     def leave(self):
@@ -1307,7 +1313,7 @@ def main():
     if window.restarting:
         import subprocess
         server.close()
-        subprocess.Popen([str(PROGRAM / 'ultron')], start_new_session=True)
+        subprocess.Popen([str(PROGRAM / 'ultron'), *(['--bandeja'] if window.hidden else [])], start_new_session=True)
     logging.shutdown()
     sys.stdout.flush()
     os._exit(code)  # as threads de som e de IA ainda seguram bibliotecas nativas

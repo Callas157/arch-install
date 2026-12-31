@@ -585,7 +585,7 @@ class TopTests(unittest.TestCase):
         except ImportError as error:
             self.skipTest(str(error))
         mouth = SimpleNamespace(busy=False, speaking=False, wave=(time.monotonic() - .13, [.1, .2, .3, .4, .5, .6, .7]))
-        engine = SimpleNamespace(state='idle', turn=threading.Lock(), mouth=mouth, ears=SimpleNamespace(level=.6), live=SimpleNamespace(speaking=False, talking=False))
+        engine = SimpleNamespace(state='idle', conversing=False, turn=threading.Lock(), mouth=mouth, ears=SimpleNamespace(level=.6), live=SimpleNamespace(speaking=False, talking=False))
         top = SimpleNamespace(engine=engine, shown='', until=0)
         self.assertEqual('', topo.Top.mode(top))
         engine.state = 'hearing'
@@ -754,6 +754,18 @@ class LiveTests(unittest.TestCase):
             self.assertFalse(self.live.usable())
             ias.DOWN.update({('zai', model): time.time() + 60 for model in ias.PROVIDERS['zai']['models']})
             self.assertTrue(self.live.usable())
+            ias.DOWN.clear()  # a escolhida voltou: a conversa aberta continua
+            self.assertTrue(self.live.usable(True))
+
+    def test_restarting_himself_never_restarts_the_computer(self):
+        said = []
+        with patch.object(self.tools, 'app', SimpleNamespace(restart_app=lambda: said.append('ele') or 'Volto já.')):
+            self.assertEqual('Volto já.', self.tools._run('reiniciar_ultron', {}, 'reinicia'))
+            with patch.object(self.tools, 'ASKED', ['reinicia aí']):
+                self.assertIn('Não mexi no computador', self.tools._run('energia', {'acao': 'reiniciar'}, 'reinicia aí'))
+            with patch.object(self.tools, 'ASKED', ['reinicia o PC']):
+                self.assertIn('confirm', self.tools._run('energia', {'acao': 'reiniciar'}, 'reinicia o PC'))
+        self.assertEqual(['ele'], said)
 
     def test_recording_somebody_keeps_the_voice_under_their_name(self):
         heard = []
@@ -1196,6 +1208,15 @@ print(json.dumps({q: [i['id'] for i in som.find_output(q)] for q in (
 
 
 class SoundTests(unittest.TestCase):
+    def test_what_dismisses_him_and_what_does_not(self):
+        source = (SOURCE / 'app/callas_ultron/cerebro.py').read_text()
+        scope = {'re': re}
+        exec(source[source.index('_BYE = ('):source.index('desktop._HALLUCINATION')], scope)
+        for said in ('Valeu, Ultron', 'Tá dispensado.', 'Pode descansar', 'Por enquanto é só', 'Fala, tá beleza, Ultron, valeu aí, dispensar', 'Até mais, Ultron'):
+            self.assertTrue(scope['DISMISS'].match(said), said)
+        for said in ('valeu', 'beleza', 'pode ir', 'fala mais', 'valeu, agora abre o Brave', 'o que é tchau em inglês'):
+            self.assertFalse(scope['DISMISS'].match(said), said)
+
     def test_system_errors_stay_without_accents_after_qt(self):
         source = (SOURCE / 'app/callas_ultron/janela.py').read_text()
         self.assertIn('    app = QApplication(sys.argv)\n    plain_system_words()\n', source)
