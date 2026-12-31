@@ -460,6 +460,14 @@ class MindTests(unittest.TestCase):
         self.say('e aí, beleza contigo?')
         self.assertNotIn('thinking', self.bodies[-1])
 
+    def test_the_extra_ones_answer_by_name_without_the_field_they_refuse(self):
+        for who in ('opencode', 'mistral', 'cerebras', 'cohere'):
+            with patch.dict(self.minds.MODE, now='nuvem', first=who):
+                self.bodies.clear()
+                self.assertEqual(f'Oi de {who}.', self.say('e aí, beleza contigo?'))
+                self.assertNotIn('reasoning_effort', self.bodies[-1])
+                self.assertEqual(who, self.minds.mode_in(f'usa a {who}'))
+
     def test_deepseek_without_money_says_so_and_the_next_one_answers(self):
         self.answers['deepseek'] = [(402, 'Insufficient Balance', {})]
         with patch.dict(self.minds.MODE, now='nuvem', first='deepseek'):

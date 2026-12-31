@@ -362,6 +362,9 @@ class Window(QWidget):
             line.addWidget(choice)
         line.addStretch()
         box.addLayout(line)
+        more = QPushButton('Adicionar mais IAs', objectName='anexo')
+        more.clicked.connect(lambda: (self.more_minds.setChecked(True), self.show_minds()))
+        box.addWidget(more, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.key_about = QLabel(objectName='pequeno', wordWrap=True, alignment=Qt.AlignmentFlag.AlignCenter)
         box.addWidget(self.key_about)
         self.key_site = QPushButton(objectName='comum')
@@ -447,7 +450,7 @@ class Window(QWidget):
         back.clicked.connect(self.leave_minds)
         head.addWidget(back)
         box.addLayout(head)
-        box.addWidget(QLabel('Cole a chave de API na linha de cada uma. Quando uma chega no limite, a próxima continua a conversa. Todas têm plano gratuito, menos a DeepSeek, e você não precisa de todas.',
+        box.addWidget(QLabel('Cole a chave de API na linha de cada uma. Quando uma chega no limite, a próxima continua a conversa. Embaixo de cada uma diz se é grátis, e você não precisa de todas.',
                              objectName='situacao', wordWrap=True))
         line = QHBoxLayout()
         line.setSpacing(8)
@@ -493,6 +496,10 @@ class Window(QWidget):
             for button in (apply, site, change, remove):
                 row['line'].addWidget(button)
             row.update(field=field, saved=saved, apply=apply, site=site, change=change, remove=remove, changing=False, note='')
+        self.more_minds = QPushButton('Adicionar mais IAs', objectName='anexo', checkable=True)
+        self.more_minds.toggled.connect(self.show_minds_state)
+        rows.insertWidget(rows.indexOf(self.mind_rows[next(who for who, data in ias.PROVIDERS.items() if data.get('more'))]['card']), self.more_minds,
+                          alignment=Qt.AlignmentFlag.AlignLeft)
         rows.addStretch()
         scroll = QScrollArea(widgetResizable=True, horizontalScrollBarPolicy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(body)
@@ -509,8 +516,8 @@ class Window(QWidget):
         box.setSpacing(6)
         top = QHBoxLayout()
         top.addWidget(QLabel(title), 1)
-        state = QLabel(objectName='pequeno')
-        top.addWidget(state)
+        state = QLabel(objectName='pequeno', wordWrap=True, alignment=Qt.AlignmentFlag.AlignRight)
+        top.addWidget(state, 1)
         box.addLayout(top)
         box.addWidget(QLabel(about, objectName='pequeno', wordWrap=True))
         line = QHBoxLayout()
@@ -545,6 +552,8 @@ class Window(QWidget):
         for who in ias.PROVIDERS:
             state = ias.situation(who)
             row = self.mind_rows[who]
+            # As menos usadas ficam guardadas até a pessoa pedir; com chave, aparecem sempre.
+            row['card'].setVisible(not ias.PROVIDERS[who].get('more') or self.more_minds.isChecked() or state != 'Sem chave')
             row['state'].setText(row['note'] or state)
             self.mark(row, state == 'Em uso')
             if state == 'Sem chave':

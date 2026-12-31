@@ -94,7 +94,7 @@ TOOLS = [
     tool('usar_voz', 'Troca a voz com que o Ultron fala: "normal" ou o nome de uma voz já aprendida.', {'nome': 'string'}, ['nome']),
     tool('inteligencias', 'As inteligências (IAs) do Ultron: "situacao" diz qual responde e quais estão no limite; "abrir" mostra a tela onde a pessoa '
          'põe ou troca as chaves de API; "usar nuvem", "usar local" e "automatico" ou o nome de uma IA escolhem quem pensa.',
-         {'acao': choice('situacao', 'abrir', 'usar nuvem', 'usar local', 'automatico', 'usar groq', 'usar gemini', 'usar nvidia', 'usar openrouter', 'usar deepseek', 'usar zai')}),
+         {'acao': choice('situacao', 'abrir', 'usar nuvem', 'usar local', 'automatico', 'usar groq', 'usar gemini', 'usar nvidia', 'usar openrouter', 'usar deepseek', 'usar zai', 'usar opencode', 'usar mistral', 'usar cerebras', 'usar cohere')}),
     tool('copia_de_seguranca', 'A cópia da memória e das vozes do ULTRON em outro disco, para ele voltar se o sistema quebrar. "guardar" faz uma agora; '
          '"situacao" diz quando foi a última. disco: só quando a pessoa diz em qual guardar, como "HD de 500" ou o nome dele.',
          {'acao': choice('guardar', 'situacao'), 'disco': 'string'}, ['acao']),
@@ -651,7 +651,8 @@ def _run(name, arguments, said):
                 return open_minds()
             if mode := {'usar nuvem': 'nuvem', 'usar local': 'local', 'automatico': 'auto', 'usar groq': 'groq', 'usar gemini': 'gemini',
                            'usar nvidia': 'nvidia', 'usar openrouter': 'openrouter',
-                           'usar deepseek': 'deepseek', 'usar zai': 'zai'}.get(text.get('acao')):
+                           'usar deepseek': 'deepseek', 'usar zai': 'zai', 'usar opencode': 'opencode', 'usar mistral': 'mistral',
+                           'usar cerebras': 'cerebras', 'usar cohere': 'cohere'}.get(text.get('acao')):
                 return app.set_mind_mode(mode)
             return ias.dump()
         case 'copia_de_seguranca':

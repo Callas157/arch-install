@@ -38,6 +38,18 @@ PROVIDERS = {
                    'base': 'https://openrouter.ai/api/v1', 'models': ['nvidia/nemotron-3-ultra-550b-a55b:free', 'z-ai/glm-5.3:free',
                                                                     'google/gemma-4-31b-it:free'],
                    'effort': 'none', 'about': 'Reserva com vários modelos. O uso do que você manda depende de cada um.'},
+    'opencode': {'title': 'OpenCode', 'of': 'da OpenCode', 'key': 'OPENCODE_API_KEY', 'starts': '', 'site': 'https://opencode.ai/console', 'more': True,
+                 'base': 'https://opencode.ai/inference/openai/v1', 'models': ['glm-5.3-flash', 'deepseek-v4.1-flash'], 'effort': 'none', 'extra': {},
+                 'about': 'Precisa de créditos ou do plano Go. Os modelos gratuitos dela só funcionam dentro do próprio OpenCode.'},
+    'mistral': {'title': 'Mistral', 'of': 'da Mistral', 'key': 'MISTRAL_API_KEY', 'starts': '', 'site': 'https://console.mistral.ai/api-keys', 'more': True,
+                'base': 'https://api.mistral.ai/v1', 'models': ['mistral-small-latest', 'mistral-large-latest'], 'effort': 'none', 'extra': {},
+                'about': 'Empresa francesa. O plano de teste pede um telefone confirmado.'},
+    'cerebras': {'title': 'Cerebras', 'of': 'da Cerebras', 'key': 'CEREBRAS_API_KEY', 'starts': '', 'site': 'https://cloud.cerebras.ai', 'more': True,
+                 'base': 'https://api.cerebras.ai/v1', 'models': ['gpt-oss-120b', 'qwen-3.8-27b'], 'effort': 'none', 'extra': {},
+                 'about': 'Muito rápida. Tem um período de teste com limite baixo.'},
+    'cohere': {'title': 'Cohere', 'of': 'da Cohere', 'key': 'COHERE_API_KEY', 'starts': '', 'site': 'https://dashboard.cohere.com/api-keys', 'more': True,
+               'base': 'https://api.cohere.ai/compatibility/v1', 'models': ['command-a-plus-05-2026'], 'effort': 'none', 'extra': {},
+               'about': 'A chave de teste é grátis, com poucos pedidos por mês.'},
 }
 FIRST = ('groq', 'gemini', 'nvidia', 'openrouter')  # a ordem na primeira tela: a NVIDIA nega a chave a algumas contas
 EYES = (('groq', 'qwen/qwen3.8-27b'), ('gemini', 'gemini-3.8-flash'), ('gemini', 'gemini-3.5-flash-lite'))
@@ -361,7 +373,7 @@ def install(brain):
 
 def dress(who, body):
     extra = PROVIDERS.get(who, {}).get('extra')
-    return {**{name: value for name, value in body.items() if name != 'reasoning_effort'}, **extra} if extra else body
+    return body if extra is None else {**{name: value for name, value in body.items() if name != 'reasoning_effort'}, **extra}
 
 
 def unsigned(messages):
@@ -443,7 +455,7 @@ def wake_local():
 
 _CLOUD = r'(nuvem|online|on line)'
 _HERE = r'(locais|local|offline|off line|(deste|desse|neste|nesse|do|no) (meu )?(computador|pc))'
-_NAMES = {'deepseek': r'deep ?se+[ck]\w*|dip ?si[ck]\w*', 'zai': r'glm|z ?ai', 'groq': r'gro(q|k|c|g)\w*|grouk\w*', 'gemini': r'[gj]emini\w*|gemeni|ia d[oa] google', 'nvidia': r'(ia|inteligencia) da (nvidia|envidia|invidia)',
+_NAMES = {'opencode': r'open ?code|open ?cod', 'mistral': r'mistral', 'cerebras': r'cerebras', 'cohere': r'cohere', 'deepseek': r'deep ?se+[ck]\w*|dip ?si[ck]\w*', 'zai': r'glm|z ?ai', 'groq': r'gro(q|k|c|g)\w*|grouk\w*', 'gemini': r'[gj]emini\w*|gemeni|ia d[oa] google', 'nvidia': r'(ia|inteligencia) da (nvidia|envidia|invidia)',
           'openrouter': r'open ?router|open ?rauter'}
 _LEAVE = r'\b(deix\w+ de|par\w+ de|nao|sem|sai\w* d[ao]|tir\w+|deslig\w+|larg\w+|em vez d[aeo]|inves d[aeo])( (?!nuvem|online|local|locais|offline)\w+){0,4} '
 

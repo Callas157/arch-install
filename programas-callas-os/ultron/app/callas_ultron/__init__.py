@@ -9,7 +9,7 @@ import os
 import shutil
 from pathlib import Path
 
-VERSION = '1.16.0'
+VERSION = '1.17.0'
 
 _SETTINGS = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'callas-ultron'
 # Tudo mora em uma pasta só, que a Central escolhe: Documentos/Ultron. O que tem milhares de arquivos fica em pastas
@@ -89,5 +89,5 @@ def save_key(value, which='NVIDIA_API_KEY'):
 
 
 # Os programas que ele abre e os comandos que roda não herdam nem a chave nem as bibliotecas dele.
-for name in ('NVIDIA_API_KEY', 'GROQ_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'ZAI_API_KEY', 'PYTHONPATH', 'ULTRON_PASTA'):
+for name in ('NVIDIA_API_KEY', 'GROQ_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'ZAI_API_KEY', 'OPENCODE_API_KEY', 'MISTRAL_API_KEY', 'CEREBRAS_API_KEY', 'COHERE_API_KEY', 'PYTHONPATH', 'ULTRON_PASTA'):
     os.environ.pop(name, None)

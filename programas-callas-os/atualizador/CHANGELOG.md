@@ -1,5 +1,9 @@
 # Histórico do Callas OS
 
+## 4.2.42 — 2026-12-31
+
+- **Mais IAs no Ultron**: o botão Adicionar mais IAs mostra o lugar da chave do OpenCode, Mistral, Cerebras e Cohere. A que tiver chave fica sempre à vista. No OpenCode, só os modelos pagos funcionam fora dele.
+
 ## 4.2.41 — 2026-12-31
 
 - **Ultron com cara nova**: moldura própria, cantos arredondados, botões de minimizar, maximizar e fechar dele, e a esfera grande no meio.
