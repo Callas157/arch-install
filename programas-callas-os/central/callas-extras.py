@@ -19,6 +19,7 @@ import pwd
 import re
 import shutil
 import stat
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -43,6 +44,21 @@ CLOCK = 'local.callas.relogionoite'
 DISCORD_URL = 'https://discord.com/api/download?platform=linux&format=tar.gz'
 NVIBRANT = DATA / 'callas-nvibrant'
 NVIBRANT_PACKAGE = 'nvibrant-bin'
+OPENCODE_VERSION = '2.6.7'
+OPENCODE_DEB_URL = ('https://github.com/anomalyco/opencode/releases/download/v2.6.7/'
+                    'opencode-desktop-linux-amd64.deb')
+OPENCODE_DEB_SHA256 = 'f328f3c9c6653a03705f5e2eb962e98198183f3320816abe133cd9c8b94b0d0e'
+OPENCODE = HOME / '.local/lib/opencode-desktop'
+OPENCODE_ENTRY = APPLICATIONS / 'ai.opencode.desktop.desktop'
+OPENCODE_ICON = DATA / 'icons/hicolor/512x512/apps/ai.opencode.desktop.png'
+HEX_VERSION = '3.9.1'
+HEX_URL = 'https://github.com/anomalyco/hex/releases/download/v3.9.1/hex-3.9.1-linux-x64'
+HEX_SHA256 = 'c954afdfa9cc596fe56c4b8cd4f7c48a72544ff62c453c1ab85669a2d8a5889e'
+HEX_INSTALLER_URL = 'https://raw.githubusercontent.com/anomalyco/hex/v3.9.1/.github/release/install-linux.sh'
+HEX_INSTALLER_SHA256 = 'c03bce784965807b57e3adcd7def00ed76684ee7d8bca8e7ba7960c969b1808c'
+HEX_MODEL = 'cohere_transcribe_2'
+HEX_MODEL_FILE = DATA / 'hex/models/cohere-transcribe-2.0-Q8_0.gguf'
+HEX_MODEL_BYTES = 2_352_361_856
 EPIC_URL = ('https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/'
             'EpicGamesLauncher-x86_64.AppImage')
 NVIDIA = Path('/proc/driver/nvidia/version')
@@ -1178,7 +1194,8 @@ def ventoy_package():
     """(name, version) of the pacman package, whoever installed it."""
     if shutil.which('pacman'):
         for name in VENTOY_PACKAGES:
-            if words := query(['pacman', '-Q', '--', name], optional=True).split():
+            words = query(['pacman', '-Q', '--', name], optional=True).split()
+            if len(words) >= 2:
                 return words[0], words[1].rsplit('-', 1)[0]
     return None
 
@@ -2314,6 +2331,268 @@ def remove_canto():
           'Apague essa pasta se não quiser guardar.')
 
 
+# --- OpenCode desktop + Hex offline dictation ------------------------------
+
+def opencode_running():
+    """Do not replace the desktop app or edit its SQLite database while it is open."""
+    executable = str(OPENCODE / 'opencode-desktop').encode()
+    for proc in Path('/proc').glob('[0-9]*/cmdline'):
+        try:
+            args = proc.read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if args and args[0] == executable:
+            return True
+    return False
+
+
+def opencode_locale_is_br():
+    database = DATA / 'rune-opencode.stable/opencode.sqlite'
+    if not database.is_file():
+        return False
+    try:
+        with contextlib.closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=2)) as connection:
+            row = connection.execute('SELECT value FROM state WHERE name=? AND key=?',
+                                     ('opencode.global.dat', 'language')).fetchone()
+        return row == ('{"locale":"br"}',)
+    except (OSError, sqlite3.Error):
+        return False
+
+
+def set_opencode_locale():
+    """Use OpenCode's actual locale code (br), without touching other preferences."""
+    database = DATA / 'rune-opencode.stable/opencode.sqlite'
+    database.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(database, timeout=10)
+    try:
+        with connection:
+            connection.execute('CREATE TABLE IF NOT EXISTS state '
+                               '(name TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL, '
+                               'PRIMARY KEY (name, key)) WITHOUT ROWID')
+            connection.execute('INSERT INTO state(name,key,value,updated_at) VALUES(?,?,?,?) '
+                               'ON CONFLICT(name,key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at',
+                               ('opencode.global.dat', 'language', '{"locale":"br"}', int(time.time() * 1000)))
+    except sqlite3.Error as error:
+        raise RuntimeError(f'Não consegui selecionar Português (Brasil) no OpenCode: {error}') from None
+    finally:
+        connection.close()
+
+
+def extract_opencode_deb(package, target):
+    """Read only the known regular files from the pinned Debian archive."""
+    data_archive = target.parent / 'opencode-data.tar'
+    wanted = {'usr/bin/opencode', 'usr/share/opencode/opencode-cli',
+              'usr/share/opencode/opencode-cli.version',
+              'usr/share/icons/hicolor/128x128/apps/ai.opencode.desktop.png'}
+    copied = set()
+    try:
+        with open(package, 'rb') as source:
+            if source.read(8) != b'!<arch>\n':
+                raise RuntimeError('O pacote oficial do OpenCode não é um arquivo .deb válido.')
+            while header := source.read(60):
+                if len(header) != 60 or header[58:60] != b'`\n':
+                    raise RuntimeError('O pacote .deb do OpenCode está incompleto.')
+                name = header[:16].decode('ascii', 'strict').strip().rstrip('/')
+                size = int(header[48:58].decode('ascii', 'strict').strip())
+                if name.startswith('data.tar.'):
+                    with open(data_archive, 'wb') as output:
+                        remaining = size
+                        while remaining:
+                            block = source.read(min(1024 * 1024, remaining))
+                            if not block:
+                                raise RuntimeError('O conteúdo do pacote .deb terminou antes do esperado.')
+                            output.write(block)
+                            remaining -= len(block)
+                    break
+                source.seek(size + (size & 1), 1)
+        if not data_archive.is_file():
+            raise RuntimeError('O pacote .deb não contém os arquivos do OpenCode.')
+        with tarfile.open(data_archive, 'r:*') as archive:
+            for member in archive:
+                path = PurePosixPath(member.name)
+                parts = tuple(part for part in path.parts if part not in ('', '.', '/'))
+                relative = PurePosixPath(*parts)
+                if relative.is_absolute() or '..' in relative.parts:
+                    raise RuntimeError('O pacote do OpenCode contém um caminho inválido.')
+                name = relative.as_posix()
+                is_translation = name.startswith('usr/share/opencode/i18n/') and name.endswith(('.txt', '.spans'))
+                if name not in wanted and not is_translation:
+                    continue
+                if not member.isfile() or member.size > 5_000_000:
+                    raise RuntimeError('O pacote do OpenCode contém um arquivo inesperado.')
+                if name == 'usr/bin/opencode':
+                    destination = target / 'opencode-desktop'
+                elif name.startswith('usr/share/opencode/i18n/'):
+                    leaf = PurePosixPath(name).name
+                    if not re.fullmatch(r'[A-Za-z0-9_-]+\.(?:txt|spans)', leaf):
+                        raise RuntimeError('O pacote contém um nome de tradução inválido.')
+                    destination = target / 'i18n' / leaf
+                elif name == 'usr/share/opencode/opencode-cli':
+                    destination = target / 'opencode-cli'
+                elif name == 'usr/share/opencode/opencode-cli.version':
+                    destination = target / 'opencode-cli.version'
+                else:
+                    destination = target / 'ai.opencode.desktop.png'
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(member) as content, open(destination, 'wb') as output:
+                    shutil.copyfileobj(content, output)
+                destination.chmod(0o755 if name in ('usr/bin/opencode', 'usr/share/opencode/opencode-cli') else 0o644)
+                copied.add(name)
+    except (OSError, UnicodeError, ValueError, tarfile.TarError) as error:
+        raise RuntimeError(f'Não consegui abrir o pacote oficial do OpenCode: {error}') from None
+    required = {'usr/bin/opencode', 'usr/share/opencode/opencode-cli',
+                'usr/share/opencode/opencode-cli.version',
+                'usr/share/opencode/i18n/br.txt', 'usr/share/opencode/i18n/br.spans'}
+    if not required <= copied:
+        raise RuntimeError('O pacote do OpenCode não tem a janela, o programa auxiliar e as traduções brasileiras da mesma versão.')
+    return target / 'ai.opencode.desktop.png' if 'usr/share/icons/hicolor/128x128/apps/ai.opencode.desktop.png' in copied else None
+
+
+def opencode_files_current():
+    desktop, cli, version = OPENCODE / 'opencode-desktop', OPENCODE / 'opencode-cli', OPENCODE / 'opencode-cli.version'
+    if not (desktop.is_file() and cli.is_file() and (OPENCODE / 'i18n/br.txt').is_file()
+            and (OPENCODE / 'i18n/br.spans').is_file() and version.is_file()):
+        return False
+    try:
+        return (OPENCODE_VERSION in query([str(desktop), '--version'])
+                and query([str(cli), '--version']).strip() == f'opencode v{OPENCODE_VERSION}'
+                and version.read_text(encoding='utf-8').strip() == OPENCODE_VERSION)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return False
+
+
+def hex_version_current():
+    binary = HOME / '.local/bin/hex'
+    try:
+        if not binary.is_file():
+            return False
+        found = re.search(r'(?<!\d)(\d+)\.(\d+)\.(\d+)(?!\d)', query([str(binary), '--version']))
+        return bool(found and tuple(map(int, found.groups())) >= tuple(map(int, HEX_VERSION.split('.'))))
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return False
+
+
+def opencode_current():
+    if not (opencode_files_current() and hex_version_current() and opencode_locale_is_br()):
+        return False
+    try:
+        return HEX_MODEL_FILE.is_file() and HEX_MODEL_FILE.stat().st_size == HEX_MODEL_BYTES
+    except OSError:
+        return False
+
+
+def opencode_menu(icon=None):
+    desktop = OPENCODE / 'opencode-desktop'
+    entry = ('[Desktop Entry]\nType=Application\nName=OpenCode\nComment=Agente de programação com ditado local\n'
+             f'Exec="{desktop}" %u\nIcon=ai.opencode.desktop\nTerminal=false\nCategories=Development;\n'
+             'MimeType=x-scheme-handler/opencode;\nStartupWMClass=ai.opencode.desktop\n'
+             'X-CallasOS-Managed=true\n')
+    if OPENCODE_ENTRY.is_symlink():
+        raise RuntimeError(f'O atalho {OPENCODE_ENTRY} é um link pessoal; não o substituí.')
+    if OPENCODE_ENTRY.exists():
+        existing = OPENCODE_ENTRY.read_text(encoding='utf-8', errors='replace')
+        if 'X-CallasOS-Managed=true' not in existing and f'Exec="{desktop}" %u' not in existing and f'Exec={desktop}' not in existing:
+            raise RuntimeError(f'Já existe um atalho diferente em {OPENCODE_ENTRY}; não o substituí.')
+    write(OPENCODE_ENTRY, entry)
+    if icon and not OPENCODE_ICON.exists() and not OPENCODE_ICON.is_symlink():
+        write(OPENCODE_ICON, icon.read_bytes())
+    refresh_menu()
+
+
+def install_hex_runtime(scratch):
+    """Install the pinned official Hex desktop runtime, then its verified local model."""
+    binary = HOME / '.local/bin/hex'
+    if not hex_version_current():
+        artifact, installer = Path(scratch) / 'hex', Path(scratch) / 'install-hex.sh'
+        print(f'==> Baixando Hex {HEX_VERSION} (ditado local)', flush=True)
+        if download(HEX_URL, artifact, 200 * 1024 * 1024) != HEX_SHA256:
+            raise RuntimeError('A soma do executável do Hex não confere; o arquivo foi descartado.')
+        artifact.chmod(0o755)
+        if HEX_VERSION not in query([str(artifact), '--version']):
+            raise RuntimeError('O executável baixado não é a versão esperada do Hex.')
+        if download(HEX_INSTALLER_URL, installer, 2 * 1024 * 1024) != HEX_INSTALLER_SHA256:
+            raise RuntimeError('O instalador do Hex não confere com a versão publicada; nada foi instalado.')
+        run(['sh', str(installer)], env={**os.environ, 'HEX_INSTALL_ARTIFACT': str(artifact),
+                                         'HEX_INSTALL_VERSION': HEX_VERSION})
+    missing = not HEX_MODEL_FILE.is_file() or HEX_MODEL_FILE.stat().st_size != HEX_MODEL_BYTES
+    print('==> Baixando o modelo multilíngue Cohere Transcribe 2 (~2,35 GB)' if missing
+          else '==> Selecionando o ditado em português de maior qualidade', flush=True)
+    # With a running Hex, this command starts the download in the background. Wait for its
+    # verified artifact rather than reporting a false install failure while Hex keeps working.
+    run([str(binary), 'model', 'install', HEX_MODEL, '--language', 'pt'])
+    deadline = time.monotonic() + 1800
+    next_notice = time.monotonic() + 30
+    while True:
+        try:
+            ready = HEX_MODEL_FILE.is_file() and HEX_MODEL_FILE.stat().st_size == HEX_MODEL_BYTES
+        except OSError:
+            ready = False
+        if ready:
+            break
+        now = time.monotonic()
+        if now >= deadline:
+            raise RuntimeError('O download do modelo de voz ainda não terminou. Espere e tente Atualizar OpenCode de novo.')
+        if now >= next_notice:
+            print('==> O Hex ainda está baixando o modelo de voz; aguarde a conclusão.', flush=True)
+            next_notice = now + 30
+        time.sleep(2)
+
+
+def hex_cpu_supported():
+    try:
+        return any('avx2' in line.split() for line in Path('/proc/cpuinfo').read_text(encoding='utf-8').splitlines()
+                   if line.startswith('flags'))
+    except OSError:
+        return False
+
+
+def install_opencode():
+    """Install the official window, matching Portuguese bundle, Hex and Cohere ASR model."""
+    if opencode_running():
+        if opencode_current():
+            print('OpenCode e o ditado offline já estão atualizados.')
+            return
+        raise RuntimeError('O OpenCode está aberto. Feche-o e tente instalar ou atualizar de novo.')
+    if not hex_cpu_supported():
+        raise RuntimeError('O ditado offline do Hex requer processador x86-64-v3 com AVX2. Nada foi instalado.')
+    if not opencode_files_current():
+        with tempfile.TemporaryDirectory(prefix='callas-opencode-') as temporary:
+            scratch = Path(temporary)
+            package = scratch / 'opencode.deb'
+            print(f'==> Baixando OpenCode {OPENCODE_VERSION} (pacote oficial, ~159 MB)', flush=True)
+            if download(OPENCODE_DEB_URL, package, 200 * 1024 * 1024) != OPENCODE_DEB_SHA256:
+                raise RuntimeError('A soma do pacote oficial do OpenCode não confere; nada foi instalado.')
+            staged = scratch / 'app'
+            staged.mkdir()
+            icon = extract_opencode_deb(package, staged)
+            if OPENCODE_VERSION not in query([str(staged / 'opencode-desktop'), '--version']):
+                raise RuntimeError('A janela baixada do OpenCode não é a versão esperada.')
+            if query([str(staged / 'opencode-cli'), '--version']).strip() != f'opencode v{OPENCODE_VERSION}':
+                raise RuntimeError('A janela e o programa auxiliar do OpenCode não são da mesma versão.')
+            install_hex_runtime(scratch)
+            replace_folder(staged, OPENCODE)
+            set_opencode_locale()
+            opencode_menu(icon)
+    else:
+        with tempfile.TemporaryDirectory(prefix='callas-hex-') as temporary:
+            install_hex_runtime(Path(temporary))
+        set_opencode_locale()
+        opencode_menu()
+    print('OpenCode instalado em Português (Brasil), com ditado offline em português pelo Hex.')
+
+
+def remove_opencode():
+    if opencode_running():
+        raise RuntimeError('O OpenCode está aberto. Feche-o e tente remover de novo.')
+    entry = OPENCODE_ENTRY
+    if entry.is_file() and not entry.is_symlink() and 'X-CallasOS-Managed=true' in entry.read_text(encoding='utf-8', errors='replace'):
+        entry.unlink()
+    if OPENCODE.is_dir() and not OPENCODE.is_symlink():
+        shutil.rmtree(OPENCODE)
+    refresh_menu()
+    print('OpenCode removido. Conversas e configurações foram preservadas; o Hex e o modelo de voz continuam disponíveis como aplicativo separado.')
+
+
 NOTICES = {
     'smart-video': 'O plugin é baixado da KDE Store e traduzido para português. Um vídeo adicionado em um monitor '
                    'passa a aparecer na lista de todos. '
@@ -2327,6 +2606,8 @@ NOTICES = {
     'canto': 'Usa as suas chaves de API de Claude, ChatGPT, Gemini e Grok; o uso é cobrado por cada uma. O GitHub Copilot entra com a sua conta. '
              'As conversas e as chaves ficam só neste computador. A IA pergunta antes de mexer no sistema, até você liberar o acesso total. '
              'O ditado baixa 190 MB no primeiro uso.',
+    'opencode': 'Baixa o OpenCode oficial em Português (Brasil), o Hex e o modelo Cohere Transcribe 2 (~2,35 GB) para ditado offline em português. '
+                'Use Alt+Espaço para ditar e inserir o texto no campo ativo. O áudio fica neste computador; requer AVX2 e um driver Vulkan.',
     'ultron': 'Ocupa cerca de 2 GB, tudo em Documentos, na pasta Ultron. Ao abrir, ele pede a chave gratuita de uma IA: Groq, Google, NVIDIA ou OpenRouter; '
               'com mais de uma, quando uma chega no limite a próxima continua. '
               'O que você fala vira texto neste computador, ou na Groq se você escolher só a nuvem; o texto, os arquivos e registros que ele ler e a foto da tela, quando você pedir, '
@@ -2384,6 +2665,9 @@ def rows(platform):
         version = canto_version()
         add('canto', 'Central IA', 'callas-central-ia', 'Claude, ChatGPT, Gemini, Grok e Copilot num chat só, com acesso ao computador e ditado', bool(version),
             version, origin='Callas OS', desktop=str(CANTO_ENTRY))
+        version = query([str(OPENCODE / 'opencode-desktop'), '--version'], optional=True).strip() if (OPENCODE / 'opencode-desktop').is_file() else ''
+        add('opencode', 'OpenCode', 'opencode', 'Agente de programação em português com conversão de áudio para texto local',
+            bool(version), version, origin='OpenCode e Hex oficiais', desktop=str(OPENCODE_ENTRY))
     if NVIDIA.exists() and x86 or NVIBRANT.exists():
         packaged = family == 'arch' and not native and query(['pacman', '-Si', '--', NVIBRANT_PACKAGE], optional=True)
         add('nvibrant', 'Digital Vibrance (NVIDIA)', 'nvibrant', 'Cores mais vivas na tela, aplicadas a cada início',
@@ -2418,8 +2702,9 @@ def rows(platform):
 def installers(platform):
     return {'smart-video': install_video, 'relogio-japones': lambda: clock('--install'), 'cursor-rgb': install_cursor,
             'relogio-jogos': install_corner,
-            'ultron': lambda: install_ultron(platform), 'canto': install_canto, 'discord': install_discord,
-            'nvibrant': lambda: install_nvibrant(platform), 'perifericos': lambda: install_peripherals(platform),
+            'ultron': lambda: install_ultron(platform), 'canto': install_canto, 'opencode': install_opencode,
+            'discord': install_discord, 'nvibrant': lambda: install_nvibrant(platform),
+            'perifericos': lambda: install_peripherals(platform),
             'epic': install_epic, 'risemode': lambda: install_rise(platform),
             'ventoy': lambda: install_ventoy(platform)}
 
@@ -2442,6 +2727,8 @@ def already_current(row, platform):
             return row['version'] == packaged_ultron() and (not platform.get('native') or dependency_present('voz-reserva'))
         case 'canto':
             return canto_current()
+        case 'opencode':
+            return opencode_current()
         case 'perifericos':
             return peripherals_current()
         case 'risemode':
@@ -2646,8 +2933,9 @@ def install(key, platform):
 def remove(key):
     actions = {'smart-video': remove_video, 'relogio-japones': lambda: clock('--uninstall'), 'cursor-rgb': remove_cursor,
                'relogio-jogos': remove_corner,
-               'ultron': remove_ultron, 'canto': remove_canto, 'discord': remove_discord,
-               'nvibrant': remove_nvibrant, 'perifericos': remove_peripherals, 'epic': remove_epic, 'risemode': remove_rise,
+               'ultron': remove_ultron, 'canto': remove_canto, 'opencode': remove_opencode,
+               'discord': remove_discord, 'nvibrant': remove_nvibrant, 'perifericos': remove_peripherals,
+               'epic': remove_epic, 'risemode': remove_rise,
                'ventoy': remove_ventoy}
     if key not in actions:
         raise ValueError('Item desconhecido.')

@@ -1,3 +1,10 @@
+## 4.3.43 — 2027-01-01
+
+Feita por: Copilot automático (GitHub Copilot)
+
+- **OpenCode com ditado offline**: instala a janela em Português (Brasil) e o Hex com Cohere Transcribe 2 (~2,35 GB); Alt+Espaço dita no campo ativo.
+- **Lista de programas**: uma resposta incompleta do Pacman não interrompe a lista do Ventoy.
+
 ## 4.3.42 — 2027-01-01
 
 Feita por: grok-4.7

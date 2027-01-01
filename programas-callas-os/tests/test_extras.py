@@ -1,10 +1,12 @@
 """Itens opcionais de Programas, monitor principal e disco extra."""
+import contextlib
 import gettext
 import hashlib
 import importlib.util
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import sys
 import tarfile
@@ -124,9 +126,9 @@ class CatalogTests(ExtrasCase):
             return [row['name'] for row in self.x.rows(platform)]
 
     def test_each_system_sees_only_what_it_can_use(self):
-        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'perifericos', 'ultron', 'canto', 'ventoy'])
+        self.assertEqual(self.names(ARCH), ['smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'perifericos', 'ultron', 'canto', 'opencode', 'ventoy'])
         self.assertEqual(self.names(FEDORA, nvidia=True, cooler=True),
-                         ['smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'perifericos', 'ultron', 'canto', 'nvibrant', 'discord', 'epic', 'ventoy', 'risemode'])
+                         ['smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'perifericos', 'ultron', 'canto', 'opencode', 'nvibrant', 'discord', 'epic', 'ventoy', 'risemode'])
         # On Callas OS the cooler is a choice too; the service of older installers hides the item.
         native = dict(ARCH, native=True)
         self.put('RISE_SYSTEM_UNIT', self.home / 'risemode-driver.service')
@@ -147,6 +149,141 @@ class CatalogTests(ExtrasCase):
     def test_unavailable_item_is_refused(self):
         with patch.object(self.x, 'NVIDIA', self.home / 'x'), self.assertRaises(ValueError):
             self.x.install('nvibrant', ARCH)
+
+
+class OpenCodeTests(ExtrasCase):
+    def test_hex_version_comparison_recognizes_release_numbers(self):
+        binary = self.home / '.local/bin/hex'
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        for output, expected in (('hex 3.9.1', True), ('hex 3.10.0', True),
+                                 ('hex 3.9.0', False), ('development build', False)):
+            with self.subTest(output=output), patch.object(self.x, 'query', return_value=output):
+                self.assertEqual(self.x.hex_version_current(), expected)
+
+    def test_hex_setup_installs_the_full_quality_model_for_portuguese(self):
+        binary = self.home / '.local/bin/hex'
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        model = self.home / 'hex/models/cohere-transcribe-2.0-Q8_0.gguf'
+        self.put('HEX_MODEL_FILE', model)
+        self.put('hex_version_current', lambda: True)
+        commands = []
+
+        def run(argv, **_):
+            commands.append(argv)
+
+        self.put('run', run)
+
+        def finish_background_download(_seconds):
+            model.parent.mkdir(parents=True)
+            with model.open('wb') as stream:
+                stream.truncate(self.x.HEX_MODEL_BYTES)
+
+        with patch.object(self.x.time, 'sleep', side_effect=finish_background_download):
+            self.x.install_hex_runtime(self.home)
+        self.assertEqual(commands, [[str(binary), 'model', 'install', 'cohere_transcribe_2', '--language', 'pt']])
+        self.assertEqual(model.stat().st_size, self.x.HEX_MODEL_BYTES)
+
+    def test_existing_hex_model_is_still_selected_in_portuguese(self):
+        binary = self.home / '.local/bin/hex'
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        model = self.home / 'hex/models/cohere-transcribe-2.0-Q8_0.gguf'
+        model.parent.mkdir(parents=True)
+        with model.open('wb') as stream:
+            stream.truncate(self.x.HEX_MODEL_BYTES)
+        self.put('HEX_MODEL_FILE', model)
+        self.put('hex_version_current', lambda: True)
+        commands = []
+        self.put('run', lambda argv, **_: commands.append(argv))
+        self.x.install_hex_runtime(self.home)
+        self.assertEqual(commands, [[str(binary), 'model', 'install', 'cohere_transcribe_2', '--language', 'pt']])
+
+    def package(self, destination, files):
+        contents = io.BytesIO()
+        with tarfile.open(fileobj=contents, mode='w:xz') as archive:
+            for name, body in files.items():
+                item = tarfile.TarInfo('./' + name)
+                item.size = len(body)
+                item.mode = 0o755 if name in ('usr/bin/opencode', 'usr/share/opencode/opencode-cli') else 0o644
+                archive.addfile(item, io.BytesIO(body))
+        payload = contents.getvalue()
+        header = (f"{'data.tar.xz/':<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(payload):<10}".encode() + b'`\n')
+        destination.write_bytes(b'!<arch>\n' + header + payload + (b'\n' if len(payload) & 1 else b''))
+
+    def test_deb_extraction_keeps_matching_cli_and_portuguese_bundle(self):
+        files = {
+            'usr/bin/opencode': b'window',
+            'usr/share/opencode/opencode-cli': b'cli',
+            'usr/share/opencode/opencode-cli.version': b'2.6.7\n',
+            'usr/share/opencode/i18n/br.txt': b'traducao',
+            'usr/share/opencode/i18n/br.spans': b'intervalos',
+            'usr/share/icons/hicolor/128x128/apps/ai.opencode.desktop.png': b'png',
+            'usr/bin/unrelated': b'ignore',
+        }
+        package = self.home / 'opencode.deb'
+        self.package(package, files)
+        stage = self.home / 'stage'
+        stage.mkdir()
+        icon = self.x.extract_opencode_deb(package, stage)
+        self.assertEqual((stage / 'opencode-desktop').read_bytes(), b'window')
+        self.assertEqual((stage / 'opencode-cli').read_bytes(), b'cli')
+        self.assertEqual((stage / 'i18n/br.spans').read_bytes(), b'intervalos')
+        self.assertEqual(icon, stage / 'ai.opencode.desktop.png')
+        self.assertFalse((stage / 'unrelated').exists())
+
+    def test_deb_extraction_rejects_traversal(self):
+        package = self.home / 'evil.deb'
+        self.package(package, {'../../etc/shadow': b'no'})
+        stage = self.home / 'stage'
+        stage.mkdir()
+        with self.assertRaisesRegex(RuntimeError, 'caminho inválido'):
+            self.x.extract_opencode_deb(package, stage)
+        self.assertFalse((self.home.parent / 'etc/shadow').exists())
+
+    def test_portuguese_locale_changes_only_the_open_code_language(self):
+        database = self.x.DATA / 'rune-opencode.stable/opencode.sqlite'
+        database.parent.mkdir(parents=True)
+        with contextlib.closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute('CREATE TABLE state (name TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(name,key)) WITHOUT ROWID')
+            connection.execute('INSERT INTO state VALUES(?,?,?,?)', ('opencode.global.dat', 'layout', '{"keep":true}', 1))
+        self.x.set_opencode_locale()
+        self.assertTrue(self.x.opencode_locale_is_br())
+        with contextlib.closing(sqlite3.connect(database)) as connection, connection:
+            rows = dict((key, value) for _, key, value, _ in connection.execute('SELECT name,key,value,updated_at FROM state'))
+        self.assertEqual(rows, {'layout': '{"keep":true}', 'language': '{"locale":"br"}'})
+
+    def test_existing_matching_menu_entry_is_adopted_but_other_entry_is_preserved(self):
+        folder = self.x.OPENCODE
+        self.put('OPENCODE', folder)
+        self.put('OPENCODE_ENTRY', self.x.APPLICATIONS / 'ai.opencode.desktop.desktop')
+        self.put('refresh_menu', lambda: None)
+        self.x.OPENCODE_ENTRY.parent.mkdir(parents=True)
+        self.x.OPENCODE_ENTRY.write_text(f'[Desktop Entry]\nExec={folder / "opencode-desktop"} %u\n')
+        self.x.opencode_menu()
+        self.assertIn('X-CallasOS-Managed=true', self.x.OPENCODE_ENTRY.read_text())
+        self.x.OPENCODE_ENTRY.write_text('[Desktop Entry]\nExec=/other/application\n')
+        with self.assertRaisesRegex(RuntimeError, 'atalho diferente'):
+            self.x.opencode_menu()
+        self.assertIn('/other/application', self.x.OPENCODE_ENTRY.read_text())
+
+    def test_removal_preserves_opencode_data_and_the_standalone_hex(self):
+        self.put('opencode_running', lambda: False)
+        self.put('refresh_menu', lambda: None)
+        self.x.OPENCODE.mkdir(parents=True)
+        self.x.OPENCODE_ENTRY.parent.mkdir(parents=True)
+        self.x.OPENCODE_ENTRY.write_text('[Desktop Entry]\nX-CallasOS-Managed=true\n')
+        database = self.x.DATA / 'rune-opencode.stable/opencode.sqlite'
+        database.parent.mkdir(parents=True)
+        database.write_text('user data')
+        hex_binary = self.home / '.local/bin/hex'
+        hex_binary.parent.mkdir(parents=True)
+        hex_binary.write_text('separate app')
+        self.x.remove_opencode()
+        self.assertFalse(self.x.OPENCODE.exists() or self.x.OPENCODE_ENTRY.exists())
+        self.assertEqual(database.read_text(), 'user data')
+        self.assertEqual(hex_binary.read_text(), 'separate app')
 
 
 class UpdateAllTests(ExtrasCase):
@@ -988,7 +1125,7 @@ class ExtrasGuiTests(unittest.TestCase):
 
     def test_every_item_has_an_icon(self):
         icons = json.loads((ROOT.parent / 'assets/central-callas-os/default-app-icons.json').read_text())['icons']
-        for name in ('smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos', 'callas-ultron', 'callas-central-ia', 'ventoy'):
+        for name in ('smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'opencode', 'callas-perifericos', 'callas-ultron', 'callas-central-ia', 'ventoy'):
             self.assertIn(name, icons)
 
 
