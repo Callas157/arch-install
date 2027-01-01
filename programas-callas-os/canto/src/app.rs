@@ -143,7 +143,8 @@ pub enum Act {
     Open(Dialog),
     Send(String),
     Attach(String),
-    Pick(Pid, String),
+    /// A chave do campo, a IA e o modelo. `p:` grava no projeto.
+    Pick(String, Pid, String),
     /// Atalho de uma novidade.
     Show(update::Place),
     /// Quem corrige a atualização colada no campo desta conversa.
@@ -714,27 +715,23 @@ impl App {
                     f.1 = Some(who);
                 }
             }
-            Act::Pick(p, model) if self.composer_key().and_then(|k| self.drafts.get(&k)).is_some_and(|d| d.fix.is_some()) => {
-                // Vale só para este pedido: não muda a IA do projeto nem a das próximas conversas.
-                self.cool.clear(p);
-                if let Some(key) = self.composer_key() {
-                    self.act(ctx, Act::Fix(key, (p, model)));
-                }
-            }
-            Act::Pick(p, model) if self.composer_key().is_some_and(|k| k.starts_with("p:")) => {
-                let Some(id) = self.composer_key().and_then(|k| k.strip_prefix("p:").map(str::to_string)) else { return };
+            Act::Pick(key, p, model) if key.starts_with("p:") => {
+                let id = key.strip_prefix("p:").unwrap_or("").to_string();
                 if let Some(x) = self.st.project_mut(&id) {
                     (x.provider, x.model) = (Some(p), model);
                 }
                 self.st.save_projects();
                 self.cool.clear(p);
             }
-            Act::Pick(p, model) => {
-                if let Some(id) = self.composer_key().filter(|k| self.st.chat(k).is_some()) {
-                    if let Some(c) = self.st.chat_mut(&id) {
-                        (c.provider, c.model) = (Some(p), model.clone());
-                    }
-                    self.st.save_chat(&id);
+            Act::Pick(key, p, model) if self.drafts.get(&key).is_some_and(|d| d.fix.is_some()) => {
+                // Vale só para este pedido: não muda a IA das próximas conversas.
+                self.cool.clear(p);
+                self.act(ctx, Act::Fix(key, (p, model)));
+            }
+            Act::Pick(key, p, model) => {
+                if let Some(c) = self.st.chat_mut(&key) {
+                    (c.provider, c.model) = (Some(p), model.clone());
+                    self.st.save_chat(&key);
                 }
                 // Escolher à mão é pedir para tentar de novo, mesmo de castigo.
                 self.cool.clear(p);

@@ -189,6 +189,15 @@ fn join(text: &mut String, more: &str) {
     text.push_str(more);
 }
 
+/// O começo em que duas leituras concordam. A palavra nova só aparece quando se repete:
+/// a primeira leitura costuma errar e a seguinte corrigir.
+fn agreed(previous: &str, next: &str) -> String {
+    let a: Vec<_> = previous.split_whitespace().collect();
+    let b: Vec<_> = next.split_whitespace().collect();
+    let n = a.iter().zip(&b).take_while(|(x, y)| x.eq_ignore_ascii_case(y)).count();
+    b[..n].join(" ")
+}
+
 impl Ear {
     /// O texto de um pedaço de fala. `before` é o que já foi dito, para a frase continuar.
     /// Com `state`, desiste assim que o ditado deixar de estar em andamento.
@@ -213,9 +222,13 @@ impl Ear {
         let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).unwrap_or_default();
         let lang = lang.get(..2).filter(|l| whisper_rs::get_lang_id(l).is_some()).unwrap_or("pt");
         p.set_language(Some(lang));
+        p.set_translate(false);
+        p.set_temperature(0.0);
+        p.set_temperature_inc(0.0);
+        p.set_suppress_blank(true);
         // Nomes que ele não acerta sozinho e que aqui aparecem o tempo todo.
         let tail: String = before.chars().skip(before.chars().count().saturating_sub(200)).collect();
-        p.set_initial_prompt(&format!("GitHub, Linux, Callas OS, Central IA, Claude, ChatGPT, Gemini, Grok, Copilot, Steam. {tail}"));
+        p.set_initial_prompt(&format!("Transcrição em português do Brasil, com pontuação. GitHub, Linux, Callas OS, Central IA, Claude, ChatGPT, Gemini, Grok, Copilot, Steam. {tail}"));
         p.set_suppress_nst(true);
         p.set_no_context(true);
         p.set_print_progress(false);
@@ -247,7 +260,7 @@ impl Ear {
     /// Escreve enquanto a pessoa fala. O que vem antes de uma pausa fica fechado; o resto é
     /// refeito a cada instante, com mais contexto. Parar só espera o último pedaço.
     fn follow(&self, model: &Path, samples: &Mutex<Vec<f32>>, state: &AtomicU8, show: &dyn Fn(String)) -> Result<String, String> {
-        let (mut fixed, mut from, mut seen) = (String::new(), 0, 0);
+        let (mut fixed, mut from, mut seen, mut open_guess) = (String::new(), 0, 0, String::new());
         loop {
             let now = state.load(Ordering::Relaxed);
             if now == GONE {
@@ -266,11 +279,18 @@ impl Ear {
                 continue;
             }
             let text = text?;
-            let mut all = fixed.clone();
-            join(&mut all, &text);
-            show(all.clone());
-            if let Some(n) = cut {
-                (fixed, from, seen) = (all, from + n, 0);
+            if cut.is_some() {
+                let mut all = fixed.clone();
+                join(&mut all, &text);
+                show(all.clone());
+                (fixed, from, seen, open_guess) = (all, from + cut.unwrap(), 0, String::new());
+            } else {
+                // A primeira leitura fica guardada. Só o que ela repetir entra na tela.
+                let stable = if open_guess.is_empty() { String::new() } else { agreed(&open_guess, &text) };
+                open_guess = text;
+                let mut all = fixed.clone();
+                join(&mut all, &stable);
+                show(all);
             }
             if now == ENDED {
                 return if fixed.is_empty() { Err("Não ouvi nada. Confira o microfone e tente de novo.".into()) } else { Ok(fixed) };
@@ -342,4 +362,17 @@ fn can_run() -> bool {
 #[cfg(not(target_arch = "x86_64"))]
 fn can_run() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::agreed;
+
+    #[test]
+    fn palavra_nova_so_aparece_quando_se_repete() {
+        assert_eq!(agreed("o gato", "o gato sentou"), "o gato");
+        assert_eq!(agreed("o rato", "o gato"), "o");
+        assert_eq!(agreed("GitHub", "github linux"), "github");
+        assert_eq!(agreed("", "oi"), "");
+    }
 }

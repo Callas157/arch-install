@@ -1,3 +1,11 @@
+## 4.3.39 — 2027-01-01
+
+Feita por: grok-4.7
+
+- **A bolinha fica no lugar certo**: conversa de projeto não aparece mais em Recentes. A bolinha de trabalho fica no projeto.
+- **Escolher quem começa**: no projeto, o menu abre com Começar com cada IA. A conversa nova começa com a escolhida.
+- **Ditado mais firme**: a palavra nova só entra quando a leitura se repete, sem mostrar o erro para corrigir em seguida.
+
 ## 4.3.38 — 2026-12-31
 
 Feita por: grok-4.7 e Copilot automático (GitHub Copilot)

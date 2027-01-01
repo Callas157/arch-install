@@ -1,4 +1,9 @@
 [
+  {"versao": "1.9.0", "por": "grok-4.7", "itens": [
+    {"titulo": "A bolinha fica no lugar certo", "texto": "Conversa de projeto não aparece mais em Recentes. A bolinha de trabalho fica no projeto, e Recentes só mostra conversa solta."},
+    {"titulo": "Escolher quem começa", "texto": "No projeto, o menu da IA abre com Começar com Claude, Grok, ChatGPT e as outras. A conversa nova começa com a escolhida."},
+    {"titulo": "Ditado mais firme", "texto": "Enquanto você fala, a palavra nova só entra quando a leitura se repete. Não mostra mais o erro para corrigir em seguida."}
+  ]},
   {"versao": "1.8.0", "por": "grok-4.7", "itens": [
     {"titulo": "Threads no projeto", "texto": "A tela do projeto tem uma aba Threads na direita, como no Claude. O histórico fica abaixo do campo, e a conversa abre ali mesmo."},
     {"titulo": "Escolher o modelo para começar", "texto": "Dá para trocar o modelo antes de iniciar a conversa. A escolha fica no botão e vale para a conversa nova. Se o modelo está no limite, o nome fica vermelho."}

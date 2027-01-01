@@ -1,6 +1,6 @@
 # Central IA (antigo Canto): guia para continuar o programa
 
-Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.8.0**, publicada no **Callas OS 4.3.38**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
+Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.9.0**, publicada no **Callas OS 4.3.39**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
 
 ## O que é
 
@@ -125,13 +125,13 @@ Cada projeto pode ficar preso a **um repositório** (`Project.repo`, "dono/nome"
 
 ### Projetos
 
-Menu no botão direito e nos três pontos, como no aplicativo do Claude: abrir, fixar, não lido, mudar nome, mover e configurações (nome, descrição, ícone, repositório e IA das conversas novas). A ordem é a da lista em `projetos.json`. Resposta que termina fora da tela marca a conversa como não lida. Não há coordenador: cada conversa fala direto com a IA.
+Menu no botão direito e nos três pontos, como no aplicativo do Claude: abrir, fixar, não lido, mudar nome, mover e configurações (nome, descrição, ícone, repositório e IA das conversas novas). A ordem é a da lista em `projetos.json`. Resposta que termina fora da tela marca a conversa como não lida. Conversa de projeto não aparece em Recentes: a bolinha de trabalho fica no projeto, e Recentes só mostra conversa solta. Não há coordenador: cada conversa fala direto com a IA.
 
-Na tela larga, a conversa fica no meio e **Threads** / **Contexto** abrem numa aba à direita, como no Claude. Threads lista as conversas; clicar abre ali mesmo (`project_chat`), sem ir para outra tela. O histórico também fica logo abaixo do campo de conversa nova. Contexto guarda repositório, pasta, instruções e arquivos. O botão do modelo nesse campo mostra e grava `Project.provider` e `Project.model`: a conversa nasce nesse modelo, não na última IA usada. Se ele está no limite, o nome fica vermelho.
+Na tela larga, a conversa fica no meio e **Threads** / **Contexto** abrem numa aba à direita, como no Claude. Threads lista as conversas; clicar abre ali mesmo (`project_chat`), sem ir para outra tela. O histórico também fica logo abaixo do campo de conversa nova. Contexto guarda repositório, pasta, instruções e arquivos. O botão do modelo nesse campo mostra e grava `Project.provider` e `Project.model`: a conversa nasce nesse modelo, não na última IA usada. O menu abre com "Começar com" cada IA, sem precisar rolar a lista de modelos. Se ela está no limite, o nome fica vermelho.
 
 ### Ditado
 
-Botão do microfone ou Ctrl+D. Grava com `parec` (reserva: `arecord`) e transcreve no próprio computador com o Whisper, sem depender da IA. O texto aparece **enquanto a pessoa fala** (`Ear::follow`): o trecho aberto é reescrito a cada volta e fecha numa pausa de meio segundo, ou no ponto mais baixo depois de 12 s. Enquanto grava, as barras seguem o volume real da voz (`Recording::wave`). **Parar** (ou Ctrl+D) deixa o texto no campo; **Enviar** (ou Enter) termina e já envia, sem segundo clique, como ele pediu; Esc cancela. Sem nada ouvido, nada é enviado. O primeiro uso baixa 190 MB (Rápido) ou 574 MB (Mais preciso), com conferência SHA-256. Precisa de processador com AVX2. Há uma lista de nomes em `voice.rs` para acertar palavras como "GitHub"; nome novo que ele errar entra ali.
+Botão do microfone ou Ctrl+D. Grava com `parec` (reserva: `arecord`) e transcreve no próprio computador com o Whisper, sem depender da IA. O texto aparece **enquanto a pessoa fala** (`Ear::follow`): a palavra nova só entra quando a leitura se repete, para não mostrar o erro e corrigir em seguida, e o trecho fecha numa pausa de meio segundo, ou no ponto mais baixo depois de 12 s. Enquanto grava, as barras seguem o volume real da voz (`Recording::wave`). **Parar** (ou Ctrl+D) deixa o texto no campo; **Enviar** (ou Enter) termina e já envia, sem segundo clique, como ele pediu; Esc cancela. Sem nada ouvido, nada é enviado. O primeiro uso baixa 190 MB (Rápido) ou 574 MB (Mais preciso), com conferência SHA-256. Precisa de processador com AVX2. Há uma lista de nomes em `voice.rs` para acertar palavras como "GitHub"; nome novo que ele errar entra ali.
 
 ### Atualização própria
 

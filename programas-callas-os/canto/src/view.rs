@@ -531,11 +531,14 @@ impl App {
             self.hits = (q.clone(), found.map(|c| c.id.clone()).collect());
         }
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // Conversa de projeto fica no projeto. Recentes é só conversa solta, senão a mesma
+            // conversa acende a bolinha nos dois lugares.
             let list: Vec<(String, String, bool)> = self
                 .st
                 .chats
                 .iter()
                 .filter(|c| q.is_empty() || self.hits.1.contains(&c.id))
+                .filter(|c| !q.is_empty() || c.project.is_none())
                 .map(|c| (c.id.clone(), c.title.clone(), c.pinned))
                 .collect();
             let projects: Vec<_> = self.st.projects.iter().filter(|p| p.name.to_lowercase().contains(&q)).map(|p| (p.id.clone(), p.pinned)).collect();
@@ -563,7 +566,8 @@ impl App {
                     self.chat_row(ui, id, title, acts);
                 }
             }
-            if list.is_empty() {
+            let only_in_projects = q.is_empty() && list.is_empty() && self.st.chats.iter().any(|c| c.project.is_some());
+            if list.is_empty() && !only_in_projects {
                 ui.add_space(6.0);
                 muted(ui, if q.is_empty() { "   Suas conversas aparecem aqui." } else { "   Nada encontrado." });
             }
@@ -806,7 +810,7 @@ impl App {
                     if let Some((p, _)) = &current {
                         self.limit_menu(ui, *p);
                     }
-                    self.model_menu(ui, current.as_ref(), acts);
+                    self.model_menu(ui, key, current.as_ref(), acts);
                 });
             });
         });
@@ -1105,7 +1109,19 @@ impl App {
         });
     }
 
-    fn model_menu(&mut self, ui: &mut Ui, current: Option<&(Pid, ModelInfo)>, acts: &mut Vec<Act>) {
+    /// O modelo que entra quando a pessoa escolhe a IA pelo nome.
+    fn start_model(&self, p: Pid) -> String {
+        let list = self.st.models.get(&p).map(Vec::as_slice).unwrap_or(&[]);
+        let saved = self.st.settings.models.get(&p).map(String::as_str);
+        saved
+            .filter(|id| list.iter().any(|m| m.id == *id))
+            .or_else(|| list.iter().find(|m| m.id == p.default_model()).map(|m| m.id.as_str()))
+            .or_else(|| list.first().map(|m| m.id.as_str()))
+            .unwrap_or(p.default_model())
+            .to_string()
+    }
+
+    fn model_menu(&mut self, ui: &mut Ui, key: &str, current: Option<&(Pid, ModelInfo)>, acts: &mut Vec<Act>) {
         let c = pal(ui);
         let Some((pid, model)) = current else {
             let t = RichText::new("Conectar uma IA").color(c.accent).font(medium(13.5));
@@ -1136,7 +1152,21 @@ impl App {
                 ui.label(RichText::new("Este modelo está no limite. Escolha outro para começar.").font(sans(13.0)).color(c.danger));
                 ui.add_space(6.0);
             }
-            ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+            let usable = engine::usable(&self.st.settings, &self.st.keys);
+            ui.label(RichText::new("Quem começa").font(medium(13.5)));
+            muted(ui, "A conversa nova começa com ela. Só troca se ela chegar no limite.");
+            for p in &usable {
+                let id = if current.is_some_and(|(x, _)| x == p) { model.id.clone() } else { self.start_model(*p) };
+                let on = current.is_some_and(|(x, _)| x == p);
+                let color = if self.cool.get(*p).is_some() { Some(c.danger) } else { None };
+                if row(ui, on.then_some(Icon::Check), &format!("Começar com {}", p.short()), on, color).clicked() {
+                    acts.push(Act::Pick(key.into(), *p, id));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            ui.label(RichText::new("Outro modelo").font(medium(13.0)).color(c.faint));
+            ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
                 for p in engine::usable(&self.st.settings, &self.st.keys) {
                     ui.horizontal(|ui| {
                         ui.add_space(8.0);
@@ -1150,7 +1180,7 @@ impl App {
                     for m in list {
                         let on = p == *pid && m.id == model.id;
                         if row(ui, on.then_some(Icon::Check), &m.name, on, None).clicked() {
-                            acts.push(Act::Pick(p, m.id));
+                            acts.push(Act::Pick(key.into(), p, m.id));
                             ui.close();
                         }
                     }
@@ -1689,16 +1719,14 @@ impl App {
         } else if let Some(cid) = open {
             self.project_thread(ui, &cid, acts);
         } else {
-            ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.add_space(4.0);
-                self.rail_tabs(ui);
-                ui.add_space(8.0);
-                if self.rail == 1 {
-                    self.project_context(ui, id, acts);
-                } else {
-                    self.project_home(ui, id, acts);
-                }
-            });
+            ui.add_space(4.0);
+            self.rail_tabs(ui);
+            ui.add_space(8.0);
+            if self.rail == 1 {
+                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.project_context(ui, id, acts));
+            } else {
+                self.project_home(ui, id, acts);
+            }
         }
     }
 
@@ -1706,31 +1734,31 @@ impl App {
     fn project_home(&mut self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
         let c = pal(ui);
         let p = self.st.project(id).unwrap().clone();
-        ScrollArea::vertical().id_salt(("inicio", id)).auto_shrink([false, false]).show(ui, |ui| {
-            ui.add_space(4.0);
-            column(ui, 760.0, |ui| {
-                let back = RichText::new("Todos os projetos").color(c.faint).font(sans(13.0));
-                if ui.add(Button::new(back).frame(false)).clicked() {
-                    acts.push(Act::Go(View::Projects));
-                }
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        self.project_buttons(ui, id, &p, acts);
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add(Label::new(RichText::new(&p.name).font(serif(28.0))).truncate());
-                        });
+        ui.add_space(4.0);
+        column(ui, 760.0, |ui| {
+            let back = RichText::new("Todos os projetos").color(c.faint).font(sans(13.0));
+            if ui.add(Button::new(back).frame(false)).clicked() {
+                acts.push(Act::Go(View::Projects));
+            }
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.project_buttons(ui, id, &p, acts);
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(Label::new(RichText::new(&p.name).font(serif(28.0))).truncate());
                     });
                 });
-                if !p.description.is_empty() {
-                    muted(ui, &p.description);
-                }
-                ui.add_space(12.0);
-                self.composer(ui, &project_key(id), "Nova conversa neste projeto…", acts);
-                ui.add_space(18.0);
-                ui.label(RichText::new("Histórico").font(medium(13.5)).color(c.faint));
-                ui.add_space(4.0);
+            });
+            if !p.description.is_empty() {
+                muted(ui, &p.description);
+            }
+            ui.add_space(12.0);
+            self.composer(ui, &project_key(id), "Nova conversa neste projeto…", acts);
+            ui.add_space(18.0);
+            ui.label(RichText::new("Histórico").font(medium(13.5)).color(c.faint));
+            ui.add_space(4.0);
+            let height = ui.available_height().max(80.0);
+            ScrollArea::vertical().id_salt(("inicio", id)).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 self.project_history(ui, id, acts);
-                ui.add_space(16.0);
             });
         });
     }

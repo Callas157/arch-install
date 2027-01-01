@@ -581,21 +581,32 @@ fn projeto_troca_o_modelo_para_comecar() {
         keys(s, &n2);
         s.settings.last = Some(Pid::Claude);
         s.settings.models.insert(Pid::Claude, "claude-opus-5-6".into());
-        s.projects.push(canto::store::Project { id: "p1".into(), name: "CallasOs".into(), ..Default::default() });
+        s.projects.push(canto::store::Project {
+            id: "p1".into(),
+            name: "CallasOs".into(),
+            provider: Some(Pid::Openai),
+            model: "gpt-6.2-sol".into(),
+            ..Default::default()
+        });
+        s.chats.push(canto::store::Chat { id: "dentro".into(), title: "Conversa do projeto".into(), project: Some("p1".into()), ..Default::default() });
+        s.chats.push(canto::store::Chat { id: "fora".into(), title: "Conversa solta".into(), ..Default::default() });
     });
+    h.run_steps(4);
+    assert!(h.query_by_label("Conversa solta").is_some(), "a conversa solta sumiu dos recentes");
+    assert!(h.query_by_label("Conversa do projeto").is_none(), "a conversa do projeto vazou para os recentes");
     h.state_mut().view = View::Project("p1".into());
     h.run_steps(4);
-    assert!(h.query_by_label("Escolher IA: Claude Opus 5.6").is_some(), "devia começar no Opus");
+    assert!(h.query_by_label("Escolher IA: gpt-6.2-sol").is_some(), "devia mostrar o modelo salvo do projeto");
     assert!(h.query_by_label("Threads").is_some(), "a aba Threads devia estar na direita");
     photo(&mut h, "47-threads");
     click(&mut h, "Contexto");
     photo(&mut h, "49-contexto");
     click(&mut h, "Threads");
-    click(&mut h, "Escolher IA: Claude Opus 5.6");
-    h.get_by_label("grok-4.7").scroll_to_me();
-    h.run_steps(4);
-    click(&mut h, "grok-4.7");
-    assert!(h.query_by_label("Escolher IA: grok-4.7").is_some(), "o seletor ficou no Opus");
+    click(&mut h, "Escolher IA: gpt-6.2-sol");
+    h.run_steps(2);
+    click(&mut h, "Começar com Grok");
+    h.run_steps(3);
+    assert!(h.query_by_label("Escolher IA: grok-4.7").is_some(), "a escolha não ficou no botão");
     let p = h.state().st.project("p1").unwrap();
     assert_eq!((p.provider, p.model.as_str()), (Some(Pid::Grok), "grok-4.7"));
     // A conversa nova nasce no modelo escolhido, não no Opus do limite, e fica nesta tela.
