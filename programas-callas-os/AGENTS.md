@@ -172,7 +172,7 @@ Se a memória indicar `4.0.2`, mas o repositório já estiver em `4.0.7`, a pró
 
 - Confira se a entrega já recebeu seu incremento, evitando aumentá-la duas vezes.
 - Confira novamente a versão e o commit remotos. Se houver mudanças concorrentes, reconcilie-as antes de publicar; não sobrescreva trabalho de outro agente nem force a referência.
-- Em entregas que alteram a versão pública, atualize `atualizador/VERSION` e a entrada correspondente de `atualizador/CHANGELOG.md`. Documentação ou organização isoladas mantêm a versão.
+- Em entregas que alteram a versão pública, atualize `atualizador/VERSION` e a entrada correspondente de `atualizador/CHANGELOG.md`, com a linha `Feita por: <IA e modelo>` abaixo do título (obrigatória; veja o roteiro de versionamento). Documentação ou organização isoladas mantêm a versão.
 - Valide as alterações antes de publicar. Use o roteiro em `instrucoes/versionamento.md`.
 
 ### Integração com o sistema

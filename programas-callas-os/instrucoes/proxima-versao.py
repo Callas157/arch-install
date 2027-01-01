@@ -28,6 +28,7 @@ def main():
         raise SystemExit(f'VERSION ({current}) e CHANGELOG ({version}) não combinam.')
     today = datetime.datetime.now(BRASILIA).date()
     print(f'## {next_version(current)} — {today}')
+    print('\nFeita por: <sua IA e o modelo, como Claude Opus 5.6>')
 
 
 if __name__ == '__main__':

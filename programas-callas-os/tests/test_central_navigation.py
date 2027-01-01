@@ -765,6 +765,36 @@ class NavigationTests(unittest.TestCase):
         with patch.object(gui, '__file__', '/nonexistent/x.py'):
             self.assertEqual(gui.release_notes(), {})
 
+    def test_every_update_says_which_ai_made_it_and_copies_a_repair_request(self):
+        notes = gui.release_notes()
+        for version, (_date, changes) in notes.items():
+            if gui.version_key(version) >= (4, 2, 22):
+                self.assertTrue(gui.authors(changes), f'{version}: falta a linha "Feita por: <IA e modelo>" no CHANGELOG.md')
+        changelog = '## 9.0.2 — 2027-01-02\n\nFeita por: Grok 4.7\n\n- **Um**: a.\n\n## 9.0.1 — 2027-01-01\n\nFeita por: Claude Opus 5.6\n\n- **Dois**: b.\n'
+        def saved(result, text, target='9.0.2', author=''):
+            header = gui.operation_record('Atualizar a Central', 0 if result else 1, 'Fim.', before='9.0.0', target=target, author=author)
+            return 'Encerrado em: x\n' + header + text
+        with tempfile.TemporaryDirectory() as temporary, patch.object(gui, 'release_notes', return_value=gui.read_notes(changelog)):
+            folder = Path(temporary); (folder / 'Central').mkdir()
+            for age, (name, text) in enumerate((('a', saved(True, 'Central Callas OS 9.0.2 instalada para Bazzite.\n')),
+                                                ('b', saved(False, 'erro estranho\n', '9.0.3', 'Gemini 3.8 Pro')))):
+                path = folder / 'Central' / f'{name}.log'; path.write_text(text, encoding='utf-8')
+                os.utime(path, (100000 - age * 100, 100000 - age * 100))
+            with patch.object(gui, 'logs_folder', return_value=folder):
+                window = gui.Window(); window.show(); window.show_activity()
+                view = window.record
+                shown = lambda: ' '.join(label.text() for label in view.sheet.findChildren(gui.QLabel) if label.isVisible())
+                self.assertIn('Feita por Grok 4.7 e Claude Opus 5.6', shown())
+                copied = view.complete_text().splitlines()
+                self.assertEqual(copied[:2], ['[Atualização da Central Callas OS 9.0.2]', 'Feita por: Grok 4.7'])
+                self.assertIn('• [9.0.1] Dois: B.', copied)
+                window.history_list.setCurrentRow(1)
+                self.assertIn('Gemini 3.8 Pro', shown())
+                copied = view.complete_text()
+                self.assertTrue(copied.startswith('[Atualização da Central Callas OS 9.0.3]\nFeita por: Gemini 3.8 Pro\n'))
+                self.assertIn('erro estranho', copied)
+        self.assertIsNone(gui.update_origin({'title': 'Instalar Oversteer', 'text': ''}))
+
     def test_history_opens_from_any_tab_and_returns_to_it(self):
         with tempfile.TemporaryDirectory() as empty, patch.object(gui, 'logs_folder', return_value=Path(empty)):
             window = gui.Window(); window.show()

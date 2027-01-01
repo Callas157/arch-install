@@ -2,7 +2,7 @@
 
 Antes se chamava Canto: a pasta, o programa (`callas-canto`) e os dados continuam com o nome antigo para não perder nada de quem já usa.
 
-Claude, ChatGPT/Codex, Gemini, Grok e GitHub Copilot na mesma conversa. Quando uma IA chega no limite, fica sem crédito ou sai do ar, a próxima da lista continua de onde parou, com a conversa inteira.
+Claude, ChatGPT/Codex, Gemini, Grok e GitHub Copilot na mesma conversa. Quando uma IA chega no limite, fica sem crédito ou sai do ar, a próxima da lista continua de onde parou, com a conversa inteira. Ao colar o que o Copiar do Histórico da Central leva de uma atualização, ela mostra qual IA a fez e deixa escolher quem corrige.
 
 Aplicativo nativo para Linux, escrito em Rust. Não usa navegador nem servidor.
 

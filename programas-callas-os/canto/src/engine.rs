@@ -160,6 +160,33 @@ pub fn model_for(
         .unwrap_or_else(|| ModelInfo::guess(p, wanted.unwrap_or(p.default_model())))
 }
 
+/// Como uma IA assina o que publica: o modelo e, no Copilot, por onde ele veio.
+pub fn signature(p: Pid, model: &ModelInfo) -> String {
+    if p == Pid::Copilot { format!("{} ({})", model.name, p.name()) } else { model.name.clone() }
+}
+
+/// Quem fez a atualização, quando o texto veio do Copiar do Histórico da Central (`repair_request`).
+pub fn update_author(text: &str) -> Option<&str> {
+    let at = text.find("[Atualização da Central Callas OS ")?;
+    text[at..].lines().nth(1)?.trim().strip_prefix("Feita por: ").map(str::trim)
+}
+
+/// A mesma IA e o mesmo modelo que assinaram, se a pessoa ainda os tem. De várias, vale a última.
+pub fn same_ai(author: &str, s: &Settings, keys: &BTreeMap<Pid, String>, models: &BTreeMap<Pid, Vec<ModelInfo>>) -> Option<(Pid, String)> {
+    let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    author.split(" e ").collect::<Vec<_>>().into_iter().rev().find_map(|name| {
+        let (name, by_copilot) = name.strip_suffix(" (GitHub Copilot)").map_or((name, false), |n| (n, true));
+        let wanted = plain(name);
+        let mut all = usable(s, keys);
+        // O mesmo modelo pode existir direto e pelo Copilot: primeiro, o caminho que foi usado.
+        all.sort_by_key(|p| (*p == Pid::Copilot) != by_copilot);
+        all.into_iter().find_map(|p| {
+            let m = models.get(&p)?.iter().find(|m| plain(&m.name) == wanted || plain(&m.id) == wanted)?;
+            Some((p, m.id.clone()))
+        })
+    })
+}
+
 fn tokens(s: &str) -> usize {
     s.len() / 3 + 4
 }
@@ -209,7 +236,7 @@ fn system(job: &Job, pid: Pid, summary: &str) -> String {
     }
     if job.settings.access != Access::Off {
         let folder = tools::project_folder(&job.data, job.project.as_ref());
-        add("O computador", &tools::briefing(&folder, job.settings.access == Access::Full, job.github.as_ref(), job.repo()));
+        add("O computador", &tools::briefing(&folder, job.settings.access == Access::Full, job.github.as_ref(), job.repo(), &signature(pid, &model_for(pid, &job.chat, &job.settings, &job.models))));
     }
     add("Plugins", &plugins::briefing(&job.plugins(pid)));
     add("Resumo da parte anterior desta conversa", summary);

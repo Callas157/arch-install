@@ -3,7 +3,7 @@ use canto::{
     copilot,
     engine::{self, Answer, Cooldowns, Event, Job},
     plugins,
-    providers::{self, Kind, Net, Pid},
+    providers::{self, Kind, ModelInfo, Net, Pid},
     store::{Access, Call, Chat, GitHub, Message, Project, Role, Round, Settings, Store},
     tools::{self, Desk},
     update, voice,
@@ -59,6 +59,34 @@ fn cada_ia_responde() {
         assert!(o.done, "{p:?}");
         assert!(o.text.ends_with("Tudo certo, **pronto**."), "{p:?}: {}", o.text);
     }
+}
+
+#[test]
+fn atualizacao_copiada_da_central_volta_para_a_mesma_ia() {
+    let report = |who: &str| format!("Abriu errado.\n[Atualização da Central Callas OS 4.3.36]\r\nFeita por: {who}\r\n\nPara a IA");
+    assert_eq!(engine::update_author(&report("Grok 4.7")), Some("Grok 4.7"));
+    assert_eq!(engine::update_author("Feita por: Grok 4.7"), None);
+    let (net, _) = comum::start();
+    let mut j = job(&[(Pid::Claude, "boa"), (Pid::Grok, "boa"), (Pid::Copilot, "x")], vec![msg(1, Role::User, "oi")]);
+    for p in [Pid::Claude, Pid::Grok] {
+        j.models.insert(p, providers::list_models(&net, p, "boa").unwrap());
+    }
+    j.models.insert(Pid::Copilot, vec![ModelInfo { name: "Claude Opus 5.6".into(), ..ModelInfo::guess(Pid::Copilot, "claude-opus-5.6") }]);
+    let same = |who: &str, j: &Job| engine::same_ai(who, &j.settings, &j.keys, &j.models);
+    for (p, models) in &j.models {
+        for m in models {
+            assert_eq!(same(&engine::signature(*p, m), &j), Some((*p, m.id.clone())), "a assinatura volta para quem assinou");
+        }
+    }
+    assert_eq!(same("Claude Sonnet 5.6 e Grok 4.7", &j), Some((Pid::Grok, "grok-4.7".into())));
+    assert_eq!(same("Gemini 3.8 Pro", &j), None);
+    assert_eq!(same("não informado", &j), None);
+    // Sem a chave do Claude, o mesmo modelo ainda existe pelo Copilot.
+    j.keys.remove(&Pid::Claude);
+    assert_eq!(same("Claude Opus 5.6", &j), Some((Pid::Copilot, "claude-opus-5.6".into())));
+    let told = |repo: &str| tools::briefing(Path::new("/tmp"), true, None, repo, "Grok 4.7");
+    assert!(told("").contains("Feita por: Grok 4.7") && told("Callas157/arch-install").contains("Feita por: Grok 4.7"));
+    assert!(!told("fulano/outro").contains("Feita por"));
 }
 
 #[test]

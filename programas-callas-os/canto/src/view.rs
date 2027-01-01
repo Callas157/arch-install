@@ -410,7 +410,7 @@ impl App {
         }
     }
 
-    fn composer_key(&self) -> Option<String> {
+    pub(crate) fn composer_key(&self) -> Option<String> {
         match &self.view {
             View::New => Some(NEW.into()),
             View::Chat(id) => Some(id.clone()),
@@ -660,6 +660,10 @@ impl App {
 
     pub(crate) fn current(&self, key: &str) -> Option<(Pid, ModelInfo)> {
         let usable = engine::usable(&self.st.settings, &self.st.keys);
+        if let Some((p, model)) = self.drafts.get(key).and_then(|d| d.fix.as_ref()?.1.clone()).filter(|f| usable.contains(&f.0)) {
+            let chat = store::Chat { provider: Some(p), model, ..Default::default() };
+            return Some((p, engine::model_for(p, &chat, &self.st.settings, &self.st.models)));
+        }
         let empty = Default::default();
         let chat = self.st.chat(key).unwrap_or(&empty);
         let p = chat
@@ -670,9 +674,43 @@ impl App {
         Some((p, engine::model_for(p, chat, &self.st.settings, &self.st.models)))
     }
 
+    /// Reconhece o texto copiado do Histórico da Central e já deixa escolhida a mesma IA.
+    fn notice_fix(&mut self, key: &str) {
+        let Some(d) = self.drafts.get_mut(key) else { return };
+        let author = engine::update_author(&d.text);
+        if d.fix.as_ref().map(|f| f.0.as_str()) != author {
+            d.fix = author.map(|a| (a.to_string(), engine::same_ai(a, &self.st.settings, &self.st.keys, &self.st.models)));
+        }
+    }
+
+    /// Quem fez a atualização colada, quem vai corrigir e a troca em um clique.
+    fn fix_line(&self, ui: &mut Ui, key: &str, acts: &mut Vec<Act>) {
+        let Some((author, _)) = self.drafts.get(key).and_then(|d| d.fix.as_ref()) else { return };
+        let Some((p, model)) = self.current(key) else { return };
+        let same = engine::same_ai(author, &self.st.settings, &self.st.keys, &self.st.models);
+        let is_same = same.as_ref().is_some_and(|s| *s == (p, model.id.clone()));
+        let other = engine::usable(&self.st.settings, &self.st.keys).into_iter().find(|o| *o != p);
+        let (text, button, to) = if is_same {
+            let to = other.map(|o| (o, engine::model_for(o, &store::Chat::default(), &self.st.settings, &self.st.models).id));
+            (format!("Atualização feita por {author}. A mesma IA vai corrigir."), "Passar para outra IA", to)
+        } else {
+            (format!("Atualização feita por {author}. Quem vai corrigir é {}.", engine::signature(p, &model)), "Usar a mesma IA", same)
+        };
+        ui.horizontal_wrapped(|ui| {
+            muted(ui, text);
+            if let Some(to) = to
+                && ui.add(Button::new(RichText::new(button).font(medium(13.0)).color(pal(ui).accent)).frame(false)).clicked()
+            {
+                acts.push(Act::Fix(key.into(), to));
+            }
+        });
+        ui.add_space(4.0);
+    }
+
     fn composer(&mut self, ui: &mut Ui, key: &str, hint: &str, acts: &mut Vec<Act>) {
         let c = pal(ui);
         let running = self.runs.contains_key(key);
+        self.notice_fix(key);
         let current = self.current(key);
         let frame = Frame::new()
             .fill(c.raised)
@@ -690,6 +728,7 @@ impl App {
                 }
                 ui.add_space(4.0);
             }
+            self.fix_line(ui, key, acts);
             // Durante o ditado quem escreve é a voz.
             let speaking = self.voice.as_ref().is_some_and(|v| v.0 == key && !matches!(v.1, Voice::Loading(..)));
             let draft = self.drafts.entry(key.into()).or_default();

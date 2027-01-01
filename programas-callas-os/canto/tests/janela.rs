@@ -627,3 +627,29 @@ fn copilot_entra_com_a_conta_e_sai() {
     assert!(h.state().st.keys.is_empty() && !folder.exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn atualizacao_colada_escolhe_quem_corrige() {
+    let (net, _) = comum::start();
+    let (mut h, _) = open("correcao", net.clone(), |st| {
+        keys(st, &net);
+        st.settings.last = Some(Pid::Gemini);
+    });
+    write(&mut h, "[Atualização da Central Callas OS 4.3.36]\nFeita por: Grok 4.7\n\nPara a IA que receber este texto: esta atualização precisa de correção.\n\nAtualizar a Central\nNão concluído");
+    h.run_steps(3);
+    h.get_by_label_contains("A mesma IA vai corrigir");
+    h.get_by_label("Escolher IA: grok-4.7");
+    photo(&mut h, "correcao-mesma-ia");
+    click(&mut h, "Passar para outra IA");
+    h.get_by_label_contains("Quem vai corrigir é");
+    assert!(h.query_by_label("Escolher IA: grok-4.7").is_none());
+    photo(&mut h, "correcao-outra-ia");
+    click(&mut h, "Usar a mesma IA");
+    click(&mut h, "Enviar mensagem");
+    settle(&mut h);
+    let st = &h.state().st;
+    let chat = st.chats.last().unwrap();
+    assert_eq!((chat.provider, chat.model.as_str()), (Some(Pid::Grok), "grok-4.7"));
+    assert_eq!(chat.messages[1].provider, Some(Pid::Grok));
+    assert_eq!(st.settings.last, Some(Pid::Gemini), "a escolha vale só para este pedido");
+}

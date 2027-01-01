@@ -82,6 +82,8 @@ pub struct Run {
 pub struct Draft {
     pub text: String,
     pub files: Vec<Attachment>,
+    /// Texto copiado do Histórico da Central: quem fez aquela atualização e quem vai corrigir.
+    pub fix: Option<(String, Option<(Pid, String)>)>,
 }
 
 pub enum Dialog {
@@ -119,6 +121,8 @@ pub enum Act {
     Send(String),
     Attach(String),
     Pick(Pid, String),
+    /// Quem corrige a atualização colada no campo desta conversa.
+    Fix(String, (Pid, String)),
     Stop(String),
     Regenerate(String),
     StartEdit(String, u64),
@@ -573,6 +577,18 @@ impl App {
             }
             Act::Send(key) => self.send(ctx, &key),
             Act::Attach(key) => self.pick_files(ctx, key),
+            Act::Fix(key, who) => {
+                if let Some(f) = self.drafts.get_mut(&key).and_then(|d| d.fix.as_mut()) {
+                    f.1 = Some(who);
+                }
+            }
+            Act::Pick(p, model) if self.composer_key().and_then(|k| self.drafts.get(&k)).is_some_and(|d| d.fix.is_some()) => {
+                // Vale só para este pedido: não muda a IA do projeto nem a das próximas conversas.
+                self.cool.clear(p);
+                if let Some(key) = self.composer_key() {
+                    self.act(ctx, Act::Fix(key, (p, model)));
+                }
+            }
             Act::Pick(p, model) if matches!(self.view, View::Project(_)) => {
                 let View::Project(id) = &self.view else { return };
                 let id = id.clone();
@@ -715,7 +731,7 @@ impl App {
                 // Com trabalho pela metade, continua dele em vez de fazer tudo outra vez.
                 if self.st.chat(&id).and_then(|c| c.messages.last()).is_some_and(|m| m.role == Role::Assistant) {
                     let draft = std::mem::take(self.drafts.entry(id.clone()).or_default());
-                    self.drafts.insert(id.clone(), Draft { text: "Continue de onde parou.".into(), files: vec![] });
+                    self.drafts.insert(id.clone(), Draft { text: "Continue de onde parou.".into(), ..Default::default() });
                     self.send(ctx, &id);
                     self.drafts.insert(id, draft);
                 } else {
@@ -893,6 +909,9 @@ impl App {
             id
         };
         let c = self.st.chat_mut(&id).unwrap();
+        if let Some((_, Some((p, model)))) = d.fix {
+            (c.provider, c.model) = (Some(p), model);
+        }
         c.messages.push(Message {
             id: c.next_id(),
             role: Role::User,

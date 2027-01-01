@@ -1,6 +1,6 @@
 # Central IA (antigo Canto): guia para continuar o programa
 
-Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.5.0**, publicada no **Callas OS 4.3.35**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
+Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.6.0**, publicada no **Callas OS 4.3.36**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
 
 ## O que é
 
@@ -18,6 +18,7 @@ Aplicativo de chat nativo para Linux com Claude, ChatGPT/Codex, Gemini, Grok e G
 - Chave de API fácil de colar, ver, copiar e trocar.
 - Acesso total ao sistema e ao repositório, ditado e atualização própria **com qualquer IA**. Recurso novo tem de funcionar em todas, inclusive no Copilot, que tem caminho próprio.
 - Parecer com o aplicativo do Claude no computador: ditado que escreve na hora, Fixados/Biblioteca/Projetos/Plugins na lateral, "X está trabalhando" com o tempo e o círculo do limite. Nada de linhas de comando soltas na conversa.
+- **Toda atualização diz qual IA a fez** (pedido dele, 1.6.0), seja feita pela Central IA ou por fora. A linha `Feita por: <IA e modelo>` do CHANGELOG aparece no Histórico da Central; **Copiar** leva essa linha, o que mudou e o registro. Colado aqui, o campo já escolhe a mesma IA e modelo (`engine::update_author`, `same_ai`), com um clique para passar a outra. A escolha vale só para aquele pedido (`Draft.fix`). `tools::briefing` manda cada IA assinar com `engine::signature`.
 - Responder a ele em português simples e curto. **Não passar comandos de terminal para ele rodar**: o agente faz o trabalho.
 
 ## Antes de mexer
@@ -154,7 +155,7 @@ Na sessão de nuvem em que a 1.1.0 foi feita, `test_extras.py` já dava 8 erros 
 
 ## Ainda não testado de verdade
 
-Passaram 37 testes em Rust, a instalação real dos 56 plugins do catálogo, a instalação pela Central em pasta temporária e o ditado no pacote final com frases geradas por computador. As IAs foram testadas só com o servidor falso. Do Copilot, o programa oficial conversou e agiu de verdade com o servidor falso no lugar da conta, e a entrada abriu a página do GitHub. No PC dele, o Grok e a chave do GitHub já funcionam de verdade. Falta confirmar:
+Passaram 39 testes em Rust, a instalação real dos 56 plugins do catálogo, a instalação pela Central em pasta temporária e o ditado no pacote final com frases geradas por computador. As IAs foram testadas só com o servidor falso. Do Copilot, o programa oficial conversou e agiu de verdade com o servidor falso no lugar da conta, e a entrada abriu a página do GitHub. No PC dele, o Grok e a chave do GitHub já funcionam de verdade. Falta confirmar:
 
 - chaves reais de Claude, OpenAI e Gemini, inclusive ações com cada uma;
 - **Copilot com uma conta real**: confirmar no navegador, a senha guardada valer depois de fechar, a lista de modelos, a cota e a resposta;

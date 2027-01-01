@@ -1,6 +1,16 @@
 # Histórico do Callas OS
 
+## 4.3.36 — 2026-12-31
+
+Feita por: Claude Opus 5.6
+
+- **Qual IA fez cada atualização**: o nome aparece nas novidades e no Histórico, também quando a atualização falha. As versões antigas sem esse registro continuam sem nome.
+- **Copiar para corrigir**: em uma atualização do Histórico, Copiar leva a versão, a IA que fez, o que mudou e o registro. Cole na Central IA e conte o que deu errado.
+- **A mesma IA corrige, ou outra**: a Central IA reconhece o texto colado e escolhe a mesma IA. Um clique passa para outra, que confere o trabalho da primeira.
+
 ## 4.3.35 — 2026-12-31
+
+Feita por: Claude Opus 5.6
 
 - **GitHub Copilot na Central IA**: em Ajustes, IAs e chaves, clique em Entrar com o GitHub e confirme no navegador. Não precisa criar chave. Na primeira vez, a Central IA baixa o programa oficial do Copilot (190 MB).
 - **Copilot também programa**: ele usa o computador, o repositório do projeto e a troca automática como as outras IAs. O círculo do limite mostra a cota do mês.
@@ -8,12 +18,16 @@
 
 ## 4.3.34 — 2026-12-31
 
+Feita por: Claude Opus 5.6
+
 - **Um repositório para cada projeto na Central IA**: escolha na lista do seu GitHub, e toda conversa daquele projeto trabalha e envia só para ele, com qualquer IA. A Central IA baixa o repositório sozinha.
 - **Menu do botão direito nos projetos**: abrir, fixar, marcar como não lido, mudar nome, mover na lista e abrir as configurações.
 - **Configurações do projeto**: nome, descrição, ícone, repositório e a IA das conversas novas.
 - **Aviso de resposta nova**: um ponto marca a conversa e o projeto com resposta que você ainda não viu.
 
 ## 4.3.33 — 2026-12-31
+
+Feita por: Claude Opus 5.6
 
 - **Ditado que escreve na hora na Central IA**: o texto vai aparecendo enquanto você fala.
 - **A IA está trabalhando**: em vez dos comandos soltos na tela, a Central IA mostra qual IA está trabalhando, o que ela faz e há quanto tempo. Clique na linha para ver os detalhes.
@@ -23,11 +37,15 @@
 
 ## 4.3.32 — 2026-12-31
 
+Feita por: Claude Opus 5.6
+
 - **O Canto agora se chama Central IA**: nome novo no aplicativo, no menu e em Programas, com um ícone novo, sem o "L". As suas conversas, chaves e ajustes continuam lá.
 - **Animação da voz no ditado**: enquanto você fala, as barras se mexem com o som do microfone.
 - **Parar ou enviar na hora**: durante o ditado, Parar deixa o texto no campo e Enviar (ou Enter) já manda a mensagem, sem segundo clique.
 
 ## 4.3.31 — 2026-12-31
+
+Feita por: Claude Opus 5.6
 
 - **Canto 1.1, a IA trabalha no computador**: Claude, ChatGPT, Gemini e Grok agora executam comandos, criam e editam arquivos e instalam programas. Ela pergunta antes de cada ação; em "Permitir sempre" o acesso fica total. Se uma chega no limite no meio do trabalho, a próxima continua do que já foi feito.
 - **GitHub no Canto**: com a sua chave em Ajustes → Computador, qualquer IA baixa, altera e envia os seus repositórios.
@@ -36,36 +54,52 @@
 
 ## 4.3.30 — 2026-12-31
 
+Feita por: Claude Opus 5.6
+
 - **Programa novo aparece na hora**: quando a Central se atualizava em segundo plano enquanto a janela abria, a lista de Programas continuava a antiga, e um programa novo, como o Canto, só aparecia depois de fechar e abrir. Agora a lista é lida de novo sozinha.
 
 ## 4.3.29 — 2026-12-31
 
+Feita por: Claude Opus 5.6
+
 - **A Central volta a atualizar**: a atualização parava com "A operação não foi concluída" e "Resposta excedeu o limite". A causa: o pacote do Canto, que chegou na versão anterior, era maior do que o atualizador aceitava baixar.
 
 ## 4.3.28 — 2026-12-31
+
+Feita por: Claude Opus 5.6
 
 - **Canto, todas as IAs num chat só**: novo programa opcional com Claude, ChatGPT/Codex, Gemini e Grok, projetos, histórico e tema escuro. Quando uma IA chega no limite, a próxima continua a mesma conversa. Usa as suas chaves de API.
 - **Nativo para Linux, em Rust**: não abre navegador. A Central instala, atualiza e remove em Programas, sem senha.
 
 ## 4.3.27 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Escolha a IA do Ultron no topo**: clique em **Usando** e escolha qual inteligência da nuvem responde, ou peça para ele trocar. A IA do computador continua ligada e aprendendo, e só sai da placa em jogo pesado.
 - **Ver e copiar as chaves**: em Inteligências, o olho mostra a chave guardada e **Copiar** copia.
 
 ## 4.3.26 — 2026-12-31
 
+Feita por: Claude Opus 5.6
+
 - **Grok no Ultron**: a IA da xAI entrou em Inteligências, com o campo para a chave. Ela é paga e só responde com crédito na conta. Para usar primeiro, diga "usa o Grok".
 
 ## 4.3.25 — 2026-12-31
+
+Feita por: Claude Opus 5.6
 
 - **Ultron se apresenta como você mandou**: com os amigos, nas mensagens e na call, ele diz o nome que você escolheu e que é seu assistente de IA, sem precisar repetir.
 - **Ordens que valem sempre**: diga "a partir de agora..." e o Ultron guarda e cumpre, mesmo depois de reiniciar o PC. Peça para listar ou apagar quando quiser.
 
 ## 4.3.24 — 2026-12-31
 
+Feita por: Claude Opus 5.6
+
 - **Ultron no automático no Discord**: diga "fica no automático" em uma conversa privada e ele responde sozinho, na resenha, tudo o que a pessoa mandar, sem pedir confirmação. Para desligar, diga "para o automático".
 
 ## 4.3.23 — 2026-12-31
+
+Feita por: Claude Opus 5.6
 
 - **Uma pergunta e um sim**: o Ultron escreve no Discord, pergunta uma vez, e o seu "pode" aperta Enter na hora, sem esperar a inteligência responder.
 - **Sem repetir**: mensagem já enviada não é escrita nem perguntada de novo, e se o Enter falhar ele clica no campo e tenta outra vez.
@@ -74,17 +108,23 @@
 
 ## 4.3.22 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Ultron lembra das conversas**: fica guardado no computador e continua lá depois de reiniciar o Ultron ou o PC; é só perguntar.
 - **Espaço com limite**: as conversas ocupam no máximo 30 MB; quando enche, as mais antigas saem.
 - **Rascunho e "aperta enter"**: ele lembra o que escreveu no Discord depois de reiniciar, e "aperta enter" vale para enviar.
 
 ## 4.3.21 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Ultron envia quando você manda**: ele entende "tu pode", "manda ver", "dá enter" e "envia essa mensagem", e não perde mais a mensagem que está esperando o seu sim.
 - **Ultron não volta à lista do Discord à toa**: com a conversa já aberta, ele escreve ali mesmo.
 - **Ultron completa o texto ainda não enviado**: pedir para mudar o que está no campo não abre mais uma mensagem antiga.
 
 ## 4.3.20 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Ultron volta a escrever no Discord**: quando a inteligência põe o texto no lugar errado, ele é aceito do mesmo jeito, e só abrir a conversa agora diz que nada foi escrito.
 - **Ultron não diz que enviou sem enviar**: a frase é trocada pela verdade, e a leitura do campo de mensagem insiste até conseguir.
@@ -94,9 +134,13 @@
 
 ## 4.3.19 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **"Pode enviar" envia**: o Ultron entende o seu sim do jeito que você fala, sem escrever a mensagem de novo e perguntar outra vez.
 
 ## 4.3.18 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Reescrever antes de enviar**: o Ultron troca o rascunho em vez de juntar o texto novo ao antigo, e também o apaga.
 - **Editar e apagar**: no privado e nos canais, ele muda ou apaga a sua última mensagem, depois do seu sim.
@@ -106,20 +150,28 @@
 
 ## 4.3.17 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Ultron na Central inteira**: ele abre qualquer área pelo nome, vê o que está na tela, usa botões, chaves e listas, e conta a última atualização.
 - **Antes de mexer no que não volta**: desinstalar, limpar, kernel, driver e discos só com o seu sim.
 
 ## 4.3.16 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Resposta no privado**: o Ultron lê a conversa privada quando você pede, e depois de enviar avisa o que a pessoa respondeu.
 - **Sempre com o seu sim**: ele só envia quando você confirma, e nada do que o amigo escreve vira ordem.
 
 ## 4.3.15 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Mensagem no privado**: o Ultron acha a pessoa pelo nome de usuário ou pelo apelido, e confirma os dois antes de enviar.
 - **Nomes com "da", "do" ou "de"**: agora são encontrados.
 
 ## 4.3.14 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Uma voz só na call**: o que o Ultron fala na call é a mesma fala que você ouve, sem confirmação por cima; na conversa da call, as respostas a você também vão para lá.
 - **Discord sem aviso de saída nova**: a voz dele entra junto do seu microfone sem criar aparelho de som.
@@ -127,20 +179,28 @@
 
 ## 4.3.13 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Servidor e call na mesma frase**: "no servidor tal, entra na call tal" faz as duas coisas de uma vez.
 - **O Ultron volta ao híbrido**: reclamar de demora não troca mais de IA.
 - **Lições só do que deu certo**: enrolação, falha ou reclamação não ensinam mais a IA do computador, e as lições duvidosas saem (com cópia guardada).
 
 ## 4.3.12 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Calls do Discord no Ultron**: ele lista as calls e os chats do servidor, pergunta qual quando você não diz, e entende "conecte", "acessa" e "navega".
 - **Sem promessa vazia**: para o Discord ele usa a ferramenta própria e não pode dizer que entrou sem ter tentado.
 
 ## 4.3.11 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **O Ultron sem tomar o seu mouse**: no Discord ele aciona o servidor, o chat e a call sem mexer no ponteiro; quando precisa do mouse, devolve o ponteiro ao lugar.
 
 ## 4.3.10 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Ultron no Discord com o mouse**: ele clica no servidor, no chat e na call pelo nome, rolando a lista, sem usar a busca do Discord.
 - **Sem mensagem sem querer**: nada é digitado para navegar, e uma mensagem só vai depois do seu sim.
@@ -148,16 +208,22 @@
 
 ## 4.3.9 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **O Ultron anda pelo Discord**: peça pelo nome para ir a um servidor, abrir um chat, entrar ou sair de uma call, listar os servidores ou escrever uma mensagem, que ele só envia depois do seu sim.
 - **Outros programas**: ele passa a preferir os atalhos de teclado antes de tentar clicar.
 
 ## 4.3.8 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Configurações do Ultron em uma tela**: a engrenagem abre uma tela própria, com tudo à vista, no lugar do menu.
 - **Híbrido, só a nuvem ou só o computador**: a escolha aparece nas configurações. No híbrido quem responde é a nuvem.
 - **A IA do computador aprende com a nuvem**: guarda como cada pedido foi resolvido e treina na área de trabalho, parando com jogo pesado.
 
 ## 4.3.7 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **IA do computador mais esperta no Ultron**: passa a ser a Qwen 3.5 de 9 bilhões, baixada sozinha (6,6 GB); o que não couber na placa de vídeo usa a memória e o processador.
 - **O Ultron volta ao modo automático**: quem estava só com a IA do computador volta a usar a nuvem primeiro, e pode escolher de novo.
@@ -167,20 +233,28 @@
 
 ## 4.3.6 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Botão do microfone do Ultron**: ele voltou, dentro do campo de escrever.
 - **Vozes copiadas do Ultron**: copiar de novo não apaga mais a gravação anterior, a sua voz fica na pasta com o seu nome e há um atalho para abrir a pasta das vozes.
 
 ## 4.3.5 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Ultron escuta o nome de mais longe**: o microfone dele ficou mais sensível, sem mexer no seu nos outros programas. Dá para ajustar em Sensibilidade do microfone.
 - **Configurações numa engrenagem**: microfone, voz, chaves e as outras opções foram para o topo da janela, e o átomo fica no meio.
 
 ## 4.3.4 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Voz copiada mais rápida no Ultron**: a conversa ao vivo continua ligada com ela, e ela fala no ritmo de conversa. Diga Fala mais rápido ou Fala mais devagar para ajustar.
 - **Áudio em arquivo**: peça um áudio de tantos segundos com uma voz e ele salva em Downloads ou na pasta que você disser.
 
 ## 4.3.3 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Ultron volta a enxergar a tela, só no seu computador**: a foto vai apenas para a IA local, que baixa mais uns 670 MB na primeira vez. Com jogo pesado aberto ele não olha a tela.
 - **YouTube pelo nome**: peça uma música ou um vídeo e ele abre tocando.
@@ -188,41 +262,59 @@
 
 ## 4.3.2 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Ultron aprende com você**: depois da conversa ele anota gostos, apelidos e correções suas, no computador, e todas as inteligências usam. Pergunte O que você sabe de mim, peça Esquece isso, ou diga Para de anotar.
 
 ## 4.3.1 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Ultron usa mouse e teclado**: peça para clicar, escrever, apertar uma tecla ou rolar a página, um passo por vez. Para enviar, comprar ou apagar ele pede um sim, e senha é você que digita.
 
 ## 4.3.0 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Ultron começa a falar mais cedo**: na conversa ao vivo ele fala o começo da resposta sem esperar a frase inteira. Uma IA da nuvem que demora para começar passa a vez para a próxima.
 
 ## 4.2.49 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Ultron ouve até você dispensar**: não precisa repetir o nome no meio da conversa. Para dispensar, diga por exemplo Valeu, Ultron, Tá dispensado ou Pode descansar, e ele volta para a bandeja.
 - **Reiniciar o Ultron**: peça Se reinicia e ele fecha e abre sozinho. O computador só reinicia se você falar no computador.
 
 ## 4.2.48 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Barra de download redesenhada**: a porcentagem fica grande no canto de cima, na linha de "Baixando a atualização". A velocidade em MB/s e o que já baixou ficam em cima da barra, à direita. A barra tem um brilho que corre e, embaixo dela, o gráfico da rede em movimento.
 - **Passos em português**: a atualização diz o que está fazendo, como "Aplicando a aparência".
 
 ## 4.2.47 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Copiar voz no Ultron**: copiar a sua voz, a de um áudio ou a de alguém na call voltou a funcionar. A causa: com o sistema em português, a peça que lê o áudio travava numa mensagem interna com acento.
 
 ## 4.2.46 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Ultron troca de IA calado**: quando uma chega no limite, ele segue a conversa com outra, sem falar nem escrever aviso. Se a escolhida estiver no limite, a conversa ao vivo do Gemini volta a atender.
 - **IA em uso à vista**: no topo da janela dele aparece qual está respondendo, como Usando: Google Gemini.
 
 ## 4.2.45 — 2026-12-31
 
+Feita por: Claude Opus 5.6
+
 - **A Central não fecha por causa de outro programa**: quando a novidade é só do Ultron ou do Callas Periféricos, a Central baixa, instala e reinicia só o programa, se ele estiver aberto; fechado, ele recebe a versão nova e continua fechado. Ela só reabre quando a mudança é nela.
 - **Ultron atualizado junto**: não precisa mais fechar e abrir para pegar a versão nova. Se ele estiver falando, na call, mudando a sua voz ou programando, nada é interrompido: ele se atualiza pelo botão **Atualizar e reabrir** ou quando for aberto de novo.
 
 ## 4.2.44 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Ultron mexe só no som que você pedir**: pedir a voz dele em outra saída muda só a voz dele. Pedir para trocar o áudio sem dizer de qual programa faz ele perguntar. O som do computador inteiro só muda se você pedir todo o som.
 - **Ultron na call sem mexer no seu Discord**: o Discord continua no seu microfone e no seu fone, e a voz dele entra junto. A causa: ele trocava o microfone do Discord por outro e nem sempre devolvia.
@@ -230,14 +322,20 @@
 
 ## 4.2.43 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Uma voz só no Ultron**: ele fala sempre com a mesma voz, na conversa ao vivo e com qualquer inteligência, sem sotaque de Portugal. No menu de voz há duas opções, masculina e feminina, e você também pode pedir falando.
 - **Conversa ao vivo um pouco mais lenta**: o Gemini continua ouvindo e pensando, mas quem fala é a voz do Ultron, frase por frase.
 
 ## 4.2.42 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Mais IAs no Ultron**: o botão Adicionar mais IAs mostra o lugar da chave do OpenCode, Mistral, Cerebras e Cohere. A que tiver chave fica sempre à vista. No OpenCode, só os modelos pagos funcionam fora dele.
 
 ## 4.2.41 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Ultron com cara nova**: moldura própria, cantos arredondados, botões de minimizar, maximizar e fechar dele, e a esfera grande no meio.
 - **Ultron para de cortar a própria fala**: na caixa de som, o microfone fica fechado enquanto ele fala. A causa provável: ele ouvia a própria voz e achava que era você interrompendo. No fone continua dando para interromper.
@@ -247,14 +345,20 @@
 
 ## 4.2.40 — 2026-12-31
 
+Feita por: Claude Sonnet 5.6
+
 - **Rolar o Discord pelo celular**: o Discord ignorava a rolagem que vinha do celular. A Central agora usa uma roda de mouse virtual, que ele aceita, nos servidores, nos canais, na conversa e nos membros. Não precisa atualizar o aplicativo. Se o celular estiver conectado durante a atualização, saia da tela do computador e entre de novo.
 
 ## 4.2.39 — 2026-12-31
+
+Feita por: Claude Sonnet 5.6
 
 - **Rolar cada coluna do Discord pelo celular**: com o botão Rolar ligado, a página anda onde o seu dedo está. Deslize em cima dos canais, da conversa ou dos membros, e cada parte rola separada. Vale também para outros programas com várias colunas.
 - **Atualize o aplicativo Callas OS no celular** para usar. A mesma atualização vale para controlar o PC com Windows. O mouse com um dedo e a rolagem com dois dedos continuam iguais.
 
 ## 4.2.38 — 2026-12-30
+
+Feita por: Claude Sonnet 5.6 e Claude Opus 5.6
 
 - **Atualização automática não trava mais**: se o computador desligar no meio de uma atualização, a Central termina sozinha na próxima vez. A causa: a atualização pela metade bloqueava a automática até alguém terminar na mão.
 - **Atualizar e Automático no alto do Histórico**: em Central, os dois ficam acima do quadro. Ligar o Automático já vale no clique e começa a versão que estiver esperando.
@@ -262,70 +366,102 @@
 
 ## 4.2.37 — 2026-12-30
 
+Feita por: Claude Sonnet 5.6
+
 - **Registro da bateria do mouse**: o Callas Periféricos passa a anotar o que o Attack Shark X6 informa, com e sem o cabo, para acompanhar por dias. Na página do mouse, em Luz e energia, dá para abrir o arquivo e ligar **Perguntar ao mouse de hora em hora** (vem desligado).
 
 ## 4.2.36 — 2026-12-30
+
+Feita por: Claude Sonnet 5.6 e Claude Opus 5.6
 
 - **Até 3 computadores no Callas OS do celular**: cada um no seu quadro, com o botão verde quando está ligado e vermelho quando está desligado. Toque no quadro para controlar só aquele; nos três pontinhos, renomeie ou remova. O computador que já estava pareado continua lá.
 - **Tela inicial do aplicativo mais simples**: saíram Reiniciar e Suspender.
 
 ## 4.2.35 — 2026-12-30
 
+Feita por: Claude Opus 5.6
+
 - **Atualização do Callas OS no celular não fica mais presa** (aplicativo 2.2): se o Android demorar, o botão volta e dá para tentar de outro jeito.
 
 ## 4.2.34 — 2026-12-30
+
+Feita por: Claude Opus 5.6
 
 - **Callas OS no celular abre sem espera** (aplicativo 2.1): o botão de ver a tela, ou de ligar, já vale assim que ele abre.
 - **Conexão mais rápida**: o celular lembra onde o PC está, e a imagem não espera mais o mouse e o teclado.
 
 ## 4.2.33 — 2026-12-30
 
+Feita por: Claude Opus 5.6
+
 - **Janelas pelo celular**: o aviso de que a janela não veio não aparece mais quando ela veio.
 
 ## 4.2.32 — 2026-12-30
+
+Feita por: Claude Opus 5.6
 
 - **Atualização do aplicativo do celular**: aplicativo Callas OS 2.0. Ela continua com o aplicativo minimizado, mostra o andamento nas notificações e avisa quando termina ou quando falta confirmar. O arquivo ficou com quase metade do tamanho na maioria dos celulares.
 
 ## 4.2.31 — 2026-12-30
 
+Feita por: Claude Opus 5.6
+
 - **Janelas com ícone e miniatura no celular**: aplicativo Callas OS 1.9. A lista de janelas virou quadros com a foto da janela, o ícone e o nome do programa, separados por monitor.
 
 ## 4.2.30 — 2026-12-30
+
+Feita por: Claude Opus 5.6
 
 - **Janelas pelo celular**: aplicativo Callas OS 1.8. Um botão embaixo dos monitores mostra tudo que está aberto no PC, e a janela escolhida vem para o monitor que você está vendo.
 - **Atualização do aplicativo em um toque**: nada baixa sozinho. Tocar em Atualizar baixa e já instala.
 
 ## 4.2.29 — 2026-12-30
 
+Feita por: Claude Opus 5.6
+
 - **Tela ao desligar e reiniciar**: a tela do dragão espera a área de trabalho soltar o vídeo antes de aparecer e fica uns 4 segundos na tela. Antes as duas disputavam a placa de vídeo e só dava para ver piscadas.
 - **Menos piscada no login**: a tela de login usa a mesma resolução e os mesmos Hz que você deixou na área de trabalho, então o monitor não troca de modo quando você entra.
 
 ## 4.2.28 — 2026-12-30
 
+Feita por: Claude Opus 5.6
+
 - **Placa-mãe no NekoFetch**: o terminal mostra o nome da sua placa-mãe em cima do processador, na atualização e na instalação limpa.
 
 ## 4.2.27 — 2026-12-30
+
+Feita por: Claude Opus 5.6
 
 - **Ligar o PC de qualquer Wi-Fi**: aplicativo Callas OS 1.7. Se o Wi-Fi da rua usar os mesmos números do da sua casa, o aplicativo chama também a Alexa.
 
 ## 4.2.26 — 2026-12-30
 
+Feita por: Claude Opus 5.6
+
 - **Aviso ao lado do botão**: em Celular, o Salvo e os outros avisos aparecem perto do que você clicou, e a página não pula mais.
 
 ## 4.2.25 — 2026-12-30
 
+Feita por: Claude Opus 5.6
+
 - **Colar o endereço da Voice Monkey ficou mais fácil**: em Celular, o campo da Alexa aceita também o comando que começa com curl, do jeito que o site mostra. A Central tira dele só o que precisa.
 
 ## 4.2.24 — 2026-12-30
+
+Feita por: Claude Opus 5.6
 
 - **Rolar pelo celular na janela em uso**: a rolagem funciona mesmo com o ponteiro na barra do topo do navegador ou fora da janela. Com duas áreas lado a lado, vale a coluna em que o ponteiro está ou a do último clique. Não precisa atualizar o aplicativo.
 - **Rolagem na Central**: girar a roda do mouse em cima do título ou dos botões também move a página aberta.
 
 ## 4.2.23 — 2026-12-30
 
+Feita por: Claude Opus 5.6
+
 - **Ligar o PC da rua com a Voice Monkey**: a skill indicada antes não apareceu na busca da Alexa no Brasil. Em Celular, os passos agora usam a Voice Monkey, que é grátis, com botões para cada página. A Central também avisa se o endereço colado for o errado e deixa ele escondido na tela.
 
 ## 4.2.22 — 2026-12-30
+
+Feita por: Claude Opus 5.6
 
 - **Botões para os sites da Alexa**: em Celular, cada passo que usa um site agora tem um botão que abre a página no navegador. O do RemoteRelay já copia o endereço MAC, é só colar.
 

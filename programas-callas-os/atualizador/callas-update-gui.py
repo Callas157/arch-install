@@ -1732,11 +1732,12 @@ def write_log(text, category='Aplicativos'):
     return done.returncode == 0
 
 
-def operation_record(title, code, summary, *, cancelled=False, before=''):
+def operation_record(title, code, summary, *, cancelled=False, before='', target='', author=''):
     """The first lines of a record, which the history reads."""
     result = 'cancelada' if cancelled else 'concluída' if code == 0 else f'não concluída (código {code})'
     return (f"{version_label()}\nOperação: {title}\nResultado: {result}\nResumo: {' '.join(summary.split())}\n"
-            + (f'Versão anterior: {before}\n' if before else '') + '\n')
+            + (f'Versão anterior: {before}\n' if before else '') + (f'Versão nova: {target}\n' if target else '')
+            + (f'Feita por: {author}\n' if author else '') + '\n')
 
 
 GLASS_ACTION = 'dolphin-glass'  # What Aparência downloads for a theme, followed in that page.
@@ -5848,15 +5849,18 @@ def release_notes(path=None):
 
 
 def read_notes(text):
-    notes, current = {}, None
+    notes, current, origin = {}, None, {}
     for line in text.splitlines():
         heading = re.match(r'## (\d+\.\d+\.\d+)(?: — (\d{4})-(\d\d)-(\d\d))?', line)
         if heading:
             current = notes.setdefault(heading[1], ('/'.join(filter(None, heading.group(4, 3, 2))), []))[1]
+            origin = {'version': heading[1], 'author': ''}
         elif line.startswith('## '):
             current = None
+        elif line.startswith('Feita por: '):  # Which AI made this version; it comes before the changes.
+            origin['author'] = line.split(': ', 1)[1].strip()
         elif line.startswith('- ') and current is not None:
-            current.append(split_note(line[2:]))
+            current.append({**split_note(line[2:]), **origin})
     return notes
 
 
@@ -5873,6 +5877,20 @@ def split_note(line):
     distro_only = bool(re.search(r'\binstalador\b|instalação limpa|\binstalação não usa|comando de instalação|Callas OS Update|Preparar para Fortnite|\bGRUB\b|imagem de boot',
                                  title + ' ' + first, re.IGNORECASE)) and 'outras distribuições' not in whole
     return {'title': re.sub(r'`', '', title), 'text': '' if cause else first, 'whole': whole, 'distro_only': distro_only}
+
+
+def authors(notes):
+    """Who made these changes, without repeating a name."""
+    return ' e '.join(dict.fromkeys(name for note in notes for name in note.get('author', '').split(' e ') if name))
+
+
+def update_origin(record):
+    """(version, who made it) of an update of the Central, also of one that failed; None for anything else."""
+    if record['title'] not in ('Atualizar a Central', 'Atualizar Callas OS'): return None
+    going = re.search(r'\| destino: v(\d+\.\d+\.\d+)', record['text'])
+    version = version_after(record['text']) or record.get('target') or (going[1] if going else '')
+    if not version: return None
+    return version, authors(release_notes().get(version, ('', ()))[1]) or record.get('author', '')
 
 
 def explain_update(record, folder):
@@ -5909,7 +5927,7 @@ def version_sections(notes, chosen):
         # The main changes first; the others appear with Mostrar tudo.
         main = sorted((note for note in here if note['text']), key=lambda note: not note['title'])[:4 if len(groups) == 1 else 3]
         for note in changes: note['extra'] = note not in main
-        sections.append({'heading': f'Versão {name}', 'date': date, 'items': here,
+        sections.append({'heading': f'Versão {name}', 'date': date, 'items': here, 'author': authors(changes),
                          'tag': 'Novidades' if versions[-1].endswith('.0') else 'Correções' if name == versions[0] else 'Melhorias',
                          'aside': there, 'aside_title': '' if not there else 'Só no sistema Callas OS, sem efeito neste computador' if here else
                          'Esta versão mexeu só no sistema Callas OS.'})
@@ -6126,7 +6144,7 @@ def read_record(path):
     with path.open('rb') as stream:
         text = stream.read(2 * 1024**2).decode('utf-8', errors='replace')
     head, body = [], text
-    while body.startswith(('Encerrado em: ', 'Versão instalada ', 'Callas OS | ', 'Central Callas OS ', 'Operação: ', 'Resultado: ', 'Resumo: ', 'Versão anterior: ', 'Histórico: ')):
+    while body.startswith(('Encerrado em: ', 'Versão instalada ', 'Callas OS | ', 'Central Callas OS ', 'Operação: ', 'Resultado: ', 'Resumo: ', 'Versão anterior: ', 'Versão nova: ', 'Feita por: ', 'Histórico: ')):
         line, _, body = body.partition('\n')
         head.append(line)
     fields = dict(line.split(': ', 1) for line in head if ': ' in line)
@@ -6158,6 +6176,7 @@ def read_record(path):
     moment = time.localtime(saved)
     return {'sorted': 'Histórico' in fields, 'title': title or FOLDER_NAMES.get(path.parent.name, path.parent.name), 'state': state, 'summary': summary, 'text': body.strip(),
             'saved': saved, 'previous': fields.get('Versão anterior', ''),
+            'target': fields.get('Versão nova', ''), 'author': fields.get('Feita por', ''),
             'when': ('Hoje' if moment[:3] == time.localtime()[:3] else time.strftime('%d/%m' if moment[0] == time.localtime()[0] else '%d/%m/%Y', moment))
             + time.strftime(' às %H:%M', moment)}
 
@@ -6333,6 +6352,7 @@ class NoteSection(QFrame):
         head.addStretch()
         if section.get('date'): head.addWidget(QLabel(section['date'], objectName='noteText'))
         layout.addLayout(head)
+        if section.get('author'): layout.addWidget(self.label(f"Feita por {section['author']}", 'noteText'))
         if section.get('facts'):
             grid = QGridLayout(); grid.setHorizontalSpacing(24); grid.setVerticalSpacing(9); grid.setColumnStretch(1, 1)
             for row, (name, value) in enumerate(section['facts']):
@@ -6369,6 +6389,15 @@ class NoteSection(QFrame):
         for aside in self.asides: aside.setVisible(visible)
 
 
+def repair_request(version, author):
+    """The start of what Copiar takes from an update. Central IA reads the first two lines (canto/src/engine.rs)."""
+    return [f'[Atualização da Central Callas OS {version}]', f"Feita por: {author or 'não informado'}", '',
+            'Para a IA que receber este texto: esta atualização precisa de correção. O código está em '
+            'https://github.com/Callas157/arch-install. Veja o que esta versão mudou, ache a causa no código e no texto técnico '
+            'abaixo e corrija, inclusive o que a IA anterior fez ou recomendou errado. Se a falha não aparecer aqui e a pessoa não '
+            'disser qual foi, pergunte antes de mexer.']
+
+
 class OperationView(QWidget):
     """One operation: result first, what changed next and the complete text only when asked."""
     SHOWN = 6  # Versions of one update on screen before asking for more.
@@ -6399,7 +6428,7 @@ class OperationView(QWidget):
         self.headline = QLabel('', objectName='noteLead')
         self.headline.setTextFormat(Qt.PlainText); self.headline.setWordWrap(True); self.headline.hide()
         layout.addWidget(self.headline)
-        self.sections, self.explained = [], []
+        self.sections, self.explained, self.origin = [], [], None
         self.reading = QLabel('', objectName='reading')
         self.reading.setTextFormat(Qt.RichText)
         self.reading.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -6496,7 +6525,7 @@ class OperationView(QWidget):
         self.more_button.setVisible(not visible and self.has_more())
 
     def refresh(self, failed=False):
-        text = self.details.toPlainText()
+        text, self.origin = self.details.toPlainText(), None
         self.show_sections('', [])
         self.reading.setText(readable(text, failed)); self.reading.show()
         for button in (self.details_button, self.copy_button):
@@ -6506,7 +6535,11 @@ class OperationView(QWidget):
         """The finished operation in simple words; what the program printed stays one click away."""
         self.refresh(record['state'] == 'failed')
         headline, sections = explain(record, folder)
-        self.show_sections(headline, [*sections, *explain_checks(record.get('checks', ()))])
+        self.origin = update_origin(record)
+        # An update that worked already says it beside its changes.
+        who = [('Versão', self.origin[0]), ('Feita por', self.origin[1])] if self.origin and self.origin[1] and record['state'] == 'failed' else []
+        self.show_sections(headline, [*sections, *([{'heading': 'A atualização', 'facts': who, 'items': []}] if who else []),
+                                      *explain_checks(record.get('checks', ()))])
         self.reading.setVisible(not sections)
         self.reading_area.verticalScrollBar().setValue(0)
 
@@ -6533,11 +6566,12 @@ class OperationView(QWidget):
     def complete_text(self):
         """What Copiar takes: the explanation and, below it, everything the program printed."""
         lines = [self.stage.text(), self.status.text()]
+        if self.origin: lines = [*repair_request(*self.origin), '', *lines]
         if self.headline.text() not in ('', self.status.text()): lines.append(self.headline.text())
         for section in self.explained:
-            lines += ['', section['heading']]
+            lines += ['', section['heading'] + (f" (feita por {section['author']})" if section.get('author') else '')]
             lines += [f'• {name}: {value}' for name, value in section.get('facts', ())]
-            lines += ['• ' + ': '.join(filter(None, (note['title'], note['whole'])))
+            lines += ['• ' + (f"[{note['version']}] " if note.get('version') else '') + ': '.join(filter(None, (note['title'], note['whole'])))
                       for note in (*section['items'], *section.get('aside', ()))]
         return '\n'.join([*lines, '', 'Texto técnico', self.details.toPlainText().strip()]).strip()
 
@@ -9043,7 +9077,7 @@ class Window(QWidget):
         self.live_title = ''
         self.live_state = None
         self.live_time = (0, 0)
-        self.version_before = ''
+        self.version_before = self.version_target = ''
         self.history_folder = None
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 16, 24, 16)
@@ -9397,11 +9431,16 @@ class Window(QWidget):
         self.record.explain({**record, 'checks': self.checks.get(Path(path), ())}, self.history_folder)
         self.operation_views.setCurrentWidget(self.record)
 
+    def target_author(self):
+        """Who made the version being installed, from the list read on GitHub."""
+        return authors(note for section in self.news.get(self.version_target, ()) for note in (*section['items'], *section['aside'])
+                       if note.get('version') == self.version_target)
+
     def explain_live(self):
         if self.history_folder is None: self.history_folder = logs_folder()
         self.live.explain({'title': self.live_title, 'state': self.live_state, 'summary': self.status.text(),
                            'text': self.details.toPlainText().strip(), 'saved': self.live_time[0] or time.time(),
-                           'previous': self.version_before, 'checks': self.live_checks}, self.history_folder)
+                           'previous': self.version_before, 'target': self.version_target, 'author': self.target_author(), 'checks': self.live_checks}, self.history_folder)
 
     def sync_tile(self, state, message, percent=None):
         tile = self.tile_of(self.action)
@@ -9988,6 +10027,9 @@ class Window(QWidget):
         self.live_state, self.live_time = 'running', (time.time(), 0)
         self.history_kind = self.live_kind()  # Started with the history open, the filter goes along.
         self.version_before = ''.join(re.findall(r'^Central Callas OS (\d+\.\d+\.\d+)', version_label())) if action in ('central', 'callas') else ''
+        self.version_target = (self.published or '') if self.version_before else ''
+        # Known now, so an update that fails also says who made it.
+        if self.version_target and self.version_target not in self.news: self.read_news(self.version_target)
         self.live.show_complete(False); self.live.choice.hide()
         self.removing, self.unused = remove, ()
         self.details.clear(); self.pending = ''; self.decoder.reset()
@@ -10265,7 +10307,8 @@ class Window(QWidget):
         self.live_state = 'cancelled' if self.cancelling else 'done' if code == 0 else 'failed'
         self.fit_navigation()
         if PORTABLE or self.action == 'central':
-            header = operation_record(self.live_title, code, self.status.text(), cancelled=self.cancelling, before=self.version_before)
+            header = operation_record(self.live_title, code, self.status.text(), cancelled=self.cancelling, before=self.version_before,
+                                      target=self.version_target, author=self.target_author())
             if not write_log(header + self.details.toPlainText(), category):
                 self.status.setText(self.status.text() + ' Não foi possível salvar o log em Documentos.')
         self.live_time = (self.live_time[0], time.time())
@@ -10436,7 +10479,7 @@ def central_request(window, data):
             notes = read_notes(installed_program().with_name('CHANGELOG.md').read_text(encoding='utf-8'))
         except OSError:
             notes = {}
-        rows = [{'versao': number, 'data': date, 'mudancas': [f"{item['title']}: {item['text']}" for item in items][:8]}
+        rows = [{'versao': number, 'data': date, 'feita_por': authors(items), 'mudancas': [f"{item['title']}: {item['text']}" for item in items][:8]}
                 for number, (date, items) in list(notes.items())[:int(data.get('quantas') or 3)]]
         return {'instalada': installed_version(), 'versoes': rows}
     if action in ('abrir', 'acionar') and (window.isMinimized() or not window.isVisible()):

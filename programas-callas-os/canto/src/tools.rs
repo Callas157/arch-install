@@ -332,7 +332,7 @@ pub fn project_folder(data: &Path, p: Option<&Project>) -> PathBuf {
 }
 
 /// O que a IA precisa saber para trabalhar neste computador.
-pub fn briefing(folder: &Path, full: bool, github: Option<&GitHub>, repo: &str) -> String {
+pub fn briefing(folder: &Path, full: bool, github: Option<&GitHub>, repo: &str, signature: &str) -> String {
     let os = fs::read_to_string("/etc/os-release").unwrap_or_default();
     let os = os.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("Linux").trim_matches('"');
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
@@ -374,5 +374,15 @@ pub fn briefing(folder: &Path, full: bool, github: Option<&GitHub>, repo: &str) 
         env!("CARGO_PKG_VERSION"),
         update::REPO
     );
+    if repo.is_empty() || update::REPO.ends_with(&format!("/{repo}")) {
+        t += &format!(
+            "\n- Toda atualização da Central Callas OS ou da Central IA diz qual IA a fez, e a pessoa vê isso no Histórico. Nesta resposta você é {signature}: ao publicar \
+             uma versão em {}, escreva `Feita por: {signature}` no CHANGELOG.md, logo abaixo do título da versão e antes dos itens, e cite o mesmo nome no commit. \
+             Se outra IA fez parte desta mesma versão, escreva as duas, separadas por ` e `, e você por último.\n\
+             - Um texto que começa com [Atualização da Central Callas OS ...] foi copiado do Histórico porque aquela versão tem um problema. Veja com git o que ela mudou, \
+             confira o trabalho da IA anterior em vez de confiar nele, corrija a causa e publique a correção como versão nova. Se não der para saber qual é a falha, pergunte.",
+            update::REPO
+        );
+    }
     t
 }

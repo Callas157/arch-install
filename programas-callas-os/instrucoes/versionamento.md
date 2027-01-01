@@ -26,7 +26,7 @@ Uma entrega pode conter vários commits. Verifique primeiro se ela já recebeu u
 | A seguinte à de final `.49` | `4.0.49 → 4.1.0` | `4.1` |
 | A seguinte à de final `.9.49` | `4.9.49 → 5.0.0` | `5.0` |
 
-Com a `main` atualizada, execute `python3 programas-callas-os/instrucoes/proxima-versao.py`: ele mostra o título pronto para o CHANGELOG, com o número e a data de Brasília. Ponha o mesmo número em VERSION. Se outra entrega entrar na `main` antes da sua, execute de novo.
+Com a `main` atualizada, execute `python3 programas-callas-os/instrucoes/proxima-versao.py`: ele mostra o título pronto para o CHANGELOG, com o número e a data de Brasília. Ponha o mesmo número em VERSION. Logo abaixo do título, antes dos itens, escreva **`Feita por: <IA e modelo>`** (exemplo: `Feita por: Claude Opus 5.6`; de mais de uma, separe com ` e `, a última por último): é pedido do usuário para toda atualização, feita pela Central IA ou não. A Central mostra esse nome no Histórico, e Copiar leva o nome para a Central IA escolher quem corrige. `test_central_navigation.py` falha sem a linha. Se outra entrega entrar na `main` antes da sua, execute de novo.
 
 Considere o conjunto da entrega, não o número de arquivos, commits ou pacotes. Atualizar pacotes comuns do Arch, kernel ou aplicativos não aumenta a versão do Callas OS. Melhorias exclusivas do cliente Codex opcional, seu pacote e a referência/SHA-256 do download na Central seguem a versão própria do cliente e não incrementam a versão do sistema, conforme a regra específica em AGENTS.md.
 
