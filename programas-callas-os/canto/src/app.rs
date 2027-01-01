@@ -162,6 +162,10 @@ pub enum Act {
     /// Busca a lista de repositórios do GitHub.
     Repos,
     SetRepo(String, String),
+    /// Abre a conversa na própria tela do projeto.
+    OpenThread(String),
+    /// Volta ao começo do projeto, para uma conversa nova.
+    NewThread,
     Move(String, Option<String>),
     SaveKey(Pid),
     /// Entra na conta do Copilot pelo navegador, ou desiste.
@@ -222,6 +226,10 @@ pub struct App {
     pub repos: Option<Result<Vec<Repo>, String>>,
     pub listing: bool,
     pub repo_search: String,
+    /// Conversa aberta na tela do projeto. A pessoa não sai dela para ler.
+    pub project_chat: Option<String>,
+    /// 0 = Threads, 1 = Contexto.
+    pub rail: u8,
     pub updating: bool,
     /// IA mostrada em Plugins, o link colado e o que está baixando.
     pub plugin_pid: Pid,
@@ -288,6 +296,8 @@ impl App {
             repos: None,
             listing: false,
             repo_search: String::new(),
+            project_chat: None,
+            rail: 0,
             updating: false,
             plugin_pid: Pid::Claude,
             plugin_link: String::new(),
@@ -603,7 +613,7 @@ impl App {
         if run.text.trim().is_empty() && note.is_empty() && run.rounds.is_empty() || run.pid.is_none() {
             return;
         }
-        let seen = self.view == View::Chat(id.into());
+        let seen = self.view == View::Chat(id.into()) || matches!(&self.view, View::Project(pid) if self.project_chat.as_deref() == Some(id) && self.st.chat(id).is_some_and(|c| c.project.as_deref() == Some(pid.as_str())));
         if let Some(c) = self.st.chat_mut(id) {
             c.unread = !seen;
             c.truncate(run.keep);
@@ -681,6 +691,9 @@ impl App {
                 match &v {
                     View::Chat(id) if self.st.chat(id).is_some_and(|c| c.unread) => self.act(ctx, Act::Unread(id.clone(), false)),
                     View::Project(id) => {
+                        if self.project_chat.as_ref().is_some_and(|c| self.st.chat(c).is_some_and(|x| x.project.as_deref() != Some(id.as_str()))) {
+                            self.project_chat = None;
+                        }
                         if let Some(p) = self.st.project_mut(id).filter(|p| p.unread) {
                             p.unread = false;
                             self.st.save_projects();
@@ -708,9 +721,8 @@ impl App {
                     self.act(ctx, Act::Fix(key, (p, model)));
                 }
             }
-            Act::Pick(p, model) if matches!(self.view, View::Project(_)) => {
-                let View::Project(id) = &self.view else { return };
-                let id = id.clone();
+            Act::Pick(p, model) if self.composer_key().is_some_and(|k| k.starts_with("p:")) => {
+                let Some(id) = self.composer_key().and_then(|k| k.strip_prefix("p:").map(str::to_string)) else { return };
                 if let Some(x) = self.st.project_mut(&id) {
                     (x.provider, x.model) = (Some(p), model);
                 }
@@ -718,8 +730,7 @@ impl App {
                 self.cool.clear(p);
             }
             Act::Pick(p, model) => {
-                if let View::Chat(id) = &self.view {
-                    let id = id.clone();
+                if let Some(id) = self.composer_key().filter(|k| self.st.chat(k).is_some()) {
                     if let Some(c) = self.st.chat_mut(&id) {
                         (c.provider, c.model) = (Some(p), model.clone());
                     }
@@ -802,6 +813,17 @@ impl App {
                     p.repo = repo;
                 }
                 self.st.save_projects();
+            }
+            Act::OpenThread(id) => {
+                self.project_chat = Some(id.clone());
+                if self.st.chat(&id).is_some_and(|c| c.unread) {
+                    self.act(ctx, Act::Unread(id, false));
+                }
+                self.focus = true;
+            }
+            Act::NewThread => {
+                self.project_chat = None;
+                self.focus = true;
             }
             Act::Move(id, p) => {
                 if let Some(c) = self.st.chat_mut(&id) {
@@ -1059,7 +1081,13 @@ impl App {
         });
         let keep = c.messages.len();
         self.st.touch_chat(&id);
-        self.view = View::Chat(id.clone());
+        let stay = self.st.chat(&id).and_then(|c| c.project.clone()).filter(|pid| key.starts_with("p:") || matches!(&self.view, View::Project(cur) if cur == pid));
+        if let Some(pid) = stay {
+            self.project_chat = Some(id.clone());
+            self.view = View::Project(pid);
+        } else {
+            self.view = View::Chat(id.clone());
+        }
         self.focus = true;
         self.start(ctx, &id, keep);
     }

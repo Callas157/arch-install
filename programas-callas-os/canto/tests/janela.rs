@@ -574,6 +574,46 @@ fn projeto_escolhe_repositorio_e_tem_menu_e_configuracoes() {
 }
 
 #[test]
+fn projeto_troca_o_modelo_para_comecar() {
+    let (net, _) = comum::start();
+    let n2 = net.clone();
+    let (mut h, dir) = open("modelo", net, |s| {
+        keys(s, &n2);
+        s.settings.last = Some(Pid::Claude);
+        s.settings.models.insert(Pid::Claude, "claude-opus-5-6".into());
+        s.projects.push(canto::store::Project { id: "p1".into(), name: "CallasOs".into(), ..Default::default() });
+    });
+    h.state_mut().view = View::Project("p1".into());
+    h.run_steps(4);
+    assert!(h.query_by_label("Escolher IA: Claude Opus 5.6").is_some(), "devia começar no Opus");
+    assert!(h.query_by_label("Threads").is_some(), "a aba Threads devia estar na direita");
+    photo(&mut h, "47-threads");
+    click(&mut h, "Contexto");
+    photo(&mut h, "49-contexto");
+    click(&mut h, "Threads");
+    click(&mut h, "Escolher IA: Claude Opus 5.6");
+    h.get_by_label("grok-4.7").scroll_to_me();
+    h.run_steps(4);
+    click(&mut h, "grok-4.7");
+    assert!(h.query_by_label("Escolher IA: grok-4.7").is_some(), "o seletor ficou no Opus");
+    let p = h.state().st.project("p1").unwrap();
+    assert_eq!((p.provider, p.model.as_str()), (Some(Pid::Grok), "grok-4.7"));
+    // A conversa nova nasce no modelo escolhido, não no Opus do limite, e fica nesta tela.
+    h.state_mut().focus = true;
+    h.run_steps(2);
+    write(&mut h, "Oi");
+    h.key_press(Key::Enter);
+    h.step();
+    let chat = &h.state().st.chats[0];
+    assert_eq!((chat.provider, chat.model.as_str()), (Some(Pid::Grok), "grok-4.7"));
+    assert!(matches!(h.state().view, View::Project(_)), "a conversa saiu da tela do projeto");
+    assert_eq!(h.state().project_chat.as_deref(), Some(chat.id.as_str()));
+    h.run_steps(6);
+    photo(&mut h, "48-conversa-na-tela");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn copilot_entra_com_a_conta_e_sai() {
     let (mut net, _) = comum::start();
     net.copilot = comum::copilot("demora");

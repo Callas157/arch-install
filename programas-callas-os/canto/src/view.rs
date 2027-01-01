@@ -419,7 +419,10 @@ impl App {
         match &self.view {
             View::New => Some(NEW.into()),
             View::Chat(id) => Some(id.clone()),
-            View::Project(id) => Some(project_key(id)),
+            View::Project(id) => {
+                let here = self.project_chat.as_ref().filter(|c| self.st.chat(c).is_some_and(|x| x.project.as_deref() == Some(id.as_str())));
+                Some(here.cloned().unwrap_or_else(|| project_key(id)))
+            }
             _ => None,
         }
     }
@@ -669,13 +672,15 @@ impl App {
             let chat = store::Chat { provider: Some(p), model, ..Default::default() };
             return Some((p, engine::model_for(p, &chat, &self.st.settings, &self.st.models)));
         }
-        let empty = Default::default();
-        let chat = self.st.chat(key).unwrap_or(&empty);
-        let p = chat
-            .provider
-            .or(self.st.settings.last)
-            .filter(|p| usable.contains(p))
-            .or_else(|| usable.first().copied())?;
+        let owned;
+        let chat = if let Some(c) = self.st.chat(key) {
+            c
+        } else {
+            // "p:id" não é conversa: o botão tem de mostrar a IA do projeto, não a última usada.
+            owned = self.blank(key);
+            &owned
+        };
+        let p = chat.provider.or(self.st.settings.last).filter(|p| usable.contains(p)).or_else(|| usable.first().copied())?;
         Some((p, engine::model_for(p, chat, &self.st.settings, &self.st.models)))
     }
 
@@ -1110,8 +1115,10 @@ impl App {
             }
             return;
         };
+        let cooling = self.cool.get(*pid).is_some();
+        let ink = if cooling { c.danger } else { c.soft };
         let room = (ui.available_width() - 48.0).max(0.0);
-        let g = WidgetText::from(RichText::new(&model.name).color(c.soft)).into_galley(ui, Some(TextWrapMode::Truncate), room, sans(13.5));
+        let g = WidgetText::from(RichText::new(&model.name).color(ink)).into_galley(ui, Some(TextWrapMode::Truncate), room, sans(13.5));
         let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 48.0, 32.0), Sense::click());
         r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Escolher IA: {}", model.name)));
         if r.hovered() || r.has_focus() {
@@ -1119,12 +1126,17 @@ impl App {
         }
         ui.painter().circle_filled(rect.left_center() + vec2(12.0, 0.0), 4.0, brand(*pid));
         let y = rect.center().y - g.size().y / 2.0;
-        ui.painter().galley(pos2(rect.left() + 22.0, y), g, c.soft);
+        ui.painter().galley(pos2(rect.left() + 22.0, y), g, ink);
         icon(ui.painter(), rect.right_center() - vec2(13.0, 0.0), 16.0, Icon::Down, c.faint);
+        let r = if cooling { r.on_hover_text("Este modelo está no limite. Escolha outro para começar a conversa.") } else { r };
         Popup::menu(&r).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_width(290.0);
             ui.spacing_mut().item_spacing.y = 2.0;
-            ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            if cooling {
+                ui.label(RichText::new("Este modelo está no limite. Escolha outro para começar.").font(sans(13.0)).color(c.danger));
+                ui.add_space(6.0);
+            }
+            ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                 for p in engine::usable(&self.st.settings, &self.st.keys) {
                     ui.horizontal(|ui| {
                         ui.add_space(8.0);
@@ -1251,6 +1263,12 @@ impl App {
                     });
                 });
             });
+        self.transcript(ui, id, acts);
+    }
+
+    /// As mensagens da conversa, para a tela cheia e para a tela do projeto.
+    fn transcript(&mut self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
+        let c = pal(ui);
         ScrollArea::vertical().id_salt(("conversa", id)).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
             column(ui, COLUMN, |ui| {
                 ui.add_space(8.0);
@@ -1652,29 +1670,52 @@ impl App {
 
     fn project(&mut self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
         let c = pal(ui);
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.add_space(2.0);
-            column(ui, 980.0, |ui| {
-                let p = self.st.project(id).unwrap().clone();
+        let open = self.project_chat.clone().filter(|cid| self.st.chat(cid).is_some_and(|x| x.project.as_deref() == Some(id)));
+        // Larga: a conversa fica no meio e Threads/Contexto na direita, como no Claude.
+        if ui.available_width() > 780.0 {
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ui.available_height()), Sense::hover());
+            let rail = Rect::from_min_max(pos2(rect.right() - 308.0, rect.top()), rect.max);
+            let main = Rect::from_min_max(rect.min, pos2(rail.left(), rect.bottom()));
+            ui.painter().rect_filled(rail, 0.0, c.side);
+            ui.painter().line_segment([rail.left_top(), rail.left_bottom()], Stroke::new(1.0, c.line));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
+                if let Some(cid) = &open {
+                    self.project_thread(ui, cid, acts);
+                } else {
+                    self.project_home(ui, id, acts);
+                }
+            });
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rail.shrink2(vec2(14.0, 12.0))), |ui| self.project_rail(ui, id, acts));
+        } else if let Some(cid) = open {
+            self.project_thread(ui, &cid, acts);
+        } else {
+            ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(4.0);
+                self.rail_tabs(ui);
+                ui.add_space(8.0);
+                if self.rail == 1 {
+                    self.project_context(ui, id, acts);
+                } else {
+                    self.project_home(ui, id, acts);
+                }
+            });
+        }
+    }
+
+    /// Começo do projeto: nome, campo para a conversa nova e o histórico logo abaixo.
+    fn project_home(&mut self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
+        let c = pal(ui);
+        let p = self.st.project(id).unwrap().clone();
+        ScrollArea::vertical().id_salt(("inicio", id)).auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(4.0);
+            column(ui, 760.0, |ui| {
                 let back = RichText::new("Todos os projetos").color(c.faint).font(sans(13.0));
                 if ui.add(Button::new(back).frame(false)).clicked() {
                     acts.push(Act::Go(View::Projects));
                 }
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, Icon::Trash, "Excluir projeto").clicked() {
-                            acts.push(Act::Open(Dialog::DeleteProject(id.into())));
-                        }
-                        if icon_button(ui, Icon::Gear, "Configurar este projeto").clicked() {
-                            acts.push(Act::Open(Dialog::Project(Box::new(p.clone()))));
-                        }
-                        let pin = icon_button(ui, Icon::Pin, if p.pinned { "Desafixar projeto" } else { "Fixar projeto" });
-                        if p.pinned {
-                            icon(ui.painter(), pin.rect.center(), 17.0, Icon::Pin, c.accent);
-                        }
-                        if pin.clicked() {
-                            acts.push(Act::PinProject(id.into()));
-                        }
+                        self.project_buttons(ui, id, &p, acts);
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             ui.add(Label::new(RichText::new(&p.name).font(serif(28.0))).truncate());
                         });
@@ -1683,45 +1724,114 @@ impl App {
                 if !p.description.is_empty() {
                     muted(ui, &p.description);
                 }
-                ui.add_space(14.0);
-                let full = ui.available_width();
-                if full > 760.0 {
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 24.0;
-                        ui.vertical(|ui| {
-                            ui.set_width(full - 324.0);
-                            self.project_chats(ui, id, acts);
-                        });
-                        ui.vertical(|ui| {
-                            ui.set_width(300.0);
-                            self.project_context(ui, id, acts);
-                        });
-                    });
-                } else {
-                    self.project_chats(ui, id, acts);
-                    ui.add_space(16.0);
-                    self.project_context(ui, id, acts);
-                }
-                ui.add_space(24.0);
+                ui.add_space(12.0);
+                self.composer(ui, &project_key(id), "Nova conversa neste projeto…", acts);
+                ui.add_space(18.0);
+                ui.label(RichText::new("Histórico").font(medium(13.5)).color(c.faint));
+                ui.add_space(4.0);
+                self.project_history(ui, id, acts);
+                ui.add_space(16.0);
             });
         });
     }
 
-    fn project_chats(&mut self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
-        self.composer(ui, &project_key(id), "Nova conversa neste projeto…", acts);
-        ui.add_space(12.0);
-        let list: Vec<_> = self
-            .st
-            .chats
-            .iter()
-            .filter(|c| c.project.as_deref() == Some(id))
-            .map(|c| (c.id.clone(), c.title.clone()))
-            .collect();
+    /// A conversa aberta continua nesta tela, em vez de ir para outra.
+    fn project_thread(&mut self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
+        let c = pal(ui);
+        let name = self.st.chat(id).map(|c| c.title.clone()).unwrap_or_default();
+        let project = self.st.chat(id).and_then(|c| c.project.clone()).and_then(|p| self.st.project(&p).cloned());
+        Panel::top("fio-titulo").show_separator_line(false).resizable(false).exact_size(40.0).frame(Frame::new().inner_margin(Margin::symmetric(8, 4))).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let back = RichText::new("Nova conversa").color(c.faint).font(sans(13.0));
+                if ui.add(Button::new(back).frame(false)).clicked() {
+                    acts.push(Act::NewThread);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(p) = &project {
+                        self.project_buttons(ui, &p.id, p, acts);
+                    }
+                    let r = icon_button(ui, Icon::Dots, "Opções da conversa");
+                    Popup::menu(&r).show(|ui| self.chat_menu(ui, id, acts));
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(Label::new(RichText::new(&name).font(medium(14.5))).selectable(false).truncate());
+                    });
+                });
+            });
+        });
+        Panel::bottom("fio-escrever").show_separator_line(false).resizable(false).frame(Frame::new().inner_margin(Margin { left: 8, right: 8, top: 2, bottom: 4 })).show(ui, |ui| {
+            self.composer(ui, id, "Responder…", acts);
+        });
+        self.transcript(ui, id, acts);
+    }
+
+    fn project_buttons(&mut self, ui: &mut Ui, id: &str, p: &crate::store::Project, acts: &mut Vec<Act>) {
+        let c = pal(ui);
+        if icon_button(ui, Icon::Trash, "Excluir projeto").clicked() {
+            acts.push(Act::Open(Dialog::DeleteProject(id.into())));
+        }
+        if icon_button(ui, Icon::Gear, "Configurar este projeto").clicked() {
+            acts.push(Act::Open(Dialog::Project(Box::new(p.clone()))));
+        }
+        let pin = icon_button(ui, Icon::Pin, if p.pinned { "Desafixar projeto" } else { "Fixar projeto" });
+        if p.pinned {
+            icon(ui.painter(), pin.rect.center(), 17.0, Icon::Pin, c.accent);
+        }
+        if pin.clicked() {
+            acts.push(Act::PinProject(id.into()));
+        }
+    }
+
+    /// Aba da direita: Threads (as conversas) ou Contexto (repositório, pasta, instruções).
+    fn project_rail(&mut self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
+        self.rail_tabs(ui);
+        ui.add_space(10.0);
+        if self.rail == 1 {
+            ScrollArea::vertical().id_salt("contexto-projeto").auto_shrink([false, false]).show(ui, |ui| self.project_context(ui, id, acts));
+        } else {
+            if row(ui, Some(Icon::Plus), "Nova conversa", self.project_chat.is_none(), None).clicked() {
+                acts.push(Act::NewThread);
+            }
+            if self.st.chats.iter().any(|c| c.project.as_deref() == Some(id)) {
+                ui.add_space(4.0);
+                ScrollArea::vertical().id_salt("threads-projeto").auto_shrink([false, false]).show(ui, |ui| self.project_history(ui, id, acts));
+            }
+        }
+    }
+
+    fn rail_tabs(&mut self, ui: &mut Ui) {
+        let c = pal(ui);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            for (n, name) in [(0, "Threads"), (1, "Contexto")] {
+                let on = self.rail == n;
+                let text = RichText::new(name).font(if on { medium(14.0) } else { sans(14.0) }).color(if on { c.text } else { c.faint });
+                let r = ui.add(Button::new(text).frame(false));
+                r.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, on, name));
+                if on {
+                    let y = r.rect.bottom() + 3.0;
+                    ui.painter().line_segment([pos2(r.rect.left(), y), pos2(r.rect.right(), y)], Stroke::new(2.0, c.accent));
+                }
+                if r.clicked() {
+                    self.rail = n;
+                }
+            }
+        });
+    }
+
+    fn project_history(&mut self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
+        let list: Vec<_> = self.st.chats.iter().filter(|c| c.project.as_deref() == Some(id)).map(|c| (c.id.clone(), c.title.clone(), c.unread)).collect();
         if list.is_empty() {
             muted(ui, "As conversas deste projeto aparecem aqui.");
+            return;
         }
-        for (id, t) in list {
-            ui.push_id(("no-projeto", &id), |ui| self.chat_row(ui, &id, &t, acts));
+        for (cid, title, unread) in list {
+            let on = self.project_chat.as_deref() == Some(cid.as_str());
+            let Some((r, dots)) = entry(ui, None, &title, on, self.runs.contains_key(&cid), unread) else { continue };
+            if r.clicked() {
+                acts.push(Act::OpenThread(cid.clone()));
+            }
+            Popup::menu(&dots).show(|ui| self.chat_menu(ui, &cid, acts));
+            Popup::context_menu(&r).show(|ui| self.chat_menu(ui, &cid, acts));
         }
     }
 

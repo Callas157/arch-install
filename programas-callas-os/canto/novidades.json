@@ -1,4 +1,8 @@
 [
+  {"versao": "1.8.0", "por": "grok-4.7", "itens": [
+    {"titulo": "Threads no projeto", "texto": "A tela do projeto tem uma aba Threads na direita, como no Claude. O histórico fica abaixo do campo, e a conversa abre ali mesmo."},
+    {"titulo": "Escolher o modelo para começar", "texto": "Dá para trocar o modelo antes de iniciar a conversa. A escolha fica no botão e vale para a conversa nova. Se o modelo está no limite, o nome fica vermelho."}
+  ]},
   {"versao": "1.7.0", "por": "Claude Opus 5.6", "itens": [
     {"titulo": "A IA retoma o trabalho sozinha", "texto": "Se o aplicativo fechar ou o computador desligar com uma IA trabalhando, ela continua de onde parou ao abrir de novo. Antes de fechar, ele pergunta."},
     {"titulo": "Aviso de versão nova", "texto": "Aparece no canto da janela. Abrir pelo ícone já entra na versão nova, se nenhuma IA estiver trabalhando."}

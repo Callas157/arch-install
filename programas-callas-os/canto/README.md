@@ -14,6 +14,7 @@ Qualquer uma das IAs pode executar comandos, criar e editar arquivos e usar o gi
 
 - **GitHub**: com uma chave em **Ajustes → Computador**, as IAs baixam e enviam repositórios. A chave fica em `github.json`, só vale para o github.com e é apagada de tudo o que é mostrado à IA. Cada projeto pode ter a sua pasta de trabalho.
 - **Repositório do projeto**: escolha um na lista, e todas as conversas do projeto trabalham e enviam só para ele. O aplicativo baixa sozinho.
+- **Tela do projeto**: a conversa fica no meio. Na direita, a aba Threads lista as conversas (e abre ali mesmo) e Contexto guarda repositório, pasta, instruções e arquivos. O modelo escolhido no campo vale para a conversa nova.
 - **Ditado**: o microfone do campo de mensagem (ou Ctrl+D) vira texto com o Whisper, no próprio computador e com qualquer IA, escrevendo enquanto você fala. **Parar** deixa o texto no campo e **Enviar** (ou Enter) manda na hora. O primeiro uso baixa 190 MB. Precisa de processador com AVX2 (de 2013 para cá).
 - **Plugins**: na lateral, escolha a IA e instale. Cada plugin ensina habilidades só para ela e usa a chave de API que já está nos Ajustes.
 - **Biblioteca**: reúne as imagens e os arquivos das conversas e o que as IAs criaram.
