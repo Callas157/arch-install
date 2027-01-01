@@ -1,4 +1,4 @@
-"""Canto na Central: instala o pacote de verdade numa pasta temporária, atualiza e remove."""
+"""Central IA (antes Canto) na Central: instala o pacote de verdade numa pasta temporária, atualiza e remove."""
 import re
 import subprocess
 import tarfile
@@ -32,6 +32,8 @@ class CantoTests(ExtrasCase):
         self.assertEqual(self.query([str(program), '--version']).strip(), version)
         entry = (self.home / '.local/share/applications/callas-canto.desktop').read_text(encoding='utf-8')
         self.assertIn(f'Exec="{program}"', entry)
+        self.assertIn('Name=Central IA\n', entry)
+        self.assertIn(f'Icon={self.x.CANTO_ICON.stem}\n', entry)
         self.assertTrue(self.x.already_current({'name': 'canto', 'version': self.x.canto_version()}, ARCH))
 
         (program.parent / 'VERSION').write_text('0.9.0\n', encoding='utf-8')
@@ -57,6 +59,14 @@ class CantoTests(ExtrasCase):
         (self.x.CANTO / 'VERSION').write_text('0.9.0\n', encoding='utf-8')
         self.x.update_programs()
         self.assertEqual(self.x.canto_version(), self.x.packaged_canto())
+        # Updated by its own button from the time of the old name: the menu still gets the new name and icon.
+        old = self.x.CANTO_ICON.with_name('callas-canto.svg')
+        old.write_text('velho', encoding='utf-8')
+        self.x.CANTO_ENTRY.write_text('[Desktop Entry]\nName=Canto\nIcon=callas-canto\n', encoding='utf-8')
+        self.x.CANTO_ICON.unlink()
+        self.x.update_programs()
+        self.assertIn('Name=Central IA\n', self.x.CANTO_ENTRY.read_text(encoding='utf-8'))
+        self.assertTrue(self.x.CANTO_ICON.is_file() and not old.exists())
         # Canto updated itself to something newer: the packaged one does not undo it.
         (self.x.CANTO / 'VERSION').write_text('99.10.0\n', encoding='utf-8')
         self.x.update_programs()

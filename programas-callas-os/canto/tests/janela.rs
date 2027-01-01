@@ -310,6 +310,44 @@ fn pede_permissao_mostra_o_que_fez_e_guarda() {
 }
 
 #[test]
+fn ditado_para_no_campo_ou_vai_direto() {
+    let (net, _) = comum::start();
+    let known = net.clone();
+    let (mut h, dir) = open("ditado-envia", net, |st| keys(st, &known));
+    let model = canto::voice::model(false).path(&dir);
+    std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+    std::fs::write(&model, "").unwrap();
+    // Os dois jeitos de enviar: o botão e o Enter. Sem nada ouvido, nada é enviado.
+    for button in [true, false] {
+        h.state_mut().recorders = vec![vec!["sh".into(), "-c".into(), "head -c 64000 /dev/zero; sleep 9".into()]];
+        h.key_press_modifiers(Modifiers::COMMAND, Key::D);
+        h.run_steps(3);
+        std::thread::sleep(Duration::from_millis(100));
+        h.run_steps(2);
+        photo(&mut h, "20b-ouvindo-com-ia");
+        if button { click(&mut h, "Enviar") } else { h.key_press(Key::Enter) }
+        for _ in 0..200 {
+            h.step();
+            if h.state().voice.is_none() { break; }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        h.run_steps(2);
+        assert!(h.state().voice.is_none() && h.query_by_label_contains("Não ouvi nada").is_some());
+        assert!(h.state().st.chats.is_empty());
+    }
+    let ctx = h.ctx.clone();
+    h.state_mut().heard(&ctx, "novo", "primeira parte", false);
+    h.run_steps(2);
+    assert!(h.state().st.chats.is_empty() && h.state().drafts["novo"].text == "primeira parte");
+    h.state_mut().heard(&ctx, "novo", "e o resto", true);
+    h.run_steps(2);
+    settle(&mut h);
+    assert_eq!(h.state().st.chats[0].messages[0].text, "primeira parte e o resto");
+    assert!(h.state().drafts["novo"].text.is_empty() && h.state().st.chats[0].messages.len() == 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn dita_conecta_github_e_mostra_ajustes_do_computador() {
     let (net, _) = comum::start();
     let (mut h, dir) = open("ditado", net, |_| {});
@@ -326,20 +364,28 @@ fn dita_conecta_github_e_mostra_ajustes_do_computador() {
     let model = canto::voice::model(false).path(&dir);
     std::fs::create_dir_all(model.parent().unwrap()).unwrap();
     std::fs::write(&model, "").unwrap();
-    h.state_mut().recorders = vec![vec!["sh".into(), "-c".into(), "head -c 64000 /dev/zero; sleep 9".into()]];
+    h.state_mut().recorders = vec![vec!["sh".into(), "-c".into(), "head -c 40000 /dev/zero; head -c 60000 /dev/urandom; head -c 20000 /dev/zero; sleep 9".into()]];
     h.key_press_modifiers(Modifiers::COMMAND, Key::D);
     h.run_steps(3);
     std::thread::sleep(Duration::from_millis(200));
     h.run_steps(2);
     photo(&mut h, "20-ouvindo");
+    let Some((_, Voice::Recording(r))) = &h.state().voice else { panic!("não está gravando") };
+    let wave = r.wave(1000);
+    assert!(wave.len() > 60 && wave[0] < 0.1 && wave[wave.len() / 4] > 0.9, "as barras seguem o som: {wave:?}");
+    assert!(h.query_by_label("Parar").is_some());
+    // Sem IA com chave não há para quem enviar.
+    h.key_press(Key::Enter);
+    h.run_steps(2);
     assert!(matches!(h.state().voice, Some((_, Voice::Recording(_)))));
     h.key_press(Key::Escape);
     h.run_steps(2);
     assert!(h.state().voice.is_none());
+    h.state_mut().recorders = vec![vec!["sh".into(), "-c".into(), "head -c 64000 /dev/zero; sleep 9".into()]];
     h.key_press_modifiers(Modifiers::COMMAND, Key::D);
     h.run_steps(3);
     std::thread::sleep(Duration::from_millis(200));
-    click(&mut h, "Transformar em texto");
+    click(&mut h, "Parar");
     std::thread::sleep(Duration::from_millis(200));
     h.run_steps(3);
     photo(&mut h, "21-nao-ouvi");

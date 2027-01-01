@@ -166,6 +166,21 @@ fn action(ui: &mut Ui, call: &Call, live: bool) {
     }
 }
 
+/// A voz em barras que andam da direita para a esquerda, a mais nova junto dos botões.
+fn wave(ui: &mut Ui, r: &voice::Recording) {
+    const STEP: f32 = 5.0;
+    let c = pal(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    let bars = (rect.width() / STEP) as usize;
+    let heard = r.wave(bars);
+    for n in 0..bars {
+        let v = heard.get(n).copied().unwrap_or(0.0);
+        let at = pos2(rect.right() - STEP * (n as f32 + 0.5), rect.center().y);
+        let ink = if n < heard.len() { c.accent } else { c.line };
+        ui.painter().rect_filled(Rect::from_center_size(at, vec2(3.0, 3.0 + 25.0 * v)), 1.5, ink);
+    }
+}
+
 impl App {
     pub fn ui(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -290,10 +305,17 @@ impl App {
         }
         if let Some(key) = self.composer_key() {
             if hit(Key::D) {
-                acts.push(Act::Mic(key));
+                acts.push(Act::Mic(key.clone()));
             }
-            if matches!(self.voice, Some((_, Voice::Recording(_)))) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-                acts.push(Act::MicCancel);
+            if matches!(self.voice, Some((_, Voice::Recording(_)))) {
+                if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                    acts.push(Act::MicCancel);
+                }
+                // Um botão em foco ou outro campo fica com o Enter dele.
+                let free = ctx.memory(|m| m.focused().is_none_or(|f| f == Id::unique(("mensagem", key.as_str()))));
+                if free && !self.runs.contains_key(&key) && self.current(&key).is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+                    acts.push(Act::MicSend);
+                }
             }
         }
         let pasted = ctx.input(|i| {
@@ -317,7 +339,7 @@ impl App {
             ui,
             |ui| {
                 if let Some(v) = &self.ready
-                    && row(ui, Some(Icon::Retry), &format!("Reiniciar no Canto {v}"), false, Some(c.accent)).clicked()
+                    && row(ui, Some(Icon::Retry), &format!("Reiniciar na versão {v}"), false, Some(c.accent)).clicked()
                 {
                     acts.push(Act::Restart);
                 }
@@ -330,7 +352,7 @@ impl App {
         );
         ui.horizontal(|ui| {
             ui.add_space(8.0);
-            ui.add(Label::new(RichText::new("Canto").font(serif_bold(20.0))).selectable(false));
+            ui.add(Label::new(RichText::new("Central IA").font(serif_bold(20.0))).selectable(false));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icon_button(ui, Icon::Side, "Esconder barra lateral").clicked() {
                     self.st.settings.sidebar = false;
@@ -471,7 +493,7 @@ impl App {
 
     // ───────────────────────────── caixa de mensagem
 
-    fn current(&self, key: &str) -> Option<(Pid, ModelInfo)> {
+    pub(crate) fn current(&self, key: &str) -> Option<(Pid, ModelInfo)> {
         let usable = engine::usable(&self.st.settings, &self.st.keys);
         let empty = Default::default();
         let chat = self.st.chat(key).unwrap_or(&empty);
@@ -565,34 +587,43 @@ impl App {
     fn voice_strip(&self, ui: &mut Ui, key: &str, acts: &mut Vec<Act>) {
         let c = pal(ui);
         let Some((_, v)) = &self.voice else { return };
-        ui.ctx().request_repaint_after(Duration::from_millis(60));
+        ui.ctx().request_repaint_after(Duration::from_millis(33));
         ui.horizontal(|ui| {
-            let (label, cancel, done) = match v {
+            let label = match v {
                 Voice::Recording(r) => {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 7.0 + 8.0 * r.level(), c.accent.gamma_multiply(0.35));
-                    ui.painter().circle_filled(rect.center(), 5.0, c.accent);
                     let s = r.seconds();
-                    (format!("Ouvindo… {}:{:02}", s / 60, s % 60), true, true)
+                    ui.label(RichText::new(format!("{}:{:02}", s / 60, s % 60)).font(mono(13.0)).color(c.soft));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let size = vec2(68.0, 34.0);
+                        // Com uma resposta em andamento não dá para enviar; o texto fica no campo.
+                        let can = !self.runs.contains_key(key) && self.current(key).is_some();
+                        let send = Button::new(RichText::new("Enviar").color(Color32::WHITE).font(medium(14.0))).fill(c.accent).stroke(Stroke::NONE);
+                        if ui.add_enabled(can, send.min_size(size)).on_hover_text("Parar e enviar o que você falou (Enter)").clicked() {
+                            acts.push(Act::MicSend);
+                        }
+                        if ui.add(Button::new("Parar").min_size(size)).on_hover_text("Parar e deixar o texto no campo (Ctrl+D)").clicked() {
+                            acts.push(Act::Mic(key.into()));
+                        }
+                        if icon_button(ui, Icon::Close, "Cancelar ditado").clicked() {
+                            acts.push(Act::MicCancel);
+                        }
+                        wave(ui, r);
+                    });
+                    return;
                 }
-                Voice::Thinking => {
-                    ui.add(Spinner::new().size(18.0).color(c.accent));
-                    ("Escrevendo o que você falou…".into(), false, false)
-                }
-                Voice::Loading(percent, _) => {
-                    ui.add(Spinner::new().size(18.0).color(c.accent));
-                    (format!("Baixando o reconhecimento de voz… {}%", percent.load(Ordering::Relaxed)), true, false)
-                }
+                Voice::Thinking(false) => "Escrevendo o que você falou…".into(),
+                Voice::Thinking(true) => "Escrevendo o que você falou para enviar…".into(),
+                Voice::Loading(percent, _) => format!("Baixando o reconhecimento de voz… {}%", percent.load(Ordering::Relaxed)),
             };
+            ui.add(Spinner::new().size(18.0).color(c.accent));
             ui.label(RichText::new(label).font(sans(14.0)).color(c.soft));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if done && round_button(ui, Icon::Check, "Transformar em texto", true).clicked() {
-                    acts.push(Act::Mic(key.into()));
-                }
-                if cancel && icon_button(ui, Icon::Close, "Cancelar ditado").clicked() {
-                    acts.push(Act::MicCancel);
-                }
-            });
+            if matches!(v, Voice::Loading(..)) {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if icon_button(ui, Icon::Close, "Cancelar ditado").clicked() {
+                        acts.push(Act::MicCancel);
+                    }
+                });
+            }
         });
     }
 
@@ -1260,17 +1291,17 @@ impl App {
         ui.add_space(16.0);
         muted(ui, "Atalhos: Ctrl+N nova conversa · Ctrl+K buscar · Ctrl+D falar · Ctrl+B barra lateral · Ctrl+, ajustes · Shift+Enter nova linha");
         ui.add_space(6.0);
-        muted(ui, format!("Canto {}. As conversas ficam só neste computador.", env!("CARGO_PKG_VERSION")));
+        muted(ui, format!("Central IA {}. As conversas ficam só neste computador.", env!("CARGO_PKG_VERSION")));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if let Some(v) = &self.ready {
-                if primary(ui, &format!("Reiniciar no Canto {v}")).clicked() {
+                if primary(ui, &format!("Reiniciar na versão {v}")).clicked() {
                     acts.push(Act::Restart);
                 }
             } else if self.updating {
                 ui.add(Spinner::new().size(16.0));
                 ui.label("Procurando e instalando…");
-            } else if ui.button("Atualizar o Canto").clicked() {
+            } else if ui.button("Atualizar a Central IA").clicked() {
                 acts.push(Act::Update);
             }
         });
@@ -1325,7 +1356,7 @@ impl App {
                 }
             });
             if ui.link(RichText::new("Criar uma chave no site").font(sans(13.0))).clicked() {
-                ui.ctx().open_url(OpenUrl::new_tab("https://github.com/settings/tokens/new?scopes=repo,workflow&description=Canto"));
+                ui.ctx().open_url(OpenUrl::new_tab("https://github.com/settings/tokens/new?scopes=repo,workflow&description=Central%20IA"));
             }
             if let Some(Err(e)) = &self.github_state {
                 ui.add(Label::new(RichText::new(e).font(sans(13.0)).color(c.danger)).wrap());
@@ -1546,13 +1577,13 @@ impl App {
                 }
                 Dialog::RemoveKey(p) => {
                     head(ui, "Remover chave?");
-                    muted(ui, format!("O Canto esquece a chave de {}. Ela continua valendo no site da IA.", p.name()));
+                    muted(ui, format!("A Central IA esquece a chave de {}. Ela continua valendo no site da IA.", p.name()));
                     ok = ("Remover", true, true);
                 }
                 Dialog::GetVoice(_) => {
                     head(ui, "Ativar o ditado?");
                     let mb = voice::model(self.st.settings.voice_precise).megabytes;
-                    muted(ui, format!("Na primeira vez, o Canto baixa o reconhecimento de voz ({mb} MB). Depois ele funciona sem internet, e o seu áudio não sai do computador."));
+                    muted(ui, format!("Na primeira vez, a Central IA baixa o reconhecimento de voz ({mb} MB). Depois ele funciona sem internet, e o seu áudio não sai do computador."));
                     ok = ("Baixar e falar", false, true);
                 }
             }

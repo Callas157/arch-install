@@ -15,7 +15,7 @@ pub const REPO: &str = "https://github.com/Callas157/arch-install";
 const PLACE: &str = "Callas157/arch-install";
 const FOLDER: &str = "programas-callas-os/canto";
 
-/// Onde a Central instala o Canto.
+/// Onde a Central instala a Central IA.
 pub fn folder() -> PathBuf {
     crate::store::data_dir().with_file_name("callas-canto")
 }
@@ -49,7 +49,7 @@ pub fn newer(published: &str) -> bool {
 pub fn install_published(net: &Net, to: &Path) -> Result<String, String> {
     let (commit, version) = published(net)?;
     if !newer(&version) {
-        return Err(format!("O Canto já está na versão mais nova ({}).", env!("CARGO_PKG_VERSION")));
+        return Err(format!("A Central IA já está na versão mais nova ({}).", env!("CARGO_PKG_VERSION")));
     }
     let package = get(net, format!("{}/{PLACE}/{commit}/{FOLDER}/callas-canto.tar.gz", net.github_raw))?;
     let new = to.with_file_name(".callas-canto-baixado");
@@ -70,7 +70,7 @@ pub fn install_published(net: &Net, to: &Path) -> Result<String, String> {
 /// Só troca depois que o programa novo prova que abre. O anterior fica ao lado.
 pub fn install_file(to: &Path, program: &Path) -> Result<String, String> {
     if !to.join("callas-canto").is_file() {
-        return Err("O Canto não foi instalado pela Central neste computador. Instale por ela primeiro.".into());
+        return Err("A Central IA não foi instalada pela Central neste computador. Instale por ela primeiro.".into());
     }
     let mut start = [0; 4];
     fs::File::open(program).and_then(|mut f| f.read_exact(&mut start)).map_err(|e| format!("{}: {e}", program.display()))?;

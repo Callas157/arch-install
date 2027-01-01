@@ -1,4 +1,4 @@
-//! Tudo o que o Canto guarda, em arquivos dentro de ~/.local/share/canto.
+//! Tudo o que a Central IA guarda, em arquivos dentro de ~/.local/share/canto.
 //! Cada conversa é um arquivo; as chaves ficam separadas e só o dono lê.
 
 use crate::providers::{ModelInfo, Pid};

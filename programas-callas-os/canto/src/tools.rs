@@ -61,7 +61,7 @@ pub fn all() -> Vec<Tool> {
         Tool {
             name: "atualizar_canto",
             about: "Atualiza este aplicativo. Sem `programa`, instala a versão publicada no GitHub. Com `programa`, instala o executável \
-                    que você acabou de compilar. A versão anterior fica guardada, e a nova vale depois que a pessoa reiniciar o Canto.",
+                    que você acabou de compilar. A versão anterior fica guardada, e a nova vale depois que a pessoa reiniciar a Central IA.",
             schema: object(json!({"programa": text("Caminho do executável compilado (target/release/callas-canto).")}), json!([])),
         },
     ]
@@ -74,8 +74,8 @@ pub fn describe(c: &Call) -> String {
         "executar" => get("comando"),
         "escrever_arquivo" => format!("Escrever {}", get("caminho")),
         "editar_arquivo" => format!("Editar {}", get("caminho")),
-        "atualizar_canto" if get("programa").is_empty() => "Atualizar o Canto pela versão do GitHub".into(),
-        "atualizar_canto" => format!("Atualizar o Canto com {}", get("programa")),
+        "atualizar_canto" if get("programa").is_empty() => "Atualizar a Central IA pela versão do GitHub".into(),
+        "atualizar_canto" => format!("Atualizar a Central IA com {}", get("programa")),
         other => other.into(),
     }
 }
@@ -104,7 +104,7 @@ impl Desk<'_> {
                 Some(p) => update::install_file(&update::folder(), &self.path(p)),
                 None => update::install_published(self.net, &update::folder()),
             }
-            .map(|v| format!("Canto {v} instalado. Vale depois de reiniciar o aplicativo.")),
+            .map(|v| format!("Central IA {v} instalada. Vale depois de reiniciar o aplicativo.")),
             other => Err(format!("A ferramenta {other} não existe.")),
         };
         let (mut out, ok) = match done {
@@ -286,8 +286,8 @@ pub fn briefing(folder: &Path, full: bool, github: Option<&GitHub>) -> String {
         None => "- O GitHub não está conectado. Para enviar ou ler repositório privado, peça que a pessoa conecte em Ajustes → Computador.\n".into(),
     };
     t += &format!(
-        "- Este aplicativo é o Canto {}, em Rust. O código fica em {}, pasta programas-callas-os/canto; leia antes o AGENTS.md de lá. \
-         Para mudar o Canto a pedido da pessoa: clone (se falta rust, cmake ou clang, instale), altere, aumente a versão em Cargo.toml, rode `cargo test`, compile com \
+        "- Este aplicativo é a Central IA {} (antes chamada Canto), em Rust. O código fica em {}, pasta programas-callas-os/canto; leia antes o AGENTS.md de lá. \
+         Para mudar a Central IA a pedido da pessoa: clone (se falta rust, cmake ou clang, instale), altere, aumente a versão em Cargo.toml, rode `cargo test`, compile com \
          `cargo build --release` e chame atualizar_canto com o executável. Publicar para todo mundo só se ela pedir.",
         env!("CARGO_PKG_VERSION"),
         update::REPO

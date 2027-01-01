@@ -42,7 +42,8 @@ pub enum Tab {
 pub enum Voice {
     Loading(Arc<AtomicU32>, Arc<AtomicBool>),
     Recording(Recording),
-    Thinking,
+    /// Virando texto; `true` quando é para enviar logo depois.
+    Thinking(bool),
 }
 
 /// Uma resposta em andamento.
@@ -84,7 +85,7 @@ pub enum Bg {
     GitHub(Result<GitHub, String>),
     Folder(String, PathBuf),
     VoiceReady(String, Result<(), String>),
-    Heard(String, Result<String, String>),
+    Heard(String, bool, Result<String, String>),
     Updated(Result<String, String>),
     /// O aplicativo foi aberto de novo: trazer esta janela para a frente.
     Focus,
@@ -111,6 +112,7 @@ pub enum Act {
     Retry(String),
     /// Começa a gravar ou, se já está gravando, transforma em texto.
     Mic(String),
+    MicSend,
     MicCancel,
     GetVoice(String),
     SaveGitHub,
@@ -272,17 +274,10 @@ impl App {
                         Err(e) => self.say(e),
                     }
                 }
-                Bg::Heard(key, done) => {
+                Bg::Heard(key, send, done) => {
                     self.voice = None;
                     match done {
-                        Ok(t) => {
-                            let d = &mut self.drafts.entry(key).or_default().text;
-                            if !d.is_empty() && !d.ends_with(char::is_whitespace) {
-                                d.push(' ');
-                            }
-                            d.push_str(&t);
-                            self.focus = true;
-                        }
+                        Ok(t) => self.heard(ctx, &key, &t, send),
                         Err(e) => self.say(e),
                     }
                 }
@@ -547,10 +542,14 @@ impl App {
                 }
             }
             Act::Mic(key) => match self.voice.take() {
-                Some((key, Voice::Recording(r))) => self.understand(ctx, key, r),
+                Some((key, Voice::Recording(r))) => self.understand(ctx, key, r, false),
                 None if voice::model(self.st.settings.voice_precise).path(&self.st.dir).is_file() => self.record(key),
                 None => self.dialog = Some(Dialog::GetVoice(key)),
                 busy => self.voice = busy,
+            },
+            Act::MicSend => match self.voice.take() {
+                Some((key, Voice::Recording(r))) => self.understand(ctx, key, r, true),
+                other => self.voice = other,
             },
             Act::MicCancel => {
                 if let Some((_, Voice::Loading(_, cancel))) = &self.voice {
@@ -617,10 +616,24 @@ impl App {
         }
     }
 
-    fn understand(&mut self, ctx: &Context, key: String, r: Recording) {
-        self.voice = Some((key.clone(), Voice::Thinking));
+    fn understand(&mut self, ctx: &Context, key: String, r: Recording, send: bool) {
+        self.voice = Some((key.clone(), Voice::Thinking(send)));
         let (ear, path) = (self.ear.clone(), voice::model(self.st.settings.voice_precise).path(&self.st.dir));
-        self.background(ctx, move || Bg::Heard(key, ear.listen(&path, &r.finish())));
+        self.background(ctx, move || Bg::Heard(key, send, ear.listen(&path, &r.finish())));
+    }
+
+    /// O ditado virou texto: entra no fim do campo e, se foi pedido, já vai.
+    pub fn heard(&mut self, ctx: &Context, key: &str, text: &str, send: bool) {
+        let d = &mut self.drafts.entry(key.into()).or_default().text;
+        if !d.is_empty() && !d.ends_with(char::is_whitespace) {
+            d.push(' ');
+        }
+        d.push_str(text);
+        self.focus = true;
+        // Sem IA pronta, o texto espera no campo.
+        if send && self.current(key).is_some() {
+            self.send(ctx, key);
+        }
     }
 
     fn check_key(&mut self, ctx: &Context, p: Pid, key: String) {

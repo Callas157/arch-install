@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Compila o Canto e refaz o pacote determinístico que a Central instala."""
+"""Compila a Central IA e refaz o pacote determinístico que a Central instala."""
 import gzip
 import io
 import os

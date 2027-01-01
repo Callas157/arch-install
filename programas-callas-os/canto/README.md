@@ -1,18 +1,20 @@
-# Canto
+# Central IA
+
+Antes se chamava Canto: a pasta, o programa (`callas-canto`) e os dados continuam com o nome antigo para não perder nada de quem já usa.
 
 Claude, ChatGPT/Codex, Gemini e Grok na mesma conversa. Quando uma IA chega no limite, fica sem crédito ou sai do ar, a próxima da lista continua de onde parou, com a conversa inteira.
 
 Aplicativo nativo para Linux, escrito em Rust. Não usa navegador nem servidor.
 
-A Central instala, atualiza e remove em **Programas → Canto**. As chaves de API entram em **Ajustes → IAs e chaves**. Conversas e chaves ficam em `~/.local/share/canto` (o arquivo de chaves só é lido pelo seu usuário) e continuam lá se o Canto for removido.
+A Central instala, atualiza e remove em **Programas → Central IA**. As chaves de API entram em **Ajustes → IAs e chaves**. Conversas e chaves ficam em `~/.local/share/canto` (o arquivo de chaves só é lido pelo seu usuário) e continuam lá se ela for removida.
 
 ## No computador
 
 Qualquer uma das IAs pode executar comandos, criar e editar arquivos e usar o git. O botão ao lado do clipe, ou **Ajustes → Computador**, escolhe entre **Acesso total**, **Perguntar antes** (o padrão) e **Só conversar**. Comandos de administrador passam pela janela de senha do sistema. Se uma IA cai no meio do trabalho, a próxima continua do que já foi feito.
 
 - **GitHub**: com uma chave em **Ajustes → Computador**, as IAs baixam e enviam repositórios. A chave fica em `github.json`, só vale para o github.com e é apagada de tudo o que é mostrado à IA. Cada projeto pode ter a sua pasta de trabalho.
-- **Ditado**: o microfone do campo de mensagem (ou Ctrl+D) vira texto com o Whisper, no próprio computador e com qualquer IA. O primeiro uso baixa 190 MB. Precisa de processador com AVX2 (de 2013 para cá).
-- **Atualização**: em **Ajustes → Geral**, ou pedindo à IA, o Canto instala a versão publicada aqui ou uma que ela mesma compilou. A anterior fica em `~/.local/share/callas-canto/callas-canto.anterior`. A Central só troca o Canto por uma versão mais nova.
+- **Ditado**: o microfone do campo de mensagem (ou Ctrl+D) vira texto com o Whisper, no próprio computador e com qualquer IA. **Parar** deixa o texto no campo e **Enviar** (ou Enter) manda na hora. O primeiro uso baixa 190 MB. Precisa de processador com AVX2 (de 2013 para cá).
+- **Atualização**: em **Ajustes → Geral**, ou pedindo à IA, a Central IA instala a versão publicada aqui ou uma que ela mesma compilou. A anterior fica em `~/.local/share/callas-canto/callas-canto.anterior`. A Central só troca a Central IA por uma versão mais nova.
 
 ## Desenvolvimento
 

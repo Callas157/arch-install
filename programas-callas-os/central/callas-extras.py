@@ -137,7 +137,7 @@ ULTRON_AUTOSTART = CONFIG / 'autostart/callas-ultron.desktop'
 CANTO = DATA / 'callas-canto'
 CANTO_PACKAGE = HERE / 'callas-canto.tar.gz'
 CANTO_ENTRY = APPLICATIONS / 'callas-canto.desktop'
-CANTO_ICON = DATA / 'icons/hicolor/scalable/apps/callas-canto.svg'
+CANTO_ICON = DATA / 'icons/hicolor/scalable/apps/callas-central-ia.svg'
 PERIPHERALS_REFUSED = STATE / 'perifericos-removido'  # taken out by the person: Callas OS Update does not bring it back
 # Callas OS had Callas Baterias and Solaar where this app is now.
 BATTERIES_APPLET = 'br.com.callas.ordem-baterias'
@@ -1651,14 +1651,18 @@ def update_programs():
 
     def canto():
         # An open window keeps the old file until it closes, so nothing being answered is lost.
-        if CANTO_PACKAGE.is_file() and canto_version() and not canto_current():
+        if not (CANTO_PACKAGE.is_file() and canto_version()):
+            return
+        if canto_current():
+            canto_menu()  # it updates its own program, never the name and the icon in the menu
+        else:
             install_canto()
 
-    for title, update in (('Callas Periféricos', peripherals), ('Ultron', ultron), ('Canto', canto)):
+    for title, update in (('Callas Periféricos', peripherals), ('Ultron', ultron), ('Central IA', canto)):
         try:
             update()
         except Exception as error:  # none of them stops Callas OS Update
-            print(f'Aviso: não consegui atualizar o {title}: {error}', file=sys.stderr, flush=True)
+            print(f'Aviso: não consegui atualizar {title}: {error}', file=sys.stderr, flush=True)
 
 
 def solaar_leaving():
@@ -2231,12 +2235,26 @@ def packaged_canto():
 
 
 def canto_current():
-    """Canto also updates itself: a newer version than the packaged one is never replaced by it."""
+    """Central IA (once Canto, the name its files keep) also updates itself: a newer version than the packaged one is never replaced by it."""
     try:
         installed, packaged = ([int(n) for n in v.split('.')] for v in (canto_version(), packaged_canto()))
     except ValueError:
         return False
     return installed >= packaged
+
+
+def canto_menu():
+    entry = ('[Desktop Entry]\nType=Application\nName=Central IA\nComment=Claude, ChatGPT, Gemini e Grok na mesma conversa\n'
+             f'Exec="{CANTO}/callas-canto"\nIcon={CANTO_ICON.stem}\nTerminal=false\nCategories=Utility;\n'
+             'Keywords=ia;canto;chat;claude;chatgpt;codex;gemini;grok;\nStartupWMClass=callas-canto\n')
+    with tarfile.open(CANTO_PACKAGE) as package:
+        drawing = package.extractfile('app/callas-canto.svg').read()
+    if CANTO_ENTRY.is_file() and CANTO_ENTRY.read_text(encoding='utf-8') == entry and CANTO_ICON.is_file() and CANTO_ICON.read_bytes() == drawing:
+        return
+    write(CANTO_ICON, drawing)
+    write(CANTO_ENTRY, entry)
+    CANTO_ICON.with_name('callas-canto.svg').unlink(missing_ok=True)  # the one of Canto
+    refresh_menu()
 
 
 def install_canto():
@@ -2247,24 +2265,20 @@ def install_canto():
         try:
             query([str(new / 'callas-canto'), '--version'])
         except (OSError, RuntimeError, subprocess.SubprocessError):
-            raise RuntimeError('O Canto não roda neste sistema: ele precisa de uma distribuição mais nova.') from None
+            raise RuntimeError('A Central IA não roda neste sistema: ela precisa de uma distribuição mais nova.') from None
         replace_folder(new, CANTO)
-    write(CANTO_ENTRY, '[Desktop Entry]\nType=Application\nName=Canto\nComment=Claude, ChatGPT, Gemini e Grok na mesma conversa\n'
-                       f'Exec="{CANTO}/callas-canto"\nIcon=callas-canto\nTerminal=false\nCategories=Utility;\n'
-                       'Keywords=ia;chat;claude;chatgpt;codex;gemini;grok;\nStartupWMClass=callas-canto\n')
-    write(CANTO_ICON, (CANTO / 'callas-canto.svg').read_bytes())
-    refresh_menu()
-    print('Canto instalado. Abra e coloque as chaves de API nos Ajustes.' if first else 'Canto atualizado. Se ele estiver aberto, feche e abra de novo.')
+    canto_menu()
+    print('Central IA instalada. Abra e coloque as chaves de API nos Ajustes.' if first else 'Central IA atualizada. Se ela estiver aberta, feche e abra de novo.')
 
 
 def remove_canto():
     if (CANTO / 'callas-canto').is_file():
         query([str(CANTO / 'callas-canto'), '--sair'], optional=True)
-    for path in (CANTO_ENTRY, CANTO_ICON):
+    for path in (CANTO_ENTRY, CANTO_ICON, CANTO_ICON.with_name('callas-canto.svg')):
         path.unlink(missing_ok=True)
     shutil.rmtree(CANTO, ignore_errors=True)
     refresh_menu()
-    print(f'Canto removido. As conversas e as chaves de API continuam em {DATA / "canto"}, para uma nova instalação. '
+    print(f'Central IA removida. As conversas e as chaves de API continuam em {DATA / "canto"}, para uma nova instalação. '
           'Apague essa pasta se não quiser guardar.')
 
 
@@ -2336,7 +2350,7 @@ def rows(platform):
         add('ultron', 'Ultron', 'callas-ultron', 'Assistente de voz com IA: chame pelo nome, peça e envie arquivos', bool(version), version,
             origin='Callas OS', desktop=str(ULTRON_ENTRY), needs=[] if version else ['venv', 'som', 'voz-reserva'])
         version = canto_version()
-        add('canto', 'Canto', 'callas-canto', 'Claude, ChatGPT, Gemini e Grok num chat só, com acesso ao computador e ditado', bool(version),
+        add('canto', 'Central IA', 'callas-central-ia', 'Claude, ChatGPT, Gemini e Grok num chat só, com acesso ao computador e ditado', bool(version),
             version, origin='Callas OS', desktop=str(CANTO_ENTRY))
     if NVIDIA.exists() and x86 or NVIBRANT.exists():
         packaged = family == 'arch' and not native and query(['pacman', '-Si', '--', NVIBRANT_PACKAGE], optional=True)

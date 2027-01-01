@@ -141,7 +141,7 @@ fn cost(m: &Message) -> usize {
 
 fn system(job: &Job, summary: &str) -> String {
     let mut s = String::from(
-        "Você é um assistente dentro do Canto, um aplicativo em que várias IAs dividem a mesma conversa. \
+        "Você é um assistente dentro da Central IA, um aplicativo em que várias IAs dividem a mesma conversa. \
          Respostas anteriores podem ter sido escritas por outro modelo: continue o trabalho naturalmente, \
          sem comentar a troca. Responda no idioma da pessoa e use Markdown quando ajudar.",
     );

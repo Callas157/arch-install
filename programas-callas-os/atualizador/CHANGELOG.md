@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.3.32 — 2026-12-31
+
+- **O Canto agora se chama Central IA**: nome novo no aplicativo, no menu e em Programas, com um ícone novo, sem o "L". As suas conversas, chaves e ajustes continuam lá.
+- **Animação da voz no ditado**: enquanto você fala, as barras se mexem com o som do microfone.
+- **Parar ou enviar na hora**: durante o ditado, Parar deixa o texto no campo e Enviar (ou Enter) já manda a mensagem, sem segundo clique.
+
 ## 4.3.31 — 2026-12-31
 
 - **Canto 1.1, a IA trabalha no computador**: Claude, ChatGPT, Gemini e Grok agora executam comandos, criam e editam arquivos e instalam programas. Ela pergunta antes de cada ação; em "Permitir sempre" o acesso fica total. Se uma chega no limite no meio do trabalho, a próxima continua do que já foi feito.

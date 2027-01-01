@@ -1,6 +1,6 @@
-# Canto: guia para continuar o programa
+# Central IA (antigo Canto): guia para continuar o programa
 
-Para o agente que cuida da Central Callas OS. Descreve o Canto na versão **1.1.0**, publicada no **Callas OS 4.3.31** (commit `0afda7b`, 2026-12-31). O código no GitHub é a verdade: se este guia divergir dele, vale o código.
+Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.2.0**, publicada no **Callas OS 4.3.32**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
 
 ## O que é
 
@@ -8,7 +8,8 @@ Aplicativo de chat nativo para Linux com Claude, ChatGPT/Codex, Gemini e Grok na
 
 - Repositório: `https://github.com/Callas157/arch-install`, branch `main`
 - Pasta: `programas-callas-os/canto`
-- A Central instala, atualiza e remove em **Programas → Canto**
+- A Central instala, atualiza e remove em **Programas → Central IA**
+- O nome mudou de Canto para Central IA a pedido do dono (1.2.0). Só mudou o que a pessoa vê. Pasta, executável `callas-canto`, identificador da janela, arquivo do menu, pasta de dados e ferramenta `atualizar_canto` **continuam com o nome antigo**: trocá-los perderia conversas, chaves, atualização e o atalho fixado.
 
 ### O que o dono pediu e continua valendo
 
@@ -22,7 +23,7 @@ Aplicativo de chat nativo para Linux com Claude, ChatGPT/Codex, Gemini e Grok na
 
 1. Buscar a `main` remota. Outras sessões publicam no mesmo repositório; em 2026-12-31 saíram três versões em poucos minutos.
 2. Ler `programas-callas-os/AGENTS.md` e `programas-callas-os/instrucoes/versionamento.md`.
-3. Não alterar o `README.md` da raiz sem pedido explícito, nem o `instalar-arch.sh` por causa do Canto. Não criar pasta nova na raiz.
+3. Não alterar o `README.md` da raiz sem pedido explícito, nem o `instalar-arch.sh` por causa da Central IA. Não criar pasta nova na raiz.
 4. Publicar direto na `main`: sem branch, sem pull request e sem push forçado, salvo pedido dele.
 
 ## Arquivos
@@ -46,14 +47,14 @@ Aplicativo de chat nativo para Linux com Claude, ChatGPT/Codex, Gemini e Grok na
 
 Fora da pasta:
 
-- `central/callas-extras.py`: instalação, remoção, comparação de versão (`canto_current`), aviso e descrição do Canto.
+- `central/callas-extras.py`: instalação, remoção, comparação de versão (`canto_current`), aviso e descrição da Central IA. `canto_menu` grava o nome e o ícone do menu, também para quem se atualizou pelo botão do aplicativo.
 - `tests/test_canto.py`: testa o pacote de verdade com a Central.
 - Listas que conhecem o pacote: `atualizador/callas-release.py`, `callas-security.sh`, `callas-update-gui-install.py`, `callas-update-state.py` e `central/instalar-central.sh`.
 
 No computador da pessoa:
 
-- Programa: `~/.local/share/callas-canto/`. A versão anterior fica em `callas-canto.anterior` quando o Canto se atualiza.
-- Dados: `~/.local/share/canto/` (`conversas/`, `chaves.json`, `github.json`, `voz/` e os demais). Continuam lá se o Canto for removido. **Nunca quebrar a leitura dos arquivos antigos**: campo novo precisa de valor padrão (`serde(default)`).
+- Programa: `~/.local/share/callas-canto/`. A versão anterior fica em `callas-canto.anterior` quando o aplicativo se atualiza.
+- Dados: `~/.local/share/canto/` (`conversas/`, `chaves.json`, `github.json`, `voz/` e os demais). Continuam lá se ele for removido. **Nunca quebrar a leitura dos arquivos antigos**: campo novo precisa de valor padrão (`serde(default)`).
 
 ## Como funciona
 
@@ -65,7 +66,7 @@ O motor segue a ordem escolhida nos Ajustes. Uma IA que falha fica de fora por u
 
 Ferramentas, iguais para todas: `executar`, `escrever_arquivo`, `editar_arquivo` e `atualizar_canto`.
 
-- Acesso: **Acesso total**, **Perguntar antes** (padrão) e **Só conversar**. O padrão pergunta porque a Central distribui o Canto para outras pessoas; "Permitir sempre" liga o acesso total.
+- Acesso: **Acesso total**, **Perguntar antes** (padrão) e **Só conversar**. O padrão pergunta porque a Central distribui o aplicativo para outras pessoas; "Permitir sempre" liga o acesso total.
 - Comandos rodam no `bash`, sem terminal, em sessão própria. Tempo padrão de 120 s, até 3600 s. Parar ou estourar o tempo encerra os filhos também.
 - Administrador só pelo `pkexec`, que abre a janela de senha do sistema. **Não usar `sudo` nem tentar senhas**: tentativas sem terminal já bloquearam a conta do dono.
 - Chaves de API e a do GitHub são apagadas da saída antes de ir para a IA.
@@ -85,11 +86,11 @@ A chave é colada em **Ajustes → Computador**. O git a recebe só para `github
 
 ### Ditado
 
-Botão do microfone ou Ctrl+D. Grava com `parec` (reserva: `arecord`) e transcreve no próprio computador com o Whisper, sem depender da IA. O primeiro uso baixa 190 MB (Rápido) ou 574 MB (Mais preciso), com conferência SHA-256. Precisa de processador com AVX2. Há uma lista de nomes em `voice.rs` para acertar palavras como "GitHub"; nome novo que ele errar entra ali.
+Botão do microfone ou Ctrl+D. Grava com `parec` (reserva: `arecord`) e transcreve no próprio computador com o Whisper, sem depender da IA. Enquanto grava, as barras seguem o volume real da voz (`Recording::wave`). **Parar** (ou Ctrl+D) deixa o texto no campo; **Enviar** (ou Enter) transcreve e já envia, sem segundo clique, como ele pediu; Esc cancela. Sem nada ouvido, nada é enviado. O primeiro uso baixa 190 MB (Rápido) ou 574 MB (Mais preciso), com conferência SHA-256. Precisa de processador com AVX2. Há uma lista de nomes em `voice.rs` para acertar palavras como "GitHub"; nome novo que ele errar entra ali.
 
 ### Atualização própria
 
-O botão nos Ajustes instala a versão da `main`. Quando a IA muda o código, `atualizar_canto` instala o executável que ela compilou. O novo só entra depois de provar que abre, e vale ao reiniciar. A Central só troca o Canto por uma versão **mais nova**.
+O botão nos Ajustes instala a versão da `main`. Quando a IA muda o código, `atualizar_canto` instala o executável que ela compilou. O novo só entra depois de provar que abre, e vale ao reiniciar. A Central só troca o aplicativo por uma versão **mais nova**.
 
 ## Passo a passo de uma atualização
 
@@ -108,17 +109,17 @@ Na sessão de nuvem em que a 1.1.0 foi feita, `test_extras.py` já dava 8 erros 
 
 ## Erros que já aconteceram
 
-- **4.3.28**: o pacote do Canto passava do limite de download, de 4 MB, e travou a atualização da Central para todos. A 4.3.29 subiu o limite para 16 MB, e `test_update_preparation.py` confere isso.
-- A Central trocava o Canto sempre que a versão era diferente e desfaria uma versão mais nova feita pela IA. Corrigido na 4.3.31.
+- **4.3.28**: o pacote do aplicativo passava do limite de download, de 4 MB, e travou a atualização da Central para todos. A 4.3.29 subiu o limite para 16 MB, e `test_update_preparation.py` confere isso.
+- A Central trocava o aplicativo sempre que a versão era diferente e desfaria uma versão mais nova feita pela IA. Corrigido na 4.3.31.
 
 ## Ainda não testado de verdade
 
-Passaram 24 testes em Rust, a instalação pela Central em pasta temporária e o ditado no pacote final com frases geradas por computador. As quatro IAs foram testadas só com o servidor falso. Falta confirmar no PC dele:
+Passaram 25 testes em Rust, a instalação pela Central em pasta temporária e o ditado no pacote final com frases geradas por computador. As quatro IAs foram testadas só com o servidor falso. Falta confirmar no PC dele:
 
 - chaves reais das quatro IAs, inclusive ações com cada uma;
 - chave real do GitHub, com envio para um repositório;
 - microfone real;
 - janela de senha do administrador;
-- botão **Atualizar o Canto** e o reinício.
+- botão **Atualizar a Central IA** e o reinício.
 
 Se ele relatar um erro, começar por essa lista.

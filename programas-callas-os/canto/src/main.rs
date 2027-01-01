@@ -30,7 +30,7 @@ impl eframe::App for Janela {
 
 fn fail(text: &str) -> ! {
     eprintln!("{text}");
-    rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("Canto").set_description(text).show();
+    rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("Central IA").set_description(text).show();
     std::process::exit(1)
 }
 
@@ -49,7 +49,7 @@ fn main() {
     }
     let st = Store::open(dir.clone()).unwrap_or_else(|e| fail(&format!("Não consegui abrir {}: {e}", dir.display())));
     // Uma janela só: duas gravando nos mesmos arquivos apagariam uma à outra.
-    let lock = File::create(dir.join("aberto")).unwrap_or_else(|e| fail(&format!("Não consegui abrir o Canto: {e}")));
+    let lock = File::create(dir.join("aberto")).unwrap_or_else(|e| fail(&format!("Não consegui abrir a Central IA: {e}")));
     let door = dir.join("chamar.sock");
     match lock.try_lock() {
         Ok(()) => {}
@@ -57,14 +57,14 @@ fn main() {
             let _ = UnixStream::connect(&door);
             return;
         }
-        Err(TryLockError::Error(e)) => fail(&format!("Não consegui abrir o Canto: {e}")),
+        Err(TryLockError::Error(e)) => fail(&format!("Não consegui abrir a Central IA: {e}")),
     }
     let _ = fs::remove_file(&door);
     let listener = UnixListener::bind(&door).ok();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Canto")
+            .with_title("Central IA")
             .with_app_id("callas-canto")
             .with_decorations(false)
             .with_transparent(true)

@@ -82,7 +82,7 @@ impl Model {
 /// Programas que gravam sem precisar de nada instalado a mais, em ordem.
 pub fn recorders() -> Vec<Vec<String>> {
     [
-        "parec --raw --format=s16le --rate=16000 --channels=1 --latency-msec=50 --client-name=Canto",
+        "parec --raw --format=s16le --rate=16000 --channels=1 --latency-msec=50 --client-name=Central-IA",
         "arecord -q -t raw -f S16_LE -r 16000 -c 1",
     ]
     .iter()
@@ -127,10 +127,11 @@ impl Recording {
         self.samples.lock().unwrap().len() / RATE
     }
 
-    /// Volume do último instante, de 0 a 1.
-    pub fn level(&self) -> f32 {
+    /// O volume dos últimos `n` pedaços de 50 ms, de 0 a 1 e do mais novo para o mais antigo.
+    pub fn wave(&self, n: usize) -> Vec<f32> {
         let all = self.samples.lock().unwrap();
-        (loudness(&all[all.len().saturating_sub(RATE / 10)..]) * 9.0).min(1.0)
+        // Contados do começo, para cada barra só andar, sem mudar de altura. A raiz faz fala baixa aparecer.
+        all.chunks_exact(RATE / 20).rev().take(n).map(|c| (loudness(c) * 6.0).sqrt().min(1.0)).collect()
     }
 
     pub fn finish(self) -> Vec<f32> {
@@ -179,7 +180,7 @@ impl Ear {
         let lang = lang.get(..2).filter(|l| whisper_rs::get_lang_id(l).is_some()).unwrap_or("pt");
         p.set_language(Some(lang));
         // Nomes que ele não acerta sozinho e que aqui aparecem o tempo todo.
-        p.set_initial_prompt("GitHub, Linux, Callas OS, Central, Canto, Claude, ChatGPT, Gemini, Grok, Steam.");
+        p.set_initial_prompt("GitHub, Linux, Callas OS, Central IA, Claude, ChatGPT, Gemini, Grok, Steam.");
         p.set_suppress_nst(true);
         p.set_no_context(true);
         p.set_print_progress(false);

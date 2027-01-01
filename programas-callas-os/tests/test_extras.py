@@ -988,7 +988,7 @@ class ExtrasGuiTests(unittest.TestCase):
 
     def test_every_item_has_an_icon(self):
         icons = json.loads((ROOT.parent / 'assets/central-callas-os/default-app-icons.json').read_text())['icons']
-        for name in ('smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos', 'callas-ultron', 'callas-canto', 'ventoy'):
+        for name in ('smart-video', 'relogio-japones', 'relogio-jogos', 'cursor-rgb', 'nvibrant', 'discord', 'risemode', 'EpicGamesLauncher', 'callas-perifericos', 'callas-ultron', 'callas-central-ia', 'ventoy'):
             self.assertIn(name, icons)
 
 
