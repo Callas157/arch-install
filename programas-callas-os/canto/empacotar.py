@@ -14,7 +14,7 @@ base = Path(__file__).resolve().parent
 def pacote():
     versao = re.search(r'^version = "(.+)"', (base / 'Cargo.toml').read_text(encoding='utf-8'), re.M)[1]
     itens = {'callas-canto': (base / 'target/release/callas-canto').read_bytes(), 'VERSION': (versao + '\n').encode(),
-             'callas-canto.svg': (base / 'callas-canto.svg').read_bytes(), 'fontes-OFL.txt': (base / 'fontes/OFL.txt').read_bytes()}
+             'callas-canto.svg': (base / 'callas-canto.svg').read_bytes(), 'novidades.json': (base / 'novidades.json').read_bytes(), 'fontes-OFL.txt': (base / 'fontes/OFL.txt').read_bytes()}
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode='w') as tar:
         for nome, dados in sorted(itens.items()):

@@ -345,6 +345,15 @@ esac
             module.announce_version.assert_not_called()
             self.assertEqual(tray.updated(), {'de': '3.50.0', 'para': '3.52.0'})
             after = self.window(module)
+            with patch.object(after, 'isActiveWindow', return_value=True), patch.object(tray, 'changed_titles', return_value=['Aviso novo']), \
+                    patch.object(module, 'load_tray', return_value=tray), patch.object(after, 'show_changes') as changes:
+                page = after.pages.currentWidget(); after.look()
+                self.assertEqual((after.notice.isVisible(), after.notice.title.text(), after.notice.text.text()),
+                                 (True, 'A Central se atualizou', '• Aviso novo'))
+                self.assertIs(after.pages.currentWidget(), page)
+                after.notice.buttons[0].click()
+                changes.assert_called_once()
+            tray.mark_updated('3.50.0', '3.52.0')
             self.assertTrue(after.seen())
             self.assertFalse(tray.updated() or after.seen())
 

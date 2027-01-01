@@ -77,6 +77,13 @@ fn main() {
         options,
         Box::new(move |cc| {
             let app = App::new(&cc.egui_ctx, st, Net::default());
+            let (tx, ctx) = (app.bg.0.clone(), cc.egui_ctx.clone());
+            std::thread::spawn(move || {
+                update::watch(&Net::default(), &update::folder(), |m| {
+                    let _ = tx.send(m);
+                    ctx.request_repaint();
+                });
+            });
             if let Some(l) = listener {
                 let (tx, ctx) = (app.bg.0.clone(), cc.egui_ctx.clone());
                 std::thread::spawn(move || {

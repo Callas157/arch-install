@@ -1,0 +1,20 @@
+[
+  {"versao": "1.7.0", "por": "Claude Opus 5.6", "itens": [
+    {"titulo": "A IA retoma o trabalho sozinha", "texto": "Se o aplicativo fechar ou o computador desligar com uma IA trabalhando, ela continua de onde parou ao abrir de novo. Antes de fechar, ele pergunta."},
+    {"titulo": "Aviso de versão nova", "texto": "Aparece no canto da janela. Abrir pelo ícone já entra na versão nova, se nenhuma IA estiver trabalhando."}
+  ]},
+  {"versao": "1.6.0", "por": "Claude Opus 5.6", "itens": [
+    {"titulo": "Corrigir uma atualização", "texto": "Cole aqui o que o Copiar do Histórico da Central leva. A mesma IA que fez a atualização já fica escolhida, e um clique passa para outra.", "abrir": "conversa"}
+  ]},
+  {"versao": "1.5.0", "por": "Claude Opus 5.6", "itens": [
+    {"titulo": "GitHub Copilot", "texto": "Clique em Entrar com o GitHub e confirme no navegador. Não precisa criar chave.", "abrir": "copilot"},
+    {"titulo": "Plugins do Copilot", "texto": "Dez opções, como jogos, telas, segurança e consertos no Arch.", "abrir": "plugins"}
+  ]},
+  {"versao": "1.4.0", "por": "Claude Opus 5.6", "itens": [
+    {"titulo": "Um repositório para cada projeto", "texto": "Escolha o repositório do GitHub nas configurações do projeto, e toda conversa dele trabalha só ali.", "abrir": "projetos"}
+  ]},
+  {"versao": "1.3.0", "por": "Claude Opus 5.6", "itens": [
+    {"titulo": "Biblioteca", "texto": "Junta as imagens e os arquivos das conversas e o que as IAs criaram.", "abrir": "biblioteca"},
+    {"titulo": "Plugins para cada IA", "texto": "Escolha a IA e instale com um clique.", "abrir": "plugins"}
+  ]}
+]

@@ -1,7 +1,7 @@
 //! Usa a janela como uma pessoa: clica, digita e confere o que aparece.
 //! As fotos vão para target/fotos.
 mod comum;
-use canto::{app::{App, Tab, View, Voice}, providers::{Net, Pid}, store::{Access, Store}};
+use canto::{app::{App, Bg, Tab, View, Voice}, providers::{Net, Pid}, store::{Access, Store}};
 use eframe::egui::{self, Key, Modifiers, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};
 use std::{path::PathBuf, time::Duration};
@@ -652,4 +652,82 @@ fn atualizacao_colada_escolhe_quem_corrige() {
     assert_eq!((chat.provider, chat.model.as_str()), (Some(Pid::Grok), "grok-4.7"));
     assert_eq!(chat.messages[1].provider, Some(Pid::Grok));
     assert_eq!(st.settings.last, Some(Pid::Gemini), "a escolha vale só para este pedido");
+}
+
+#[test]
+fn fecha_no_meio_pergunta_e_retoma_ao_abrir() {
+    let (net, _) = comum::start();
+    let n2 = net.clone();
+    let (mut h, dir) = open("retoma", net.clone(), |s| {
+        keys(s, &n2);
+        s.keys.insert(Pid::Claude, "age".into());
+        s.settings.last = Some(Pid::Claude);
+        s.save_keys();
+    });
+    write(&mut h, "Veja o sistema");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    settle(&mut h); // espera a pessoa deixar a ação
+    let id = h.state().st.chats[0].id.clone();
+    assert!(h.state().runs.contains_key(&id));
+    // A versão nova chega no meio do trabalho: avisa, e reiniciar pergunta antes.
+    h.state().bg.0.send(Bg::Ready("9.0.0".into())).unwrap();
+    h.run_steps(3);
+    photo(&mut h, "aviso-no-canto");
+    h.state().bg.0.send(Bg::Focus).unwrap();
+    h.run_steps(3);
+    assert!(!h.state().leaving, "chamar pelo ícone não interrompe a IA");
+    click(&mut h, "Reiniciar agora");
+    h.get_by_label("Há uma operação em andamento");
+    photo(&mut h, "operacao-em-andamento");
+    click(&mut h, "Cancelar");
+    assert!(h.state().runs.contains_key(&id) && !h.state().leaving);
+    h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
+    h.run_steps(2);
+    click(&mut h, "Fechar mesmo assim");
+    assert!(h.state().leaving);
+    h.state_mut().close();
+    drop(h);
+
+    // Aberto de novo, continua sozinho com o que já tinha feito.
+    let st = Store::open(dir.clone()).unwrap();
+    assert_eq!(st.chat(&id).unwrap().working.as_ref().unwrap().done.as_ref().unwrap().rounds.len(), 1);
+    let app = App::new(&egui::Context::default(), st, net.clone());
+    assert!(app.runs.contains_key(&id));
+    let m = &app.st.chat(&id).unwrap().messages;
+    assert_eq!(m.iter().map(|m| m.text.as_str()).collect::<Vec<_>>()[2], "Continue de onde parou.");
+    assert!(m[1].rounds[0].calls[0].output.contains("confira antes de repetir") && m[1].note.contains("fechou"));
+    drop(app); // um fechamento brusco, sem close(): o disco ainda sabe que havia trabalho
+    let mut st = Store::open(dir.clone()).unwrap();
+    st.chat_mut(&id).unwrap().working.as_mut().unwrap().tries = 3;
+    let app = App::new(&egui::Context::default(), st, net);
+    assert!(app.runs.is_empty(), "não insiste para sempre");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn depois_de_atualizar_mostra_as_novidades_com_atalho() {
+    let (net, _) = comum::start();
+    let n2 = net.clone();
+    let (mut h, dir) = open("novidades", net, |s| {
+        keys(s, &n2);
+        s.settings.seen.clear();
+    });
+    assert_eq!(canto::update::news()[0].versao, env!("CARGO_PKG_VERSION"), "falta a versão nova em novidades.json");
+    h.get_by_label_contains("A Central IA foi atualizada para a versão");
+    photo(&mut h, "novidades");
+    h.get_by_label("Abrir GitHub Copilot").scroll_to_me();
+    h.run_steps(20);
+    click(&mut h, "Abrir GitHub Copilot");
+    h.run_steps(20);
+    h.get_by_label("Entrar com o GitHub");
+    photo(&mut h, "novidades-copilot");
+    assert_eq!(h.state().st.settings.seen, env!("CARGO_PKG_VERSION"));
+    // Sem nada em andamento, chamar pelo ícone já abre a versão nova.
+    h.state().bg.0.send(Bg::Ready("9.0.0".into())).unwrap();
+    h.state().bg.0.send(Bg::Focus).unwrap();
+    h.run_steps(3);
+    assert!(h.state().leaving);
+    canto::update::RESTART.store(false, std::sync::atomic::Ordering::Relaxed);
+    std::fs::remove_dir_all(dir).unwrap();
 }

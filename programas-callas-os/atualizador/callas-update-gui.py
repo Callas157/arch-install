@@ -5886,6 +5886,8 @@ def authors(notes):
 
 def update_origin(record):
     """(version, who made it) of an update of the Central, also of one that failed; None for anything else."""
+    if record['title'] in PROGRAM_UPDATES and record.get('author'):
+        return f"· {record['title'].removeprefix('Atualizar ')} {record['target']}", record['author']
     if record['title'] not in ('Atualizar a Central', 'Atualizar Callas OS'): return None
     going = re.search(r'\| destino: v(\d+\.\d+\.\d+)', record['text'])
     version = version_after(record['text']) or record.get('target') or (going[1] if going else '')
@@ -6081,13 +6083,25 @@ HISTORY_INDEX = '.filtros.json'  # {file: filter} of the old records already sep
 SYSTEM_FOLDERS = ('Sistema', 'Sistema e Pacman', 'Kernel Linux', 'Driver NVIDIA', 'Seguranca e Firewall', 'Instalacao', 'Manutencao', 'Manutenção')
 
 
+# Programs that the Central delivers and updates by itself: their records open them.
+PROGRAM_UPDATES = {'Atualizar Central IA': 'callas-canto.desktop', 'Atualizar Ultron': 'callas-ultron.desktop',
+                   'Atualizar Callas Periféricos': 'callas-perifericos.desktop'}
+
+
+def program_entry(title):
+    """The menu entry of the program of this record, None when it is not installed."""
+    data = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+    entry = data / 'applications' / PROGRAM_UPDATES[title] if title in PROGRAM_UPDATES else None
+    return entry if entry and entry.is_file() else None
+
+
 def record_kind(title, folder):
     """In which part of the history an operation goes."""
     if title in ('Limpeza segura', 'Pacotes órfãos'): return 'Limpeza'
     if title.startswith(('Diagnóstico', 'Espaço, backups')) or folder == 'Jogos': return 'Diagnósticos'
     if title in ('Atualizar a Central', 'Atualizar Callas OS', 'Reparar Callas OS') or folder in ('Central', 'Callas OS Update'): return 'Central'
     if title == 'Atualizar sistema': return 'Sistema'
-    if title.startswith(('Baixar ', 'Instalar ', 'Aplicar ')) or title in ('Codex', 'Vidro do Dolphin'): return 'Downloads'
+    if title.startswith(('Baixar ', 'Instalar ', 'Aplicar ')) or title in ('Codex', 'Vidro do Dolphin', *PROGRAM_UPDATES): return 'Downloads'
     if title.startswith(('Atualizar ', 'Desinstalar ')) or folder in ('Aplicativos', 'AUR'): return 'Programas'
     return 'Sistema' if folder in SYSTEM_FOLDERS else 'Outros'
 
@@ -6487,6 +6501,10 @@ class OperationView(QWidget):
         footer.addWidget(self.details_button)
         footer.addWidget(self.copy_button)
         footer.addStretch()
+        self.entry, self.open_button = None, QPushButton('Abrir', objectName='primary')
+        self.open_button.setStyleSheet('padding: 7px 16px;')
+        self.open_button.clicked.connect(lambda: self.entry and subprocess.Popen(['/usr/bin/gio', 'launch', str(self.entry)], start_new_session=True))
+        self.open_button.hide(); footer.addWidget(self.open_button)
         self.cancel_button = QPushButton('Cancelar operação', objectName='cardRemove')
         self.cancel_button.setStyleSheet('padding: 7px 14px;')
         self.cancel_button.hide()
@@ -6526,6 +6544,7 @@ class OperationView(QWidget):
 
     def refresh(self, failed=False):
         text, self.origin = self.details.toPlainText(), None
+        self.open_button.hide()
         self.show_sections('', [])
         self.reading.setText(readable(text, failed)); self.reading.show()
         for button in (self.details_button, self.copy_button):
@@ -6536,6 +6555,9 @@ class OperationView(QWidget):
         self.refresh(record['state'] == 'failed')
         headline, sections = explain(record, folder)
         self.origin = update_origin(record)
+        if record['title'] in PROGRAM_UPDATES and sections: sections[0]['author'] = record.get('author', '')
+        self.entry = program_entry(record['title'])
+        self.open_button.setText('Abrir ' + record['title'].removeprefix('Atualizar ')); self.open_button.setVisible(self.entry is not None)
         # An update that worked already says it beside its changes.
         who = [('Versão', self.origin[0]), ('Feita por', self.origin[1])] if self.origin and self.origin[1] and record['state'] == 'failed' else []
         self.show_sections(headline, [*sections, *([{'heading': 'A atualização', 'facts': who, 'items': []}] if who else []),
@@ -9255,7 +9277,14 @@ class Window(QWidget):
         return True
 
     def look(self):
-        if self.isActiveWindow() and self.process is None: self.seen()
+        if not self.isActiveWindow() or self.process is not None: return
+        tray = load_tray()
+        mark = tray.updated() if tray is not None else {}
+        # It updated itself with the window open and came back to the same page: say so here too.
+        if self.seen() and mark and not self.notice.isVisible() and self.pages.currentWidget() is not self.activity_page:
+            what = tray.changed_titles(mark['de'], mark['para'])
+            self.show_notice('A Central se atualizou', '\n'.join(f'• {title}' for title in what[:4]) or 'Veja o que mudou nesta versão.',
+                             (('Ver o que mudou', self.show_changes), ('Depois', lambda: None)))
 
     def updated_outside(self):
         """The icon beside the clock updated the Central while this window was opening."""
@@ -10344,8 +10373,8 @@ class Window(QWidget):
             except OSError: return
             command = tray.command()
             QProcess.startDetached(command[0], [*command[1:], '--atualizada', self.version_before, version])
-            # Without a new window to open, whoever is here has already seen it.
-            if self.isActiveWindow() and not self.program_changed(): self.seen()
+            # Without a new window to open, whoever is here is told in this one.
+            if not self.program_changed(): QTimer.singleShot(500, self, self.look)
         elif (code or self.attention) and self.published:  # Also one that ended well and is still incomplete.
             self.alone_failed = self.published, time.monotonic() + tray.RETRY
             announce_version(self.published, True)

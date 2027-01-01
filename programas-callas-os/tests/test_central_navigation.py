@@ -795,6 +795,30 @@ class NavigationTests(unittest.TestCase):
                 self.assertIn('erro estranho', copied)
         self.assertIsNone(gui.update_origin({'title': 'Instalar Oversteer', 'text': ''}))
 
+    def test_updated_program_is_in_downloads_with_what_changed_and_a_button(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('extras_record', UP.parent / 'central/callas-extras.py')
+        extras = importlib.util.module_from_spec(spec); spec.loader.exec_module(extras)
+        news = [{'versao': '1.7.0', 'por': 'Grok 4.7', 'itens': [{'titulo': 'Aviso novo', 'texto': 'Aparece no canto.'}]}]
+        with patch.object(extras, 'HERE', UP), patch.object(extras.subprocess, 'run') as run:
+            extras.tell_update('Central IA', '1.6.0', '1.7.0', news)
+        with tempfile.TemporaryDirectory() as temporary:
+            folder, data = Path(temporary) / 'registros', Path(temporary) / 'dados'
+            (folder / 'Aplicativos').mkdir(parents=True); (data / 'applications').mkdir(parents=True)
+            (data / 'applications/callas-canto.desktop').touch()
+            (folder / 'Aplicativos/a.log').write_bytes('Encerrado em: x\nHistórico: 2\n'.encode() + run.call_args.kwargs['input'])
+            with patch.object(gui, 'logs_folder', return_value=folder), patch.dict(os.environ, {'XDG_DATA_HOME': str(data)}):
+                window = gui.Window(); window.show(); window.show_activity(); window.filter_history('Downloads')
+                self.assertEqual(window.history_list.count(), 1)
+                window.history_list.setCurrentRow(0)
+                view = window.record
+                shown = ' '.join(label.text() for label in view.sheet.findChildren(gui.QLabel) if label.isVisible())
+                for text in ('Aviso novo', 'Aparece no canto.', 'Feita por Grok 4.7'): self.assertIn(text, shown)
+                self.assertTrue(view.complete_text().startswith('[Atualização da Central Callas OS · Central IA 1.7.0]\nFeita por: Grok 4.7\n'))
+                self.assertEqual(view.open_button.text(), 'Abrir Central IA')
+                with patch.object(gui.subprocess, 'Popen') as opened: view.open_button.click()
+                self.assertEqual(opened.call_args.args[0][-1], str(data / 'applications/callas-canto.desktop'))
+
     def test_history_opens_from_any_tab_and_returns_to_it(self):
         with tempfile.TemporaryDirectory() as empty, patch.object(gui, 'logs_folder', return_value=Path(empty)):
             window = gui.Window(); window.show()

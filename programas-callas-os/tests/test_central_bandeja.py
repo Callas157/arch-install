@@ -444,6 +444,14 @@ mark = Path({str(self.tray.UPDATED)!r}); mark.write_text('{{"de": "3.80.0", "par
             self.assertEqual(process.wait(5), 0)
         self.until(lambda: self.opened() == ["(['--novidades'], None)"] * 2)
 
+    def test_notice_tells_what_changed(self):
+        (self.app / 'CHANGELOG.md').write_text('# H\n\n## 4.2.5 — x\n\n- **Novo demais**: a.\n\n## 4.2.4 — x\n\nFeita por: X\n\n- **Um**: a.\n- **Dois:** b.\n\n'
+                                               '## 4.2.3 — x\n\n- **Velho**: a.\n', encoding='utf-8')
+        with patch.object(self.tray, 'HERE', self.app):
+            self.assertEqual(self.tray.changed_titles('4.2.3', '4.2.4'), ['Um', 'Dois'])
+        with patch.object(self.tray, 'HERE', self.app / 'nada'):
+            self.assertEqual(self.tray.changed_titles('4.2.3', '4.2.4'), [])
+
     def whole_update(self, code, version='3.81.0'):
         """The real window file, without a window, over a false installer."""
         shutil.copy(ROOT / 'atualizador/callas-update-gui.py', self.app)

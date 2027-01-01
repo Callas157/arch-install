@@ -7,10 +7,10 @@ use crate::{
     providers::{ModelInfo, Pid},
     store::{self, Access, Attachment, Call, Message, Role, Round},
     theme::*,
-    tools, voice,
+    tools, update, voice,
 };
 use eframe::egui::{self, *};
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{collections::BTreeSet, sync::atomic::Ordering, time::Duration};
 
 const COLUMN: f32 = 740.0;
 /// Canto da janela, altura da faixa de cima e largura dos três botões dela.
@@ -317,6 +317,10 @@ impl App {
         self.poll(&ctx);
         let mut acts: Vec<Act> = Vec::new();
         self.shortcuts(&ctx, &mut acts);
+        if ctx.input(|i| i.viewport().close_requested()) && !self.leaving && !self.runs.is_empty() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.dialog = Some(Dialog::Leave(false));
+        }
         let c = pal(ui);
         let whole = ui.max_rect();
         let full = ctx.input(|i| i.viewport().maximized == Some(true) || i.viewport().fullscreen == Some(true));
@@ -361,6 +365,7 @@ impl App {
         }
         self.dialogs(&ctx);
         self.toasts(&ctx);
+        self.corner(&ctx, &mut acts);
         for a in acts {
             self.act(&ctx, a);
         }
@@ -1818,7 +1823,7 @@ impl App {
                 title(ui, "Ajustes");
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    for (v, t) in [(Tab::General, "Geral"), (Tab::Ai, "IAs e chaves"), (Tab::Computer, "Computador")] {
+                    for (v, t) in [(Tab::General, "Geral"), (Tab::Ai, "IAs e chaves"), (Tab::Computer, "Computador"), (Tab::News, "Novidades")] {
                         if ui.selectable_label(self.tab == v, t).clicked() {
                             self.tab = v;
                         }
@@ -1829,6 +1834,7 @@ impl App {
                     Tab::General => self.settings_general(ui, acts),
                     Tab::Ai => self.settings_keys(ui, acts),
                     Tab::Computer => self.settings_computer(ui, acts),
+                    Tab::News => self.settings_news(ui, acts),
                 }
                 ui.add_space(30.0);
             });
@@ -1983,6 +1989,10 @@ impl App {
         let has = self.st.keys.contains_key(&p);
         let checking = self.checking.contains(&p);
         let mut swap = None;
+        if self.reveal == Some(p) {
+            ui.scroll_to_cursor(Some(Align::TOP));
+            self.reveal = None;
+        }
         ui.horizontal(|ui| {
             dot(ui, brand(p));
             ui.label(RichText::new(p.name()).font(medium(15.5)));
@@ -2141,7 +2151,7 @@ impl App {
     fn dialogs(&mut self, ctx: &Context) {
         let Some(mut d) = self.dialog.take() else { return };
         let mut done = false;
-        let mut yes = false;
+        let (mut yes, mut hide) = (false, false);
         let mut acts = Vec::new();
         let focus = std::mem::take(&mut self.focus);
         let m = Modal::new(Id::unique("dialogo")).backdrop_color(Color32::TRANSPARENT).show(ctx, |ui| {
@@ -2246,6 +2256,21 @@ impl App {
                     muted(ui, format!("A Central IA esquece a chave de {}. Ela continua valendo no site da IA.", p.name()));
                     ok = ("Remover", true, true);
                 }
+                Dialog::Leave(again) => {
+                    head(ui, "Há uma operação em andamento");
+                    let who: BTreeSet<&str> = self.runs.values().map(|r| r.pid.map_or("Uma IA", |p| p.short())).collect();
+                    let many = if who.len() > 1 { "estão trabalhando" } else { "está trabalhando" };
+                    let what = if *again { "reiniciar" } else { "fechar" };
+                    muted(ui, format!(
+                        "{} {many}. Se você {what} agora, o trabalho pausa, e o comando que estiver rodando para. Ele continua sozinho quando a Central IA abrir de novo.",
+                        who.into_iter().collect::<Vec<_>>().join(" e ")
+                    ));
+                    if !*again && ui.button("Minimizar e deixar trabalhando").clicked() {
+                        ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
+                        hide = true;
+                    }
+                    ok = (if *again { "Reiniciar mesmo assim" } else { "Fechar mesmo assim" }, true, true);
+                }
                 Dialog::GetVoice(_) => {
                     head(ui, "Ativar o ditado?");
                     let mb = voice::model(self.st.settings.voice_precise).megabytes;
@@ -2258,7 +2283,7 @@ impl App {
                 ui.add_enabled_ui(ok.2, |ui| {
                     yes |= if ok.1 { danger(ui, ok.0) } else { primary(ui, ok.0) }.clicked();
                 });
-                done = ui.button("Cancelar").clicked();
+                done = ui.button("Cancelar").clicked() || hide;
             });
             yes &= ok.2;
         });
@@ -2294,12 +2319,93 @@ impl App {
                     self.cool.clear(p);
                 }
                 Dialog::GetVoice(key) => self.act(ctx, Act::GetVoice(key)),
+                Dialog::Leave(again) => {
+                    self.leaving = true;
+                    if again {
+                        self.act(ctx, Act::Restart);
+                    } else {
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    }
+                }
             }
         } else if !done && !m.should_close() && !acts.iter().any(|a| matches!(a, Act::Go(_))) {
             self.dialog = Some(d);
         }
         for a in acts {
             self.act(ctx, a);
+        }
+    }
+
+    /// O aviso de versão nova, no canto, até a pessoa atualizar ou esconder.
+    fn corner(&mut self, ctx: &Context, acts: &mut Vec<Act>) {
+        let Some(v) = self.ready.clone().or(self.published.clone()).filter(|v| *v != self.hidden) else { return };
+        if self.dialog.is_some() {
+            return;
+        }
+        Area::new(Id::unique("versao-nova")).order(Order::Foreground).anchor(Align2::RIGHT_TOP, [-16.0, BAR + 8.0]).show(ctx, |ui| {
+            Frame::popup(ui.style()).inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
+                ui.set_width(268.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("Versão {v} da Central IA")).font(medium(14.5)));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if icon_button(ui, Icon::Close, "Esconder aviso").clicked() {
+                            self.hidden = v.clone();
+                        }
+                    });
+                });
+                if self.ready.is_some() {
+                    muted(ui, if self.runs.is_empty() { "Já está instalada. Reinicie para usar." } else { "Já está instalada. Você pode reiniciar quando a IA terminar." });
+                    ui.add_space(4.0);
+                    if primary(ui, "Reiniciar agora").clicked() {
+                        acts.push(Act::Restart);
+                    }
+                } else if self.updating {
+                    ui.horizontal(|ui| {
+                        ui.add(Spinner::new().size(16.0));
+                        ui.label("Instalando…");
+                    });
+                } else {
+                    muted(ui, "Saiu uma versão nova.");
+                    ui.add_space(4.0);
+                    if primary(ui, "Atualizar agora").clicked() {
+                        acts.push(Act::Update);
+                    }
+                }
+            });
+        });
+    }
+
+    fn settings_news(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        let c = pal(ui);
+        if self.came_from.is_some() {
+            ui.label(RichText::new(format!("A Central IA foi atualizada para a versão {}", env!("CARGO_PKG_VERSION"))).font(medium(15.5)).color(c.accent));
+            ui.add_space(6.0);
+        }
+        for n in update::news() {
+            card(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(format!("Versão {}", n.versao)).font(medium(15.5)));
+                muted(ui, format!("Feita por {}", n.por));
+                for i in &n.itens {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let w = ui.available_width() - 84.0;
+                        ui.vertical(|ui| {
+                            ui.set_width(w);
+                            ui.label(RichText::new(&i.titulo).font(medium(14.0)));
+                            ui.add(Label::new(RichText::new(&i.texto).font(sans(13.5)).color(c.soft)).wrap());
+                        });
+                        if let Some(place) = i.abrir {
+                            let b = ui.button("Abrir");
+                            b.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Abrir {}", i.titulo)));
+                            if b.clicked() {
+                                acts.push(Act::Show(place));
+                            }
+                        }
+                    });
+                }
+            });
+            ui.add_space(6.0);
         }
     }
 

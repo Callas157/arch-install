@@ -73,6 +73,19 @@ class CantoTests(ExtrasCase):
         self.assertEqual(self.x.canto_version(), '99.10.0')
         self.assertTrue(self.x.already_current({'name': 'canto', 'version': '99.10.0'}, ARCH))
 
+    def test_update_leaves_a_record_with_what_changed(self):
+        self.put('ULTRON_PACKAGE', self.home / 'nenhum'); self.put('PERIPHERALS_PACKAGE', self.home / 'nenhum')
+        told = []
+        self.put('tell_update', lambda *about: told.append(about))
+        self.x.install_canto()
+        self.x.update_programs()
+        self.assertEqual(told, [])
+        (self.x.CANTO / 'VERSION').write_text('1.5.0\n', encoding='utf-8')
+        self.x.update_programs()
+        title, before, after, news = told[0]
+        self.assertEqual((title, before, after), ('Central IA', '1.5.0', self.x.packaged_canto()))
+        self.assertEqual((news[0]['versao'], news[-1]['versao']), (self.x.packaged_canto(), '1.6.0'))
+
     def test_a_system_that_cannot_run_it_keeps_what_it_had(self):
         def broken(_argv, **_options):
             raise subprocess.CalledProcessError(1, 'callas-canto')

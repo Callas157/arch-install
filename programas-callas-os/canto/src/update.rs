@@ -1,6 +1,7 @@
 //! Troca o próprio programa por uma versão mais nova.
 
 use crate::providers::Net;
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     ffi::OsStr,
@@ -19,6 +20,61 @@ const FOLDER: &str = "programas-callas-os/canto";
 /// Onde a Central instala a Central IA.
 pub fn folder() -> PathBuf {
     crate::store::data_dir().with_file_name("callas-canto")
+}
+
+/// Aonde o atalho de uma novidade leva.
+#[derive(Clone, Copy, PartialEq, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    Conversa,
+    Copilot,
+    Projetos,
+    Biblioteca,
+    Plugins,
+    Computador,
+}
+
+#[derive(Deserialize)]
+pub struct Item {
+    pub titulo: String,
+    pub texto: String,
+    pub abrir: Option<Place>,
+}
+
+/// O que uma versão trouxe e qual IA a fez.
+#[derive(Deserialize)]
+pub struct News {
+    pub versao: String,
+    pub por: String,
+    pub itens: Vec<Item>,
+}
+
+/// A Central também lê este arquivo, para contar o que mudou no Histórico.
+pub fn news() -> Vec<News> {
+    serde_json::from_str(include_str!("../novidades.json")).expect("novidades.json")
+}
+
+/// A versão instalada no disco, que pode já ser mais nova que esta janela.
+fn on_disk(folder: &Path) -> Option<String> {
+    fs::read_to_string(folder.join("VERSION")).ok().map(|v| v.trim().to_string()).filter(|v| newer(v))
+}
+
+/// Acompanha, enquanto a janela está aberta, a versão instalada pela Central e a publicada.
+pub fn watch(net: &Net, folder: &Path, tell: impl Fn(crate::app::Bg)) {
+    let (mut ready, mut out) = (None, String::new());
+    for turn in 0u64.. {
+        let now = on_disk(folder);
+        if now.is_some() && now != ready {
+            tell(crate::app::Bg::Ready(now.clone().unwrap_or_default()));
+            ready = now;
+        }
+        // A cada dez minutos; a Central costuma instalar antes.
+        if turn % 120 == 0 && ready.is_none() && let Ok((_, v)) = published(net) && newer(&v) && v != out {
+            tell(crate::app::Bg::Published(v.clone()));
+            out = v;
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
 }
 
 fn get(net: &Net, url: String) -> Result<Vec<u8>, String> {

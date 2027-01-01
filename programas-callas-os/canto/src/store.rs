@@ -146,6 +146,18 @@ pub struct Chat {
     /// Resumo da parte antiga, até a mensagem `summary_upto` inclusive.
     pub summary: String,
     pub summary_upto: u64,
+    /// Resposta em andamento. Só continua no disco se o aplicativo fechou no meio dela.
+    pub working: Option<Working>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Working {
+    /// Quantas mensagens ficam antes da resposta.
+    pub keep: usize,
+    /// Quantas vezes seguidas foi retomada sem avançar.
+    pub tries: u8,
+    pub done: Option<Message>,
 }
 
 impl Chat {
@@ -201,6 +213,9 @@ pub struct Settings {
     pub access: Access,
     /// Ditado com o modelo maior, mais certeiro e mais lento.
     pub voice_precise: bool,
+    /// Última versão aberta aqui. Vazia em quem já usava antes de existirem as Novidades.
+    #[serde(default)]
+    pub seen: String,
 }
 
 impl Default for Settings {
@@ -217,6 +232,7 @@ impl Default for Settings {
             sidebar: true,
             access: Access::Ask,
             voice_precise: false,
+            seen: env!("CARGO_PKG_VERSION").into(),
         }
     }
 }

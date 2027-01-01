@@ -146,6 +146,20 @@ def mark_updated(before, after):
     atomic(UPDATED, json.dumps({'de': updated().get('de', before), 'para': after}) + '\n')
 
 
+def changed_titles(before, after):
+    """What the versions after `before` brought, the newest first, from the history sent with the Central."""
+    try:
+        text = HERE.joinpath('CHANGELOG.md').read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError):
+        return []
+    found = []
+    for part in re.split(r'(?m)^## ', text)[1:]:
+        version = re.match(r'\d+\.\d+\.\d+', part)
+        if version and newer(version[0], before) and not newer(version[0], after):
+            found += re.findall(r'(?m)^- \*\*([^*]+?):?\*\*', part)
+    return found
+
+
 def held(path):
     """Whether some process holds this lock. Only looks: taking it, even for a moment, could stop its owner."""
     try:
@@ -641,10 +655,11 @@ class Tray:
             self.notify(version)
 
     def notify_updated(self, before, after):
-        same = public_name(before) == public_name(after)
+        same, what = public_name(before) == public_name(after), changed_titles(before, after)
         self.send_notice('Central Callas OS atualizada',
-                         'Ela se atualizou sozinha. Veja o que mudou.' if same else
-                         f'Ela foi sozinha para a versão {public_name(after)}. Veja o que mudou.',
+                         ('Ela se atualizou sozinha.' if same else f'Ela foi sozinha para a versão {public_name(after)}.')
+                         + (''.join(f'\n• {title}' for title in what[:3]) + (f'\ne mais {len(what) - 3}' if len(what) > 3 else '')
+                            if what else ' Veja o que mudou.'),
                          'changes', 'Ver o que mudou')
         self.offering = False
 

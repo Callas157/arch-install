@@ -40,6 +40,7 @@ pub enum Tab {
     General,
     Ai,
     Computer,
+    News,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -78,6 +79,23 @@ pub struct Run {
     pub start: Instant,
 }
 
+impl Run {
+    fn message(&self, id: u64, note: &str) -> Message {
+        Message {
+            id,
+            role: Role::Assistant,
+            text: self.text.clone(),
+            attachments: vec![],
+            provider: self.pid,
+            model: self.model.clone(),
+            notice: self.notice.clone(),
+            note: note.into(),
+            rounds: self.rounds.clone(),
+            seconds: self.start.elapsed().as_secs().max(1),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Draft {
     pub text: String,
@@ -96,6 +114,8 @@ pub enum Dialog {
     RemoveKey(Pid),
     /// Baixar o reconhecimento de voz antes do primeiro ditado.
     GetVoice(String),
+    /// Fechar com IA trabalhando; `true` é reiniciar na versão nova.
+    Leave(bool),
 }
 
 pub enum Bg {
@@ -107,6 +127,9 @@ pub enum Bg {
     VoiceReady(String, Result<(), String>),
     Heard(Result<String, String>),
     Updated(Result<String, String>),
+    /// Uma versão nova já está no disco ou foi publicada.
+    Ready(String),
+    Published(String),
     /// De onde veio o pedido: link ou "ia/nome" do catálogo.
     Installed(String, Result<Plugin, String>),
     /// O aplicativo foi aberto de novo: trazer esta janela para a frente.
@@ -121,6 +144,8 @@ pub enum Act {
     Send(String),
     Attach(String),
     Pick(Pid, String),
+    /// Atalho de uma novidade.
+    Show(update::Place),
     /// Quem corrige a atualização colada no campo desta conversa.
     Fix(String, (Pid, String)),
     Stop(String),
@@ -208,6 +233,15 @@ pub struct App {
     pub kind: Kind,
     /// Versão nova já instalada, esperando reiniciar.
     pub ready: Option<String>,
+    /// Versão que saiu e ainda não está instalada, e a que a pessoa mandou esconder do canto.
+    pub published: Option<String>,
+    pub hidden: String,
+    /// A pessoa já confirmou que pode fechar.
+    pub leaving: bool,
+    /// De qual versão esta veio, para destacar o que é novo.
+    pub came_from: Option<String>,
+    /// Cartão de IA para onde a tela de Ajustes rola.
+    pub reveal: Option<Pid>,
     pub focus: bool,
     pub toast: Option<(String, Instant)>,
     pub heights: HashMap<(String, u64), (f32, f32)>,
@@ -225,7 +259,7 @@ impl App {
     pub fn new(ctx: &Context, st: Store, net: Net) -> Self {
         theme::setup(ctx);
         theme::apply(ctx, st.settings.dark);
-        Self {
+        let mut app = Self {
             st,
             net,
             cool: Default::default(),
@@ -262,12 +296,89 @@ impl App {
             limits: HashMap::new(),
             kind: Kind::All,
             ready: None,
+            published: None,
+            hidden: String::new(),
+            leaving: false,
+            came_from: None,
+            reveal: None,
             focus: true,
             toast: None,
             heights: HashMap::new(),
             images: HashMap::new(),
             bg: channel(),
+        };
+        let now = env!("CARGO_PKG_VERSION");
+        if app.st.settings.seen != now {
+            app.came_from = Some(std::mem::replace(&mut app.st.settings.seen, now.into()));
+            app.st.save_settings();
+            (app.view, app.tab) = (View::Settings, Tab::News);
         }
+        app.resume(ctx);
+        app
+    }
+
+    /// Continua as respostas que pararam porque o aplicativo fechou.
+    fn resume(&mut self, ctx: &Context) {
+        let stopped: Vec<_> = self.st.chats.iter_mut().filter_map(|c| Some((c.id.clone(), c.working.take()?))).collect();
+        for (id, w) in stopped {
+            // Três vezes sem avançar: algo fecha o aplicativo, e insistir repetiria isso.
+            let again = w.tries < 3;
+            let mut keep = w.keep;
+            if let (Some(m), Some(c)) = (w.done, self.st.chat_mut(&id)) {
+                c.truncate(keep);
+                let mut m = Message { id: c.next_id(), note: "O aplicativo fechou no meio desta resposta.".into(), ..m };
+                for call in m.rounds.iter_mut().flat_map(|r| &mut r.calls).filter(|c| c.ok.is_none()) {
+                    (call.output, call.ok) = ("O aplicativo fechou antes do fim desta ação. Ela pode ter sido feita, toda ou em parte: confira antes de repetir.".into(), Some(false));
+                }
+                c.messages.push(m);
+                if again {
+                    c.messages.push(Message {
+                        id: c.next_id(),
+                        role: Role::User,
+                        text: "Continue de onde parou.".into(),
+                        attachments: vec![],
+                        provider: None,
+                        model: String::new(),
+                        notice: String::new(),
+                        note: String::new(),
+                        rounds: vec![],
+                        seconds: 0,
+                    });
+                }
+                keep = c.messages.len();
+            }
+            self.st.save_chat(&id);
+            if again {
+                self.start(ctx, &id, keep);
+                if let Some(w2) = self.st.chat_mut(&id).and_then(|c| c.working.as_mut()) {
+                    w2.tries = w.tries + 1;
+                }
+                self.st.save_chat(&id);
+            }
+        }
+    }
+
+    /// Guarda no disco até onde a resposta chegou, sem encerrá-la.
+    fn keep_progress(&mut self, id: &str) {
+        let Some(run) = self.runs.get(id) else { return };
+        let done = (!run.rounds.is_empty() || !run.text.trim().is_empty()).then(|| run.message(0, ""));
+        if let Some(w) = self.st.chat_mut(id).and_then(|c| c.working.as_mut()) {
+            if done.is_some() {
+                w.tries = 0;
+            }
+            w.done = done;
+            self.st.save_chat(id);
+        }
+    }
+
+    /// Nada que um reinício interrompa.
+    fn idle(&self) -> bool {
+        self.runs.is_empty()
+            && self.voice.is_none()
+            && self.dialog.is_none()
+            && self.edit.is_none()
+            && self.entering.is_none()
+            && self.drafts.values().all(|d| d.text.trim().is_empty() && d.files.is_empty())
     }
 
     pub fn say(&mut self, t: impl Into<String>) {
@@ -385,7 +496,17 @@ impl App {
                         Err(e) => self.say(e),
                     }
                 }
-                Bg::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Bg::Ready(v) => {
+                    self.ready = Some(v);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+                }
+                Bg::Published(v) => self.published = Some(v),
+                // Chamada pelo ícone com a versão nova no disco: abre já nela.
+                Bg::Focus if self.ready.is_some() && self.idle() => self.act(ctx, Act::Restart),
+                Bg::Quit => {
+                    self.leaving = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
                 Bg::Focus => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -417,6 +538,7 @@ impl App {
                     Ok(Event::Round(r)) => {
                         run.text.clear();
                         run.rounds.push(r);
+                        self.keep_progress(&id);
                     }
                     Ok(Event::Ask { call, reply }) => {
                         run.ask = Some((call, reply));
@@ -432,6 +554,7 @@ impl App {
                                 self.ready = Some(v.trim().into());
                             }
                         }
+                        self.keep_progress(&id);
                     }
                     Ok(Event::Used { pid, tokens, limit }) => {
                         self.st.spend(pid, tokens);
@@ -474,6 +597,9 @@ impl App {
     fn finish(&mut self, id: &str, note: &str) {
         let Some(run) = self.runs.remove(id) else { return };
         run.cancel.store(true, Ordering::Relaxed);
+        if self.st.chat_mut(id).is_some_and(|c| c.working.take().is_some()) {
+            self.st.save_chat(id);
+        }
         if run.text.trim().is_empty() && note.is_empty() && run.rounds.is_empty() || run.pid.is_none() {
             return;
         }
@@ -481,18 +607,7 @@ impl App {
         if let Some(c) = self.st.chat_mut(id) {
             c.unread = !seen;
             c.truncate(run.keep);
-            let m = Message {
-                id: c.next_id(),
-                role: Role::Assistant,
-                text: run.text,
-                attachments: vec![],
-                provider: run.pid,
-                model: run.model,
-                notice: run.notice,
-                note: note.into(),
-                rounds: run.rounds,
-                seconds: run.start.elapsed().as_secs().max(1),
-            };
+            let m = run.message(c.next_id(), note);
             self.heights.remove(&(id.to_string(), m.id));
             c.messages.push(m);
             self.st.touch_chat(id);
@@ -507,6 +622,10 @@ impl App {
         let Some(mut chat) = self.st.chat(id).cloned() else { return };
         chat.truncate(keep);
         self.errors.remove(id);
+        if let Some(c) = self.st.chat_mut(id) {
+            c.working = Some(store::Working { keep, ..Default::default() });
+        }
+        self.st.save_chat(id);
         let project = chat.project.as_deref().and_then(|p| self.st.project(p)).cloned();
         let job = Job {
             settings: self.st.settings.clone(),
@@ -814,7 +933,21 @@ impl App {
                     self.say(format!("Não consegui abrir: {e}"));
                 }
             }
+            Act::Restart if !self.runs.is_empty() && !self.leaving => self.dialog = Some(Dialog::Leave(true)),
+            Act::Show(place) => {
+                self.view = match place {
+                    update::Place::Conversa => View::New,
+                    update::Place::Projetos => View::Projects,
+                    update::Place::Biblioteca => View::Library,
+                    update::Place::Plugins => View::Plugins,
+                    update::Place::Copilot | update::Place::Computador => View::Settings,
+                };
+                self.tab = if place == update::Place::Computador { Tab::Computer } else { Tab::Ai };
+                self.reveal = (place == update::Place::Copilot).then_some(Pid::Copilot);
+                self.focus = true;
+            }
             Act::Restart => {
+                self.leaving = true;
                 update::RESTART.store(true, Ordering::Relaxed);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -1013,7 +1146,11 @@ impl App {
         let ids: Vec<String> = self.runs.keys().cloned().collect();
         let busy = !ids.is_empty();
         for id in ids {
-            self.finish(&id, "Resposta interrompida.");
+            self.keep_progress(&id);
+            // O resto do trabalho fica para quando o aplicativo abrir de novo.
+            if let Some(run) = self.runs.remove(&id) {
+                run.cancel.store(true, Ordering::Relaxed);
+            }
         }
         if busy {
             // Tempo de encerrar o comando que a IA estava executando.

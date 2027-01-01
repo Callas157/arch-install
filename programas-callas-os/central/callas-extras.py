@@ -1610,6 +1610,34 @@ def ultron_busy():
     return started > ended and time.time() - started < 45 * 60
 
 
+def tell_update(title, before, after, news=()):
+    """A record of its own in the history of the Central, with what changed and, there, a button to open the program."""
+    logger = Path('/usr/local/libexec/callas-logs')
+    if not logger.is_file():
+        logger = HERE / 'callas-logs.py'
+    if not logger.is_file():
+        return
+    items = [f"• {item['titulo']}: {item['texto']}" for version in news for item in version['itens']]
+    text = (f'Operação: Atualizar {title}\nResultado: concluída\nResumo: {title} foi da versão {before} para a {after}.\n'
+            f'Versão anterior: {before}\nVersão nova: {after}\n' + (f"Feita por: {news[0]['por']}\n" if news else '') + '\nO que mudou:\n'
+            + '\n'.join(items or ['• Versão nova: o que mudou está na atualização da Central, no filtro Central.']) + '\n')
+    try:
+        subprocess.run([sys.executable, str(logger), '--write', 'Aplicativos'], input=text.encode(), timeout=20,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass  # The program was updated; only its record is missing.
+
+
+def canto_news(before):
+    """What Central IA brought after this version; [] when the package does not tell."""
+    number = lambda text: [int(n) for n in text.split('.')]
+    try:
+        news = json.loads((CANTO / 'novidades.json').read_text(encoding='utf-8'))
+        return [version for version in news if number(version['versao']) > number(before)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
 def update_programs():
     """Programs of their own that the Central delivers: update the installed ones and restart only them."""
     os.environ['QT_QPA_PLATFORM'] = 'offscreen'  # Callas OS Update runs this outside the session, and --sair starts Qt.
@@ -1617,7 +1645,8 @@ def update_programs():
     def running(module):
         return bool(query(['pgrep', '-u', str(os.getuid()), '-f', '[-]m ' + module], optional=True))
 
-    def swap(title, module, launcher, install):
+    def swap(title, module, launcher, install, version):
+        before = version()
         was_running = running(module)
         if was_running:
             query([str(launcher), '--sair'], optional=True)
@@ -1634,11 +1663,12 @@ def update_programs():
             if was_running:
                 open_in_tray(launcher)
         print(f'{title} atualizado.', flush=True)
+        tell_update(title, before, version())
 
     def peripherals():
         if PERIPHERALS_PACKAGE.is_file() and peripherals_version() and not peripherals_current():
             swap('Callas Periféricos', 'callas_perifericos', PERIPHERALS / 'callas-perifericos',
-                 lambda: deploy_peripherals(peripherals_python(host())))
+                 lambda: deploy_peripherals(peripherals_python(host())), peripherals_version)
 
     def ultron():
         if not (ULTRON_PACKAGE.is_file() and ultron_version()) or ultron_version() == packaged_ultron():
@@ -1647,7 +1677,7 @@ def update_programs():
             print('Ultron ocupado: ele se atualiza pelo botão dele ou quando for aberto de novo.', flush=True)
             return
         # Without the platform it does not install system packages: this never asks for a password.
-        swap('Ultron', 'callas_ultron', ULTRON_PROGRAM / 'ultron', lambda: install_ultron({}))
+        swap('Ultron', 'callas_ultron', ULTRON_PROGRAM / 'ultron', lambda: install_ultron({}), ultron_version)
 
     def canto():
         # An open window keeps the old file until it closes, so nothing being answered is lost.
@@ -1656,7 +1686,9 @@ def update_programs():
         if canto_current():
             canto_menu()  # it updates its own program, never the name and the icon in the menu
         else:
+            before = canto_version()
             install_canto()
+            tell_update('Central IA', before, canto_version(), canto_news(before))
 
     for title, update in (('Callas Periféricos', peripherals), ('Ultron', ultron), ('Central IA', canto)):
         try:

@@ -1,5 +1,14 @@
 # Histórico do Callas OS
 
+## 4.3.37 — 2026-12-31
+
+Feita por: Claude Opus 5.6
+
+- **A IA retoma o trabalho sozinha**: se a Central IA fechar ou o computador desligar com uma IA trabalhando, ela continua de onde parou ao abrir de novo. Antes de fechar, o aplicativo pergunta.
+- **Aviso de versão nova na Central IA**: aparece no canto da janela. Abrir pelo ícone já entra na versão nova, e a tela Novidades mostra o que mudou, com atalhos.
+- **A Central diz o que atualizou**: o aviso do sistema e a própria janela mostram as novidades, mesmo quando ela se atualiza sozinha.
+- **Programas atualizados em Downloads**: no Histórico, Central IA, Ultron e Callas Periféricos ganham um registro a cada atualização, com um botão para abrir.
+
 ## 4.3.36 — 2026-12-31
 
 Feita por: Claude Opus 5.6
