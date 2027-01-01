@@ -64,6 +64,22 @@ impl Job {
     fn plugins(&self, p: Pid) -> Vec<&Plugin> {
         self.plugins.iter().filter(|x| x.pid == p).collect()
     }
+    fn repo(&self) -> &str {
+        self.project.as_ref().map_or("", |p| &p.repo)
+    }
+    fn desk<'a>(&'a self, net: &'a Net, cancel: &'a AtomicBool, plugins: Vec<&'a Plugin>) -> Desk<'a> {
+        let folder = tools::project_folder(&self.data, self.project.as_ref());
+        Desk {
+            folder: if folder.is_dir() { folder } else { tools::home() },
+            net,
+            github: self.github.as_ref(),
+            repo: self.repo(),
+            secrets: self.keys.values().cloned().chain(self.github.iter().map(|g| g.token.clone())).collect(),
+            cancel,
+            plugins,
+            data: &self.data,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -87,6 +103,8 @@ pub enum Event {
     Result { call: usize, output: String, ok: bool },
     /// O que esta ida gastou e como ficou o limite da chave.
     Used { pid: Pid, tokens: u64, limit: Option<Limit> },
+    /// Está baixando o repositório do projeto pela primeira vez.
+    Fetching(String),
     /// Está resumindo a parte antiga.
     Summarizing,
     Summary { text: String, upto: u64 },
@@ -168,6 +186,9 @@ fn system(job: &Job, pid: Pid, summary: &str) -> String {
     add("Preferências da pessoa", &job.settings.preferences);
     if let Some(p) = &job.project {
         add("Projeto", &format!("{}\n{}", p.name, p.description));
+        if !p.repo.is_empty() {
+            add("Repositório do projeto", &format!("https://github.com/{}", p.repo));
+        }
         add("Instruções do projeto", &p.instructions);
         let files: String = p
             .files
@@ -178,8 +199,8 @@ fn system(job: &Job, pid: Pid, summary: &str) -> String {
         add("Arquivos do projeto", &files);
     }
     if job.settings.access != Access::Off {
-        let folder = tools::work_folder(job.project.as_ref().map_or("", |p| &p.folder));
-        add("O computador", &tools::briefing(&folder, job.settings.access == Access::Full, job.github.as_ref()));
+        let folder = tools::project_folder(&job.data, job.project.as_ref());
+        add("O computador", &tools::briefing(&folder, job.settings.access == Access::Full, job.github.as_ref(), job.repo()));
     }
     add("Plugins", &plugins::briefing(&job.plugins(pid)));
     add("Resumo da parte anterior desta conversa", summary);
@@ -408,15 +429,7 @@ impl Runner<'_> {
     }
 
     fn answer(&mut self, pid: Pid, model: &ModelInfo) -> Result<String, ApiError> {
-        let desk = Desk {
-            folder: tools::work_folder(self.job.project.as_ref().map_or("", |p| &p.folder)),
-            net: self.net,
-            github: self.job.github.as_ref(),
-            secrets: self.job.keys.values().cloned().chain(self.job.github.iter().map(|g| g.token.clone())).collect(),
-            cancel: self.cancel,
-            plugins: self.job.plugins(pid),
-            data: &self.job.data,
-        };
+        let desk = self.job.desk(self.net, self.cancel, self.job.plugins(pid));
         loop {
             let (text, reply) = self.ask(pid, model)?;
             if reply.calls.is_empty() {
@@ -449,6 +462,17 @@ impl Runner<'_> {
 }
 
 pub fn run(job: &Job, net: &Net, cool: &Cooldowns, cancel: &AtomicBool, send: &dyn Fn(Event)) {
+    if job.settings.access != Access::Off && !job.repo().is_empty() {
+        let folder = tools::project_folder(&job.data, job.project.as_ref());
+        if !folder.is_dir() {
+            send(Event::Fetching(job.repo().into()));
+            // Sem a cópia a conversa segue: a IA é avisada e tenta de novo.
+            let _ = job.desk(net, cancel, vec![]).fetch_repo(&folder);
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+        }
+    }
     let list = candidates(job, cool);
     let mut failures: Vec<(Pid, ApiError)> = Vec::new();
     let mut runner = Runner {

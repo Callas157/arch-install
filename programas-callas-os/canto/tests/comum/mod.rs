@@ -29,6 +29,7 @@ pub fn start() -> (Net, Log) {
         github_api: format!("{base}/github"),
         github_raw: format!("{base}/raw"),
         github_files: format!("{base}/raw"),
+        github_git: "file:///nao-existe".into(),
         voice: format!("{base}/voz"),
         ..Net::default()
     };
@@ -89,6 +90,7 @@ fn serve(mut s: TcpStream, log: Log) {
         ("errada", _) => (401, "", r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#.into()),
         ("fora", _) => (529, "", r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#.into()),
         ("pequena", _) if body.len() > 20_000 => (400, "", r#"{"error":{"message":"This model's maximum context length is 10 tokens","code":"context_length_exceeded"}}"#.into()),
+        ("ghp_boa", "github") if path.contains("/user/repos") => (200, "", r#"[{"full_name":"fulano/sistema-linux","private":false},{"full_name":"fulano/programa-windows","private":true},{"full_name":"amigo/site","private":false}]"#.into()),
         ("ghp_boa", "github") => (200, "", r#"{"login":"fulano","id":77}"#.into()),
         (_, "github") if path.ends_with("/commits/main") => (200, "", format!(r#"{{"sha":"{}"}}"#, "a".repeat(40))),
         (_, "github") => (401, "", "{}".into()),

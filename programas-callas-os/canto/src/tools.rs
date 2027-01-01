@@ -3,7 +3,7 @@
 use crate::{
     plugins::{self, Plugin},
     providers::Net,
-    store::{Call, GitHub},
+    store::{self, Call, GitHub, Project},
     update,
 };
 use serde_json::{Value, json};
@@ -109,6 +109,8 @@ pub struct Desk<'a> {
     pub folder: PathBuf,
     pub net: &'a Net,
     pub github: Option<&'a GitHub>,
+    /// Repositório do projeto; vazio libera todos.
+    pub repo: &'a str,
     /// Chaves que nunca podem ir para uma IA, mesmo que um comando as mostre.
     pub secrets: Vec<String>,
     pub cancel: &'a AtomicBool,
@@ -139,6 +141,24 @@ impl Desk<'_> {
             out = out.replace(s.as_str(), "•••");
         }
         (shorten(&out, 30_000), ok)
+    }
+
+    /// Baixa o repositório do projeto na primeira conversa. Não pede permissão: é uma cópia
+    /// dentro da pasta do aplicativo, do repositório que a pessoa escolheu.
+    pub fn fetch_repo(&self, to: &Path) -> Result<(), String> {
+        if to.join(".git").exists() || !valid_repo(self.repo) {
+            return Ok(());
+        }
+        let up = to.parent().unwrap();
+        fs::create_dir_all(up).map_err(|e| e.to_string())?;
+        // Baixa ao lado e troca de uma vez: interrompido, não sobra pela metade.
+        let part = up.join(format!(".baixando-{}", store::new_id()));
+        let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', r"'\''"));
+        let (web, repo, tmp, to) = (&self.net.github_git, self.repo, quote(&part), quote(to));
+        let command = format!("git clone -q -- '{web}/{repo}.git' {tmp} && mv -T {tmp} {to}");
+        let (out, ok) = self.run(&Call { name: "executar".into(), args: json!({"comando": command, "pasta": up, "segundos": 1800}), ..Default::default() });
+        let _ = fs::remove_dir_all(&part);
+        if ok { Ok(()) } else { Err(out) }
     }
 
     fn path(&self, p: &str) -> PathBuf {
@@ -194,7 +214,7 @@ impl Desk<'_> {
             let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
             c.env("PATH", format!("{path}:{0}/.local/bin:{0}/.cargo/bin", home().display()));
             if let Some(g) = self.github {
-                c.envs(g.env());
+                c.envs(g.env(self.repo));
             }
             c
         };
@@ -287,8 +307,32 @@ pub fn work_folder(chosen: &str) -> PathBuf {
     if p.is_absolute() && p.is_dir() { p.into() } else { home() }
 }
 
+/// "dono/nome", sem nada que vire outro caminho ou outro comando.
+pub fn valid_repo(r: &str) -> bool {
+    let good = |p: &str| !p.is_empty() && !p.starts_with(['.', '-']) && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    r.split_once('/').is_some_and(|(a, b)| good(a) && good(b))
+}
+
+/// A pasta é uma cópia deste repositório?
+pub fn is_repo(folder: &str, repo: &str) -> bool {
+    let config = fs::read_to_string(Path::new(folder).join(".git/config")).unwrap_or_default();
+    config.lines().filter_map(|l| l.trim().strip_prefix("url = ")).any(|u| {
+        let u = u.trim_end_matches('/').trim_end_matches(".git");
+        u.strip_suffix(repo).is_some_and(|h| h.ends_with("github.com/") || h.ends_with("github.com:"))
+    })
+}
+
+/// Onde o projeto trabalha: a cópia do repositório escolhido ou a pasta escolhida.
+pub fn project_folder(data: &Path, p: Option<&Project>) -> PathBuf {
+    match p {
+        Some(p) if valid_repo(&p.repo) && !is_repo(&p.folder, &p.repo) => data.join("repositorios").join(&p.repo),
+        Some(p) => work_folder(&p.folder),
+        None => home(),
+    }
+}
+
 /// O que a IA precisa saber para trabalhar neste computador.
-pub fn briefing(folder: &Path, full: bool, github: Option<&GitHub>) -> String {
+pub fn briefing(folder: &Path, full: bool, github: Option<&GitHub>, repo: &str) -> String {
     let os = fs::read_to_string("/etc/os-release").unwrap_or_default();
     let os = os.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("Linux").trim_matches('"');
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
@@ -305,7 +349,21 @@ pub fn briefing(folder: &Path, full: bool, github: Option<&GitHub>) -> String {
     if !full {
         t += "- A pessoa aprova cada ação antes. Se ela negar, não insista: pergunte como prefere.\n";
     }
+    if !repo.is_empty() {
+        t += &format!(
+            "- Este projeto trabalha SÓ com o repositório {repo} do GitHub. Tudo o que for feito nesta conversa é nele: código, commits, push, issues e versões. \
+             Não altere nem envie nada a outro repositório da conta, mesmo que pareça combinar mais; se o pedido for de outro, diga que este projeto é só do {repo}.\n\
+             - A cópia dele fica em {0}. Antes de mexer, veja o estado, traga o que há de novo (git fetch e git pull) e leia AGENTS.md, CLAUDE.md ou README se existirem. \
+             Outra conversa do projeto pode estar usando a mesma cópia: não descarte mudanças que você não fez.\n\
+             - Quando terminar e conferir uma alteração pedida, faça o commit e envie para {repo}, sem push forçado.\n",
+            folder.display()
+        );
+        if !folder.is_dir() {
+            t += &format!("- Essa cópia ainda não existe: o download não deu certo. Tente `git clone https://github.com/{repo}.git {}` e, se falhar, conte o motivo.\n", folder.display());
+        }
+    }
     t += &match github {
+        Some(g) if !repo.is_empty() => format!("- O GitHub está conectado como {}. O git só tem acesso de escrita a {repo}; GH_TOKEN está no ambiente para a API, e use-o só com {repo}.\n", g.login),
         Some(g) => format!("- O GitHub está conectado como {}: git clone, pull e push por https já funcionam, e GH_TOKEN está no ambiente para a API. Envie só quando a pessoa pedir.\n", g.login),
         None => "- O GitHub não está conectado. Para enviar ou ler repositório privado, peça que a pessoa conecte em Ajustes → Computador.\n".into(),
     };

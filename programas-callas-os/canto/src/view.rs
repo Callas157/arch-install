@@ -163,6 +163,29 @@ fn resize_edges(ui: &mut Ui, whole: Rect) {
     }
 }
 
+/// Desenhos que a pessoa pode dar a um projeto. O nome é o que fica gravado.
+const PROJECT_ICONS: [(&str, Icon); 10] = [
+    ("", Icon::Folder),
+    ("linux", Icon::Tux),
+    ("windows", Icon::Window),
+    ("codigo", Icon::Code),
+    ("terminal", Icon::Term),
+    ("jogo", Icon::Game),
+    ("conversa", Icon::Chat),
+    ("livros", Icon::Library),
+    ("ajustes", Icon::Gear),
+    ("estrela", Icon::Star),
+];
+
+fn project_icon(name: &str) -> Icon {
+    PROJECT_ICONS.iter().find(|i| i.0 == name).map_or(Icon::Folder, |i| i.1)
+}
+
+/// "nome" quando é da própria conta; "dono/nome" quando não é.
+fn short_repo<'a>(repo: &'a str, login: &str) -> &'a str {
+    repo.split_once('/').filter(|(owner, _)| owner.eq_ignore_ascii_case(login)).map_or(repo, |r| r.1)
+}
+
 fn access_text(a: Access) -> (&'static str, &'static str) {
     match a {
         Access::Full => ("Acesso total", "Faz sem perguntar: arquivos, programas, configurações e repositórios. Só a senha de administrador continua sendo pedida."),
@@ -232,6 +255,39 @@ fn wave(ui: &mut Ui, r: &voice::Recording) {
         let ink = if n < heard.len() { c.accent } else { c.line };
         ui.painter().rect_filled(Rect::from_center_size(at, vec2(3.0, 3.0 + 25.0 * v)), 1.5, ink);
     }
+}
+
+/// Linha da lateral com os três pontos. Ponto cheio: há algo não lido; girando: uma IA trabalha ali.
+fn entry(ui: &mut Ui, i: Option<Icon>, title: &str, on: bool, busy: bool, unread: bool) -> Option<(Response, Response)> {
+    let c = pal(ui);
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return None;
+    }
+    r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, title));
+    let end = Rect::from_center_size(rect.right_center() - vec2(17.0, 0.0), Vec2::splat(26.0));
+    let dots = ui.interact(end, r.id.with("mais"), Sense::click());
+    dots.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Opções de {title}")));
+    let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&dots));
+    let hot = r.hovered() || dots.hovered() || r.has_focus() || dots.has_focus() || open;
+    if on || hot {
+        ui.painter().rect_filled(rect, 8.0, if on { c.hover } else { c.hover.gamma_multiply(0.75) });
+    }
+    let left = if i.is_some() { 36.0 } else { 10.0 };
+    if let Some(i) = i {
+        icon(ui.painter(), rect.left_center() + vec2(18.0, 0.0), 17.0, i, if on { c.text } else { c.soft });
+    }
+    let space = if hot || busy || unread { 38.0 } else { 8.0 };
+    let (font, ink) = (if unread { medium(14.0) } else { sans(14.0) }, if on || unread { c.text } else { c.soft });
+    clipped(ui, rect.left_center() + vec2(left, 0.0), rect.width() - left - space, title, font, ink);
+    if hot {
+        icon(ui.painter(), end.center(), 17.0, Icon::Dots, if dots.hovered() { c.text } else { c.faint });
+    } else if busy {
+        Spinner::new().size(13.0).color(c.accent).paint_at(ui, Rect::from_center_size(end.center(), Vec2::splat(13.0)));
+    } else if unread {
+        ui.painter().circle_filled(end.center(), 4.0, c.accent);
+    }
+    Some((r, dots))
 }
 
 /// Nome e explicação à esquerda, botões à direita.
@@ -473,12 +529,11 @@ impl App {
                 .filter(|c| q.is_empty() || self.hits.1.contains(&c.id))
                 .map(|c| (c.id.clone(), c.title.clone(), c.pinned))
                 .collect();
-            let mut projects: Vec<_> = self.st.projects.iter().filter(|p| p.name.to_lowercase().contains(&q)).map(|p| (p.updated, p.id.clone(), p.name.clone(), p.pinned)).collect();
-            projects.sort_by_key(|p| std::cmp::Reverse(p.0));
-            let some = |want: bool| projects.iter().any(|p| p.3 == want);
+            let projects: Vec<_> = self.st.projects.iter().filter(|p| p.name.to_lowercase().contains(&q)).map(|p| (p.id.clone(), p.pinned)).collect();
+            let some = |want: bool| projects.iter().any(|p| p.1 == want);
             if q.is_empty() || some(true) || list.iter().any(|c| c.2) {
                 self.section(ui, "Fixados");
-                self.project_rows(ui, projects.iter().filter(|p| p.3), acts);
+                self.project_rows(ui, projects.iter().filter(|p| p.1), acts);
                 for (id, title, _) in list.iter().filter(|c| c.2) {
                     self.chat_row(ui, id, title, acts);
                 }
@@ -488,9 +543,9 @@ impl App {
             }
             if q.is_empty() || some(false) {
                 self.section(ui, "Seus projetos");
-                self.project_rows(ui, projects.iter().filter(|p| !p.3).take(if q.is_empty() { 6 } else { 99 }), acts);
+                self.project_rows(ui, projects.iter().filter(|p| !p.1), acts);
                 if q.is_empty() && row(ui, Some(Icon::Plus), "Criar um projeto", false, Some(c.faint)).clicked() {
-                    acts.push(Act::Open(Dialog::Project(None, String::new(), String::new())));
+                    acts.push(Act::Open(Dialog::Project(Default::default())));
                 }
             }
             if list.iter().any(|c| !c.2) {
@@ -506,12 +561,47 @@ impl App {
         });
     }
 
-    fn project_rows<'a>(&self, ui: &mut Ui, list: impl Iterator<Item = &'a (u64, String, String, bool)>, acts: &mut Vec<Act>) {
-        for (_, id, name, _) in list {
-            if row(ui, Some(Icon::Folder), name, self.view == View::Project(id.clone()), None).clicked() {
+    fn project_rows<'a>(&self, ui: &mut Ui, list: impl Iterator<Item = &'a (String, bool)>, acts: &mut Vec<Act>) {
+        for (id, _) in list {
+            let Some(p) = self.st.project(id) else { continue };
+            let mine = || self.st.chats.iter().filter(|c| c.project.as_ref() == Some(id));
+            let busy = mine().any(|c| self.runs.contains_key(&c.id));
+            let unread = p.unread || mine().any(|c| c.unread);
+            let Some((r, dots)) = entry(ui, Some(project_icon(&p.icon)), &p.name, self.view == View::Project(id.clone()), busy, unread) else { continue };
+            if r.clicked() {
                 acts.push(Act::Go(View::Project(id.clone())));
             }
+            Popup::menu(&dots).show(|ui| self.project_menu(ui, id, acts));
+            Popup::context_menu(&r).show(|ui| self.project_menu(ui, id, acts));
         }
+    }
+
+    fn project_menu(&self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
+        let Some(p) = self.st.project(id) else { return };
+        let c = pal(ui);
+        ui.set_width(230.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let mut pick = |ui: &mut Ui, i, label: &str, color, act: Act| {
+            if row(ui, Some(i), label, false, color).clicked() {
+                acts.push(act);
+                ui.close();
+            }
+        };
+        pick(ui, project_icon(&p.icon), "Abrir", None, Act::Go(View::Project(id.into())));
+        pick(ui, Icon::Pin, if p.pinned { "Desafixar" } else { "Fixar" }, None, Act::PinProject(id.into()));
+        let unread = p.unread || self.st.chats.iter().any(|x| x.unread && x.project.as_deref() == Some(id));
+        pick(ui, Icon::Eye, if unread { "Marcar como lido" } else { "Marcar como não lido" }, None, Act::UnreadProject(id.into(), !unread));
+        pick(ui, Icon::Pencil, "Mudar nome", None, Act::Open(Dialog::RenameProject(id.into(), p.name.clone())));
+        let group: Vec<_> = self.st.projects.iter().filter(|x| x.pinned == p.pinned).map(|x| &x.id).collect();
+        if group.first().is_some_and(|x| *x != id) {
+            pick(ui, Icon::Up, "Mover para cima", None, Act::Shift(id.into(), true));
+        }
+        if group.last().is_some_and(|x| *x != id) {
+            pick(ui, Icon::Down, "Mover para baixo", None, Act::Shift(id.into(), false));
+        }
+        ui.separator();
+        pick(ui, Icon::Gear, "Configurações do projeto", None, Act::Open(Dialog::Project(Box::new(p.clone()))));
+        pick(ui, Icon::Trash, "Excluir", Some(c.danger), Act::Open(Dialog::DeleteProject(id.into())));
     }
 
     fn section(&self, ui: &mut Ui, name: &str) {
@@ -524,30 +614,8 @@ impl App {
     }
 
     fn chat_row(&mut self, ui: &mut Ui, id: &str, title: &str, acts: &mut Vec<Act>) {
-        let c = pal(ui);
-        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-        if !ui.is_rect_visible(rect) {
-            return;
-        }
-        r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, title));
-        let dots_rect = Rect::from_center_size(rect.right_center() - vec2(17.0, 0.0), Vec2::splat(26.0));
-        let dots = ui.interact(dots_rect, r.id.with("mais"), Sense::click());
-        dots.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Opções de {title}")));
-        let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&dots));
-        let hot = r.hovered() || dots.hovered() || r.has_focus() || dots.has_focus() || open;
-        let on = self.view == View::Chat(id.into());
-        if on || hot {
-            ui.painter().rect_filled(rect, 8.0, if on { c.hover } else { c.hover.gamma_multiply(0.75) });
-        }
-        let busy = self.runs.contains_key(id);
-        let space = if hot || busy { 48.0 } else { 18.0 };
-        let ink = if on { c.text } else { c.soft };
-        clipped(ui, rect.left_center() + vec2(10.0, 0.0), rect.width() - space, title, sans(14.0), ink);
-        if hot {
-            icon(ui.painter(), dots_rect.center(), 17.0, Icon::Dots, if dots.hovered() { c.text } else { c.faint });
-        } else if busy {
-            ui.painter().circle_filled(dots_rect.center(), 4.0, c.accent);
-        }
+        let unread = self.st.chat(id).is_some_and(|c| c.unread);
+        let Some((r, dots)) = entry(ui, None, title, self.view == View::Chat(id.into()), self.runs.contains_key(id), unread) else { return };
         if r.clicked() {
             acts.push(Act::Go(View::Chat(id.into())));
         }
@@ -566,7 +634,9 @@ impl App {
                 ui.close();
             }
         };
+        pick(ui, Icon::Chat, "Abrir", None, Act::Go(View::Chat(id.into())));
         pick(ui, Icon::Pin, if chat.pinned { "Desafixar" } else { "Fixar" }, None, Act::Pin(id.into()));
+        pick(ui, Icon::Eye, if chat.unread { "Marcar como lida" } else { "Marcar como não lida" }, None, Act::Unread(id.into(), !chat.unread));
         pick(ui, Icon::Pencil, "Renomear", None, Act::Open(Dialog::Rename(id.into(), chat.title.clone())));
         if chat.project.is_some() {
             pick(ui, Icon::Folder, "Tirar do projeto", None, Act::Move(id.into(), None));
@@ -658,10 +728,18 @@ impl App {
                 return;
             }
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
                 if icon_button(ui, Icon::Clip, "Anexar imagem, texto ou código").clicked() {
                     acts.push(Act::Attach(key.into()));
                 }
                 self.access_menu(ui);
+                let project = self.st.chat(key).map_or_else(|| key.strip_prefix("p:").map(str::to_string), |c| c.project.clone());
+                if let Some((id, repo)) = project.and_then(|p| self.st.project(&p)).map(|p| (p.id.clone(), p.repo.clone())) {
+                    let room = ui.available_width() - 310.0;
+                    if let Some(new) = self.repo_menu(ui, &repo, room, acts) {
+                        acts.push(Act::SetRepo(id, new));
+                    }
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if running {
                         if round_button(ui, Icon::Stop, "Parar resposta", true).clicked() {
@@ -733,7 +811,7 @@ impl App {
         let c = pal(ui);
         let now = self.st.settings.access;
         let name = access_text(now).0;
-        let wide = ui.available_width() > 480.0;
+        let wide = ui.available_width() > 560.0;
         let g = ui.painter().layout_no_wrap(if wide { name.into() } else { String::new() }, sans(13.0), c.soft);
         let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + if wide { 34.0 } else { 30.0 }, 32.0), Sense::click());
         r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Acesso ao computador: {name}")));
@@ -837,6 +915,86 @@ impl App {
     }
 
     /// O anel do limite: quanto a chave já gastou e quando volta.
+    /// Botão com o repositório do projeto e a lista dos que existem na conta. Devolve a escolha nova.
+    fn repo_menu(&mut self, ui: &mut Ui, now: &str, room: f32, acts: &mut Vec<Act>) -> Option<String> {
+        let c = pal(ui);
+        let login = self.st.github.as_ref().map_or(String::new(), |g| g.login.clone());
+        let label = if now.is_empty() { "Escolher repositório" } else { short_repo(now, &login) };
+        let wide = room > 60.0;
+        let text = WidgetText::from(RichText::new(if wide { label } else { "" }).color(c.soft));
+        let g = text.into_galley(ui, Some(TextWrapMode::Truncate), room.max(0.0), sans(13.0));
+        let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + if wide { 36.0 } else { 30.0 }, 32.0), Sense::click());
+        r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Repositório: {label}")));
+        if r.hovered() || r.has_focus() {
+            ui.painter().rect_filled(rect, 8.0, c.hover);
+        }
+        icon(ui.painter(), rect.left_center() + vec2(15.0, 0.0), 17.0, Icon::Branch, if now.is_empty() { c.faint } else { c.accent });
+        ui.painter().galley(pos2(rect.left() + 28.0, rect.center().y - g.size().y / 2.0), g, c.soft);
+        let r = r.on_hover_text(if now.is_empty() { "Repositório em que as IAs trabalham neste projeto".into() } else { format!("Este projeto trabalha só em {now}") });
+        let mut chosen = None;
+        Popup::menu(&r).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_width(310.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(RichText::new("Repositório deste projeto").font(medium(14.5)));
+            muted(ui, "As IAs trabalham e enviam o código só para ele.");
+            ui.add_space(6.0);
+            if login.is_empty() {
+                muted(ui, "O GitHub ainda não está conectado.");
+                if row(ui, Some(Icon::Gear), "Conectar o GitHub", false, None).clicked() {
+                    self.tab = Tab::Computer;
+                    acts.push(Act::Go(View::Settings));
+                    ui.close();
+                }
+                return;
+            }
+            match &self.repos {
+                None => {
+                    if !self.listing {
+                        acts.push(Act::Repos);
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add(Spinner::new().size(16.0).color(c.accent));
+                        ui.label(RichText::new("Buscando os seus repositórios…").font(sans(13.0)).color(c.soft));
+                    });
+                    return;
+                }
+                Some(Err(e)) => {
+                    muted(ui, e);
+                }
+                Some(Ok(list)) => {
+                    if list.len() > 8 {
+                        ui.add(TextEdit::singleline(&mut self.repo_search).hint_text("Buscar repositório").margin(Margin::symmetric(10, 6)).desired_width(f32::INFINITY));
+                        ui.add_space(4.0);
+                    }
+                    let q = if list.len() > 8 { self.repo_search.trim().to_lowercase() } else { String::new() };
+                    if list.is_empty() {
+                        muted(ui, "Esta conta não tem repositórios.");
+                    }
+                    ScrollArea::vertical().max_height(230.0).show(ui, |ui| {
+                        for r in list.iter().filter(|r| r.name.to_lowercase().contains(&q)) {
+                            let on = r.name == now;
+                            let name = short_repo(&r.name, &login);
+                            let line = if r.private { format!("{name} · privado") } else { name.into() };
+                            if row(ui, Some(if on { Icon::Check } else { Icon::Branch }), &line, on, None).clicked() {
+                                chosen = Some(r.name.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+            }
+            ui.separator();
+            if !now.is_empty() && row(ui, Some(Icon::Close), "Sem repositório", false, None).clicked() {
+                chosen = Some(String::new());
+                ui.close();
+            }
+            if row(ui, Some(Icon::Retry), "Atualizar a lista", false, None).clicked() {
+                acts.push(Act::Repos);
+            }
+        });
+        chosen.filter(|n| n != now)
+    }
+
     fn limit_menu(&self, ui: &mut Ui, p: Pid) {
         let c = pal(ui);
         let now = store::now();
@@ -1199,6 +1357,7 @@ impl App {
         self.notice(ui, &run.notice);
         let Some(run) = self.runs.get(id) else { return };
         let doing = match (asked.is_some(), run.summarizing) {
+            _ if !run.fetching.is_empty() => "está baixando o repositório",
             (true, _) => "está esperando você",
             (_, true) => "está resumindo o começo da conversa",
             _ => "está trabalhando",
@@ -1223,14 +1382,14 @@ impl App {
                     title(ui, "Projetos");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if primary(ui, "Novo projeto").clicked() {
-                            acts.push(Act::Open(Dialog::Project(None, String::new(), String::new())));
+                            acts.push(Act::Open(Dialog::Project(Default::default())));
                         }
                     });
                 });
                 muted(ui, "Um projeto junta conversas, instruções e arquivos. Todas as IAs recebem o mesmo contexto.");
                 ui.add_space(14.0);
                 let mut list: Vec<_> = self.st.projects.iter().collect();
-                list.sort_by_key(|p| (!p.pinned, std::cmp::Reverse(p.updated)));
+                list.sort_by_key(|p| !p.pinned);
                 let cols = if ui.available_width() > 620.0 { 2 } else { 1 };
                 let w = (ui.available_width() - 14.0 * (cols as f32 - 1.0)) / cols as f32;
                 for line in list.chunks(cols) {
@@ -1242,17 +1401,22 @@ impl App {
                             let fill = if r.hovered() || r.has_focus() { c.hover } else { c.raised };
                             ui.painter().rect(rect, 14.0, fill, Stroke::new(1.0, c.line), StrokeKind::Inside);
                             let at = rect.min + vec2(18.0, 26.0);
-                            clipped(ui, at, w - 60.0, &p.name, medium(16.0), c.text);
+                            icon(ui.painter(), at + vec2(8.0, 0.0), 18.0, project_icon(&p.icon), c.faint);
+                            clipped(ui, at + vec2(26.0, 0.0), w - 86.0, &p.name, medium(16.0), c.text);
                             clipped(ui, at + vec2(0.0, 27.0), w - 36.0, &p.description, sans(13.5), c.soft);
                             let n = self.st.chats.iter().filter(|x| x.project.as_ref() == Some(&p.id)).count();
                             let t = if n == 1 { "1 conversa".into() } else { format!("{n} conversas") };
+                            let login = self.st.github.as_ref().map_or("", |g| &g.login);
+                            let t = if p.repo.is_empty() { t } else { format!("{t} · {}", short_repo(&p.repo, login)) };
                             clipped(ui, at + vec2(0.0, 60.0), w - 36.0, &t, sans(12.5), c.faint);
                             if p.pinned {
                                 icon(ui.painter(), rect.right_top() + vec2(-24.0, 25.0), 16.0, Icon::Pin, c.accent);
                             }
-                            if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            let r = r.on_hover_cursor(CursorIcon::PointingHand);
+                            if r.clicked() {
                                 acts.push(Act::Go(View::Project(p.id.clone())));
                             }
+                            Popup::context_menu(&r).show(|ui| self.project_menu(ui, &p.id, acts));
                         }
                     });
                     ui.add_space(8.0);
@@ -1452,9 +1616,8 @@ impl App {
                         if icon_button(ui, Icon::Trash, "Excluir projeto").clicked() {
                             acts.push(Act::Open(Dialog::DeleteProject(id.into())));
                         }
-                        if icon_button(ui, Icon::Pencil, "Editar projeto").clicked() {
-                            let d = Dialog::Project(Some(id.into()), p.name.clone(), p.description.clone());
-                            acts.push(Act::Open(d));
+                        if icon_button(ui, Icon::Gear, "Configurar este projeto").clicked() {
+                            acts.push(Act::Open(Dialog::Project(Box::new(p.clone()))));
                         }
                         let pin = icon_button(ui, Icon::Pin, if p.pinned { "Desafixar projeto" } else { "Fixar projeto" });
                         if p.pinned {
@@ -1515,12 +1678,25 @@ impl App {
 
     fn project_context(&mut self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
         let c = pal(ui);
+        let repo = self.st.project(id).map(|p| p.repo.clone()).unwrap_or_default();
+        card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Repositório do GitHub").font(medium(14.5)));
+            muted(ui, if repo.is_empty() { "Escolha um, e as conversas daqui trabalham só nele." } else { "Toda conversa deste projeto trabalha e envia só para ele." });
+            let room = ui.available_width() - 40.0;
+            if let Some(new) = self.repo_menu(ui, &repo, room, acts) {
+                acts.push(Act::SetRepo(id.into(), new));
+            }
+        });
+        ui.add_space(8.0);
         card(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let folder = self.st.project(id).map(|p| p.folder.clone()).unwrap_or_default();
             ui.label(RichText::new("Pasta de trabalho").font(medium(14.5)));
-            if folder.is_empty() {
-                muted(ui, "Escolha a pasta ou o repositório em que as IAs trabalham neste projeto.");
+            if !repo.is_empty() && !tools::is_repo(&folder, &repo) {
+                muted(ui, if folder.is_empty() { "O aplicativo baixa o repositório sozinho. Se você já tem a pasta dele, escolha aqui." } else { "Esta pasta não é do repositório escolhido, então as IAs usam uma cópia própria dele." });
+            } else if folder.is_empty() {
+                muted(ui, "Escolha a pasta em que as IAs trabalham neste projeto.");
             } else {
                 ui.add(Label::new(RichText::new(&folder).font(mono(12.5)).color(c.soft)).truncate()).on_hover_text(&folder);
                 if !std::path::Path::new(&folder).is_dir() {
@@ -1676,11 +1852,12 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("Desconectar").clicked() {
                             self.st.github = None;
+                            self.repos = None;
                             self.st.save_github();
                         }
                     });
                 });
-                muted(ui, "As IAs baixam, alteram e enviam os seus repositórios. Num projeto, escolha a pasta do repositório.");
+                muted(ui, "As IAs baixam, alteram e enviam os seus repositórios. Em cada projeto você escolhe um repositório, e as conversas dele trabalham só ali.");
                 return;
             }
             muted(ui, "Com a sua chave, as IAs baixam, alteram e enviam os seus repositórios.");
@@ -1882,6 +2059,7 @@ impl App {
         let Some(mut d) = self.dialog.take() else { return };
         let mut done = false;
         let mut yes = false;
+        let mut acts = Vec::new();
         let focus = std::mem::take(&mut self.focus);
         let m = Modal::new(Id::unique("dialogo")).backdrop_color(Color32::TRANSPARENT).show(ctx, |ui| {
             ui.set_width(400.0);
@@ -1912,15 +2090,68 @@ impl App {
                     muted(ui, format!("As instruções e os arquivos de “{t}” serão apagados. As conversas continuam no histórico."));
                     ok = ("Excluir", true, true);
                 }
-                Dialog::Project(id, name, desc) => {
-                    head(ui, if id.is_some() { "Editar projeto" } else { "Novo projeto" });
-                    let r = ui.add(field(name).hint_text("Nome do projeto"));
+                Dialog::RenameProject(_, t) => {
+                    head(ui, "Mudar nome do projeto");
+                    let r = ui.add(field(t).hint_text("Nome do projeto"));
                     if focus {
                         r.request_focus();
                     }
                     yes = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    ui.add(area(desc, 3).hint_text("Descrição (opcional)"));
-                    ok = (if id.is_some() { "Salvar" } else { "Criar projeto" }, false, !name.trim().is_empty());
+                    ok.2 = !t.trim().is_empty();
+                }
+                Dialog::Project(p) => {
+                    let new = p.id.is_empty();
+                    head(ui, if new { "Novo projeto" } else { "Configurações do projeto" });
+                    let r = ui.add(field(&mut p.name).hint_text("Nome do projeto"));
+                    if focus {
+                        r.request_focus();
+                    }
+                    yes = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    ui.add(area(&mut p.description, 2).hint_text("Descrição (opcional)"));
+                    let part = |ui: &mut Ui, t: &str| ui.label(RichText::new(t).font(medium(13.5)));
+                    part(ui, "Ícone");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        for (name, i) in PROJECT_ICONS {
+                            let (rect, r) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+                            let on = p.icon == name;
+                            r.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, on, format!("Ícone {}", if name.is_empty() { "pasta" } else { name })));
+                            if on || r.hovered() || r.has_focus() {
+                                ui.painter().rect_filled(rect, 8.0, pal(ui).hover);
+                            }
+                            icon(ui.painter(), rect.center(), 19.0, i, if on { pal(ui).accent } else { pal(ui).soft });
+                            if r.clicked() {
+                                p.icon = name.into();
+                            }
+                        }
+                    });
+                    part(ui, "Repositório do GitHub");
+                    let room = ui.available_width() - 40.0;
+                    if let Some(repo) = self.repo_menu(ui, &p.repo, room, &mut acts) {
+                        p.repo = repo;
+                    }
+                    part(ui, "IA das conversas novas");
+                    let usable = engine::usable(&self.st.settings, &self.st.keys);
+                    let named = match p.provider {
+                        Some(x) => {
+                            let chat = crate::store::Chat { provider: p.provider, model: p.model.clone(), ..Default::default() };
+                            engine::model_for(x, &chat, &self.st.settings, &self.st.models).name
+                        }
+                        None => "A última que eu usei".into(),
+                    };
+                    ComboBox::from_id_salt("ia-do-projeto").selected_text(named).width(ui.available_width()).show_ui(ui, |ui| {
+                        if ui.selectable_label(p.provider.is_none(), "A última que eu usei").clicked() {
+                            (p.provider, p.model) = (None, String::new());
+                        }
+                        for x in usable {
+                            for m in self.st.models.get(&x).map(Vec::as_slice).unwrap_or_default() {
+                                if ui.selectable_label(p.provider == Some(x) && p.model == m.id, format!("{} · {}", x.short(), m.name)).clicked() {
+                                    (p.provider, p.model) = (Some(x), m.id.clone());
+                                }
+                            }
+                        }
+                    });
+                    ok = (if new { "Criar projeto" } else { "Salvar" }, false, !p.name.trim().is_empty());
                 }
                 Dialog::RemoveKey(p) => {
                     head(ui, "Remover chave?");
@@ -1956,7 +2187,13 @@ impl App {
                     self.st.delete_project(&id);
                     self.view = View::Projects;
                 }
-                Dialog::Project(id, name, desc) => self.save_project(id, name.trim().into(), desc.trim().into()),
+                Dialog::RenameProject(id, t) => {
+                    if let Some(p) = self.st.project_mut(&id) {
+                        p.name = t.trim().into();
+                    }
+                    self.st.save_projects();
+                }
+                Dialog::Project(p) => self.save_project(*p),
                 Dialog::RemoveKey(p) => {
                     self.st.keys.remove(&p);
                     self.st.save_keys();
@@ -1967,8 +2204,11 @@ impl App {
                 }
                 Dialog::GetVoice(key) => self.act(ctx, Act::GetVoice(key)),
             }
-        } else if !done && !m.should_close() {
+        } else if !done && !m.should_close() && !acts.iter().any(|a| matches!(a, Act::Go(_))) {
             self.dialog = Some(d);
+        }
+        for a in acts {
+            self.act(ctx, a);
         }
     }
 

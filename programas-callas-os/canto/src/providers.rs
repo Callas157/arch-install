@@ -133,6 +133,8 @@ pub struct Net {
     pub github_api: String,
     pub github_raw: String,
     pub github_files: String,
+    /// De onde o git baixa os repositórios.
+    pub github_git: String,
     /// De onde vem o modelo do ditado.
     pub voice: String,
     pub agent: ureq::Agent,
@@ -158,6 +160,7 @@ impl Default for Net {
             github_api: "https://api.github.com".into(),
             github_raw: "https://raw.githubusercontent.com".into(),
             github_files: "https://codeload.github.com".into(),
+            github_git: "https://github.com".into(),
             voice: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1".into(),
             agent,
         }
@@ -849,16 +852,41 @@ fn stream_inner(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn F
     Ok(Reply { note, calls, raw, tokens: io[0] + io[1], limit })
 }
 
-/// Confere a chave do GitHub e descobre de quem ela é.
-pub fn github(net: &Net, token: &str) -> Result<GitHub, String> {
-    let r = net.agent.get(format!("{}/user", net.github_api)).header("authorization", format!("Bearer {token}")).call();
+fn ask_github(net: &Net, token: &str, path: &str) -> Result<Value, String> {
+    let r = net.agent.get(format!("{}{path}", net.github_api)).header("authorization", format!("Bearer {token}")).call();
     let mut r = r.map_err(|e| format!("Sem conexão com o GitHub: {e}"))?;
     match r.status().as_u16() {
         200 => {}
         401 | 403 => return Err("O GitHub recusou esta chave. Crie outra e cole de novo.".into()),
         n => return Err(format!("O GitHub respondeu {n}. Tente de novo.")),
     }
-    let v: Value = r.body_mut().read_json().map_err(|e| format!("Resposta inesperada do GitHub: {e}"))?;
+    r.body_mut().read_json().map_err(|e| format!("Resposta inesperada do GitHub: {e}"))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Repo {
+    /// "dono/nome"
+    pub name: String,
+    pub private: bool,
+}
+
+/// Os repositórios que a chave alcança, o mexido por último primeiro.
+pub fn repos(net: &Net, token: &str) -> Result<Vec<Repo>, String> {
+    let mut all = Vec::new();
+    for page in 1..=10 {
+        let v = ask_github(net, token, &format!("/user/repos?per_page=100&sort=pushed&page={page}"))?;
+        let list = v.as_array().ok_or("Resposta inesperada do GitHub.")?;
+        all.extend(list.iter().map(|r| Repo { name: text(r, "full_name"), private: r["private"].as_bool() == Some(true) }));
+        if list.len() < 100 {
+            break;
+        }
+    }
+    Ok(all)
+}
+
+/// Confere a chave do GitHub e descobre de quem ela é.
+pub fn github(net: &Net, token: &str) -> Result<GitHub, String> {
+    let v = ask_github(net, token, "/user")?;
     Ok(GitHub { token: token.into(), login: text(&v, "login"), id: v["id"].as_u64().unwrap_or(0) })
 }
 

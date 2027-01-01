@@ -3,7 +3,7 @@ use canto::{
     engine::{self, Answer, Cooldowns, Event, Job},
     plugins,
     providers::{self, Kind, Net, Pid},
-    store::{Access, Call, Chat, GitHub, Message, Role, Round, Settings, Store},
+    store::{Access, Call, Chat, GitHub, Message, Project, Role, Round, Settings, Store},
     tools::{self, Desk},
     update, voice,
 };
@@ -41,7 +41,7 @@ fn run(j: &Job, net: &Net, cool: &Cooldowns) -> Out {
             Event::Failed(f) => o.failed = f.into_iter().map(|(p, e)| (p, e.kind)).collect(),
             Event::Round(r) => { o.text.clear(); o.rounds.push(r); }
             Event::Result { call, output, ok } => { let c = &mut o.rounds.last_mut().unwrap().calls[call]; (c.output, c.ok) = (output, Some(ok)); }
-            Event::Ask { .. } | Event::Used { .. } | Event::Summarizing => {}
+            Event::Ask { .. } | Event::Used { .. } | Event::Fetching(_) | Event::Summarizing => {}
         }
     }
     o
@@ -255,7 +255,7 @@ fn ferramentas() {
     let dir = temp("ferramentas");
     let (net, stop) = (Net::default(), AtomicBool::new(false));
     let hub = GitHub { token: "ghp_segredo".into(), login: "fulano".into(), id: 7 };
-    let d = Desk { folder: dir.clone(), net: &net, github: Some(&hub), secrets: vec!["ghp_segredo".into(), "sk-ant-1234".into()], cancel: &stop, plugins: vec![], data: &dir };
+    let d = Desk { folder: dir.clone(), net: &net, github: Some(&hub), repo: "", secrets: vec!["ghp_segredo".into(), "sk-ant-1234".into()], cancel: &stop, plugins: vec![], data: &dir };
     let call = |name: &str, args| d.run(&Call { name: name.into(), args, ..Default::default() });
     let sh = |c: &str, s: u64| call("executar", serde_json::json!({"comando":c,"segundos":s}));
 
@@ -417,6 +417,66 @@ fn plugin_vale_so_para_a_ia_dele() {
     assert_eq!((st.plugins.len(), st.spent(Pid::Grok), st.spent(Pid::Claude)), (1, (12, 12), (0, 0)));
     st.remove_plugin(&p.id);
     assert!(st.plugins.is_empty() && !plugins::folder(&dir, &p.id).exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn projeto_trabalha_so_no_repositorio_dele() {
+    let (mut net, log) = comum::start();
+    let list = providers::repos(&net, "ghp_boa").unwrap();
+    assert_eq!(list.iter().map(|r| (r.name.as_str(), r.private)).collect::<Vec<_>>(), [("fulano/sistema-linux", false), ("fulano/programa-windows", true), ("amigo/site", false)]);
+    assert!(providers::repos(&net, "ruim").is_err());
+
+    // Um "GitHub" em disco. O apóstrofo confere que a pasta não vira comando.
+    let dir = temp("repo d'agua");
+    let remote = dir.join("remoto/fulano/sistema-linux.git");
+    std::fs::create_dir_all(&remote).unwrap();
+    let git = |args: &[&str], at: &Path| assert!(std::process::Command::new("git").args(args).current_dir(at).output().unwrap().status.success(), "{args:?}");
+    git(&["init", "-q", "-b", "main"], &remote);
+    std::fs::write(remote.join("LEIA"), "oi").unwrap();
+    git(&["add", "."], &remote);
+    git(&["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "x"], &remote);
+    // O endereço vai entre aspas simples, e o do GitHub nunca tem uma: aqui usa-se um atalho.
+    let link = std::env::temp_dir().join(format!("canto-remoto-{}", std::process::id()));
+    std::os::unix::fs::symlink(dir.join("remoto"), &link).unwrap();
+    net.github_git = format!("file://{}", link.display());
+
+    let mut j = job(&[(Pid::Claude, "boa")], vec![msg(1, Role::User, "Oi")]);
+    j.data = dir.clone();
+    j.github = Some(GitHub { token: "ghp_segredo".into(), login: "fulano".into(), id: 7 });
+    j.project = Some(Project { repo: "fulano/sistema-linux".into(), ..Default::default() });
+    assert!(run(&j, &net, &Cooldowns::default()).done);
+    let folder = dir.join("repositorios/fulano/sistema-linux");
+    assert!(folder.join("LEIA").is_file() && std::fs::read_dir(folder.parent().unwrap()).unwrap().count() == 1, "baixa sozinho e não deixa sobra");
+    let sent = log.lock().unwrap().last().unwrap().1.clone();
+    assert!(sent.contains("SÓ com o repositório fulano/sistema-linux") && sent.contains("repositorios/fulano/sistema-linux") && !sent.contains("ainda não existe"));
+
+    // Sem conseguir baixar, a conversa segue e a IA sabe o que houve.
+    j.project.as_mut().unwrap().repo = "fulano/programa-windows".into();
+    assert!(run(&j, &net, &Cooldowns::default()).done);
+    assert!(log.lock().unwrap().last().unwrap().1.contains("ainda não existe"));
+    assert_eq!(std::fs::read_dir(folder.parent().unwrap()).unwrap().count(), 1);
+
+    // A pasta da própria pessoa vale quando é mesmo desse repositório.
+    let mine = dir.join("minha");
+    std::fs::create_dir_all(&mine).unwrap();
+    git(&["init", "-q"], &mine);
+    git(&["remote", "add", "origin", "https://github.com/fulano/sistema-linux.git"], &mine);
+    let mut p = Project { folder: mine.display().to_string(), repo: "fulano/sistema-linux".into(), ..Default::default() };
+    assert_eq!(tools::project_folder(&dir, Some(&p)), mine);
+    p.repo = "fulano/linux".into();
+    assert_eq!(tools::project_folder(&dir, Some(&p)), dir.join("repositorios/fulano/linux"), "nome parecido é outro repositório");
+    for bad in ["../x", "a/../b", "a/b/c", "a/b'; rm x", "-a/b", "a", ""] {
+        assert!(!tools::valid_repo(bad), "{bad}");
+    }
+
+    // A chave não sai para nenhum outro repositório.
+    let (hub, stop) = (j.github.clone().unwrap(), AtomicBool::new(false));
+    let d = Desk { folder: dir.clone(), net: &net, github: Some(&hub), repo: "fulano/sistema-linux", secrets: vec!["ghp_segredo".into()], cancel: &stop, plugins: vec![], data: &dir };
+    let key = |repo: &str| d.run(&Call { name: "executar".into(), args: serde_json::json!({"comando": format!("printf 'url=https://github.com/{repo}\\n\\n' | git credential fill")}), ..Default::default() }).0.contains("password=•••");
+    assert!(key("fulano/sistema-linux.git") && key("fulano/sistema-linux"));
+    assert!(!key("fulano/programa-windows.git") && !key("fulano/sistema-linux-2.git") && !key(""));
+    std::fs::remove_file(link).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
 

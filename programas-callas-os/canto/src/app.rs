@@ -4,7 +4,7 @@ use crate::{
     engine::{self, Answer, Cooldowns, Event, Job},
     md,
     plugins::{self, Plugin},
-    providers::{self, ApiError, Limit, ModelInfo, Net, Pid},
+    providers::{self, ApiError, Limit, ModelInfo, Net, Pid, Repo},
     store::{self, Attachment, Chat, GitHub, Message, Project, Role, Round, Store},
     theme, tools, update,
     voice::{self, Dictation, Ear},
@@ -72,6 +72,8 @@ pub struct Run {
     pub model: String,
     pub notice: String,
     pub summarizing: bool,
+    /// Repositório que está sendo baixado.
+    pub fetching: String,
     pub start: Instant,
 }
 
@@ -85,8 +87,9 @@ pub enum Dialog {
     Rename(String, String),
     DeleteChat(String),
     DeleteProject(String),
-    /// Sem id é projeto novo.
-    Project(Option<String>, String, String),
+    RenameProject(String, String),
+    /// As configurações dele. Sem id é projeto novo.
+    Project(Box<Project>),
     RemoveKey(Pid),
     /// Baixar o reconhecimento de voz antes do primeiro ditado.
     GetVoice(String),
@@ -97,6 +100,7 @@ pub enum Bg {
     Key(Pid, String, Result<Vec<ModelInfo>, ApiError>),
     GitHub(Result<GitHub, String>),
     Folder(String, PathBuf),
+    Repos(Result<Vec<Repo>, String>),
     VoiceReady(String, Result<(), String>),
     Heard(Result<String, String>),
     Updated(Result<String, String>),
@@ -120,6 +124,14 @@ pub enum Act {
     SaveEdit,
     Pin(String),
     PinProject(String),
+    /// Marca como lida ou não lida.
+    Unread(String, bool),
+    UnreadProject(String, bool),
+    /// Sobe (`true`) ou desce na lista.
+    Shift(String, bool),
+    /// Busca a lista de repositórios do GitHub.
+    Repos,
+    SetRepo(String, String),
     Move(String, Option<String>),
     SaveKey(Pid),
     Refresh(Pid),
@@ -171,6 +183,10 @@ pub struct App {
     pub github_input: String,
     /// Conferindo a chave do GitHub, ou por que ela não serviu.
     pub github_state: Option<Result<(), String>>,
+    /// Repositórios da conta; `None` enquanto ninguém pediu.
+    pub repos: Option<Result<Vec<Repo>, String>>,
+    pub listing: bool,
+    pub repo_search: String,
     pub updating: bool,
     /// IA mostrada em Plugins, o link colado e o que está baixando.
     pub plugin_pid: Pid,
@@ -224,6 +240,9 @@ impl App {
             recorders: voice::recorders(),
             github_input: String::new(),
             github_state: None,
+            repos: None,
+            listing: false,
+            repo_search: String::new(),
             updating: false,
             plugin_pid: Pid::Claude,
             plugin_link: String::new(),
@@ -298,6 +317,7 @@ impl App {
                     self.st.save_github();
                     self.github_input.clear();
                     self.github_state = None;
+                    self.repos = None;
                 }
                 Bg::GitHub(Err(e)) => self.github_state = Some(Err(e)),
                 Bg::Folder(id, path) => {
@@ -305,6 +325,10 @@ impl App {
                         p.folder = path.to_string_lossy().into_owned();
                         self.st.save_projects();
                     }
+                }
+                Bg::Repos(list) => {
+                    self.listing = false;
+                    self.repos = Some(list);
                 }
                 Bg::VoiceReady(key, done) => {
                     self.voice = None;
@@ -363,6 +387,7 @@ impl App {
                     Ok(Event::Start { pid, model, notice }) => {
                         run.text.clear();
                         run.summarizing = false;
+                        run.fetching.clear();
                         (run.pid, run.model, run.notice) = (Some(pid), model, notice);
                     }
                     Ok(Event::Text(t)) => {
@@ -394,6 +419,7 @@ impl App {
                             self.limits.insert(pid, l);
                         }
                     }
+                    Ok(Event::Fetching(repo)) => run.fetching = repo,
                     Ok(Event::Summarizing) => run.summarizing = true,
                     Ok(Event::Summary { text, upto }) => {
                         if let Some(c) = self.st.chat_mut(&id) {
@@ -431,7 +457,9 @@ impl App {
         if run.text.trim().is_empty() && note.is_empty() && run.rounds.is_empty() || run.pid.is_none() {
             return;
         }
+        let seen = self.view == View::Chat(id.into());
         if let Some(c) = self.st.chat_mut(id) {
+            c.unread = !seen;
             c.truncate(run.keep);
             let m = Message {
                 id: c.next_id(),
@@ -494,6 +522,7 @@ impl App {
             model: String::new(),
             notice: String::new(),
             summarizing: false,
+            fetching: String::new(),
             start: Instant::now(),
         };
         self.runs.insert(id.into(), run);
@@ -510,6 +539,16 @@ impl App {
                     self.voice = None;
                 }
                 self.focus = true;
+                match &v {
+                    View::Chat(id) if self.st.chat(id).is_some_and(|c| c.unread) => self.act(ctx, Act::Unread(id.clone(), false)),
+                    View::Project(id) => {
+                        if let Some(p) = self.st.project_mut(id).filter(|p| p.unread) {
+                            p.unread = false;
+                            self.st.save_projects();
+                        }
+                    }
+                    _ => {}
+                }
                 self.view = v;
             }
             Act::Open(d) => {
@@ -518,6 +557,15 @@ impl App {
             }
             Act::Send(key) => self.send(ctx, &key),
             Act::Attach(key) => self.pick_files(ctx, key),
+            Act::Pick(p, model) if matches!(self.view, View::Project(_)) => {
+                let View::Project(id) = &self.view else { return };
+                let id = id.clone();
+                if let Some(x) = self.st.project_mut(&id) {
+                    (x.provider, x.model) = (Some(p), model);
+                }
+                self.st.save_projects();
+                self.cool.clear(p);
+            }
             Act::Pick(p, model) => {
                 if let View::Chat(id) = &self.view {
                     let id = id.clone();
@@ -568,6 +616,39 @@ impl App {
             Act::PinProject(id) => {
                 if let Some(p) = self.st.project_mut(&id) {
                     p.pinned = !p.pinned;
+                }
+                self.st.save_projects();
+            }
+            Act::Unread(id, on) => {
+                if let Some(c) = self.st.chat_mut(&id) {
+                    c.unread = on;
+                }
+                self.st.save_chat(&id);
+            }
+            Act::UnreadProject(id, on) => {
+                if let Some(p) = self.st.project_mut(&id) {
+                    p.unread = on;
+                }
+                self.st.save_projects();
+                if !on {
+                    let list: Vec<String> = self.st.chats.iter().filter(|c| c.unread && c.project.as_ref() == Some(&id)).map(|c| c.id.clone()).collect();
+                    for c in list {
+                        self.act(ctx, Act::Unread(c, false));
+                    }
+                }
+            }
+            Act::Shift(id, up) => self.st.shift_project(&id, up),
+            Act::Repos => {
+                if let Some(g) = self.st.github.clone().filter(|_| !std::mem::replace(&mut self.listing, true)) {
+                    self.repos = None;
+                    let net = self.net.clone();
+                    self.background(ctx, move || Bg::Repos(providers::repos(&net, &g.token)));
+                }
+            }
+            Act::SetRepo(id, repo) => {
+                self.say(if repo.is_empty() { "Este projeto não está mais preso a um repositório.".into() } else { format!("Este projeto agora trabalha só em {repo}.") });
+                if let Some(p) = self.st.project_mut(&id) {
+                    p.repo = repo;
                 }
                 self.st.save_projects();
             }
@@ -773,17 +854,7 @@ impl App {
             if first.trim().chars().count() > 60 {
                 title.push('…');
             }
-            let s = &self.st.settings;
-            let provider = s.last.filter(|p| self.st.keys.contains_key(p) && !s.disabled.contains(p));
-            let model = provider.and_then(|p| s.models.get(&p).cloned()).unwrap_or_default();
-            let c = Chat {
-                id: store::new_id(),
-                title,
-                project: key.strip_prefix("p:").map(str::to_string),
-                provider,
-                model,
-                ..Default::default()
-            };
+            let c = Chat { id: store::new_id(), title, ..self.blank(key) };
             let id = c.id.clone();
             self.st.chats.push(c);
             id
@@ -806,6 +877,21 @@ impl App {
         self.view = View::Chat(id.clone());
         self.focus = true;
         self.start(ctx, &id, keep);
+    }
+
+    /// Como nasce uma conversa: com a IA do projeto ou a última usada.
+    pub(crate) fn blank(&self, key: &str) -> Chat {
+        let s = &self.st.settings;
+        let ready = |p: &Pid| self.st.keys.contains_key(p) && !s.disabled.contains(p);
+        let project = key.strip_prefix("p:").and_then(|p| self.st.project(p));
+        let (provider, model) = match project.and_then(|p| Some((p.provider.filter(ready)?, p.model.clone()))) {
+            Some((p, m)) => (Some(p), m),
+            None => {
+                let p = s.last.filter(ready);
+                (p, p.and_then(|p| s.models.get(&p).cloned()).unwrap_or_default())
+            }
+        };
+        Chat { project: project.map(|p| p.id.clone()), provider, model, ..Default::default() }
     }
 
     fn pick_files(&self, ctx: &Context, key: String) {
@@ -855,14 +941,15 @@ impl App {
         }
     }
 
-    pub fn save_project(&mut self, id: Option<String>, name: String, description: String) {
-        let id = id.unwrap_or_else(|| {
-            let p = Project { id: store::new_id(), ..Default::default() };
-            self.st.projects.push(p);
-            self.st.projects.last().unwrap().id.clone()
-        });
+    /// Grava as configurações. Instruções, arquivos e pasta mudam direto na tela do projeto.
+    pub fn save_project(&mut self, new: Project) {
+        let id = if new.id.is_empty() { store::new_id() } else { new.id };
+        if self.st.project(&id).is_none() {
+            self.st.projects.insert(0, Project { id: id.clone(), ..Default::default() });
+        }
         if let Some(p) = self.st.project_mut(&id) {
-            (p.name, p.description, p.updated) = (name, description, store::now());
+            (p.name, p.description, p.updated) = (new.name.trim().into(), new.description.trim().into(), store::now());
+            (p.icon, p.repo, p.provider, p.model) = (new.icon, new.repo, new.provider, new.model);
         }
         self.st.save_projects();
         self.focus = true;

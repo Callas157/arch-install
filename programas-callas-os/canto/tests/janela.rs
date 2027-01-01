@@ -482,3 +482,93 @@ fn dita_conecta_github_e_mostra_ajustes_do_computador() {
     photo(&mut h, "23-github-e-reiniciar");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn projeto_escolhe_repositorio_e_tem_menu_e_configuracoes() {
+    let (net, log) = comum::start();
+    let n2 = net.clone();
+    let (mut h, dir) = open("repositorio", net, |s| {
+        keys(s, &n2);
+        s.github = Some(canto::store::GitHub { token: "ghp_boa".into(), login: "fulano".into(), id: 77 });
+    });
+    let listed = |h: &mut H| {
+        for _ in 0..200 {
+            h.step();
+            if matches!(h.state().repos, Some(Ok(_))) { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        h.run_steps(4);
+    };
+    // Projeto novo, já com ícone e repositório.
+    click(&mut h, "Criar um projeto");
+    write(&mut h, "Callas Linux");
+    click(&mut h, "Ícone linux");
+    click(&mut h, "Repositório: Escolher repositório");
+    listed(&mut h);
+    photo(&mut h, "40-escolher-repositorio");
+    click(&mut h, "sistema-linux");
+    assert!(h.query_by_label("Repositório: sistema-linux").is_some());
+    photo(&mut h, "41-projeto-novo");
+    click(&mut h, "Criar projeto");
+    let View::Project(id) = h.state().view.clone() else { panic!("devia abrir o projeto") };
+    let p = h.state().st.project(&id).unwrap().clone();
+    assert_eq!((p.repo.as_str(), p.icon.as_str()), ("fulano/sistema-linux", "linux"));
+    photo(&mut h, "42-projeto-com-repositorio");
+
+    // Troca pelo campo de mensagem, e a conversa nova já vai com ele.
+    h.get_all_by_label("Repositório: sistema-linux").next().unwrap().click();
+    h.run_steps(4);
+    click(&mut h, "programa-windows · privado");
+    assert_eq!(h.state().st.project(&id).unwrap().repo, "fulano/programa-windows");
+    h.state_mut().focus = true;
+    h.run_steps(2);
+    write(&mut h, "Oi");
+    h.key_press(Key::Enter);
+    h.step();
+    h.state_mut().view = View::New;
+    settle(&mut h);
+    assert!(log.lock().unwrap().last().unwrap().1.contains("SÓ com o repositório fulano/programa-windows"));
+    // Terminou fora da tela: fica como não lida até abrir.
+    let chat = h.state().st.chats[0].id.clone();
+    assert!(h.state().st.chats[0].unread);
+
+    // Menu do botão direito.
+    click(&mut h, "Criar um projeto");
+    write(&mut h, "Callas Windows");
+    click(&mut h, "Criar projeto");
+    let names = |h: &H| h.state().st.projects.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&h), ["Callas Windows", "Callas Linux"]);
+    h.get_by_label("Callas Linux").click_secondary();
+    h.run_steps(4);
+    photo(&mut h, "43-menu-do-projeto");
+    click(&mut h, "Mover para cima");
+    assert_eq!(names(&h), ["Callas Linux", "Callas Windows"]);
+    click(&mut h, "Opções de Callas Linux");
+    click(&mut h, "Marcar como lido");
+    assert!(!h.state().st.chats[0].unread);
+    click(&mut h, "Opções de Callas Linux");
+    click(&mut h, "Marcar como não lido");
+    assert!(h.state().st.project(&id).unwrap().unread);
+    click(&mut h, "Callas Linux");
+    assert!(!h.state().st.project(&id).unwrap().unread, "abrir é ler");
+    click(&mut h, "Opções de Callas Linux");
+    click(&mut h, "Mudar nome");
+    h.state_mut().dialog = Some(canto::app::Dialog::RenameProject(id.clone(), "Linux novo".into()));
+    click(&mut h, "Salvar");
+    click(&mut h, "Opções de Linux novo");
+    click(&mut h, "Configurações do projeto");
+    photo(&mut h, "44-configuracoes-do-projeto");
+    click(&mut h, "Cancelar");
+
+    // A conversa do projeto também mostra o repositório, e cabe na janela estreita.
+    h.state_mut().view = View::Chat(chat);
+    h.run_steps(4);
+    assert!(h.query_by_label("Repositório: programa-windows").is_some());
+    photo(&mut h, "45-conversa-do-projeto");
+    h.set_size(egui::vec2(560.0, 620.0));
+    h.run_steps(5);
+    photo(&mut h, "46-estreita");
+    let saved = Store::open(dir.clone()).unwrap();
+    assert_eq!((saved.projects[0].name.as_str(), saved.projects[0].repo.as_str()), ("Linux novo", "fulano/programa-windows"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

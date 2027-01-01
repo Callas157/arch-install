@@ -13,6 +13,7 @@ A Central instala, atualiza e remove em **Programas → Central IA**. As chaves 
 Qualquer uma das IAs pode executar comandos, criar e editar arquivos e usar o git. O botão ao lado do clipe, ou **Ajustes → Computador**, escolhe entre **Acesso total**, **Perguntar antes** (o padrão) e **Só conversar**. Comandos de administrador passam pela janela de senha do sistema. Se uma IA cai no meio do trabalho, a próxima continua do que já foi feito.
 
 - **GitHub**: com uma chave em **Ajustes → Computador**, as IAs baixam e enviam repositórios. A chave fica em `github.json`, só vale para o github.com e é apagada de tudo o que é mostrado à IA. Cada projeto pode ter a sua pasta de trabalho.
+- **Repositório do projeto**: escolha um na lista, e todas as conversas do projeto trabalham e enviam só para ele. O aplicativo baixa sozinho.
 - **Ditado**: o microfone do campo de mensagem (ou Ctrl+D) vira texto com o Whisper, no próprio computador e com qualquer IA, escrevendo enquanto você fala. **Parar** deixa o texto no campo e **Enviar** (ou Enter) manda na hora. O primeiro uso baixa 190 MB. Precisa de processador com AVX2 (de 2013 para cá).
 - **Plugins**: na lateral, escolha a IA e instale. Cada plugin ensina habilidades só para ela e usa a chave de API que já está nos Ajustes.
 - **Biblioteca**: reúne as imagens e os arquivos das conversas e o que as IAs criaram.

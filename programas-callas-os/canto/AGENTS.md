@@ -1,6 +1,6 @@
 # Central IA (antigo Canto): guia para continuar o programa
 
-Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.3.0**, publicada no **Callas OS 4.3.33**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
+Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.4.0**, publicada no **Callas OS 4.3.34**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
 
 ## O que é
 
@@ -100,6 +100,18 @@ O círculo ao lado do modelo mostra o limite que a API informa nos cabeçalhos d
 
 A chave é colada em **Ajustes → Computador**. O git a recebe só para `github.com` e só durante o comando; nada é gravado na configuração do git da pessoa. Cada projeto pode ter uma pasta de trabalho.
 
+### Repositório do projeto
+
+Cada projeto pode ficar preso a **um repositório** (`Project.repo`, "dono/nome"), escolhido numa lista vinda da conta. Ele pediu isto porque tem um repositório de Linux e outro de Windows: toda conversa do projeto trabalha e envia só para o escolhido, com qualquer IA.
+
+- O botão fica no campo de mensagem do projeto e das conversas dele, na tela do projeto e nas configurações (`repo_menu`).
+- Na primeira conversa o aplicativo baixa o repositório em `~/.local/share/canto/repositorios/dono/nome`. Se a pasta de trabalho escolhida já é uma cópia dele, usa essa (`tools::project_folder`).
+- As orientações mandam trabalhar só nele e enviar ao terminar. Além disso, o git só recebe a chave para esse repositório (`GitHub::env`). A API, com `GH_TOKEN`, não tem essa trava: ali vale só a orientação.
+
+### Projetos
+
+Menu no botão direito e nos três pontos, como no aplicativo do Claude: abrir, fixar, não lido, mudar nome, mover e configurações (nome, descrição, ícone, repositório e IA das conversas novas). A ordem é a da lista em `projetos.json`. Resposta que termina fora da tela marca a conversa como não lida. Não há coordenador: cada conversa fala direto com a IA.
+
 ### Ditado
 
 Botão do microfone ou Ctrl+D. Grava com `parec` (reserva: `arecord`) e transcreve no próprio computador com o Whisper, sem depender da IA. O texto aparece **enquanto a pessoa fala** (`Ear::follow`): o trecho aberto é reescrito a cada volta e fecha numa pausa de meio segundo, ou no ponto mais baixo depois de 12 s. Enquanto grava, as barras seguem o volume real da voz (`Recording::wave`). **Parar** (ou Ctrl+D) deixa o texto no campo; **Enviar** (ou Enter) termina e já envia, sem segundo clique, como ele pediu; Esc cancela. Sem nada ouvido, nada é enviado. O primeiro uso baixa 190 MB (Rápido) ou 574 MB (Mais preciso), com conferência SHA-256. Precisa de processador com AVX2. Há uma lista de nomes em `voice.rs` para acertar palavras como "GitHub"; nome novo que ele errar entra ali.
@@ -130,10 +142,10 @@ Na sessão de nuvem em que a 1.1.0 foi feita, `test_extras.py` já dava 8 erros 
 
 ## Ainda não testado de verdade
 
-Passaram 30 testes em Rust, a instalação real dos 46 plugins do catálogo, a instalação pela Central em pasta temporária e o ditado no pacote final com frases geradas por computador. As quatro IAs foram testadas só com o servidor falso. No PC dele, o Grok e a chave do GitHub já funcionam de verdade. Falta confirmar:
+Passaram 32 testes em Rust, a instalação real dos 46 plugins do catálogo, a instalação pela Central em pasta temporária e o ditado no pacote final com frases geradas por computador. As quatro IAs foram testadas só com o servidor falso. No PC dele, o Grok e a chave do GitHub já funcionam de verdade. Falta confirmar:
 
 - chaves reais de Claude, OpenAI e Gemini, inclusive ações com cada uma;
-- envio para um repositório com a chave do GitHub;
+- escolher o repositório num projeto com a conta dele, baixar e enviar;
 - o círculo com os limites reais de cada chave;
 - um plugin em uso com cada IA;
 - microfone real e a velocidade do ditado ao vivo;

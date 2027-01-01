@@ -74,19 +74,25 @@ pub struct GitHub {
 
 impl GitHub {
     /// Faz o git usar a chave só com o github.com, sem gravar nada na configuração da pessoa.
-    pub fn env(&self) -> Vec<(String, String)> {
-        let mut config = vec![
-            ("credential.https://github.com.helper", String::new()),
-            ("credential.https://github.com.helper", "!f() { echo username=x-access-token; echo \"password=$GH_TOKEN\"; }; f".into()),
-        ];
+    /// Com `repo` ("dono/nome"), a chave só serve para ele: o git não envia a mais nenhum.
+    pub fn env(&self, repo: &str) -> Vec<(String, String)> {
+        let helper = "!f() { echo username=x-access-token; echo \"password=$GH_TOKEN\"; }; f";
+        let mut config: Vec<(String, String)> = vec![("credential.https://github.com.helper".into(), String::new())];
+        if repo.is_empty() {
+            config.push(("credential.https://github.com.helper".into(), helper.into()));
+        } else {
+            for end in ["", ".git"] {
+                config.push((format!("credential.https://github.com/{repo}{end}.helper"), helper.into()));
+            }
+        }
         let known = std::process::Command::new("git").args(["config", "--global", "user.email"]).output();
         if !known.is_ok_and(|o| o.status.success() && !o.stdout.is_empty()) {
-            config.push(("user.name", self.login.clone()));
-            config.push(("user.email", format!("{}+{}@users.noreply.github.com", self.id, self.login)));
+            config.push(("user.name".into(), self.login.clone()));
+            config.push(("user.email".into(), format!("{}+{}@users.noreply.github.com", self.id, self.login)));
         }
         let mut env = vec![("GH_TOKEN".into(), self.token.clone()), ("GIT_CONFIG_COUNT".into(), config.len().to_string())];
         for (n, (k, v)) in config.into_iter().enumerate() {
-            env.push((format!("GIT_CONFIG_KEY_{n}"), k.into()));
+            env.push((format!("GIT_CONFIG_KEY_{n}"), k));
             env.push((format!("GIT_CONFIG_VALUE_{n}"), v));
         }
         env
@@ -131,6 +137,8 @@ pub struct Chat {
     pub title: String,
     pub project: Option<String>,
     pub pinned: bool,
+    /// Resposta que a pessoa ainda não viu, ou marcada por ela.
+    pub unread: bool,
     pub updated: u64,
     pub provider: Option<Pid>,
     pub model: String,
@@ -165,8 +173,16 @@ pub struct Project {
     pub instructions: String,
     /// Pasta onde as IAs trabalham neste projeto. Vazia: a pasta pessoal.
     pub folder: String,
+    /// Único repositório do GitHub deste projeto, como "dono/nome".
+    pub repo: String,
+    /// Nome do desenho; vazio é a pasta.
+    pub icon: String,
+    /// IA das conversas novas. Sem ela, a última usada.
+    pub provider: Option<Pid>,
+    pub model: String,
     pub files: Vec<Attachment>,
     pub pinned: bool,
+    pub unread: bool,
     pub updated: u64,
 }
 
@@ -389,6 +405,16 @@ impl Store {
     }
     pub fn project_mut(&mut self, id: &str) -> Option<&mut Project> {
         self.projects.iter_mut().find(|p| p.id == id)
+    }
+    /// Troca de lugar com o vizinho do mesmo grupo (fixados ou não).
+    pub fn shift_project(&mut self, id: &str, up: bool) {
+        let Some(n) = self.projects.iter().position(|p| p.id == id) else { return };
+        let same = |p: &Project| p.pinned == self.projects[n].pinned;
+        let other = if up { self.projects[..n].iter().rposition(same) } else { self.projects[n + 1..].iter().position(same).map(|i| n + 1 + i) };
+        if let Some(m) = other {
+            self.projects.swap(n, m);
+            self.save_projects();
+        }
     }
     /// Exclui o projeto; as conversas dele continuam no histórico.
     pub fn delete_project(&mut self, id: &str) {

@@ -1,5 +1,12 @@
 # Histórico do Callas OS
 
+## 4.3.34 — 2026-12-31
+
+- **Um repositório para cada projeto na Central IA**: escolha na lista do seu GitHub, e toda conversa daquele projeto trabalha e envia só para ele, com qualquer IA. A Central IA baixa o repositório sozinha.
+- **Menu do botão direito nos projetos**: abrir, fixar, marcar como não lido, mudar nome, mover na lista e abrir as configurações.
+- **Configurações do projeto**: nome, descrição, ícone, repositório e a IA das conversas novas.
+- **Aviso de resposta nova**: um ponto marca a conversa e o projeto com resposta que você ainda não viu.
+
 ## 4.3.33 — 2026-12-31
 
 - **Ditado que escreve na hora na Central IA**: o texto vai aparecendo enquanto você fala.
