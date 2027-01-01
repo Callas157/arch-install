@@ -1,3 +1,9 @@
+## 4.3.42 — 2027-01-01
+
+Feita por: grok-4.7
+
+- **IA local fora do jogo**: com jogo pesado ou memória curta, o Ultron deixa a IA deste computador desligada e responde só pela nuvem.
+
 ## 4.3.41 — 2027-01-01
 
 Feita por: grok-4.7

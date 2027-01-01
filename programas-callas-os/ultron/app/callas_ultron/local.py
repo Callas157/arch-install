@@ -1,6 +1,6 @@
 """A inteligência deste computador: o modelo Qwen 3.5 (Apache 2.0) no llama.cpp (MIT), sem internet e sem limite.
 
-Ela usa a placa de vídeo só quando há folga: um jogo pesado a tira da placa na hora, e ela volta depois que ele fecha.
+Ela usa a placa de vídeo só quando há folga. Jogo pesado, ou memória curta, a deixa desligada: quem responde é a nuvem.
 """
 
 import ctypes
@@ -43,7 +43,9 @@ ALL = 8.4 * 2**30      # com isto livre a maior cabe inteira na placa, já conta
 VOICE = 4.5 * 2**30    # o que fica reservado para a voz copiada, que também roda na placa
 CARD = 7.5 * 2**30     # placas menores ficam com a nuvem
 HEAVY = 1.2 * 2**30    # um programa que usa mais que isto na placa é um jogo pesado
+HEAVY_RAM = 4 * 2**30  # um jogo marcado que usa isto de RAM continua pesado, mesmo que a placa não conte
 SETTLE = 60            # um jogo que acabou de abrir ainda está crescendo
+ROOM = 8 * 2**30       # sem isto livre, a IA daqui não sobe: ela mais o jogo fecham o que a pessoa está usando
 IDLE = 900
 WARM = 60              # quanto esperar pela leitura do começo da conversa
 # O que fica sempre aberto na área de trabalho e não é jogo.
@@ -130,6 +132,28 @@ def name_of(pid):
     return re.split(r'[\\/]', parts[0].decode(errors='replace'))[-1].split(' ')[0]
 
 
+def memory_free():
+    """RAM que o Linux ainda pode entregar, em bytes."""
+    try:
+        for line in Path('/proc/meminfo').read_text().splitlines():
+            if line.startswith('MemAvailable:'):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return 0
+    return 0
+
+
+def rss_of(pid):
+    """Memória que este processo está usando de verdade, em bytes."""
+    try:
+        for line in Path(f'/proc/{pid}/status').read_text().splitlines():
+            if line.startswith('VmRSS:'):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return 0
+    return 0
+
+
 def games():
     """Os jogos abertos: {pid: nome}. A Steam, o Heroic e o Lutris marcam os deles; os do Windows terminam em .exe."""
     found, mine = {}, os.getuid()
@@ -160,7 +184,8 @@ def heavy_game():
         if memory >= HEAVY and pid not in (own, os.getpid()) and not DESKTOP.fullmatch(name):
             return re.sub(r'\.exe$', '', name, flags=re.I) or 'um jogo'
     for pid, name in open_games.items():
-        if not usage or now - seen[pid] < SETTLE:
+        # Jogo que já enche a RAM continua pesado o tempo todo, mesmo que a placa não conte ele.
+        if rss_of(pid) >= HEAVY_RAM or not usage or now - seen[pid] < SETTLE:
             return re.sub(r'\.exe$', '', name, flags=re.I)
     return ''
 
@@ -174,8 +199,16 @@ def blocked():
         game = heavy_game()
         space = card()
         running = _state['process'] is not None
-        _state['why'] = (f'A IA deste computador está fora da placa de vídeo por causa do jogo ({game}).' if game else
-                         '' if running or space and space[1] >= NEEDS else 'A placa de vídeo está sem espaço para a IA deste computador agora.')
+        free = memory_free()
+        if game:
+            why = f'A IA deste computador está fora da placa de vídeo por causa do jogo ({game}).'
+        elif (not running and free < ROOM) or (running and free < 2 * 2**30):
+            why = 'A memória do computador está curta. A IA daqui fica desligada para não fechar o que você está usando.'
+        elif running or space and space[1] >= NEEDS:
+            why = ''
+        else:
+            why = 'A placa de vídeo está sem espaço para a IA deste computador agora.'
+        _state['why'] = why
     return _state['why']
 
 
@@ -381,7 +414,14 @@ def situation():
         return 'Baixando'
     if not installed():
         return 'Não baixada' if fits() else 'Esta placa de vídeo não tem memória suficiente'
-    return 'Pronta' if ready() else 'Pausada pelo jogo' if 'jogo' in blocked() else 'Sem espaço na placa' if blocked() else 'Dormindo'
+    why = blocked()
+    if ready():
+        return 'Pronta'
+    if 'jogo' in why:
+        return 'Pausada pelo jogo'
+    if 'memória' in why:
+        return 'Pausada: memória curta'
+    return 'Sem espaço na placa' if why else 'Dormindo'
 
 
 # --- baixar e remover -------------------------------------------------------------------

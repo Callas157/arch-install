@@ -1030,6 +1030,23 @@ class GameTests(unittest.TestCase):
         self.open, self.usage = {}, {9: 5 * 2**30}  # sem marca nenhuma, a memória da placa entrega
         self.assertEqual('Fortnite', self.local.heavy_game())
 
+    def test_a_game_that_fills_ram_stays_heavy(self):
+        self.open = {5: 'MoonSweepers.exe'}
+        self.usage[5] = 400 * 2**20  # a placa não conta este jogo
+        self.local._state['games'][5] = time.time() - 120
+        with patch.object(self.local, 'rss_of', lambda pid: 8 * 2**30 if pid == 5 else 0):
+            self.assertEqual('MoonSweepers', self.local.heavy_game())
+
+    def test_short_memory_keeps_the_local_model_off(self):
+        with patch.object(self.local, 'installed', lambda: True), \
+             patch.object(self.local, 'memory_free', lambda: 2 * 2**30), \
+             patch.object(self.local.subprocess, 'Popen', side_effect=AssertionError('não sobe')), \
+             patch.dict(self.local._state, checked=0, why='', process=None, failed=0, busy=False):
+            self.assertIn('memória', self.local.blocked())
+            self.assertIn('memória', self.local.situation())
+            self.local.wake()
+            self.assertIsNone(self.local._state['process'])
+
     def test_a_card_that_does_not_tell_belongs_to_the_game(self):
         self.usage.clear()
         self.open = {5: 'Overwatch.exe'}

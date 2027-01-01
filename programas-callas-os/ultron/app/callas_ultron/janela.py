@@ -506,7 +506,7 @@ class Window(QWidget):
         rows.setContentsMargins(0, 4, 4, 4)
         rows.setSpacing(10)
         self.mind_rows = {'local': self.mind_row(rows, 'IA deste computador', 'Responde o papo e os pedidos simples, sem internet e sem limite. '
-                                                 'Sai da placa de vídeo quando você abre um jogo pesado.')}
+                                                 'Com jogo pesado, ou com a memória curta, ela fica desligada e só a nuvem responde.')}
         button = QPushButton('Baixar (7 GB)', objectName='anexo')
         button.clicked.connect(self.local_button)
         self.mind_rows['local']['line'].addWidget(button)
