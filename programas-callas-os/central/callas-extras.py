@@ -56,6 +56,7 @@ HEX_URL = 'https://github.com/anomalyco/hex/releases/download/v3.9.1/hex-3.9.1-l
 HEX_SHA256 = 'c954afdfa9cc596fe56c4b8cd4f7c48a72544ff62c453c1ab85669a2d8a5889e'
 HEX_INSTALLER_URL = 'https://raw.githubusercontent.com/anomalyco/hex/v3.9.1/.github/release/install-linux.sh'
 HEX_INSTALLER_SHA256 = 'c03bce784965807b57e3adcd7def00ed76684ee7d8bca8e7ba7960c969b1808c'
+HEX_BINARY = HOME / '.local/bin/hex'
 HEX_MODEL = 'cohere_transcribe_2'
 HEX_MODEL_FILE = DATA / 'hex/models/cohere-transcribe-2.0-Q8_0.gguf'
 HEX_MODEL_BYTES = 2_352_361_856
@@ -1707,7 +1708,8 @@ def update_programs():
             install_canto()
             tell_update('Central IA', before, canto_version(), canto_news(before))
 
-    for title, update in (('Callas Periféricos', peripherals), ('Ultron', ultron), ('Central IA', canto)):
+    for title, update in (('Callas Periféricos', peripherals), ('Ultron', ultron), ('Central IA', canto),
+                          ('OpenCode e Hex', sync_opencode_lifecycle)):
         try:
             update()
         except Exception as error:  # none of them stops Callas OS Update
@@ -2346,6 +2348,69 @@ def opencode_running():
     return False
 
 
+def ensure_hex_hidden():
+    """Start Hex without a window, or hide the window of an existing listener."""
+    try:
+        status = subprocess.run([str(HEX_BINARY), 'status', '--json'], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=5)
+        if status.returncode == 0:
+            subprocess.run([str(HEX_BINARY), 'window', 'hide'], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+            return None
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        # `hex start` opens Hex without its window. It is asynchronous here so
+        # OpenCode remains responsive while the local speech model initializes.
+        return subprocess.Popen([str(HEX_BINARY), 'start'], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+
+
+def stop_hex():
+    try:
+        subprocess.run([str(HEX_BINARY), 'quit', '--force'], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def launch_opencode(arguments=()):
+    """Keep the hidden Hex listener alive exactly as long as an OpenCode window."""
+    binary = OPENCODE / 'opencode-desktop'
+    if not binary.is_file():
+        raise RuntimeError('O executável do OpenCode não está instalado.')
+
+    starter = None
+    try:
+        starter = ensure_hex_hidden()
+        process = subprocess.Popen([str(binary), *arguments], stdin=subprocess.DEVNULL)
+        status = process.wait()
+        # A second launch may only forward a URL to an existing single-instance
+        # OpenCode and exit; keep Hex until the last actual OpenCode process exits.
+        while opencode_running():
+            time.sleep(0.25)
+        return status
+    finally:
+        if starter is not None:
+            try:
+                starter.wait(timeout=90)
+            except (OSError, subprocess.SubprocessError):
+                try:
+                    starter.terminate()
+                except OSError:
+                    pass
+                try:
+                    starter.wait(timeout=5)
+                except (OSError, subprocess.SubprocessError):
+                    try:
+                        starter.kill()
+                    except OSError:
+                        pass
+        stop_hex()
+
+
 def opencode_locale_is_br():
     database = DATA / 'rune-opencode.stable/opencode.sqlite'
     if not database.is_file():
@@ -2483,8 +2548,9 @@ def opencode_current():
 
 def opencode_menu(icon=None):
     desktop = OPENCODE / 'opencode-desktop'
+    launcher = HERE / 'callas-extras.py'
     entry = ('[Desktop Entry]\nType=Application\nName=OpenCode\nComment=Agente de programação com ditado local\n'
-             f'Exec="{desktop}" %u\nIcon=ai.opencode.desktop\nTerminal=false\nCategories=Development;\n'
+             f'Exec="{launcher}" --open-code %u\nIcon=ai.opencode.desktop\nTerminal=false\nCategories=Development;\n'
              'MimeType=x-scheme-handler/opencode;\nStartupWMClass=ai.opencode.desktop\n'
              'X-CallasOS-Managed=true\n')
     if OPENCODE_ENTRY.is_symlink():
@@ -2514,6 +2580,8 @@ def install_hex_runtime(scratch):
             raise RuntimeError('O instalador do Hex não confere com a versão publicada; nada foi instalado.')
         run(['sh', str(installer)], env={**os.environ, 'HEX_INSTALL_ARTIFACT': str(artifact),
                                          'HEX_INSTALL_VERSION': HEX_VERSION})
+    # The OpenCode launcher owns Hex's lifetime; it must not start on login.
+    run([str(binary), 'launch-at-login', 'off'])
     missing = not HEX_MODEL_FILE.is_file() or HEX_MODEL_FILE.stat().st_size != HEX_MODEL_BYTES
     print('==> Baixando o modelo multilíngue Cohere Transcribe 2 (~2,35 GB)' if missing
           else '==> Selecionando o ditado em português de maior qualidade', flush=True)
@@ -2578,6 +2646,7 @@ def install_opencode():
             install_hex_runtime(Path(temporary))
         set_opencode_locale()
         opencode_menu()
+    sync_opencode_lifecycle()
     print('OpenCode instalado em Português (Brasil), com ditado offline em português pelo Hex.')
 
 
@@ -2591,6 +2660,18 @@ def remove_opencode():
         shutil.rmtree(OPENCODE)
     refresh_menu()
     print('OpenCode removido. Conversas e configurações foram preservadas; o Hex e o modelo de voz continuam disponíveis como aplicativo separado.')
+
+
+def sync_opencode_lifecycle():
+    """Migrate installed OpenCode entries and turn off Hex's independent autostart."""
+    if not (opencode_files_current() and hex_version_current()):
+        return
+    opencode_menu()
+    run([str(HEX_BINARY), 'launch-at-login', 'off'])
+    if opencode_running():
+        ensure_hex_hidden()
+    else:
+        stop_hex()
 
 
 NOTICES = {
@@ -2607,6 +2688,7 @@ NOTICES = {
              'As conversas e as chaves ficam só neste computador. A IA pergunta antes de mexer no sistema, até você liberar o acesso total. '
              'O ditado baixa 190 MB no primeiro uso.',
     'opencode': 'Baixa o OpenCode oficial em Português (Brasil), o Hex e o modelo Cohere Transcribe 2 (~2,35 GB) para ditado offline em português. '
+                'O Hex abre junto com o OpenCode, não inicia com o sistema e fecha quando a última janela do OpenCode é fechada. '
                 'Use Alt+Espaço para ditar e inserir o texto no campo ativo. O áudio fica neste computador; requer AVX2 e um driver Vulkan.',
     'ultron': 'Ocupa cerca de 2 GB, tudo em Documentos, na pasta Ultron. Ao abrir, ele pede a chave gratuita de uma IA: Groq, Google, NVIDIA ou OpenRouter; '
               'com mais de uma, quando uma chega no limite a próxima continua. '
@@ -3475,6 +3557,8 @@ def main(arguments):
     if os.geteuid() == 0:
         raise ValueError('Execute como o usuário da sessão gráfica.')
     match arguments:
+        case ['--open-code', *uris]:
+            raise SystemExit(launch_opencode(uris))
         case ['--list']:
             print(json.dumps(rows(host()), ensure_ascii=False))
         case ['--install', key]:

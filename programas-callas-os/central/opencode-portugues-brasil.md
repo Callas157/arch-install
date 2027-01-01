@@ -22,7 +22,7 @@ O atalho `~/.local/share/applications/ai.opencode.desktop.desktop` aponta para a
 
 A interface usa o locale **`br`** (não `pt-BR`) em `~/.local/share/rune-opencode.stable/opencode.sqlite`, tabela `state`, registro `opencode.global.dat/language`. A instalação recusa atualizar os arquivos e o banco enquanto a janela estiver aberta. Conversas e demais preferências não são alteradas.
 
-O Hex instala seu próprio aplicativo, serviço da sessão e entrada de início automático usando o instalador oficial verificado. **Alt+Espaço** inicia o ditado e insere o texto no campo ativo, inclusive no OpenCode; não é um botão dentro da janela do OpenCode. O modelo fica em `~/.local/share/hex/models/`. A instalação do OpenCode não remove nem sobrescreve um Hex já instalado; a remoção do OpenCode deixa o Hex, o modelo, as conversas e as configurações preservados.
+O Hex instala seu aplicativo e serviço da sessão usando o instalador oficial verificado, mas o início automático com o sistema é desligado. O atalho do OpenCode inicia o Hex em segundo plano; ele mostra o ícone da bandeja enquanto houver uma janela do OpenCode aberta e fecha quando a última janela fecha. O Callas OS Update também migra instalações existentes para esse comportamento. **Alt+Espaço** inicia o ditado e insere o texto no campo ativo, inclusive no OpenCode; não é um botão dentro da janela do OpenCode. O modelo fica em `~/.local/share/hex/models/`. A instalação do OpenCode não remove nem sobrescreve um Hex já instalado; a remoção do OpenCode deixa o Hex, o modelo, as conversas e as configurações preservados, sem reativar o início automático.
 
 ## Requisitos e validação
 

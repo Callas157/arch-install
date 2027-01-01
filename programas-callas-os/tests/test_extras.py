@@ -182,8 +182,72 @@ class OpenCodeTests(ExtrasCase):
 
         with patch.object(self.x.time, 'sleep', side_effect=finish_background_download):
             self.x.install_hex_runtime(self.home)
-        self.assertEqual(commands, [[str(binary), 'model', 'install', 'cohere_transcribe_2', '--language', 'pt']])
+        self.assertEqual(commands, [[str(binary), 'launch-at-login', 'off'],
+                                    [str(binary), 'model', 'install', 'cohere_transcribe_2', '--language', 'pt']])
         self.assertEqual(model.stat().st_size, self.x.HEX_MODEL_BYTES)
+
+    def test_opencode_launcher_starts_hidden_hex_and_stops_it_after_last_window(self):
+        app = self.x.OPENCODE / 'opencode-desktop'
+        app.parent.mkdir(parents=True)
+        app.touch()
+        events = []
+
+        class Child:
+            def wait(self, **kwargs):
+                events.append(('wait', kwargs))
+                return 0
+
+        def run(argv, **kwargs):
+            events.append(('run', argv))
+            return Mock(returncode=1, stdout='')
+
+        with patch.object(self.x.subprocess, 'Popen', side_effect=lambda argv, **_: events.append(('popen', argv)) or Child()), \
+             patch.object(self.x.subprocess, 'run', side_effect=run), \
+             patch.object(self.x, 'opencode_running', side_effect=[True, False]), \
+             patch.object(self.x.time, 'sleep'):
+            self.assertEqual(self.x.launch_opencode(['opencode://open?session=1']), 0)
+
+        self.assertEqual(events[0], ('run', [str(self.x.HEX_BINARY), 'status', '--json']))
+        self.assertEqual(events[1], ('popen', [str(self.x.HEX_BINARY), 'start']))
+        self.assertEqual(events[2], ('popen', [str(app), 'opencode://open?session=1']))
+        self.assertEqual(events[-1], ('run', [str(self.x.HEX_BINARY), 'quit', '--force']))
+
+    def test_existing_hex_is_hidden_without_starting_a_duplicate(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            return Mock(returncode=0, stdout='{}')
+
+        with patch.object(self.x.subprocess, 'run', side_effect=run), \
+             patch.object(self.x.subprocess, 'Popen') as start:
+            self.assertIsNone(self.x.ensure_hex_hidden())
+        start.assert_not_called()
+        self.assertEqual(calls, [[str(self.x.HEX_BINARY), 'status', '--json'],
+                                 [str(self.x.HEX_BINARY), 'window', 'hide']])
+
+    def test_callas_update_migrates_existing_opencode_and_disables_hex_autostart(self):
+        actions = []
+        self.put('opencode_files_current', lambda: True)
+        self.put('hex_version_current', lambda: True)
+        self.put('opencode_menu', lambda: actions.append('launcher'))
+        self.put('run', lambda argv: actions.append(argv))
+        self.put('opencode_running', lambda: False)
+        self.put('stop_hex', lambda: actions.append('stop'))
+        self.x.sync_opencode_lifecycle()
+        self.assertEqual(actions, ['launcher', [str(self.x.HEX_BINARY), 'launch-at-login', 'off'], 'stop'])
+
+    def test_callas_update_keeps_hex_hidden_while_opencode_is_open(self):
+        actions = []
+        self.put('opencode_files_current', lambda: True)
+        self.put('hex_version_current', lambda: True)
+        self.put('opencode_menu', lambda: actions.append('launcher'))
+        self.put('run', lambda argv: actions.append(argv))
+        self.put('opencode_running', lambda: True)
+        self.put('ensure_hex_hidden', lambda: actions.append('hide'))
+        self.put('stop_hex', lambda: actions.append('stop'))
+        self.x.sync_opencode_lifecycle()
+        self.assertEqual(actions, ['launcher', [str(self.x.HEX_BINARY), 'launch-at-login', 'off'], 'hide'])
 
     def test_existing_hex_model_is_still_selected_in_portuguese(self):
         binary = self.home / '.local/bin/hex'
@@ -198,7 +262,8 @@ class OpenCodeTests(ExtrasCase):
         commands = []
         self.put('run', lambda argv, **_: commands.append(argv))
         self.x.install_hex_runtime(self.home)
-        self.assertEqual(commands, [[str(binary), 'model', 'install', 'cohere_transcribe_2', '--language', 'pt']])
+        self.assertEqual(commands, [[str(binary), 'launch-at-login', 'off'],
+                                    [str(binary), 'model', 'install', 'cohere_transcribe_2', '--language', 'pt']])
 
     def package(self, destination, files):
         contents = io.BytesIO()
@@ -262,7 +327,10 @@ class OpenCodeTests(ExtrasCase):
         self.x.OPENCODE_ENTRY.parent.mkdir(parents=True)
         self.x.OPENCODE_ENTRY.write_text(f'[Desktop Entry]\nExec={folder / "opencode-desktop"} %u\n')
         self.x.opencode_menu()
-        self.assertIn('X-CallasOS-Managed=true', self.x.OPENCODE_ENTRY.read_text())
+        entry = self.x.OPENCODE_ENTRY.read_text()
+        self.assertIn('X-CallasOS-Managed=true', entry)
+        launcher = self.x.HERE / 'callas-extras.py'
+        self.assertIn(f'Exec="{launcher}" --open-code %u', entry)
         self.x.OPENCODE_ENTRY.write_text('[Desktop Entry]\nExec=/other/application\n')
         with self.assertRaisesRegex(RuntimeError, 'atalho diferente'):
             self.x.opencode_menu()

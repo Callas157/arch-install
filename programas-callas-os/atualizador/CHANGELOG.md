@@ -1,3 +1,9 @@
+## 4.3.44 — 2027-01-01
+
+Feita por: GitHub Copilot GPT-6 Luna
+
+- **Ditado só com o OpenCode aberto**: o Hex não inicia com o sistema, abre em segundo plano pelo atalho do OpenCode e fecha quando a última janela do OpenCode fecha.
+
 ## 4.3.43 — 2027-01-01
 
 Feita por: Copilot automático (GitHub Copilot)
