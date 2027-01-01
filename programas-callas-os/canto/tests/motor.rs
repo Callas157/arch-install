@@ -1,5 +1,6 @@
 mod comum;
 use canto::{
+    copilot,
     engine::{self, Answer, Cooldowns, Event, Job},
     plugins,
     providers::{self, Kind, Net, Pid},
@@ -7,7 +8,10 @@ use canto::{
     tools::{self, Desk},
     update, voice,
 };
-use std::{cell::RefCell, path::Path, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
+use std::{cell::RefCell, path::Path, sync::atomic::{AtomicBool, AtomicU32, Ordering}, time::{Duration, Instant}};
+
+/// As que respondem pela internet com chave. O Copilot, pelo programa dele, tem os próprios testes.
+const APIS: [Pid; 4] = [Pid::Claude, Pid::Openai, Pid::Gemini, Pid::Grok];
 
 fn msg(id: u64, role: Role, text: &str) -> Message {
     Message { id, role, text: text.into(), attachments: vec![], provider: None, model: String::new(), notice: String::new(), note: String::new(), rounds: vec![], seconds: 0 }
@@ -38,7 +42,7 @@ fn run(j: &Job, net: &Net, cool: &Cooldowns) -> Out {
             Event::Text(t) => o.text += &t,
             Event::Summary { text, upto } => o.summary = Some((text, upto)),
             Event::Done { .. } => o.done = true,
-            Event::Failed(f) => o.failed = f.into_iter().map(|(p, e)| (p, e.kind)).collect(),
+            Event::Failed(f) => o.failed = f.into_iter().inspect(|f| println!("{}", f.1.message)).map(|(p, e)| (p, e.kind)).collect(),
             Event::Round(r) => { o.text.clear(); o.rounds.push(r); }
             Event::Result { call, output, ok } => { let c = &mut o.rounds.last_mut().unwrap().calls[call]; (c.output, c.ok) = (output, Some(ok)); }
             Event::Ask { .. } | Event::Used { .. } | Event::Fetching(_) | Event::Summarizing => {}
@@ -50,7 +54,7 @@ fn run(j: &Job, net: &Net, cool: &Cooldowns) -> Out {
 #[test]
 fn cada_ia_responde() {
     let (net, _) = comum::start();
-    for p in Pid::ALL {
+    for p in APIS {
         let o = run(&job(&[(p, "boa")], vec![msg(1, Role::User, "oi")]), &net, &Cooldowns::default());
         assert!(o.done, "{p:?}");
         assert!(o.text.ends_with("Tudo certo, **pronto**."), "{p:?}: {}", o.text);
@@ -60,7 +64,7 @@ fn cada_ia_responde() {
 #[test]
 fn cada_erro_e_reconhecido_e_a_proxima_assume_com_a_conversa_inteira() {
     let (net, log) = comum::start();
-    for p in Pid::ALL {
+    for p in APIS {
         for (key, kind) in [("limite", Kind::Limit), ("credito", Kind::Credit), ("errada", Kind::Auth), ("fora", Kind::Offline), ("cai", Kind::Offline)] {
             let next = if p == Pid::Grok { Pid::Claude } else { Pid::Grok };
             let m = vec![msg(1, Role::User, "o código é 7391"), msg(2, Role::Assistant, "anotado"), msg(3, Role::User, "qual era?")];
@@ -94,7 +98,7 @@ fn espera_que_a_api_pediu() {
 #[test]
 fn todas_falham_e_o_motivo_de_cada_uma_aparece() {
     let (net, _) = comum::start();
-    let keys: Vec<_> = Pid::ALL.iter().map(|p| (*p, "limite")).collect();
+    let keys: Vec<_> = APIS.iter().map(|p| (*p, "limite")).collect();
     let o = run(&job(&keys, vec![msg(1, Role::User, "oi")]), &net, &Cooldowns::default());
     assert_eq!(o.failed.len(), 4);
     assert!(!o.done);
@@ -133,7 +137,7 @@ fn modelos_listados_sem_os_que_nao_conversam_e_chave_errada_recusada() {
     assert_eq!(ids(Pid::Openai), ["gpt-6.2-sol", "gpt-6.2-codex"]);
     assert_eq!(ids(Pid::Gemini), ["gemini-3.8-flash", "gemini-3.8-pro"]);
     assert_eq!(ids(Pid::Grok), ["grok-4.7"]);
-    for p in Pid::ALL {
+    for p in APIS {
         let e = providers::list_models(&net, p, "errada").unwrap_err();
         assert_eq!(e.kind, Kind::Auth, "{p:?}");
         assert!(!e.message.contains("errada"), "a chave não pode aparecer no erro");
@@ -179,7 +183,7 @@ fn acting(keys: &[(Pid, &str)], access: Access) -> Job {
 #[test]
 fn qualquer_ia_age_no_computador_e_recebe_o_resultado() {
     let (net, log) = comum::start();
-    for p in Pid::ALL {
+    for p in APIS {
         log.lock().unwrap().clear();
         let o = run(&acting(&[(p, "age")], Access::Full), &net, &Cooldowns::default());
         assert!(o.done && o.text.ends_with("**pronto**."), "{p:?}");
@@ -196,8 +200,8 @@ fn qualquer_ia_age_no_computador_e_recebe_o_resultado() {
 #[test]
 fn se_uma_cai_no_meio_a_outra_continua_do_que_ja_foi_feito() {
     let (net, log) = comum::start();
-    for p in Pid::ALL {
-        for next in Pid::ALL.into_iter().filter(|n| *n != p) {
+    for p in APIS {
+        for next in APIS.into_iter().filter(|n| *n != p) {
             let o = run(&acting(&[(p, "agecai"), (next, "boa")], Access::Full), &net, &Cooldowns::default());
             assert_eq!((o.who, o.done, o.rounds.len()), (vec![p, next], true, 1), "a ação não pode ser repetida");
             let sent = log.lock().unwrap().last().unwrap().1.clone();
@@ -234,7 +238,7 @@ fn so_age_com_permissao() {
 #[test]
 fn acoes_antigas_seguem_na_conversa() {
     let (net, log) = comum::start();
-    for p in Pid::ALL {
+    for p in APIS {
         let mut a = msg(2, Role::Assistant, "feito");
         a.rounds = vec![Round { text: String::new(), calls: vec![Call { id: "velho".into(), name: "executar".into(), args: serde_json::json!({"comando":"ls"}), output: "SAIDA-ANTIGA".into(), ok: Some(true) }] }];
         let j = job(&[(p, "boa")], vec![msg(1, Role::User, "liste"), a, msg(3, Role::User, "e agora?")]);
@@ -398,7 +402,7 @@ fn plugin_vale_so_para_a_ia_dele() {
     for bad in ["../../../../../../../etc/passwd", "/etc/passwd", "extra/senhas", "nada"] {
         assert!(read(serde_json::json!({"habilidade":"desenhar","arquivo":bad})).is_err(), "{bad}");
     }
-    for pid in Pid::ALL {
+    for pid in APIS {
         let mut j = job(&[(pid, "boa")], vec![msg(1, Role::User, "Oi")]);
         (j.plugins, j.data) = (vec![p.clone()], dir.clone());
         j.settings.access = Access::Off;
@@ -478,6 +482,109 @@ fn projeto_trabalha_so_no_repositorio_dele() {
     assert!(!key("fulano/programa-windows.git") && !key("fulano/sistema-linux-2.git") && !key(""));
     std::fs::remove_file(link).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Um computador com o Copilot de mentira se comportando de um jeito, e o que ele recebeu.
+fn with_copilot(net: &Net, how: &str) -> Net {
+    Net { copilot: comum::copilot(how), ..net.clone() }
+}
+
+fn received(net: &Net, method: &str) -> Vec<serde_json::Value> {
+    let all = std::fs::read_to_string(net.copilot.join("pedidos")).unwrap();
+    all.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()).filter(|v| v["method"] == method).map(|v| v["params"].clone()).collect()
+}
+
+#[test]
+fn copilot_entra_pelo_navegador_e_conversa() {
+    let net = with_copilot(&comum::start().0, "boa");
+    assert_eq!(copilot::list_models(&net).unwrap_err().kind, Kind::Auth);
+    let (percent, cancel) = (AtomicU32::new(0), AtomicBool::new(false));
+    let (who, models) = copilot::login(&net, &percent, &cancel).unwrap();
+    assert_eq!((who.as_str(), percent.load(Ordering::Relaxed)), ("fulano", copilot::BROWSER));
+    assert_eq!(models.iter().map(|m| (m.id.as_str(), m.context)).collect::<Vec<_>>(), [("auto", 128_000), ("claude-sonnet-5.6", 200_000)]);
+    assert_eq!(copilot::secrets(&net.copilot), [format!("gho_{}", "S3nha".repeat(8))]);
+
+    let used = RefCell::new(None);
+    let mut j = job(&[(Pid::Copilot, "fulano")], vec![msg(1, Role::User, "o código é 7391"), msg(2, Role::Assistant, "anotado"), msg(3, Role::User, "qual era?")]);
+    j.settings.preferences = "PREFIRO-CURTO".into();
+    engine::run(&j, &net, &Cooldowns::default(), &cancel, &|e| {
+        if let Event::Used { tokens, limit, .. } = e {
+            used.replace(Some((tokens, limit.unwrap().used)));
+        }
+    });
+    assert_eq!(used.into_inner(), Some((1234, 0.6)));
+    let (c, s) = (&received(&net, "session.create")[0], &received(&net, "session.send")[0]);
+    assert!(c["systemMessage"]["content"].as_str().unwrap().contains("PREFIRO-CURTO") && c["systemMessage"]["mode"] == "replace");
+    assert!(c["tools"]["availableTools"] == serde_json::json!(["custom:*"]), "as ações próprias do Copilot não passam pela permissão daqui");
+    let sent = s["prompt"].as_str().unwrap();
+    assert!(sent.contains("7391") && sent.contains("anotado") && sent.ends_with("qual era?"));
+    assert_eq!(std::fs::read_dir(net.copilot.join("conta/session-state")).unwrap().count(), 0, "a conversa não fica guardada com ele");
+    copilot::forget(&net.copilot);
+    assert!(!net.copilot.exists());
+}
+
+#[test]
+fn copilot_recusado_cancelado_ou_com_download_ruim() {
+    let (net, _) = comum::start();
+    let go = |net: &Net, cancel: bool| copilot::login(net, &AtomicU32::new(0), &AtomicBool::new(cancel)).unwrap_err();
+    let e = go(&with_copilot(&net, "recusa"), false);
+    assert!(e.kind == Kind::Auth && e.message.contains("access denied"));
+    assert_eq!(go(&with_copilot(&net, "demora"), true).kind, Kind::Stopped);
+    // Sem o programa, ele é baixado; o que chega diferente do conferido não é usado.
+    let empty = Net { copilot: temp("copilot-vazio"), ..net.clone() };
+    let e = go(&empty, false);
+    assert!(e.kind == Kind::Offline && e.message.contains("defeito"), "{}", e.message);
+    assert_eq!(std::fs::read_dir(&empty.copilot).unwrap().count(), 0);
+}
+
+#[test]
+fn copilot_age_uma_acao_de_cada_vez_na_mesma_conversa() {
+    let net = with_copilot(&comum::start().0, "age");
+    let o = run(&acting(&[(Pid::Copilot, "fulano")], Access::Full), &net, &Cooldowns::default());
+    assert!(o.done && o.text.ends_with("**pronto**."), "{:?}", o.failed);
+    assert_eq!(o.rounds[0].text, "Vou olhar.");
+    assert_eq!(o.rounds.iter().flat_map(|r| &r.calls).map(|c| c.output.trim()).collect::<Vec<_>>(), ["um-42", "dois-42"]);
+    assert_eq!(received(&net, "session.create").len(), 1, "não recomeça a conversa a cada ação");
+    let results = received(&net, "session.tools.handlePendingToolCall");
+    assert_eq!(results.iter().map(|r| r["result"]["textResultForLlm"].as_str().unwrap().trim()).collect::<Vec<_>>(), ["um-42", "dois-42"]);
+}
+
+#[test]
+fn copilot_falha_e_outra_assume_e_ele_assume_de_outra() {
+    let (net, log) = comum::start();
+    for (how, kind) in [("limite", Kind::Limit), ("cota", Kind::Limit), ("errada", Kind::Auth), ("fora", Kind::Offline), ("cai", Kind::Offline), ("modelo", Kind::Model), ("pequena", Kind::Context)] {
+        let net = with_copilot(&net, how);
+        let o = run(&job(&[(Pid::Copilot, "fulano"), (Pid::Grok, "boa")], vec![msg(1, Role::User, "é 7391")]), &net, &Cooldowns::default());
+        assert!(o.done && o.who == [Pid::Copilot, Pid::Grok] && o.notice.contains(kind.reason()), "{how}: {}", o.notice);
+        assert!(log.lock().unwrap().last().unwrap().1.contains("7391"));
+    }
+    let o = run(&acting(&[(Pid::Claude, "agecai"), (Pid::Copilot, "fulano")], Access::Full), &net, &Cooldowns::default());
+    assert!(o.done && o.who == [Pid::Claude, Pid::Copilot] && o.rounds.len() == 1);
+    assert!(received(&net, "session.send")[0]["prompt"].as_str().unwrap().contains("MARCA-42"));
+}
+
+/// O programa oficial de verdade, com a IA de mentira no lugar da conta:
+/// `CANTO_COPILOT=/caminho/copilot cargo test --test motor -- --ignored oficial`.
+#[test]
+#[ignore]
+fn copilot_oficial_conversa_e_age() {
+    for (key, rounds) in [("boa", 0), ("age", 1)] {
+        let (net, log) = comum::start();
+        // O servidor falso escolhe a resposta pela chave.
+        let net = Net { copilot: comum::copilot_program(&format!("{} {key}", net.grok), "copilot-oficial.py"), ..net };
+        let o = run(&acting(&[(Pid::Copilot, "fulano")], Access::Full), &net, &Cooldowns::default());
+        assert!(o.done && o.text.ends_with("**pronto**."), "{key}: {:?}", o.failed);
+        assert_eq!(o.rounds.len(), rounds);
+        let sent = log.lock().unwrap().last().unwrap().1.clone();
+        let v: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        let mut names: Vec<_> = v["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect();
+        let mut ours: Vec<_> = tools::all().iter().map(|t| t.name.to_string()).collect();
+        (names.sort(), ours.sort());
+        assert_eq!(names, ours, "só as ações daqui");
+        assert!(v["messages"][0]["content"].as_str().unwrap().starts_with("Você é um assistente dentro da Central IA"));
+        assert!(rounds == 0 || sent.contains("MARCA-42"));
+        copilot::forget(&net.copilot);
+    }
 }
 
 /// Precisa de internet: `cargo test --test motor -- --ignored catalogo`.

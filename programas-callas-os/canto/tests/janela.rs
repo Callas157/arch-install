@@ -66,7 +66,7 @@ fn primeira_vez_coloca_chave_e_conversa() {
     let (net, _) = comum::start();
     let (mut h, dir) = open("primeira", net, |_| {});
     photo(&mut h, "1-inicio-sem-chave");
-    click(&mut h, "Colocar chaves de API");
+    click(&mut h, "Conectar as IAs");
     for (n, key) in [(0, "errada"), (0, "boa")] {
         let f = h.get_all_by_role(Role::PasswordInput).nth(n).expect("campo de chave");
         f.click();
@@ -262,7 +262,7 @@ fn todas_no_limite_mostra_o_motivo_e_parar_guarda_o_pedaco() {
     settle(&mut h);
     let id = h.state().st.chats[0].id.clone();
     let e = &h.state().errors[&id];
-    assert!(Pid::ALL.iter().all(|p| e.contains(p.name())));
+    assert!(KEYS.iter().all(|k| e.contains(k.0.name())));
     photo(&mut h, "14-todas-no-limite");
     for k in h.state_mut().st.keys.values_mut() {
         *k = "boa".into();
@@ -570,5 +570,60 @@ fn projeto_escolhe_repositorio_e_tem_menu_e_configuracoes() {
     photo(&mut h, "46-estreita");
     let saved = Store::open(dir.clone()).unwrap();
     assert_eq!((saved.projects[0].name.as_str(), saved.projects[0].repo.as_str()), ("Linux novo", "fulano/programa-windows"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn copilot_entra_com_a_conta_e_sai() {
+    let (mut net, _) = comum::start();
+    net.copilot = comum::copilot("demora");
+    let folder = net.copilot.clone();
+    let (mut h, dir) = open("copilot", net, |_| {});
+    h.state_mut().view = View::Settings;
+    h.state_mut().tab = Tab::Ai;
+    h.run_steps(3);
+    h.get_by_label("Entrar com o GitHub").scroll_to_me();
+    h.run_steps(8);
+    photo(&mut h, "50-copilot-sem-conta");
+    // Desistir no meio não deixa erro na tela.
+    click(&mut h, "Entrar com o GitHub");
+    std::thread::sleep(Duration::from_millis(600));
+    h.run_steps(3);
+    assert!(h.query_by_label("Confirme no navegador que abriu…").is_some());
+    photo(&mut h, "51-copilot-confirmando");
+    click(&mut h, "Cancelar");
+    settle(&mut h);
+    assert!(h.state().key_state.is_empty() && h.query_by_label("Entrar com o GitHub").is_some());
+    std::fs::write(folder.join("como"), "recusa").unwrap();
+    click(&mut h, "Entrar com o GitHub");
+    settle(&mut h);
+    assert!(h.state().key_state[&Pid::Copilot].as_ref().unwrap_err().contains("access denied"));
+    photo(&mut h, "52-copilot-recusado");
+
+    std::fs::write(folder.join("como"), "boa").unwrap();
+    click(&mut h, "Entrar com o GitHub");
+    settle(&mut h);
+    assert_eq!(h.state().st.keys[&Pid::Copilot], "fulano");
+    photo(&mut h, "53-copilot-conectado");
+    click(&mut h, "Nova conversa");
+    write(&mut h, "Oi");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    settle(&mut h);
+    let m = &h.state().st.chats[0].messages[1];
+    assert!(m.provider == Some(Pid::Copilot) && m.text.ends_with("**pronto**.") && m.model == "Copilot automático");
+    click(&mut h, "Limite de uso");
+    assert!(h.query_by_label("60% usado").is_some() && h.query_by_label("Cota do mês").is_some());
+    photo(&mut h, "54-copilot-cota");
+
+    h.key_press(Key::Escape);
+    h.state_mut().view = View::Settings;
+    h.run_steps(3);
+    h.get_by_label("Sair do Copilot").scroll_to_me();
+    h.run_steps(8);
+    click(&mut h, "Sair do Copilot");
+    photo(&mut h, "55-copilot-sair");
+    click(&mut h, "Sair");
+    assert!(h.state().st.keys.is_empty() && !folder.exists());
     std::fs::remove_dir_all(dir).unwrap();
 }

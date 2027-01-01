@@ -1,10 +1,10 @@
 # Central IA (antigo Canto): guia para continuar o programa
 
-Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.4.0**, publicada no **Callas OS 4.3.34**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
+Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.5.0**, publicada no **Callas OS 4.3.35**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
 
 ## O que é
 
-Aplicativo de chat nativo para Linux com Claude, ChatGPT/Codex, Gemini e Grok na mesma conversa, usando as chaves de API da pessoa. Quando uma IA chega no limite, fica sem crédito ou sai do ar, a próxima continua de onde parou.
+Aplicativo de chat nativo para Linux com Claude, ChatGPT/Codex, Gemini, Grok e GitHub Copilot na mesma conversa, usando as chaves de API da pessoa e, no Copilot, a conta dela. Quando uma IA chega no limite, fica sem crédito ou sai do ar, a próxima continua de onde parou.
 
 - Repositório: `https://github.com/Callas157/arch-install`, branch `main`
 - Pasta: `programas-callas-os/canto`
@@ -16,7 +16,7 @@ Aplicativo de chat nativo para Linux com Claude, ChatGPT/Codex, Gemini e Grok na
 - Nativo, todo em Rust. Não é web, não usa navegador nem servidor, e não deve parecer programa de Windows.
 - Tema escuro (há um claro nos Ajustes), cantos arredondados, textos em português do Brasil.
 - Chave de API fácil de colar, ver, copiar e trocar.
-- Acesso total ao sistema e ao repositório, ditado e atualização própria **com qualquer IA**. Recurso novo tem de funcionar nas quatro.
+- Acesso total ao sistema e ao repositório, ditado e atualização própria **com qualquer IA**. Recurso novo tem de funcionar em todas, inclusive no Copilot, que tem caminho próprio.
 - Parecer com o aplicativo do Claude no computador: ditado que escreve na hora, Fixados/Biblioteca/Projetos/Plugins na lateral, "X está trabalhando" com o tempo e o círculo do limite. Nada de linhas de comando soltas na conversa.
 - Responder a ele em português simples e curto. **Não passar comandos de terminal para ele rodar**: o agente faz o trabalho.
 
@@ -32,7 +32,8 @@ Aplicativo de chat nativo para Linux com Claude, ChatGPT/Codex, Gemini e Grok na
 | Arquivo | O que faz |
 | --- | --- |
 | `src/main.rs` | Abre a janela; opções `--version` e `--sair`; reinício depois de atualizar |
-| `src/providers.rs` | Formato das quatro APIs, leitura da resposta aos pedaços, ações pedidas pela IA, tradução dos erros, conferência da chave do GitHub |
+| `src/providers.rs` | Formato das APIs com chave, leitura da resposta aos pedaços, ações pedidas pela IA, tradução dos erros, conferência da chave do GitHub |
+| `src/copilot.rs` | GitHub Copilot: baixa o programa oficial, entra com a conta e conversa com ele |
 | `src/engine.rs` | Laço da resposta: troca de IA, castigo depois do limite, resumo de conversa longa, ações e permissão |
 | `src/tools.rs` | As ferramentas e as orientações que a IA recebe sobre o computador |
 | `src/voice.rs` | Gravação do microfone, download do modelo e ditado com Whisper |
@@ -43,7 +44,8 @@ Aplicativo de chat nativo para Linux com Claude, ChatGPT/Codex, Gemini e Grok na
 | `src/view.rs`, `src/theme.rs`, `src/md.rs` | Telas, visual e ícones, Markdown |
 | `tests/motor.rs` | Testes do motor, das ferramentas, da atualização e da voz |
 | `tests/janela.rs` | Usa a janela como uma pessoa; fotos em `target/fotos` |
-| `tests/comum/mod.rs` | Servidor falso que imita as quatro APIs, o GitHub e o download da voz |
+| `tests/comum/mod.rs` | Servidor falso que imita as APIs com chave, o GitHub e o download da voz |
+| `tests/comum/copilot.py` | Programa do Copilot de mentira. `copilot-oficial.py` abre o de verdade com o servidor falso |
 | `.cargo/config.toml` | Opções do Whisper para rodar em outros processadores. Não apagar |
 | `empacotar.py` | Compila e gera `callas-canto.tar.gz`, o arquivo que a Central instala |
 
@@ -56,7 +58,7 @@ Fora da pasta:
 No computador da pessoa:
 
 - Programa: `~/.local/share/callas-canto/`. A versão anterior fica em `callas-canto.anterior` quando o aplicativo se atualiza.
-- Dados: `~/.local/share/canto/` (`conversas/`, `chaves.json`, `github.json`, `voz/` e os demais). Continuam lá se ele for removido. **Nunca quebrar a leitura dos arquivos antigos**: campo novo precisa de valor padrão (`serde(default)`).
+- Dados: `~/.local/share/canto/` (`conversas/`, `chaves.json`, `github.json`, `voz/`, `copilot/` e os demais). Continuam lá se ele for removido. **Nunca quebrar a leitura dos arquivos antigos**: campo novo precisa de valor padrão (`serde(default)`).
 
 ## Como funciona
 
@@ -85,15 +87,25 @@ Ferramentas, iguais para todas: `executar`, `escrever_arquivo`, `editar_arquivo`
 - **Gemini**: exige `thought_signature` nas ações. As feitas por outra IA vão com `skip_thought_signature_validator`.
 - **Grok**: formato de chat comum; as ações podem vir inteiras ou em pedaços.
 
+### GitHub Copilot
+
+Não tem chave de API: a API interna recusa chave comum, e fingir ser outro aplicativo é proibido. O caminho permitido é o programa oficial (`@github/copilot-linux-x64` no npm), usado como no SDK do Copilot: escondido, por JSON-RPC.
+
+- Ele pediu para não ter passo a passo: **Entrar com o GitHub** baixa o programa (190 MB, cerca de 650 MB em disco), abre o navegador e, depois de a pessoa confirmar, traz a conta e os modelos. Nada de colar chave.
+- Tudo fica em `~/.local/share/canto/copilot/`, longe de um Copilot já instalado. A senha fica em `conta/config.json` (`storeTokenPlaintext`, para não abrir a janela do cofre do sistema) e é apagada da saída como as chaves. Em `chaves.json` vai só o nome da conta. **Sair** apaga a pasta inteira.
+- As ações dele ficam desligadas (`availableTools: custom:*`). Só valem as daqui, com a permissão, o repositório travado e a limpeza de senhas de sempre.
+- Cada resposta abre uma sessão com a conversa inteira numa mensagem só. Enquanto ele age, a sessão segue aberta e recebe só o resultado (`Session::answer`), uma ação de cada vez. No fim, a sessão é apagada do disco.
+- Trocar de versão: mudar `VERSION` e `SHA256` em `copilot.rs` (baixar do npm e conferir com o `integrity` de lá), o nome em `tests/comum/mod.rs` e rodar `CANTO_COPILOT=/caminho/copilot cargo test --test motor -- --ignored oficial`.
+
 ### Limite de uso
 
-O círculo ao lado do modelo mostra o limite que a API informa nos cabeçalhos de cada resposta (`providers::limit`). Gemini não informa: o círculo fica vazio até ele bater no limite. **Chave de API não tem limite diário nem semanal como os planos**; "Hoje" e "Esta semana" são os tokens contados pelo aplicativo em `uso.json`, a partir da 1.3.0. Não inventar porcentagem semanal.
+O círculo ao lado do modelo mostra o limite que a API informa nos cabeçalhos de cada resposta (`providers::limit`). No Copilot é a cota do mês. Gemini não informa: o círculo fica vazio até ele bater no limite. **Chave de API não tem limite diário nem semanal como os planos**; "Hoje" e "Esta semana" são os tokens contados pelo aplicativo em `uso.json`, a partir da 1.3.0. Não inventar porcentagem semanal.
 
 ### Biblioteca e plugins
 
 - **Biblioteca**: imagens e arquivos das conversas e os arquivos criados pelas IAs. É montada das conversas, sem índice próprio.
 - **Plugins**: pacotes de habilidades (`SKILL.md` e `commands/*.md`), separados por IA. Ficam em `~/.local/share/canto/plugins/` e valem só para a IA escolhida, pela chave de API dela. Nada é instalado no site da IA. A IA recebe a lista de habilidades e abre a que precisar.
-- `plugins.json` é o catálogo: 46 itens tirados dos catálogos oficiais da Anthropic, OpenAI, Google e xAI, cada um preso a um commit conferido. Ficaram de fora os que dependem de conector (MCP) ou de entrar com conta. Para atualizar um item, trocar o `commit` e rodar `cargo test --test motor -- --ignored catalogo`, que baixa todos.
+- `plugins.json` é o catálogo: 56 itens tirados dos catálogos oficiais da Anthropic, OpenAI, Google, xAI e GitHub, cada um preso a um commit conferido. Ficaram de fora os que dependem de conector (MCP) ou de entrar com conta. Para atualizar um item, trocar o `commit` e rodar `cargo test --test motor -- --ignored catalogo`, que baixa todos.
 - Também aceita link de um repositório do GitHub. O pacote não escapa da pasta dele: atalhos e caminhos para fora são recusados.
 
 ### GitHub
@@ -142,9 +154,10 @@ Na sessão de nuvem em que a 1.1.0 foi feita, `test_extras.py` já dava 8 erros 
 
 ## Ainda não testado de verdade
 
-Passaram 32 testes em Rust, a instalação real dos 46 plugins do catálogo, a instalação pela Central em pasta temporária e o ditado no pacote final com frases geradas por computador. As quatro IAs foram testadas só com o servidor falso. No PC dele, o Grok e a chave do GitHub já funcionam de verdade. Falta confirmar:
+Passaram 37 testes em Rust, a instalação real dos 56 plugins do catálogo, a instalação pela Central em pasta temporária e o ditado no pacote final com frases geradas por computador. As IAs foram testadas só com o servidor falso. Do Copilot, o programa oficial conversou e agiu de verdade com o servidor falso no lugar da conta, e a entrada abriu a página do GitHub. No PC dele, o Grok e a chave do GitHub já funcionam de verdade. Falta confirmar:
 
 - chaves reais de Claude, OpenAI e Gemini, inclusive ações com cada uma;
+- **Copilot com uma conta real**: confirmar no navegador, a senha guardada valer depois de fechar, a lista de modelos, a cota e a resposta;
 - escolher o repositório num projeto com a conta dele, baixar e enviar;
 - o círculo com os limites reais de cada chave;
 - um plugin em uso com cada IA;

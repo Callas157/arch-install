@@ -42,41 +42,42 @@ impl Model {
         let path = self.path(data);
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
         let part = path.with_extension("parte");
-        let done = self.fetch(&part, base, percent, cancel).and_then(|()| fs::rename(&part, &path).map_err(|e| e.to_string()));
+        let url = format!("{base}/{}", self.file);
+        let done = fetch(&url, &part, self.megabytes, self.sha256, percent, cancel).and_then(|()| fs::rename(&part, &path).map_err(|e| e.to_string()));
         if done.is_err() {
             let _ = fs::remove_file(&part);
         }
         done
     }
+}
 
-    fn fetch(&self, part: &Path, base: &str, percent: &AtomicU32, cancel: &AtomicBool) -> Result<(), String> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .user_agent("canto")
-            .timeout_connect(Some(Duration::from_secs(20)))
-            .timeout_per_read(Some(Duration::from_secs(60)))
-            .build()
-            .into();
-        let url = format!("{base}/{}", self.file);
-        let r = agent.get(url).call().map_err(|e| format!("Não consegui baixar o reconhecimento de voz: {e}"))?;
-        let mut body = r.into_body().into_with_config().limit(u64::from(self.megabytes + 10) * 1_000_000).reader();
-        let mut file = fs::File::create(part).map_err(|e| e.to_string())?;
-        let (mut hash, mut got, mut piece) = (Sha256::new(), 0u64, vec![0; 1 << 16]);
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("Download cancelado.".into());
-            }
-            let n = body.read(&mut piece).map_err(|e| format!("O download parou: {e}"))?;
-            if n == 0 {
-                break;
-            }
-            hash.update(&piece[..n]);
-            file.write_all(&piece[..n]).map_err(|e| format!("Não consegui guardar o reconhecimento de voz: {e}"))?;
-            got += n as u64;
-            percent.store((got / (u64::from(self.megabytes) * 10_000)).min(100) as u32, Ordering::Relaxed);
+/// Baixa um arquivo grande contando o andamento. Só serve se chegar idêntico ao conferido.
+pub fn fetch(url: &str, part: &Path, megabytes: u32, sha256: &str, percent: &AtomicU32, cancel: &AtomicBool) -> Result<(), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .user_agent("canto")
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_per_read(Some(Duration::from_secs(60)))
+        .build()
+        .into();
+    let r = agent.get(url).call().map_err(|e| format!("Não consegui baixar: {e}"))?;
+    let mut body = r.into_body().into_with_config().limit(u64::from(megabytes + 10) * 1_000_000).reader();
+    let mut file = fs::File::create(part).map_err(|e| e.to_string())?;
+    let (mut hash, mut got, mut piece) = (Sha256::new(), 0u64, vec![0; 1 << 16]);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Download cancelado.".into());
         }
-        let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        if hex == self.sha256 { Ok(()) } else { Err("O arquivo de voz chegou com defeito. Tente de novo.".into()) }
+        let n = body.read(&mut piece).map_err(|e| format!("O download parou: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&piece[..n]);
+        file.write_all(&piece[..n]).map_err(|e| format!("Não consegui guardar o arquivo: {e}"))?;
+        got += n as u64;
+        percent.store((got / (u64::from(megabytes) * 10_000)).min(100) as u32, Ordering::Relaxed);
     }
+    let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if hex == sha256 { Ok(()) } else { Err("O arquivo chegou com defeito. Tente de novo.".into()) }
 }
 
 /// Programas que gravam sem precisar de nada instalado a mais, em ordem.
@@ -214,7 +215,7 @@ impl Ear {
         p.set_language(Some(lang));
         // Nomes que ele não acerta sozinho e que aqui aparecem o tempo todo.
         let tail: String = before.chars().skip(before.chars().count().saturating_sub(200)).collect();
-        p.set_initial_prompt(&format!("GitHub, Linux, Callas OS, Central IA, Claude, ChatGPT, Gemini, Grok, Steam. {tail}"));
+        p.set_initial_prompt(&format!("GitHub, Linux, Callas OS, Central IA, Claude, ChatGPT, Gemini, Grok, Copilot, Steam. {tail}"));
         p.set_suppress_nst(true);
         p.set_no_context(true);
         p.set_print_progress(false);

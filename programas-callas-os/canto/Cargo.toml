@@ -1,8 +1,8 @@
 [package]
 name = "callas-canto"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
-description = "Claude, ChatGPT/Codex, Gemini e Grok num chat só"
+description = "Claude, ChatGPT/Codex, Gemini, Grok e GitHub Copilot num chat só"
 
 [lib]
 name = "canto"

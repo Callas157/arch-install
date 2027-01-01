@@ -2,6 +2,7 @@
 //! dentro do tamanho que cada modelo aguenta.
 
 use crate::{
+    copilot,
     plugins::{self, Plugin},
     providers::{self, ApiError, Kind, Limit, ModelInfo, Net, Pid, Reply, Request, Turn},
     store::{Access, Call, Chat, GitHub, Message, Project, Role, Round, Settings},
@@ -74,7 +75,15 @@ impl Job {
             net,
             github: self.github.as_ref(),
             repo: self.repo(),
-            secrets: self.keys.values().cloned().chain(self.github.iter().map(|g| g.token.clone())).collect(),
+            // No lugar da chave, o Copilot tem só o nome da conta; a senha fica com o programa dele.
+            secrets: self
+                .keys
+                .iter()
+                .filter(|k| *k.0 != Pid::Copilot)
+                .map(|k| k.1.clone())
+                .chain(self.github.iter().map(|g| g.token.clone()))
+                .chain(copilot::secrets(&net.copilot))
+                .collect(),
             cancel,
             plugins,
             data: &self.data,
@@ -245,6 +254,8 @@ struct Runner<'a> {
     full: bool,
     /// O que já foi feito nesta resposta. Se uma IA cair, a próxima continua daqui.
     work: Vec<Done>,
+    /// O programa do Copilot esperando o resultado das ações que pediu.
+    copilot: Option<copilot::Session>,
 }
 
 struct Done {
@@ -381,6 +392,20 @@ impl Runner<'_> {
         if !self.job.plugins(pid).is_empty() {
             tools.push(plugins::tool());
         }
+        // O Copilot continua de onde parou: ele guarda a própria conversa enquanto age.
+        if pid == Pid::Copilot
+            && let Some(mut s) = self.copilot.take()
+            && let Some(d) = self.work.last()
+        {
+            let mut said = String::new();
+            let r = s.answer(&d.round.calls, self.cancel, &mut |t| {
+                said.push_str(t);
+                (self.send)(Event::Text(t.into()));
+            })?;
+            (self.send)(Event::Used { pid, tokens: r.tokens, limit: r.limit });
+            self.copilot = Some(s);
+            return Ok((said, r));
+        }
         for attempt in 0.. {
             let mut said = String::new();
             let done = self.shrink(pid, key, model, budget).and_then(|()| {
@@ -389,10 +414,16 @@ impl Runner<'_> {
                 self.trim(budget.saturating_sub(used).max(budget / 4));
                 let t = self.all_turns(pid, model);
                 let q = Request { pid, key, model, system: &sys, turns: &t, tools: &tools };
-                providers::stream(self.net, &q, self.cancel, &mut |t| {
+                let mut on_text = |t: &str| {
                     said.push_str(t);
                     (self.send)(Event::Text(t.into()));
-                })
+                };
+                if pid == Pid::Copilot {
+                    let (r, s) = copilot::ask(self.net, &q, self.cancel, &mut on_text)?;
+                    self.copilot = Some(s);
+                    return Ok(r);
+                }
+                providers::stream(self.net, &q, self.cancel, &mut on_text)
             });
             match done {
                 Err(e) if e.kind == Kind::Context && attempt < 2 => {
@@ -484,6 +515,7 @@ pub fn run(job: &Job, net: &Net, cool: &Cooldowns, cancel: &AtomicBool, send: &d
         upto: job.chat.summary_upto,
         full: job.settings.access == Access::Full,
         work: vec![],
+        copilot: None,
     };
     // A escolhida está de castigo desde antes: contar por que não foi ela.
     let mut why = job

@@ -5,10 +5,11 @@ use serde_json::Value;
 use std::{
     ffi::OsStr,
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
 
 pub const REPO: &str = "https://github.com/Callas157/arch-install";
@@ -81,7 +82,21 @@ pub fn install_file(to: &Path, program: &Path) -> Result<String, String> {
     let new = to.join("callas-canto.novo");
     fs::copy(program, &new).map_err(fail)?;
     fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).map_err(fail)?;
-    let answer = Command::new(&new).arg("--version").stdin(Stdio::null()).output().map_err(fail)?;
+    let mut tries = 0;
+    let answer = loop {
+        match Command::new(&new).arg("--version").stdin(Stdio::null()).output() {
+            // Um comando aberto durante a cópia segura o arquivo por um instante.
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy && tries < 40 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            other => break other,
+        }
+    };
+    let answer = answer.map_err(|e| {
+        let _ = fs::remove_file(&new);
+        fail(e)
+    })?;
     let version = String::from_utf8_lossy(&answer.stdout).trim().to_string();
     let good = answer.status.success() && !version.is_empty() && version.split('.').all(|n| n.parse::<u32>().is_ok());
     if !good {

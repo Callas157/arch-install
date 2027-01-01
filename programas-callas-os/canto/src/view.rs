@@ -2,6 +2,7 @@
 
 use crate::{
     app::{Act, App, Dialog, Kind, NEW, Tab, View, Voice, project_key},
+    copilot,
     engine::{self, Answer},
     providers::{ModelInfo, Pid},
     store::{self, Access, Attachment, Call, Message, Role, Round},
@@ -1020,7 +1021,7 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(value).font(sans(13.5)).color(c.soft)));
                 });
             };
-            line(ui, "Limite da chave agora", &if limit.is_some() || blocked.is_some() { format!("{:.0}% usado", used * 100.0) } else { "sem informação".into() });
+            line(ui, if p == Pid::Copilot { "Cota do mês" } else { "Limite da chave agora" }, &if limit.is_some() || blocked.is_some() { format!("{:.0}% usado", used * 100.0) } else { "sem informação".into() });
             let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
             ui.painter().rect_filled(bar, 3.0, c.line);
             ui.painter().rect_filled(bar.with_max_x(bar.left() + bar.width() * used), 3.0, color);
@@ -1044,8 +1045,12 @@ impl App {
             let all = Pid::ALL.iter().map(|p| self.st.spent(*p).1).sum();
             line(ui, "Todas as IAs na semana", &format!("{} tokens", amount(all)));
             ui.separator();
-            muted(ui, "Chave de API não tem limite semanal como os planos: o que vale é o seu crédito. Hoje e semana são a conta deste aplicativo.");
-            if ui.button("Ver crédito no site").clicked() {
+            muted(ui, if p == Pid::Copilot {
+                "O Copilot tem uma cota por mês, que depende do seu plano. Hoje e semana são a conta deste aplicativo."
+            } else {
+                "Chave de API não tem limite semanal como os planos: o que vale é o seu crédito. Hoje e semana são a conta deste aplicativo."
+            });
+            if ui.button(if p == Pid::Copilot { "Ver minha cota no site" } else { "Ver crédito no site" }).clicked() {
                 ui.ctx().open_url(OpenUrl::new_tab(p.billing_url()));
             }
         });
@@ -1155,9 +1160,9 @@ impl App {
             ui.add_space(14.0);
             if engine::usable(&self.st.settings, &self.st.keys).is_empty() {
                 ui.vertical_centered(|ui| {
-                    muted(ui, "Para começar, conecte pelo menos uma IA com a sua chave de API.");
+                    muted(ui, "Para começar, conecte pelo menos uma IA.");
                     ui.add_space(4.0);
-                    if primary(ui, "Colocar chaves de API").clicked() {
+                    if primary(ui, "Conectar as IAs").clicked() {
                         self.tab = Tab::Ai;
                         acts.push(Act::Go(View::Settings));
                     }
@@ -1917,7 +1922,7 @@ impl App {
             muted(ui, "Quando uma IA chega no limite, fica sem crédito ou sai do ar, a próxima da lista continua a mesma conversa.");
         });
         ui.add_space(6.0);
-        muted(ui, "A ordem abaixo é a ordem da troca. A chave de API é criada no site de cada IA, e o uso dela costuma ser cobrado à parte da assinatura.");
+        muted(ui, "A ordem abaixo é a ordem da troca. A chave de API é criada no site de cada IA, e o uso dela costuma ser cobrado à parte da assinatura. O Copilot entra com a sua conta do GitHub.");
         ui.add_space(6.0);
         let order = self.st.settings.order.clone();
         for (n, p) in order.iter().copied().enumerate() {
@@ -1945,6 +1950,7 @@ impl App {
             let (text, color) = match self.cool.get(p) {
                 Some((d, k)) if has => (format!("{}. Tenta de novo em {}", k.reason(), wait(d)), c.danger),
                 _ if has => ("conectada".to_string(), c.faint),
+                _ if p == Pid::Copilot => ("sem conta".to_string(), c.faint),
                 _ => ("sem chave".to_string(), c.faint),
             };
             ui.label(RichText::new(text).font(sans(13.0)).color(color));
@@ -1991,11 +1997,15 @@ impl App {
                     acts.push(Act::Refresh(p));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icon_button(ui, Icon::Trash, &format!("Remover chave de {}", p.short())).clicked() {
+                    if icon_button(ui, Icon::Trash, &if p == Pid::Copilot { "Sair do Copilot".into() } else { format!("Remover chave de {}", p.short()) }).clicked() {
                         acts.push(Act::Open(Dialog::RemoveKey(p)));
                     }
                 });
             });
+        }
+        if p == Pid::Copilot {
+            self.copilot(ui, has, acts);
+        } else if has {
             let shown = self.shown.contains(&p);
             let key = self.st.keys[&p].clone();
             ui.horizontal(|ui| {
@@ -2021,7 +2031,7 @@ impl App {
                 });
             });
         }
-        if !has || self.changing.contains(&p) {
+        if p != Pid::Copilot && (!has || self.changing.contains(&p)) {
             ui.horizontal(|ui| {
                 let key = self.key_inputs.entry(p).or_default();
                 let w = ui.available_width() - 170.0;
@@ -2050,6 +2060,40 @@ impl App {
         }
         if let Some(Err(e)) = self.key_state.get(&p) {
             ui.add(Label::new(RichText::new(e).font(sans(13.0)).color(c.danger)).wrap());
+        }
+    }
+
+    /// O Copilot não tem chave: a conta entra pelo navegador.
+    fn copilot(&mut self, ui: &mut Ui, has: bool, acts: &mut Vec<Act>) {
+        let c = pal(ui);
+        if let Some((percent, _)) = &self.entering {
+            let n = percent.load(Ordering::Relaxed);
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
+            ui.horizontal(|ui| {
+                ui.add(Spinner::new().size(18.0).color(c.accent));
+                let text = if n == copilot::BROWSER { "Confirme no navegador que abriu…".into() } else { format!("Baixando o Copilot… {n}%") };
+                ui.label(RichText::new(text).color(c.soft));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Cancelar").clicked() {
+                        acts.push(Act::CancelEnter);
+                    }
+                });
+            });
+        } else if has {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Conta").color(c.soft));
+                ui.add(Label::new(RichText::new(&self.st.keys[&Pid::Copilot]).font(sans(14.0))).truncate());
+            });
+        } else {
+            ui.horizontal(|ui| {
+                if primary(ui, "Entrar com o GitHub").clicked() {
+                    acts.push(Act::Enter);
+                }
+            });
+            muted(ui, format!("O navegador abre, você confirma e pronto. Na primeira vez, baixa o programa oficial do Copilot ({} MB).", copilot::MEGABYTES));
+        }
+        if matches!(self.key_state.get(&Pid::Copilot), Some(Err(_))) && ui.link(RichText::new("Ver o Copilot da minha conta no GitHub").font(sans(13.0))).clicked() {
+            ui.ctx().open_url(OpenUrl::new_tab(Pid::Copilot.key_url()));
         }
     }
 
@@ -2153,6 +2197,11 @@ impl App {
                     });
                     ok = (if new { "Criar projeto" } else { "Salvar" }, false, !p.name.trim().is_empty());
                 }
+                Dialog::RemoveKey(Pid::Copilot) => {
+                    head(ui, "Sair do Copilot?");
+                    muted(ui, "A Central IA esquece a sua conta e apaga o programa do Copilot. Para voltar, é só entrar de novo.");
+                    ok = ("Sair", true, true);
+                }
                 Dialog::RemoveKey(p) => {
                     head(ui, "Remover chave?");
                     muted(ui, format!("A Central IA esquece a chave de {}. Ela continua valendo no site da IA.", p.name()));
@@ -2197,6 +2246,9 @@ impl App {
                 Dialog::RemoveKey(p) => {
                     self.st.keys.remove(&p);
                     self.st.save_keys();
+                    if p == Pid::Copilot {
+                        copilot::forget(&self.net.copilot);
+                    }
                     self.st.models.remove(&p);
                     self.st.save_models();
                     self.key_state.remove(&p);

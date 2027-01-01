@@ -2,11 +2,11 @@
 
 Antes se chamava Canto: a pasta, o programa (`callas-canto`) e os dados continuam com o nome antigo para não perder nada de quem já usa.
 
-Claude, ChatGPT/Codex, Gemini e Grok na mesma conversa. Quando uma IA chega no limite, fica sem crédito ou sai do ar, a próxima da lista continua de onde parou, com a conversa inteira.
+Claude, ChatGPT/Codex, Gemini, Grok e GitHub Copilot na mesma conversa. Quando uma IA chega no limite, fica sem crédito ou sai do ar, a próxima da lista continua de onde parou, com a conversa inteira.
 
 Aplicativo nativo para Linux, escrito em Rust. Não usa navegador nem servidor.
 
-A Central instala, atualiza e remove em **Programas → Central IA**. As chaves de API entram em **Ajustes → IAs e chaves**. Conversas e chaves ficam em `~/.local/share/canto` (o arquivo de chaves só é lido pelo seu usuário) e continuam lá se ela for removida.
+A Central instala, atualiza e remove em **Programas → Central IA**. As chaves de API entram em **Ajustes → IAs e chaves**. O GitHub Copilot não usa chave: **Entrar com o GitHub** abre o navegador para confirmar e, na primeira vez, baixa o programa oficial dele (190 MB). Conversas e chaves ficam em `~/.local/share/canto` (o arquivo de chaves só é lido pelo seu usuário) e continuam lá se ela for removida.
 
 ## No computador
 
@@ -24,7 +24,8 @@ Qualquer uma das IAs pode executar comandos, criar e editar arquivos e usar o gi
 
 | Arquivo | O que faz |
 | --- | --- |
-| `src/providers.rs` | APIs das quatro IAs e tradução dos erros delas |
+| `src/providers.rs` | APIs das IAs com chave e tradução dos erros delas |
+| `src/copilot.rs` | GitHub Copilot, pelo programa oficial dele |
 | `src/engine.rs` | Troca de IA, espera depois do limite e resumo de conversa longa |
 | `src/tools.rs` | O que as IAs podem fazer no computador |
 | `src/plugins.rs`, `plugins.json` | Plugins e o catálogo deles |

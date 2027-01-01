@@ -1,6 +1,7 @@
 //! O estado do aplicativo e o que cada ação faz. O desenho fica em `view`.
 
 use crate::{
+    copilot,
     engine::{self, Answer, Cooldowns, Event, Job},
     md,
     plugins::{self, Plugin},
@@ -134,6 +135,9 @@ pub enum Act {
     SetRepo(String, String),
     Move(String, Option<String>),
     SaveKey(Pid),
+    /// Entra na conta do Copilot pelo navegador, ou desiste.
+    Enter,
+    CancelEnter,
     Refresh(Pid),
     Answer(String, Answer),
     Retry(String),
@@ -171,6 +175,8 @@ pub struct App {
     pub key_inputs: HashMap<Pid, String>,
     pub key_state: HashMap<Pid, Result<(), String>>,
     pub checking: HashSet<Pid>,
+    /// Entrando na conta do Copilot: andamento do download e o botão de cancelar.
+    pub entering: Option<(Arc<AtomicU32>, Arc<AtomicBool>)>,
     /// Chaves à mostra e chaves sendo trocadas; some ao sair dos Ajustes.
     pub shown: HashSet<Pid>,
     pub changing: HashSet<Pid>,
@@ -231,6 +237,7 @@ impl App {
             key_inputs: HashMap::new(),
             key_state: HashMap::new(),
             checking: HashSet::new(),
+            entering: None,
             shown: HashSet::new(),
             changing: HashSet::new(),
             tab: Tab::General,
@@ -293,7 +300,16 @@ impl App {
                 }
                 Bg::Key(p, key, result) => {
                     self.checking.remove(&p);
+                    if p == Pid::Copilot && self.entering.take().is_some() {
+                        // A pessoa estava no navegador: trazer de volta.
+                        if result.is_ok() {
+                            self.say("Copilot conectado.");
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        }
+                        ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+                    }
                     match result {
+                        Err(e) if e.kind == providers::Kind::Stopped => {}
                         Ok(models) => {
                             self.st.models.insert(p, models);
                             self.st.save_models();
@@ -481,7 +497,7 @@ impl App {
 
     fn start(&mut self, ctx: &Context, id: &str, keep: usize) {
         if engine::usable(&self.st.settings, &self.st.keys).is_empty() {
-            self.errors.insert(id.into(), "Nenhuma IA conectada. Coloque uma chave de API nos Ajustes.".into());
+            self.errors.insert(id.into(), "Nenhuma IA conectada. Conecte uma nos Ajustes.".into());
             return;
         }
         let Some(mut chat) = self.st.chat(id).cloned() else { return };
@@ -666,6 +682,23 @@ impl App {
                     self.check_key(ctx, p, k);
                 } else {
                     self.key_state.insert(p, Err("Cole uma chave de API válida.".into()));
+                }
+            }
+            Act::Enter => {
+                if self.checking.insert(Pid::Copilot) {
+                    self.key_state.remove(&Pid::Copilot);
+                    let (percent, cancel): (Arc<AtomicU32>, Arc<AtomicBool>) = Default::default();
+                    self.entering = Some((percent.clone(), cancel.clone()));
+                    let net = self.net.clone();
+                    self.background(ctx, move || match copilot::login(&net, &percent, &cancel) {
+                        Ok((who, models)) => Bg::Key(Pid::Copilot, who, Ok(models)),
+                        Err(e) => Bg::Key(Pid::Copilot, String::new(), Err(e)),
+                    });
+                }
+            }
+            Act::CancelEnter => {
+                if let Some((_, cancel)) = &self.entering {
+                    cancel.store(true, Ordering::Relaxed);
                 }
             }
             Act::Answer(id, a) => {

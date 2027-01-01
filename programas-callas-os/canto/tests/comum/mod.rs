@@ -1,11 +1,12 @@
-//! Servidor falso: imita o formato e os erros das quatro APIs. A chave usada
+//! Servidor falso: imita o formato e os erros das APIs. A chave usada
 //! diz o que ele deve responder. Só existe nos testes.
 #![allow(dead_code)]
 use canto::providers::Net;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    sync::{Arc, Mutex},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}},
 };
 
 pub type Log = Arc<Mutex<Vec<(String, String)>>>;
@@ -31,6 +32,8 @@ pub fn start() -> (Net, Log) {
         github_files: format!("{base}/raw"),
         github_git: "file:///nao-existe".into(),
         voice: format!("{base}/voz"),
+        copilot: copilot("boa"),
+        copilot_files: format!("{base}/raw"),
         ..Net::default()
     };
     (net, log)
@@ -111,6 +114,23 @@ fn serve(mut s: TcpStream, log: Log) {
     }
 }
 
+/// Uma pasta com o programa do Copilot de mentira. `how` diz como ele se comporta.
+pub fn copilot(how: &str) -> PathBuf {
+    copilot_program(how, "copilot.py")
+}
+
+pub fn copilot_program(how: &str, script: &str) -> PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!("canto-copilot-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("como"), how).unwrap();
+    let to = dir.join("copilot-1.0.129");
+    // Copiado por outro processo: gravar e abrir daqui pode dar "arquivo em uso" com os testes em paralelo.
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/comum").join(script);
+    assert!(std::process::Command::new("install").args(["-m", "755"]).args([&from, &to]).status().unwrap().success());
+    dir
+}
+
 /// Um repositório com uma habilidade, um comando e outra pasta que não foi pedida.
 fn plugin() -> Vec<u8> {
     let dir = std::env::temp_dir().join(format!("canto-plugin-{}-{:?}", std::process::id(), std::thread::current().id()));
@@ -159,7 +179,7 @@ fn sse(who: &str, parts: &[&str], end: bool) -> String {
 
 /// O pedido de uma ação como cada API manda, com o raciocínio assinado e os campos em pedaços.
 fn act(who: &str) -> String {
-    let (a, b) = (r#""{\"comando\":\"echo MARCA""#, r#""-$((40+2))\"}""#);
+    let (a, b) = (r#""{\"comando\":\"echo MARCA""#, r#""-$((40+2))\",\"resumo\":\"Olhando o sistema\"}""#);
     match who {
         "claude" => format!(r#"data: {{"type":"content_block_start","index":0,"content_block":{{"type":"thinking","thinking":"","signature":""}}}}
 

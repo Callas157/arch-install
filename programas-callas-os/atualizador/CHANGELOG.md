@@ -1,5 +1,11 @@
 # Histórico do Callas OS
 
+## 4.3.35 — 2026-12-31
+
+- **GitHub Copilot na Central IA**: em Ajustes, IAs e chaves, clique em Entrar com o GitHub e confirme no navegador. Não precisa criar chave. Na primeira vez, a Central IA baixa o programa oficial do Copilot (190 MB).
+- **Copilot também programa**: ele usa o computador, o repositório do projeto e a troca automática como as outras IAs. O círculo do limite mostra a cota do mês.
+- **Plugins para o Copilot**: dez opções, como jogos, telas, segurança e consertos no Arch.
+
 ## 4.3.34 — 2026-12-31
 
 - **Um repositório para cada projeto na Central IA**: escolha na lista do seu GitHub, e toda conversa daquele projeto trabalha e envia só para ele, com qualquer IA. A Central IA baixa o repositório sozinha.

@@ -66,6 +66,7 @@ pub fn brand(p: Pid) -> Color32 {
         Pid::Openai => hex(0x19a37f),
         Pid::Gemini => hex(0x5b8def),
         Pid::Grok => hex(0x9a9a9a),
+        Pid::Copilot => hex(0x9b6cf0),
     }
 }
 

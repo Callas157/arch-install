@@ -1,6 +1,7 @@
-//! Conversa com as quatro APIs e traduz os erros delas para o mesmo idioma.
+//! Conversa com as APIs e traduz os erros delas para o mesmo idioma. O Copilot fica em `copilot`.
 
 use crate::{
+    copilot,
     store::{Attachment, Call, GitHub, Role, now},
     tools::{Tool, shorten},
 };
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
+    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -19,10 +21,11 @@ pub enum Pid {
     Openai,
     Gemini,
     Grok,
+    Copilot,
 }
 
 impl Pid {
-    pub const ALL: [Pid; 4] = [Pid::Claude, Pid::Openai, Pid::Gemini, Pid::Grok];
+    pub const ALL: [Pid; 5] = [Pid::Claude, Pid::Openai, Pid::Gemini, Pid::Grok, Pid::Copilot];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -30,10 +33,15 @@ impl Pid {
             Pid::Openai => "ChatGPT / Codex",
             Pid::Gemini => "Gemini",
             Pid::Grok => "Grok",
+            Pid::Copilot => "GitHub Copilot",
         }
     }
     pub fn short(self) -> &'static str {
-        if self == Pid::Openai { "ChatGPT" } else { self.name() }
+        match self {
+            Pid::Openai => "ChatGPT",
+            Pid::Copilot => "Copilot",
+            _ => self.name(),
+        }
     }
     pub fn key_url(self) -> &'static str {
         match self {
@@ -41,6 +49,8 @@ impl Pid {
             Pid::Openai => "https://platform.openai.com/api-keys",
             Pid::Gemini => "https://aistudio.google.com/apikey",
             Pid::Grok => "https://console.x.ai",
+            // Não tem chave: é onde a conta liga o Copilot.
+            Pid::Copilot => "https://github.com/settings/copilot",
         }
     }
     pub fn billing_url(self) -> &'static str {
@@ -49,6 +59,7 @@ impl Pid {
             Pid::Openai => "https://platform.openai.com/settings/organization/billing/overview",
             Pid::Gemini => "https://aistudio.google.com/usage",
             Pid::Grok => "https://console.x.ai",
+            Pid::Copilot => "https://github.com/settings/copilot",
         }
     }
     pub fn default_model(self) -> &'static str {
@@ -57,13 +68,14 @@ impl Pid {
             Pid::Openai => "gpt-6.2-sol",
             Pid::Gemini => "gemini-3.8-flash",
             Pid::Grok => "grok-4.7",
+            Pid::Copilot => "auto",
         }
     }
     fn context(self) -> usize {
         match self {
             Pid::Claude | Pid::Openai => 200_000,
             Pid::Gemini => 900_000,
-            Pid::Grok => 128_000,
+            Pid::Grok | Pid::Copilot => 128_000,
         }
     }
 }
@@ -100,7 +112,7 @@ impl Kind {
         match self {
             Kind::Limit => "atingiu o limite de uso",
             Kind::Credit => "está sem crédito",
-            Kind::Auth => "recusou a chave de API",
+            Kind::Auth => "recusou a chave ou a conta",
             Kind::Context => "não comporta uma conversa deste tamanho",
             Kind::Model => "não encontrou o modelo escolhido",
             Kind::Offline => "está fora do ar ou sem conexão",
@@ -137,6 +149,10 @@ pub struct Net {
     pub github_git: String,
     /// De onde vem o modelo do ditado.
     pub voice: String,
+    /// Pasta do programa do Copilot, de onde ele vem e o que o arquivo tem de ser.
+    pub copilot: PathBuf,
+    pub copilot_files: String,
+    pub copilot_sha256: String,
     pub agent: ureq::Agent,
 }
 
@@ -162,6 +178,9 @@ impl Default for Net {
             github_files: "https://codeload.github.com".into(),
             github_git: "https://github.com".into(),
             voice: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1".into(),
+            copilot: crate::store::data_dir().join("copilot"),
+            copilot_files: "https://registry.npmjs.org/@github/copilot-linux-x64/-".into(),
+            copilot_sha256: copilot::SHA256.into(),
             agent,
         }
     }
@@ -221,7 +240,7 @@ fn limit(h: &ureq::http::HeaderMap) -> Option<Limit> {
 }
 
 /// Aceita data completa (Claude), duração como `1h2m3.5s` (OpenAI) ou segundos.
-fn moment(t: &str) -> Option<u64> {
+pub(crate) fn moment(t: &str) -> Option<u64> {
     if let Some((date, time)) = t.split_once('T') {
         let n = |s: &str| s.parse::<i64>().ok();
         let mut d = date.split('-').map(n);
@@ -266,6 +285,7 @@ fn count(p: Pid, v: &Value, io: &mut [u64; 2]) {
         }
         Pid::Openai => io[0] = io[0].max(n(&v["response"]["usage"], "total_tokens")),
         Pid::Gemini | Pid::Grok => io[0] = io[0].max(n(&v["usage"], "total_tokens")),
+        Pid::Copilot => {}
     }
 }
 
@@ -408,6 +428,9 @@ fn is_chat_model(p: Pid, id: &str) -> bool {
 
 /// Lista os modelos da conta. Também é o teste de que a chave funciona.
 pub fn list_models(net: &Net, p: Pid, key: &str) -> Result<Vec<ModelInfo>, ApiError> {
+    if p == Pid::Copilot {
+        return copilot::list_models(net);
+    }
     let get = |url: String| net.agent.get(url);
     let r = match p {
         Pid::Claude => get(format!("{}/v1/models?limit=100", net.claude))
@@ -417,6 +440,7 @@ pub fn list_models(net: &Net, p: Pid, key: &str) -> Result<Vec<ModelInfo>, ApiEr
         Pid::Openai => get(format!("{}/v1/models", net.openai)).header("authorization", format!("Bearer {key}")).call(),
         Pid::Gemini => get(format!("{}/models", net.gemini)).header("authorization", format!("Bearer {key}")).call(),
         Pid::Grok => get(format!("{}/models", net.grok)).header("authorization", format!("Bearer {key}")).call(),
+        Pid::Copilot => unreachable!(),
     };
     let mut r = check(r).map_err(|e| hide(e, key))?;
     let v: Value = r
@@ -655,6 +679,7 @@ impl Parts {
                 "response.completed" => self.act = true,
                 _ => {}
             },
+            Pid::Copilot => {}
             Pid::Gemini | Pid::Grok => {
                 let c = &v["choices"][0];
                 for d in c["delta"]["tool_calls"].as_array().into_iter().flatten() {
@@ -750,6 +775,7 @@ fn step(p: Pid, v: &Value) -> Vec<Step> {
             "error" => vec![failed(v)],
             _ => vec![],
         },
+        Pid::Copilot => vec![],
         Pid::Gemini | Pid::Grok => {
             if v.get("error").is_some_and(|e| !e.is_null()) || v.get(0).is_some() {
                 return vec![failed(v)];
@@ -771,6 +797,9 @@ fn step(p: Pid, v: &Value) -> Vec<Step> {
 
 /// Manda a conversa e entrega o texto aos pedaços. Devolve o que sobrou: observação e ações pedidas.
 pub fn stream(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn FnMut(&str)) -> Result<Reply, ApiError> {
+    if q.pid == Pid::Copilot {
+        return copilot::ask(net, q, cancel, on_text).map(|r| r.0);
+    }
     stream_inner(net, q, cancel, on_text).map_err(|e| hide(e, q.key))
 }
 
@@ -796,6 +825,8 @@ fn stream_inner(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn F
             .post(format!("{}/chat/completions", net.gemini))
             .header("authorization", bearer)
             .send_json(chat_body(q)),
+        // Já saiu antes, pelo programa dele.
+        Pid::Copilot => unreachable!(),
         Pid::Grok => net
             .agent
             .post(format!("{}/chat/completions", net.grok))
