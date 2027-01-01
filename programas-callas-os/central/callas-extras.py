@@ -2450,6 +2450,12 @@ def extract_opencode_deb(package, target):
               'usr/share/opencode/opencode-cli.version',
               'usr/share/icons/hicolor/128x128/apps/ai.opencode.desktop.png'}
     copied = set()
+    limits = {
+        'usr/bin/opencode': 400_000_000,
+        'usr/share/opencode/opencode-cli': 400_000_000,
+        'usr/share/opencode/opencode-cli.version': 128,
+        'usr/share/icons/hicolor/128x128/apps/ai.opencode.desktop.png': 5_000_000,
+    }
     try:
         with open(package, 'rb') as source:
             if source.read(8) != b'!<arch>\n':
@@ -2483,7 +2489,8 @@ def extract_opencode_deb(package, target):
                 is_translation = name.startswith('usr/share/opencode/i18n/') and name.endswith(('.txt', '.spans'))
                 if name not in wanted and not is_translation:
                     continue
-                if not member.isfile() or member.size > 5_000_000:
+                max_size = 1_000_000 if is_translation else limits.get(name, 0)
+                if not member.isfile() or member.size > max_size:
                     raise RuntimeError('O pacote do OpenCode contém um arquivo inesperado.')
                 if name == 'usr/bin/opencode':
                     destination = target / 'opencode-desktop'
@@ -2650,16 +2657,90 @@ def install_opencode():
     print('OpenCode instalado em Português (Brasil), com ditado offline em português pelo Hex.')
 
 
+def hex_marker(path, marker):
+    try:
+        return path.is_file() and not path.is_symlink() and marker in path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return False
+
+
+def disable_linked_hex_service(unit):
+    """Stop only the session service whose file is the one about to be removed."""
+    try:
+        shown = subprocess.run(['systemctl', '--user', 'show', 'hex.service', '--property=FragmentPath', '--value'],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+        if shown.stdout.strip() != str(unit):
+            return
+        subprocess.run(['systemctl', '--user', 'disable', '--now', 'hex.service'], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
+        subprocess.run(['systemctl', '--user', 'daemon-reload'], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def remove_linked_hex():
+    """Remove the Hex installed with OpenCode. Keep the voice model and its settings."""
+    support = DATA / 'hex'
+    expected = support / 'current' / 'hex'
+    removed = False
+    try:
+        linked = HEX_BINARY.is_symlink() and os.readlink(HEX_BINARY) == str(expected)
+    except OSError:
+        linked = False
+    if linked:
+        stop_hex()
+        HEX_BINARY.unlink()
+        removed = True
+    unit = UNITS / 'hex.service'
+    if hex_marker(unit, '# X-Hex-Managed=true'):
+        disable_linked_hex_service(unit)
+        unit.unlink()
+        removed = True
+    for path in (APPLICATIONS / 'anomaly.hex.desktop', AUTOSTART / 'anomaly.hex.desktop',
+                 APPLICATIONS / 'hex.desktop', AUTOSTART / 'hex.desktop'):
+        if hex_marker(path, 'X-Hex-Managed=true'):
+            path.unlink()
+            removed = True
+    icons = DATA / 'icons/hicolor'
+    if icons.is_dir() and not icons.is_symlink():
+        candidates = list(icons.glob('*/apps/anomaly.hex.png'))
+        candidates.append(icons / 'scalable/apps/anomaly.hex-symbolic.svg')
+        for icon in candidates:
+            try:
+                if icon.is_file() and not icon.is_symlink() and b'X-Hex-Managed=true' in icon.read_bytes():
+                    icon.unlink()
+                    removed = True
+            except OSError:
+                pass
+    current = support / 'current'
+    if current.is_symlink() and (linked or current.readlink().as_posix().startswith('versions/')):
+        current.unlink()
+        (support / 'install.json').unlink(missing_ok=True)
+        versions = support / 'versions'
+        if versions.is_dir() and not versions.is_symlink():
+            try:
+                shutil.rmtree(versions)
+            except OSError as error:
+                raise RuntimeError(f'Não consegui remover o Hex: {error}') from None
+        removed = True
+    return removed
+
+
 def remove_opencode():
     if opencode_running():
         raise RuntimeError('O OpenCode está aberto. Feche-o e tente remover de novo.')
+    removed_hex = remove_linked_hex()
     entry = OPENCODE_ENTRY
     if entry.is_file() and not entry.is_symlink() and 'X-CallasOS-Managed=true' in entry.read_text(encoding='utf-8', errors='replace'):
         entry.unlink()
     if OPENCODE.is_dir() and not OPENCODE.is_symlink():
         shutil.rmtree(OPENCODE)
     refresh_menu()
-    print('OpenCode removido. Conversas e configurações foram preservadas; o Hex e o modelo de voz continuam disponíveis como aplicativo separado.')
+    if removed_hex:
+        print('OpenCode e o Hex foram removidos juntos. As conversas e o modelo de voz ficam guardados.')
+    else:
+        print('OpenCode removido. As conversas ficam guardadas.')
 
 
 def sync_opencode_lifecycle():
@@ -2689,6 +2770,7 @@ NOTICES = {
              'O ditado baixa 190 MB no primeiro uso.',
     'opencode': 'Baixa o OpenCode oficial em Português (Brasil), o Hex e o modelo Cohere Transcribe 2 (~2,35 GB) para ditado offline em português. '
                 'O Hex abre junto com o OpenCode, não inicia com o sistema e fecha quando a última janela do OpenCode é fechada. '
+                'Remover o OpenCode também remove esse Hex. O modelo de voz e as conversas ficam guardados. '
                 'Use Alt+Espaço para ditar e inserir o texto no campo ativo. O áudio fica neste computador; requer AVX2 e um driver Vulkan.',
     'ultron': 'Ocupa cerca de 2 GB, tudo em Documentos, na pasta Ultron. Ao abrir, ele pede a chave gratuita de uma IA: Groq, Google, NVIDIA ou OpenRouter; '
               'com mais de uma, quando uma chega no limite a próxima continua. '

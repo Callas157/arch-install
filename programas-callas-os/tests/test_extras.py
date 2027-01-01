@@ -298,6 +298,22 @@ class OpenCodeTests(ExtrasCase):
         self.assertEqual(icon, stage / 'ai.opencode.desktop.png')
         self.assertFalse((stage / 'unrelated').exists())
 
+    def test_deb_extraction_accepts_official_large_executables(self):
+        files = {
+            'usr/bin/opencode': b'w' * 5_000_001,
+            'usr/share/opencode/opencode-cli': b'c' * 5_000_001,
+            'usr/share/opencode/opencode-cli.version': b'2.6.7\n',
+            'usr/share/opencode/i18n/br.txt': b'traducao',
+            'usr/share/opencode/i18n/br.spans': b'intervalos',
+        }
+        package = self.home / 'large-binaries.deb'
+        self.package(package, files)
+        stage = self.home / 'stage'
+        stage.mkdir()
+        self.x.extract_opencode_deb(package, stage)
+        self.assertEqual((stage / 'opencode-desktop').stat().st_size, 5_000_001)
+        self.assertEqual((stage / 'opencode-cli').stat().st_size, 5_000_001)
+
     def test_deb_extraction_rejects_traversal(self):
         package = self.home / 'evil.deb'
         self.package(package, {'../../etc/shadow': b'no'})
@@ -336,7 +352,7 @@ class OpenCodeTests(ExtrasCase):
             self.x.opencode_menu()
         self.assertIn('/other/application', self.x.OPENCODE_ENTRY.read_text())
 
-    def test_removal_preserves_opencode_data_and_the_standalone_hex(self):
+    def test_removal_removes_the_linked_hex_and_keeps_its_voice_model(self):
         self.put('opencode_running', lambda: False)
         self.put('refresh_menu', lambda: None)
         self.x.OPENCODE.mkdir(parents=True)
@@ -345,13 +361,45 @@ class OpenCodeTests(ExtrasCase):
         database = self.x.DATA / 'rune-opencode.stable/opencode.sqlite'
         database.parent.mkdir(parents=True)
         database.write_text('user data')
-        hex_binary = self.home / '.local/bin/hex'
-        hex_binary.parent.mkdir(parents=True)
-        hex_binary.write_text('separate app')
+        support = self.x.DATA / 'hex'
+        version = support / 'versions/3.9.1'
+        version.mkdir(parents=True)
+        (version / 'hex').write_text('runtime')
+        (support / 'current').symlink_to(Path('versions/3.9.1'))
+        binary = self.x.HEX_BINARY
+        binary.parent.mkdir(parents=True)
+        binary.symlink_to(support / 'current/hex')
+        model = support / 'models/cohere-transcribe-2.0-Q8_0.gguf'
+        model.parent.mkdir()
+        model.write_text('voice model')
+        (support / 'settings.json').write_text('{"keep":true}')
+        unit = self.x.UNITS / 'hex.service'
+        unit.parent.mkdir(parents=True)
+        unit.write_text('# X-Hex-Managed=true\n[Service]\nExecStart=/hex service\n')
+        entry = self.x.APPLICATIONS / 'anomaly.hex.desktop'
+        entry.write_text('[Desktop Entry]\nX-Hex-Managed=true\n')
+        autostart = self.x.AUTOSTART / 'anomaly.hex.desktop'
+        autostart.parent.mkdir(parents=True)
+        autostart.write_text('[Desktop Entry]\nX-Hex-Managed=true\n')
+        other = self.x.APPLICATIONS / 'meu.desktop'
+        other.write_text('pessoal')
         self.x.remove_opencode()
         self.assertFalse(self.x.OPENCODE.exists() or self.x.OPENCODE_ENTRY.exists())
         self.assertEqual(database.read_text(), 'user data')
-        self.assertEqual(hex_binary.read_text(), 'separate app')
+        self.assertFalse(binary.exists() or unit.exists() or entry.exists() or autostart.exists())
+        self.assertFalse((support / 'versions').exists() or (support / 'current').exists())
+        self.assertEqual(model.read_text(), 'voice model')
+        self.assertEqual((support / 'settings.json').read_text(), '{"keep":true}')
+        self.assertEqual(other.read_text(), 'pessoal')
+
+    def test_removal_keeps_a_hex_that_the_central_did_not_install(self):
+        self.put('opencode_running', lambda: False)
+        self.put('refresh_menu', lambda: None)
+        binary = self.x.HEX_BINARY
+        binary.parent.mkdir(parents=True)
+        binary.write_text('personal app')
+        self.x.remove_opencode()
+        self.assertEqual(binary.read_text(), 'personal app')
 
 
 class UpdateAllTests(ExtrasCase):

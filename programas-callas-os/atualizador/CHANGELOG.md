@@ -1,3 +1,10 @@
+## 4.3.45 — 2027-01-01
+
+Feita por: grok-4.7
+
+- **OpenCode e Hex saem juntos**: remover o OpenCode também remove o Hex instalado com ele. O modelo de voz e as conversas ficam guardados.
+- **Pacote oficial do OpenCode**: a instalação volta a aceitar os arquivos grandes do pacote oficial.
+
 ## 4.3.44 — 2027-01-01
 
 Feita por: GitHub Copilot GPT-6 Luna
