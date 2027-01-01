@@ -1,7 +1,7 @@
 //! Conversa com as quatro APIs e traduz os erros delas para o mesmo idioma.
 
 use crate::{
-    store::{Attachment, Call, GitHub, Role},
+    store::{Attachment, Call, GitHub, Role, now},
     tools::{Tool, shorten},
 };
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,14 @@ impl Pid {
             Pid::Claude => "https://platform.claude.com/settings/keys",
             Pid::Openai => "https://platform.openai.com/api-keys",
             Pid::Gemini => "https://aistudio.google.com/apikey",
+            Pid::Grok => "https://console.x.ai",
+        }
+    }
+    pub fn billing_url(self) -> &'static str {
+        match self {
+            Pid::Claude => "https://platform.claude.com/settings/billing",
+            Pid::Openai => "https://platform.openai.com/settings/organization/billing/overview",
+            Pid::Gemini => "https://aistudio.google.com/usage",
             Pid::Grok => "https://console.x.ai",
         }
     }
@@ -124,6 +132,7 @@ pub struct Net {
     pub grok: String,
     pub github_api: String,
     pub github_raw: String,
+    pub github_files: String,
     /// De onde vem o modelo do ditado.
     pub voice: String,
     pub agent: ureq::Agent,
@@ -148,6 +157,7 @@ impl Default for Net {
             grok: "https://api.x.ai/v1".into(),
             github_api: "https://api.github.com".into(),
             github_raw: "https://raw.githubusercontent.com".into(),
+            github_files: "https://codeload.github.com".into(),
             voice: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1".into(),
             agent,
         }
@@ -178,6 +188,82 @@ pub struct Reply {
     pub note: String,
     pub calls: Vec<Call>,
     pub raw: Option<Value>,
+    /// Tokens desta ida e volta.
+    pub tokens: u64,
+    pub limit: Option<Limit>,
+}
+
+/// Quanto do limite da chave já foi, de 0 a 1, e quando ele zera.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Limit {
+    pub used: f32,
+    pub reset: u64,
+}
+
+/// O limite mais perto de acabar, entre os que a API conta nos cabeçalhos.
+fn limit(h: &ureq::http::HeaderMap) -> Option<Limit> {
+    let get = |k: String| h.get(k)?.to_str().ok().map(str::trim);
+    let all = ["tokens", "requests", "input-tokens", "output-tokens"].iter().flat_map(|k| {
+        [
+            [format!("anthropic-ratelimit-{k}-limit"), format!("anthropic-ratelimit-{k}-remaining"), format!("anthropic-ratelimit-{k}-reset")],
+            [format!("x-ratelimit-limit-{k}"), format!("x-ratelimit-remaining-{k}"), format!("x-ratelimit-reset-{k}")],
+        ]
+    });
+    all.filter_map(|[total, left, reset]| {
+        let (total, left): (f32, f32) = (get(total)?.parse().ok()?, get(left)?.parse().ok()?);
+        let reset = get(reset).and_then(moment).unwrap_or_else(|| now() + 60);
+        (total > 0.0).then(|| Limit { used: (1.0 - left / total).clamp(0.0, 1.0), reset })
+    })
+    .max_by(|a, b| a.used.total_cmp(&b.used))
+}
+
+/// Aceita data completa (Claude), duração como `1h2m3.5s` (OpenAI) ou segundos.
+fn moment(t: &str) -> Option<u64> {
+    if let Some((date, time)) = t.split_once('T') {
+        let n = |s: &str| s.parse::<i64>().ok();
+        let mut d = date.split('-').map(n);
+        let (y, m, d) = (d.next()??, d.next()??, d.next()??);
+        let mut c = time.get(..8)?.split(':').map(n);
+        let s = c.next()?? * 3600 + c.next()?? * 60 + c.next()??;
+        // Dias desde 1970 pelo calendário civil, com o ano começando em março.
+        let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+        let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d - 1 - 719_468;
+        return u64::try_from(days * 86_400 + s).ok();
+    }
+    if let Ok(s) = t.parse::<f64>() {
+        let s = s.max(0.0).ceil() as u64;
+        return Some(if s > 1_000_000_000 { s } else { now() + s });
+    }
+    let (mut total, mut number, mut unit) = (0.0, String::new(), String::new());
+    for c in t.chars().chain(['0']) {
+        if c.is_ascii_digit() || c == '.' {
+            if !unit.is_empty() {
+                let size = match unit.as_str() { "d" => 86_400.0, "h" => 3600.0, "m" => 60.0, "s" => 1.0, "ms" => 0.001, _ => return None };
+                total += number.parse::<f64>().ok()? * size;
+                (number, unit) = Default::default();
+            }
+            number.push(c);
+        } else {
+            unit.push(c);
+        }
+    }
+    Some(now() + total.ceil() as u64)
+}
+
+/// Tokens contados num pedaço da resposta. O último valor vale.
+fn count(p: Pid, v: &Value, io: &mut [u64; 2]) {
+    let n = |u: &Value, k: &str| u[k].as_u64().unwrap_or(0);
+    match p {
+        Pid::Claude => {
+            let u = &v["message"]["usage"];
+            if u.is_object() {
+                io[0] = n(u, "input_tokens") + n(u, "cache_creation_input_tokens") + n(u, "cache_read_input_tokens");
+            }
+            io[1] = io[1].max(n(&v["usage"], "output_tokens"));
+        }
+        Pid::Openai => io[0] = io[0].max(n(&v["response"]["usage"], "total_tokens")),
+        Pid::Gemini | Pid::Grok => io[0] = io[0].max(n(&v["usage"], "total_tokens")),
+    }
 }
 
 pub struct Request<'a> {
@@ -494,7 +580,7 @@ fn chat_body(q: &Request) -> Value {
         };
         messages.push(json!({"role": role(t.role), "content": content}));
     }
-    let mut b = json!({"model": q.model.id, "messages": messages, "stream": true});
+    let mut b = json!({"model": q.model.id, "messages": messages, "stream": true, "stream_options": {"include_usage": true}});
     if !q.tools.is_empty() {
         b["tools"] = q
             .tools
@@ -713,7 +799,10 @@ fn stream_inner(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn F
             .header("authorization", bearer)
             .send_json(chat_body(q)),
     };
-    let mut reader = BufReader::new(check(r)?.into_body().into_reader());
+    let r = check(r)?;
+    let limit = limit(r.headers());
+    let mut io = [0; 2];
+    let mut reader = BufReader::new(r.into_body().into_reader());
     let (mut note, mut ended, mut wrote) = (String::new(), false, false);
     let mut line = Vec::new();
     let mut parts = Parts::default();
@@ -736,6 +825,7 @@ fn stream_inner(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn F
         }
         let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
         parts.feed(q.pid, &v);
+        count(q.pid, &v, &mut io);
         for s in step(q.pid, &v) {
             match s {
                 Step::Text(t) if !t.is_empty() => {
@@ -756,7 +846,7 @@ fn stream_inner(net: &Net, q: &Request, cancel: &AtomicBool, on_text: &mut dyn F
     if !wrote && note.is_empty() && calls.is_empty() {
         return Err(ApiError::new(Kind::Other, "A resposta veio vazia."));
     }
-    Ok(Reply { note, calls, raw })
+    Ok(Reply { note, calls, raw, tokens: io[0] + io[1], limit })
 }
 
 /// Confere a chave do GitHub e descobre de quem ela é.
@@ -770,4 +860,24 @@ pub fn github(net: &Net, token: &str) -> Result<GitHub, String> {
     }
     let v: Value = r.body_mut().read_json().map_err(|e| format!("Resposta inesperada do GitHub: {e}"))?;
     Ok(GitHub { token: token.into(), login: text(&v, "login"), id: v["id"].as_u64().unwrap_or(0) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limites_de_cada_api() {
+        assert_eq!(moment("2026-12-31T21:14:05Z"), Some(1_798_751_645));
+        assert_eq!(moment("1h2m3.5s").unwrap() - now(), 3724);
+        assert_eq!(moment("120ms").unwrap() - now(), 1);
+        assert_eq!(moment("amanhã"), None);
+        let mut h = ureq::http::HeaderMap::new();
+        assert_eq!(limit(&h), None);
+        for (k, v) in [("limit-requests", "100"), ("remaining-requests", "90"), ("limit-tokens", "1000"), ("remaining-tokens", "250"), ("reset-tokens", "6m0s")] {
+            h.insert(ureq::http::HeaderName::try_from(format!("x-ratelimit-{k}")).unwrap(), v.parse().unwrap());
+        }
+        let l = limit(&h).unwrap();
+        assert!(l.used == 0.75 && l.reset >= now() + 359);
+    }
 }

@@ -1,5 +1,13 @@
 # Histórico do Callas OS
 
+## 4.3.33 — 2026-12-31
+
+- **Ditado que escreve na hora na Central IA**: o texto vai aparecendo enquanto você fala.
+- **A IA está trabalhando**: em vez dos comandos soltos na tela, a Central IA mostra qual IA está trabalhando, o que ela faz e há quanto tempo. Clique na linha para ver os detalhes.
+- **Círculo do limite**: ao lado do modelo, mostra quanto do limite já foi usado e quando ele zera, com o uso do dia e da semana. Cada IA informa o seu limite, e o Gemini não informa.
+- **Fixados, Biblioteca e Projetos na lateral**: a Biblioteca junta as imagens e os arquivos das conversas e o que as IAs criaram.
+- **Plugins para cada IA**: escolha Claude, ChatGPT, Gemini ou Grok e instale com um clique. O plugin vale só para aquela IA e usa a chave que você já colocou.
+
 ## 4.3.32 — 2026-12-31
 
 - **O Canto agora se chama Central IA**: nome novo no aplicativo, no menu e em Programas, com um ícone novo, sem o "L". As suas conversas, chaves e ajustes continuam lá.

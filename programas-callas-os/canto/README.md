@@ -13,7 +13,10 @@ A Central instala, atualiza e remove em **Programas → Central IA**. As chaves 
 Qualquer uma das IAs pode executar comandos, criar e editar arquivos e usar o git. O botão ao lado do clipe, ou **Ajustes → Computador**, escolhe entre **Acesso total**, **Perguntar antes** (o padrão) e **Só conversar**. Comandos de administrador passam pela janela de senha do sistema. Se uma IA cai no meio do trabalho, a próxima continua do que já foi feito.
 
 - **GitHub**: com uma chave em **Ajustes → Computador**, as IAs baixam e enviam repositórios. A chave fica em `github.json`, só vale para o github.com e é apagada de tudo o que é mostrado à IA. Cada projeto pode ter a sua pasta de trabalho.
-- **Ditado**: o microfone do campo de mensagem (ou Ctrl+D) vira texto com o Whisper, no próprio computador e com qualquer IA. **Parar** deixa o texto no campo e **Enviar** (ou Enter) manda na hora. O primeiro uso baixa 190 MB. Precisa de processador com AVX2 (de 2013 para cá).
+- **Ditado**: o microfone do campo de mensagem (ou Ctrl+D) vira texto com o Whisper, no próprio computador e com qualquer IA, escrevendo enquanto você fala. **Parar** deixa o texto no campo e **Enviar** (ou Enter) manda na hora. O primeiro uso baixa 190 MB. Precisa de processador com AVX2 (de 2013 para cá).
+- **Plugins**: na lateral, escolha a IA e instale. Cada plugin ensina habilidades só para ela e usa a chave de API que já está nos Ajustes.
+- **Biblioteca**: reúne as imagens e os arquivos das conversas e o que as IAs criaram.
+- **Limite de uso**: o círculo ao lado do modelo mostra o limite informado pela IA, quando zera e o uso do dia e da semana.
 - **Atualização**: em **Ajustes → Geral**, ou pedindo à IA, a Central IA instala a versão publicada aqui ou uma que ela mesma compilou. A anterior fica em `~/.local/share/callas-canto/callas-canto.anterior`. A Central só troca a Central IA por uma versão mais nova.
 
 ## Desenvolvimento
@@ -23,6 +26,7 @@ Qualquer uma das IAs pode executar comandos, criar e editar arquivos e usar o gi
 | `src/providers.rs` | APIs das quatro IAs e tradução dos erros delas |
 | `src/engine.rs` | Troca de IA, espera depois do limite e resumo de conversa longa |
 | `src/tools.rs` | O que as IAs podem fazer no computador |
+| `src/plugins.rs`, `plugins.json` | Plugins e o catálogo deles |
 | `src/voice.rs` | Gravação e ditado |
 | `src/update.rs` | Atualização do próprio aplicativo |
 | `src/store.rs` | Conversas, projetos, ajustes e chaves em disco |

@@ -1,6 +1,7 @@
 mod comum;
 use canto::{
     engine::{self, Answer, Cooldowns, Event, Job},
+    plugins,
     providers::{self, Kind, Net, Pid},
     store::{Access, Call, Chat, GitHub, Message, Role, Round, Settings, Store},
     tools::{self, Desk},
@@ -9,7 +10,7 @@ use canto::{
 use std::{cell::RefCell, path::Path, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
 
 fn msg(id: u64, role: Role, text: &str) -> Message {
-    Message { id, role, text: text.into(), attachments: vec![], provider: None, model: String::new(), notice: String::new(), note: String::new(), rounds: vec![] }
+    Message { id, role, text: text.into(), attachments: vec![], provider: None, model: String::new(), notice: String::new(), note: String::new(), rounds: vec![], seconds: 0 }
 }
 
 fn job(keys: &[(Pid, &str)], messages: Vec<Message>) -> Job {
@@ -20,6 +21,8 @@ fn job(keys: &[(Pid, &str)], messages: Vec<Message>) -> Job {
         chat: Chat { id: "c".into(), provider: Some(keys[0].0), messages, ..Default::default() },
         project: None,
         github: None,
+        plugins: vec![],
+        data: std::env::temp_dir(),
     }
 }
 
@@ -38,7 +41,7 @@ fn run(j: &Job, net: &Net, cool: &Cooldowns) -> Out {
             Event::Failed(f) => o.failed = f.into_iter().map(|(p, e)| (p, e.kind)).collect(),
             Event::Round(r) => { o.text.clear(); o.rounds.push(r); }
             Event::Result { call, output, ok } => { let c = &mut o.rounds.last_mut().unwrap().calls[call]; (c.output, c.ok) = (output, Some(ok)); }
-            Event::Ask { .. } | Event::Summarizing => {}
+            Event::Ask { .. } | Event::Used { .. } | Event::Summarizing => {}
         }
     }
     o
@@ -252,7 +255,7 @@ fn ferramentas() {
     let dir = temp("ferramentas");
     let (net, stop) = (Net::default(), AtomicBool::new(false));
     let hub = GitHub { token: "ghp_segredo".into(), login: "fulano".into(), id: 7 };
-    let d = Desk { folder: dir.clone(), net: &net, github: Some(&hub), secrets: vec!["ghp_segredo".into(), "sk-ant-1234".into()], cancel: &stop };
+    let d = Desk { folder: dir.clone(), net: &net, github: Some(&hub), secrets: vec!["ghp_segredo".into(), "sk-ant-1234".into()], cancel: &stop, plugins: vec![], data: &dir };
     let call = |name: &str, args| d.run(&Call { name: name.into(), args, ..Default::default() });
     let sh = |c: &str, s: u64| call("executar", serde_json::json!({"comando":c,"segundos":s}));
 
@@ -334,15 +337,106 @@ fn github_e_download_da_voz_conferidos() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Com CANTO_VOZ (modelo) e CANTO_FALA (áudio cru), confere o reconhecimento de verdade.
-#[test]
-fn entende_portugues() {
-    assert!(voice::Ear::default().listen(Path::new("/nao-existe"), &[0.0; 32_000]).unwrap_err().contains("Não ouvi"));
-    let (Ok(model), Ok(speech)) = (std::env::var("CANTO_VOZ"), std::env::var("CANTO_FALA")) else { return };
-    let r = voice::Recording::start(&[vec!["nao-existe".into()], vec!["cat".into(), speech]]).unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+fn dictate(command: &str, model: &Path, seconds: f32) -> (Vec<String>, Result<String, String>, Duration) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let recorder = vec![vec!["nao-existe".into()], vec!["sh".into(), "-c".into(), command.into()]];
+    let mut d = voice::Dictation::start(&recorder, Default::default(), model.into(), || {}, move |r| tx.send(r).unwrap()).unwrap();
+    let (t0, mut seen) = (Instant::now(), vec![]);
+    while t0.elapsed().as_secs_f32() < seconds {
+        std::thread::sleep(Duration::from_millis(20));
+        if seen.last() != Some(&d.text()) {
+            seen.push(d.text());
+        }
+    }
+    d.stop();
     let t0 = Instant::now();
-    let t = voice::Ear::default().listen(Path::new(&model), &r.finish()).unwrap();
-    eprintln!("{:?}: {t}", t0.elapsed());
+    (seen, rx.recv_timeout(Duration::from_secs(60)).unwrap(), t0.elapsed())
+}
+
+#[test]
+fn barras_seguem_o_som_e_silencio_nao_vira_texto() {
+    let r = voice::Recording::start(&[vec!["sh".into(), "-c".into(), "head -c 40000 /dev/zero; head -c 60000 /dev/urandom; head -c 20000 /dev/zero; sleep 9".into()]]).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let wave = r.wave(1000);
+    assert!(wave.len() > 60 && wave[0] < 0.1 && wave[wave.len() / 4] > 0.9, "{wave:?}");
+    let (_, end, _) = dictate("head -c 128000 /dev/zero; sleep 9", Path::new("/nao-existe"), 0.4);
+    assert!(end.unwrap_err().contains("Não ouvi"));
+}
+
+/// Com CANTO_VOZ (modelo) e CANTO_FALA (áudio cru), confere o ditado de verdade, na velocidade da fala.
+#[test]
+fn escreve_enquanto_a_pessoa_fala() {
+    let (Ok(model), Ok(speech)) = (std::env::var("CANTO_VOZ"), std::env::var("CANTO_FALA")) else { return };
+    let seconds = std::fs::metadata(&speech).unwrap().len() as f32 / 32_000.0;
+    let paced = format!("exec 3<'{speech}'; for n in $(seq {}); do dd bs=3200 count=1 <&3 2>/dev/null; sleep 0.1; done; sleep 30", (seconds * 10.0) as u32 + 1);
+    let (seen, end, wait) = dictate(&paced, Path::new(&model), seconds * 1.1);
+    for t in &seen {
+        eprintln!("… {t}");
+    }
+    let t = end.unwrap();
+    eprintln!("depois de parar: {wait:?}\n{t}");
+    assert!(seen.len() > 4, "o texto tem de aparecer durante a fala");
     assert!(t.contains("projeto") && t.contains("GitHub"), "{t}");
+}
+
+#[test]
+fn plugin_vale_so_para_a_ia_dele() {
+    let (net, log) = comum::start();
+    let dir = temp("plugins");
+    let source = plugins::from_link(&net, "https://github.com/dono/repo/tree/main/pasta").unwrap();
+    assert_eq!((source.name.as_str(), source.commit.len()), ("pasta", 40));
+    let p = plugins::install(&net, &dir, Pid::Grok, source).unwrap();
+    assert_eq!(p.skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["desenhar", "revisar"]);
+    let e = plugins::install(&net, &dir, Pid::Grok, plugins::Source { repo: "a/b".into(), folders: vec!["nada".into()], ..Default::default() });
+    assert!(e.is_err() && std::fs::read_dir(dir.join("plugins")).unwrap().count() == 1, "o que não serve não fica");
+
+    let read = |args| plugins::read(&[&p], &dir, &args);
+    assert!(read(serde_json::json!({"habilidade":"desenhar"})).unwrap().contains("PASSO-UNICO"));
+    assert!(read(serde_json::json!({"habilidade":"desenhar","arquivo":"extra/dica.md"})).unwrap().contains("DICA-1"));
+    // Um atalho dentro do plugin não abre o resto do computador.
+    std::os::unix::fs::symlink("/etc/passwd", plugins::folder(&dir, &p.id).join("pasta/skills/desenhar/extra/senhas")).unwrap();
+    for bad in ["../../../../../../../etc/passwd", "/etc/passwd", "extra/senhas", "nada"] {
+        assert!(read(serde_json::json!({"habilidade":"desenhar","arquivo":bad})).is_err(), "{bad}");
+    }
+    for pid in Pid::ALL {
+        let mut j = job(&[(pid, "boa")], vec![msg(1, Role::User, "Oi")]);
+        (j.plugins, j.data) = (vec![p.clone()], dir.clone());
+        j.settings.access = Access::Off;
+        log.lock().unwrap().clear();
+        assert!(run(&j, &net, &Cooldowns::default()).done);
+        let sent = log.lock().unwrap()[0].1.clone();
+        let has = sent.contains("usar_habilidade") && sent.contains("Faz desenhos.");
+        assert_eq!(has, pid == Pid::Grok, "{pid:?}");
+    }
+    let mut st = Store::open(dir.clone()).unwrap();
+    st.plugins.push(p.clone());
+    st.save_plugins();
+    st.spend(Pid::Grok, 5);
+    st.spend(Pid::Grok, 7);
+    let mut st = Store::open(dir.clone()).unwrap();
+    assert_eq!((st.plugins.len(), st.spent(Pid::Grok), st.spent(Pid::Claude)), (1, (12, 12), (0, 0)));
+    st.remove_plugin(&p.id);
+    assert!(st.plugins.is_empty() && !plugins::folder(&dir, &p.id).exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Precisa de internet: `cargo test --test motor -- --ignored catalogo`.
+/// `CANTO_ESPELHO` troca o endereço do codeload quando a rede passa por um proxy.
+#[test]
+#[ignore]
+fn catalogo_inteiro_instala_de_verdade() {
+    let dir = std::env::temp_dir().join(format!("canto-catalogo-{}", std::process::id()));
+    let mut net = canto::providers::Net::default();
+    if let Ok(mirror) = std::env::var("CANTO_ESPELHO") {
+        net.github_files = mirror;
+    }
+    for (pid, source) in plugins::catalog() {
+        let name = source.name.clone();
+        let p = plugins::install(&net, &dir, pid, source).unwrap_or_else(|e| panic!("{name}: {e}"));
+        println!("{pid:?} {name}: {}", p.skills.len());
+        for s in &p.skills {
+            plugins::read(&[&p], &dir, &serde_json::json!({"habilidade": s.name})).unwrap_or_else(|e| panic!("{name}/{}: {e}", s.name));
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

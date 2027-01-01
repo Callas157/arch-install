@@ -1,6 +1,7 @@
 //! O que a IA pode fazer no computador. As mesmas ferramentas para todas elas.
 
 use crate::{
+    plugins::{self, Plugin},
     providers::Net,
     store::{Call, GitHub},
     update,
@@ -26,7 +27,12 @@ pub struct Tool {
 }
 
 pub fn all() -> Vec<Tool> {
-    let object = |fields: Value, required: Value| json!({"type":"object","properties":fields,"required":required});
+    // A pessoa acompanha por esta frase, não pelo comando.
+    let object = |mut fields: Value, mut required: Value| {
+        fields["resumo"] = json!({"type":"string","description":"O que esta ação faz, para quem não entende de computador: até 8 palavras em português, começando por um verbo. Ex.: Procurando o erro no projeto"});
+        required.as_array_mut().unwrap().insert(0, json!("resumo"));
+        json!({"type":"object","properties":fields,"required":required})
+    };
     let text = |about: &str| json!({"type":"string","description":about});
     vec![
         Tool {
@@ -76,7 +82,22 @@ pub fn describe(c: &Call) -> String {
         "editar_arquivo" => format!("Editar {}", get("caminho")),
         "atualizar_canto" if get("programa").is_empty() => "Atualizar a Central IA pela versão do GitHub".into(),
         "atualizar_canto" => format!("Atualizar a Central IA com {}", get("programa")),
+        "usar_habilidade" => format!("Ler {} {}", get("habilidade"), get("arquivo")).trim_end().into(),
         other => other.into(),
+    }
+}
+
+/// A mesma ação numa frase que qualquer pessoa entende.
+pub fn headline(c: &Call) -> String {
+    let get = |k: &str| c.args[k].as_str().unwrap_or("").trim();
+    let file = || get("caminho").rsplit('/').next().unwrap_or_default();
+    match (c.name.as_str(), get("resumo").lines().next()) {
+        ("usar_habilidade", _) => format!("Usando o plugin: {}", get("habilidade")),
+        (_, Some(t)) => t.into(),
+        ("executar", _) => "Executando um comando".into(),
+        ("escrever_arquivo", _) => format!("Escrevendo {}", file()),
+        ("editar_arquivo", _) => format!("Editando {}", file()),
+        _ => describe(c),
     }
 }
 
@@ -91,6 +112,8 @@ pub struct Desk<'a> {
     /// Chaves que nunca podem ir para uma IA, mesmo que um comando as mostre.
     pub secrets: Vec<String>,
     pub cancel: &'a AtomicBool,
+    pub plugins: Vec<&'a Plugin>,
+    pub data: &'a Path,
 }
 
 impl Desk<'_> {
@@ -100,6 +123,7 @@ impl Desk<'_> {
             "executar" => self.execute(&c.args),
             "escrever_arquivo" => self.write(&c.args),
             "editar_arquivo" => self.edit(&c.args),
+            "usar_habilidade" => plugins::read(&self.plugins, self.data, &c.args),
             "atualizar_canto" => match c.args["programa"].as_str().filter(|p| !p.is_empty()) {
                 Some(p) => update::install_file(&update::folder(), &self.path(p)),
                 None => update::install_published(self.net, &update::folder()),

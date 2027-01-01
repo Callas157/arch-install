@@ -28,6 +28,7 @@ pub fn start() -> (Net, Log) {
         grok: format!("{base}/grok"),
         github_api: format!("{base}/github"),
         github_raw: format!("{base}/raw"),
+        github_files: format!("{base}/raw"),
         voice: format!("{base}/voz"),
         ..Net::default()
     };
@@ -69,6 +70,12 @@ fn serve(mut s: TcpStream, log: Log) {
         let _ = s.write_all(&b);
         return;
     }
+    if path.contains("/tar.gz/") {
+        let b = plugin();
+        let _ = write!(s, "HTTP/1.1 200 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", b.len());
+        let _ = s.write_all(&b);
+        return;
+    }
     let list = path.contains("/models");
     let (status, extra, reply) = match (key.as_str(), who.as_str()) {
         ("limite", "gemini") => (429, "", r#"[{"error":{"code":429,"message":"You exceeded your current quota, please check billing. GenerateRequestsPerMinutePerProject. Please retry in 12.3s.","status":"RESOURCE_EXHAUSTED"}}]"#.to_string()),
@@ -93,13 +100,29 @@ fn serve(mut s: TcpStream, log: Log) {
         ("agecai", _) => (529, "", r#"{"error":{"message":"Overloaded"}}"#.into()),
         ("cai", _) => (200, "", sse(&who, &["Comecei a respond"], false)),
         _ if body.contains("Resuma a conversa") => (200, "", sse(&who, &["RESUMO-", "CURTO"], true)),
-        _ => (200, "", sse(&who, &[&format!("Oi, aqui é {who}. "), "Tudo certo, **pronto**."], true)),
+        _ => (200, "x-ratelimit-limit-tokens: 1000\r\nx-ratelimit-remaining-tokens: 400\r\nx-ratelimit-reset-tokens: 6m0s\r\nanthropic-ratelimit-tokens-limit: 1000\r\nanthropic-ratelimit-tokens-remaining: 400\r\nanthropic-ratelimit-tokens-reset: 2099-01-01T00:00:00Z\r\n", sse(&who, &[&format!("Oi, aqui é {who}. "), "Tudo certo, **pronto**."], true)),
     };
     let kind = if list || status != 200 { "application/json" } else { "text/event-stream" };
     let _ = write!(s, "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n{extra}connection: close\r\n\r\n{reply}", reply.len());
     if key == "lenta" && !list {
         let _ = s.flush();
     }
+}
+
+/// Um repositório com uma habilidade, um comando e outra pasta que não foi pedida.
+fn plugin() -> Vec<u8> {
+    let dir = std::env::temp_dir().join(format!("canto-plugin-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let skill = dir.join("repo-1/pasta/skills/desenhar");
+    std::fs::create_dir_all(skill.join("extra")).unwrap();
+    std::fs::create_dir_all(dir.join("repo-1/pasta/commands")).unwrap();
+    std::fs::create_dir_all(dir.join("repo-1/fora")).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: desenhar\ndescription: Faz desenhos.\n---\nPASSO-UNICO").unwrap();
+    std::fs::write(skill.join("extra/dica.md"), "DICA-1").unwrap();
+    std::fs::write(dir.join("repo-1/pasta/commands/revisar.md"), "---\ndescription: Revisa.\n---\nx").unwrap();
+    std::fs::write(dir.join("repo-1/fora/SKILL.md"), "---\nname: fora\n---\n").unwrap();
+    let out = std::process::Command::new("tar").arg("-C").arg(&dir).args(["-czf", "-", "repo-1"]).output().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    out.stdout
 }
 
 fn models(who: &str) -> String {
@@ -124,9 +147,9 @@ fn sse(who: &str, parts: &[&str], end: bool) -> String {
     }
     if end {
         o += match who {
-            "claude" => "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
-            "openai" => "data: {\"type\":\"response.completed\",\"response\":{}}\n\n",
-            _ => "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+            "claude" => "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"cache_read_input_tokens\":200,\"output_tokens\":1}}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":34}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
+            "openai" => "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"total_tokens\":1234}}}\n\n",
+            _ => "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"total_tokens\":1234}}\n\ndata: [DONE]\n\n",
         };
     }
     o

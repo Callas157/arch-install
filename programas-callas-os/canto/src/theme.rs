@@ -173,10 +173,12 @@ pub fn apply(ctx: &Context, dark: bool) {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
-    Plus, Search, Folder, Dots, Pin, Trash, Pencil, Gear, Send, Stop, Clip, Copy, Retry, Side, Down, Up, Close, Check,
+    Plus, Search, Folder, Dots, Pin, Trash, Pencil, Gear, Send, Stop, Clip, Copy, Retry, Side, Down, Fold, Up, Close, Check,
     Chat, File, Swap, Back, Min, Max, Restore, Eye, EyeOff,
     Mic,
     Term,
+    Library,
+    Puzzle,
 }
 
 /// Traços numa grade de 24, no estilo de linha fina.
@@ -184,6 +186,14 @@ fn strokes(i: Icon) -> &'static [&'static [(f32, f32)]] {
     match i {
         Icon::Plus => &[&[(12., 5.), (12., 19.)], &[(5., 12.), (19., 12.)]],
         Icon::Search => &[&[(16., 16.), (20.5, 20.5)]],
+        Icon::Library => &[
+            &[(4., 4.), (8., 4.), (8., 20.), (4., 20.), (4., 4.)], &[(8., 4.), (12., 4.), (12., 20.), (8., 20.)],
+            &[(14.2, 5.), (17.8, 4.), (21.5, 19.), (17.8, 20.), (14.2, 5.)],
+        ],
+        Icon::Puzzle => &[&[
+            (4., 8.), (9., 8.), (8.6, 5.5), (10., 3.8), (12., 3.5), (14., 3.8), (15.4, 5.5), (15., 8.), (20., 8.), (20., 12.5), (17.5, 12.2),
+            (15.8, 13.5), (15.5, 15.), (15.8, 16.5), (17.5, 17.8), (20., 17.5), (20., 21.), (4., 21.), (4., 8.),
+        ]],
         Icon::Folder => &[&[(3., 6.), (3., 19.), (21., 19.), (21., 8.), (12., 8.), (9.5, 5.), (4., 5.), (3., 6.)]],
         Icon::Pin => &[
             &[(12., 16.), (12., 21.)],
@@ -211,6 +221,7 @@ fn strokes(i: Icon) -> &'static [&'static [(f32, f32)]] {
             &[(20., 9.), (18., 6.3), (15., 4.6), (12., 4.), (8., 5.), (5., 8.), (4., 12.), (5., 16.), (8., 19.), (12., 20.), (16., 19.), (19., 16.)],
         ],
         Icon::Side => &[&[(3., 5.), (21., 5.), (21., 19.), (3., 19.), (3., 5.)], &[(9., 5.), (9., 19.)]],
+        Icon::Fold => &[&[(7., 14.), (12., 9.), (17., 14.)]],
         Icon::Down => &[&[(7., 10.), (12., 15.), (17., 10.)]],
         Icon::Close => &[&[(6., 6.), (18., 18.)], &[(18., 6.), (6., 18.)]],
         Icon::Check => &[&[(5., 12.5), (10., 17.5), (19., 7.)]],
@@ -276,7 +287,7 @@ pub fn icon(p: &Painter, center: Pos2, size: f32, i: Icon, color: Color32) {
     }
 }
 
-fn named(r: &Response, name: &str) {
+pub fn named(r: &Response, name: &str) {
     let on = r.enabled();
     r.widget_info(|| WidgetInfo::labeled(Role::Button, on, name));
 }

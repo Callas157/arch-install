@@ -2,13 +2,15 @@
 //! dentro do tamanho que cada modelo aguenta.
 
 use crate::{
-    providers::{self, ApiError, Kind, ModelInfo, Net, Pid, Reply, Request, Turn},
+    plugins::{self, Plugin},
+    providers::{self, ApiError, Kind, Limit, ModelInfo, Net, Pid, Reply, Request, Turn},
     store::{Access, Call, Chat, GitHub, Message, Project, Role, Round, Settings},
-    tools::{self, Desk, Tool},
+    tools::{self, Desk},
 };
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
+    path::PathBuf,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -52,6 +54,16 @@ pub struct Job {
     pub chat: Chat,
     pub project: Option<Project>,
     pub github: Option<GitHub>,
+    /// Só os ligados, de todas as IAs.
+    pub plugins: Vec<Plugin>,
+    /// Onde o aplicativo guarda os dados.
+    pub data: PathBuf,
+}
+
+impl Job {
+    fn plugins(&self, p: Pid) -> Vec<&Plugin> {
+        self.plugins.iter().filter(|x| x.pid == p).collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,6 +85,8 @@ pub enum Event {
     Ask { call: usize, reply: Sender<Answer> },
     /// Terminou a ação deste número, da última rodada.
     Result { call: usize, output: String, ok: bool },
+    /// O que esta ida gastou e como ficou o limite da chave.
+    Used { pid: Pid, tokens: u64, limit: Option<Limit> },
     /// Está resumindo a parte antiga.
     Summarizing,
     Summary { text: String, upto: u64 },
@@ -139,7 +153,7 @@ fn cost(m: &Message) -> usize {
     tokens(&message_text(m)) + m.rounds.iter().map(round_cost).sum::<usize>() + m.attachments.iter().filter(|a| a.is_image()).count() * 1600
 }
 
-fn system(job: &Job, summary: &str) -> String {
+fn system(job: &Job, pid: Pid, summary: &str) -> String {
     let mut s = String::from(
         "Você é um assistente dentro da Central IA, um aplicativo em que várias IAs dividem a mesma conversa. \
          Respostas anteriores podem ter sido escritas por outro modelo: continue o trabalho naturalmente, \
@@ -167,6 +181,7 @@ fn system(job: &Job, summary: &str) -> String {
         let folder = tools::work_folder(job.project.as_ref().map_or("", |p| &p.folder));
         add("O computador", &tools::briefing(&folder, job.settings.access == Access::Full, job.github.as_ref()));
     }
+    add("Plugins", &plugins::briefing(&job.plugins(pid)));
     add("Resumo da parte anterior desta conversa", summary);
     s
 }
@@ -205,7 +220,6 @@ struct Runner<'a> {
     send: &'a dyn Fn(Event),
     summary: String,
     upto: u64,
-    tools: Vec<Tool>,
     /// A pessoa liberou tudo, nos Ajustes ou durante esta resposta.
     full: bool,
     /// O que já foi feito nesta resposta. Se uma IA cair, a próxima continua daqui.
@@ -229,7 +243,7 @@ impl Runner<'_> {
 
     /// Resume a parte antiga até a conversa caber em `budget`.
     fn shrink(&mut self, pid: Pid, key: &str, model: &ModelInfo, budget: usize) -> Result<(), ApiError> {
-        let fixed = tokens(&system(self.job, &self.summary));
+        let fixed = tokens(&system(self.job, pid, &self.summary));
         let msgs = self.pending().to_vec();
         if fixed + msgs.iter().map(cost).sum::<usize>() <= budget {
             return Ok(());
@@ -274,7 +288,8 @@ impl Runner<'_> {
                 turns: &t,
                 tools: &[],
             };
-            providers::stream(self.net, &q, self.cancel, &mut |t| out.push_str(t))?;
+            let r = providers::stream(self.net, &q, self.cancel, &mut |t| out.push_str(t))?;
+            (self.send)(Event::Used { pid, tokens: r.tokens, limit: r.limit });
             if out.trim().is_empty() {
                 return Err(ApiError::new(Kind::Other, "O resumo da conversa veio vazio."));
             }
@@ -341,14 +356,18 @@ impl Runner<'_> {
     fn ask(&mut self, pid: Pid, model: &ModelInfo) -> Result<(String, Reply), ApiError> {
         let key = &self.job.keys[&pid];
         let mut budget = model.context * 7 / 10;
+        let mut tools = if self.job.settings.access == Access::Off { vec![] } else { tools::all() };
+        if !self.job.plugins(pid).is_empty() {
+            tools.push(plugins::tool());
+        }
         for attempt in 0.. {
             let mut said = String::new();
             let done = self.shrink(pid, key, model, budget).and_then(|()| {
-                let sys = system(self.job, &self.summary);
+                let sys = system(self.job, pid, &self.summary);
                 let used = tokens(&sys) + self.pending().iter().map(cost).sum::<usize>();
                 self.trim(budget.saturating_sub(used).max(budget / 4));
                 let t = self.all_turns(pid, model);
-                let q = Request { pid, key, model, system: &sys, turns: &t, tools: &self.tools };
+                let q = Request { pid, key, model, system: &sys, turns: &t, tools: &tools };
                 providers::stream(self.net, &q, self.cancel, &mut |t| {
                     said.push_str(t);
                     (self.send)(Event::Text(t.into()));
@@ -359,7 +378,12 @@ impl Runner<'_> {
                     budget /= 2;
                     self.work.iter_mut().for_each(|d| d.raw = None);
                 }
-                other => return other.map(|r| (said, r)),
+                other => {
+                    return other.map(|r| {
+                        (self.send)(Event::Used { pid, tokens: r.tokens, limit: r.limit });
+                        (said, r)
+                    });
+                }
             }
         }
         unreachable!()
@@ -390,6 +414,8 @@ impl Runner<'_> {
             github: self.job.github.as_ref(),
             secrets: self.job.keys.values().cloned().chain(self.job.github.iter().map(|g| g.token.clone())).collect(),
             cancel: self.cancel,
+            plugins: self.job.plugins(pid),
+            data: &self.job.data,
         };
         loop {
             let (text, reply) = self.ask(pid, model)?;
@@ -403,7 +429,7 @@ impl Runner<'_> {
             for (n, c) in calls.iter_mut().enumerate() {
                 let (output, ok) = if c.args.get("invalido").is_some() {
                     ("Os campos chegaram incompletos. Mande a ação de novo.".into(), false)
-                } else if self.allowed(n) {
+                } else if c.name == "usar_habilidade" || self.allowed(n) {
                     desk.run(c)
                 } else {
                     ("A pessoa não autorizou esta ação.".into(), false)
@@ -432,7 +458,6 @@ pub fn run(job: &Job, net: &Net, cool: &Cooldowns, cancel: &AtomicBool, send: &d
         send,
         summary: job.chat.summary.clone(),
         upto: job.chat.summary_upto,
-        tools: if job.settings.access == Access::Off { vec![] } else { tools::all() },
         full: job.settings.access == Access::Full,
         work: vec![],
     };

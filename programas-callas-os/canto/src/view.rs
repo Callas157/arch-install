@@ -1,10 +1,10 @@
 //! O desenho da janela. Cada tela só lê o estado e devolve ações.
 
 use crate::{
-    app::{Act, App, Dialog, NEW, Tab, View, Voice, project_key},
+    app::{Act, App, Dialog, Kind, NEW, Tab, View, Voice, project_key},
     engine::{self, Answer},
     providers::{ModelInfo, Pid},
-    store::{Access, Attachment, Call, Message, Role, Round},
+    store::{self, Access, Attachment, Call, Message, Role, Round},
     theme::*,
     tools, voice,
 };
@@ -59,13 +59,67 @@ fn wait(d: Duration) -> String {
     }
 }
 
+/// Tempo de trabalho, como numa conversa: "1 min 12 s".
+fn lasted(s: u64) -> String {
+    match s {
+        0..60 => format!("{s} s"),
+        60..3600 => format!("{} min {} s", s / 60, s % 60),
+        _ => format!("{} h {} min", s / 3600, s % 3600 / 60),
+    }
+}
+
+/// Quando algo volta: só a hora se for hoje, senão também o dia.
+fn when(time: u64) -> String {
+    let ([_, m, d, h, min, week], [_, m0, d0, ..]) = (store::local(time), store::local(store::now()));
+    if (m, d) == (m0, d0) {
+        return format!("às {h:02}:{min:02}");
+    }
+    let name = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"][week as usize];
+    format!("{name}, {d}/{m}, às {h:02}:{min:02}")
+}
+
+fn amount(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..1_000_000 => format!("{} mil", n / 1_000),
+        _ => format!("{:.1} mi", n as f64 / 1e6).replace('.', ","),
+    }
+}
+
+/// O desenho do aplicativo girando enquanto a IA trabalha.
+fn working(ui: &Ui, at: Pos2) {
+    let t = ui.input(|i| i.time) as f32;
+    let breath = 0.5 + 0.5 * (t * 3.0).sin();
+    for n in 0..4 {
+        let way = Vec2::angled(t * 1.4 + n as f32 * std::f32::consts::FRAC_PI_2);
+        ui.painter().circle_filled(at + way * (4.0 + 1.3 * breath), 2.9 - 0.5 * breath, pal(ui).accent);
+    }
+    ui.ctx().request_repaint_after(Duration::from_millis(33));
+}
+
+/// Anel que enche conforme o limite é gasto.
+fn ring(ui: &Ui, at: Pos2, radius: f32, used: f32, color: Color32) {
+    ui.painter().circle_stroke(at, radius, Stroke::new(2.5, pal(ui).line));
+    let n = (used.clamp(0.0, 1.0) * 48.0).ceil() as usize;
+    if n > 0 {
+        let line = (0..=n).map(|i| at + radius * Vec2::angled(used * std::f32::consts::TAU * i as f32 / n as f32 - std::f32::consts::FRAC_PI_2));
+        ui.painter().add(Shape::line(line.collect(), Stroke::new(2.5, color)));
+    }
+}
+
 fn title(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(serif(28.0)));
 }
 
 fn muted(ui: &mut Ui, text: impl Into<String>) {
     let c = pal(ui);
-    ui.add(Label::new(RichText::new(text).font(sans(13.0)).color(c.faint)).wrap());
+    let label = Label::new(RichText::new(text).font(sans(13.0)).color(c.faint)).wrap();
+    // Nos menus tudo ocupa a largura toda, e isso esticaria os espaços do texto.
+    if ui.layout().horizontal_justify() {
+        ui.with_layout(Layout::top_down(Align::LEFT), |ui| ui.add(label));
+    } else {
+        ui.add(label);
+    }
 }
 
 /// Botão direito num campo de texto.
@@ -134,8 +188,7 @@ fn action(ui: &mut Ui, call: &Call, live: bool) {
     let id = ui.scope_id().with(&call.id);
     let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-    let what = tools::describe(call);
-    let line = what.lines().next().unwrap_or_default();
+    let line = &tools::headline(call);
     r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Ação: {line}")));
     if r.hovered() || r.has_focus() || open {
         ui.painter().rect_filled(rect, 8.0, c.raised);
@@ -149,8 +202,8 @@ fn action(ui: &mut Ui, call: &Call, live: bool) {
         Some(true) => icon(ui.painter(), at, 16.0, Icon::Check, c.faint),
         Some(false) => icon(ui.painter(), at, 16.0, Icon::Close, c.danger),
     }
-    clipped(ui, rect.left_center() + vec2(32.0, 0.0), rect.width() - 60.0, line, mono(12.5), c.soft);
-    icon(ui.painter(), rect.right_center() - vec2(15.0, 0.0), 15.0, if open { Icon::Up } else { Icon::Down }, c.faint);
+    clipped(ui, rect.left_center() + vec2(32.0, 0.0), rect.width() - 60.0, line, sans(13.5), c.soft);
+    icon(ui.painter(), rect.right_center() - vec2(15.0, 0.0), 15.0, if open { Icon::Fold } else { Icon::Down }, c.faint);
     if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         open = !open;
         ui.data_mut(|d| d.insert_temp(id, open));
@@ -179,6 +232,26 @@ fn wave(ui: &mut Ui, r: &voice::Recording) {
         let ink = if n < heard.len() { c.accent } else { c.line };
         ui.painter().rect_filled(Rect::from_center_size(at, vec2(3.0, 3.0 + 25.0 * v)), 1.5, ink);
     }
+}
+
+/// Nome e explicação à esquerda, botões à direita.
+fn plugin_row(ui: &mut Ui, name: &str, about: &str, buttons: impl FnOnce(&mut Ui)) {
+    let c = pal(ui);
+    Frame::new().fill(c.raised).stroke(Stroke::new(1.0, c.line)).corner_radius(12.0).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.set_min_height(40.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                buttons(ui);
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(name).font(medium(14.5)));
+                    ui.add(Label::new(RichText::new(about).font(sans(13.0)).color(c.soft)).wrap());
+                });
+            });
+        });
+    });
+    ui.add_space(4.0);
 }
 
 impl App {
@@ -214,6 +287,8 @@ impl App {
                 View::Chat(id) if self.st.chat(&id).is_some() => self.chat(ui, &id, &mut acts),
                 View::Projects => self.projects(ui, &mut acts),
                 View::Project(id) if self.st.project(&id).is_some() => self.project(ui, &id, &mut acts),
+                View::Library => self.library(ui, &mut acts),
+                View::Plugins => self.plugins(ui, &mut acts),
                 View::Settings => self.settings(ui, &mut acts),
                 _ => self.view = View::New,
             }
@@ -368,6 +443,12 @@ impl App {
         if row(ui, Some(Icon::Folder), "Projetos", on, None).clicked() {
             acts.push(Act::Go(View::Projects));
         }
+        if row(ui, Some(Icon::Library), "Biblioteca", self.view == View::Library, None).clicked() {
+            acts.push(Act::Go(View::Library));
+        }
+        if row(ui, Some(Icon::Puzzle), "Plugins", self.view == View::Plugins, None).clicked() {
+            acts.push(Act::Go(View::Plugins));
+        }
         ui.add_space(8.0);
         ui.add(
             TextEdit::singleline(&mut self.search)
@@ -392,25 +473,30 @@ impl App {
                 .filter(|c| q.is_empty() || self.hits.1.contains(&c.id))
                 .map(|c| (c.id.clone(), c.title.clone(), c.pinned))
                 .collect();
-            if q.is_empty() {
-                let pinned: Vec<_> =
-                    self.st.projects.iter().filter(|p| p.pinned).map(|p| (p.id.clone(), p.name.clone())).collect();
-                if !pinned.is_empty() {
-                    self.section(ui, "Projetos fixados");
-                    for (id, name) in pinned {
-                        let on = self.view == View::Project(id.clone());
-                        if row(ui, Some(Icon::Folder), &name, on, None).clicked() {
-                            acts.push(Act::Go(View::Project(id)));
-                        }
-                    }
+            let mut projects: Vec<_> = self.st.projects.iter().filter(|p| p.name.to_lowercase().contains(&q)).map(|p| (p.updated, p.id.clone(), p.name.clone(), p.pinned)).collect();
+            projects.sort_by_key(|p| std::cmp::Reverse(p.0));
+            let some = |want: bool| projects.iter().any(|p| p.3 == want);
+            if q.is_empty() || some(true) || list.iter().any(|c| c.2) {
+                self.section(ui, "Fixados");
+                self.project_rows(ui, projects.iter().filter(|p| p.3), acts);
+                for (id, title, _) in list.iter().filter(|c| c.2) {
+                    self.chat_row(ui, id, title, acts);
+                }
+                if !some(true) && !list.iter().any(|c| c.2) {
+                    muted(ui, "   Nada fixado ainda.");
                 }
             }
-            for (want, name) in [(true, "Fixadas"), (false, "Recentes")] {
-                if list.iter().any(|c| c.2 == want) {
-                    self.section(ui, name);
-                    for (id, title, _) in list.iter().filter(|c| c.2 == want) {
-                        self.chat_row(ui, id, title, acts);
-                    }
+            if q.is_empty() || some(false) {
+                self.section(ui, "Seus projetos");
+                self.project_rows(ui, projects.iter().filter(|p| !p.3).take(if q.is_empty() { 6 } else { 99 }), acts);
+                if q.is_empty() && row(ui, Some(Icon::Plus), "Criar um projeto", false, Some(c.faint)).clicked() {
+                    acts.push(Act::Open(Dialog::Project(None, String::new(), String::new())));
+                }
+            }
+            if list.iter().any(|c| !c.2) {
+                self.section(ui, "Recentes");
+                for (id, title, _) in list.iter().filter(|c| !c.2) {
+                    self.chat_row(ui, id, title, acts);
                 }
             }
             if list.is_empty() {
@@ -418,6 +504,14 @@ impl App {
                 muted(ui, if q.is_empty() { "   Suas conversas aparecem aqui." } else { "   Nada encontrado." });
             }
         });
+    }
+
+    fn project_rows<'a>(&self, ui: &mut Ui, list: impl Iterator<Item = &'a (u64, String, String, bool)>, acts: &mut Vec<Act>) {
+        for (_, id, name, _) in list {
+            if row(ui, Some(Icon::Folder), name, self.view == View::Project(id.clone()), None).clicked() {
+                acts.push(Act::Go(View::Project(id.clone())));
+            }
+        }
     }
 
     fn section(&self, ui: &mut Ui, name: &str) {
@@ -525,10 +619,13 @@ impl App {
                 }
                 ui.add_space(4.0);
             }
+            // Durante o ditado quem escreve é a voz.
+            let speaking = self.voice.as_ref().is_some_and(|v| v.0 == key && !matches!(v.1, Voice::Loading(..)));
             let draft = self.drafts.entry(key.into()).or_default();
             let edit = ScrollArea::vertical()
                 .id_salt(("texto", key))
                 .max_height(220.0)
+                .stick_to_bottom(speaking)
                 .show(ui, |ui| {
                     ui.add(
                         TextEdit::multiline(&mut draft.text)
@@ -538,6 +635,7 @@ impl App {
                             .font(sans(15.5))
                             .desired_rows(2)
                             .desired_width(f32::INFINITY)
+                            .interactive(!speaking)
                             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter)),
                     )
                 })
@@ -577,6 +675,9 @@ impl App {
                     if icon_button(ui, Icon::Mic, "Falar em vez de digitar (Ctrl+D)").clicked() {
                         acts.push(Act::Mic(key.into()));
                     }
+                    if let Some((p, _)) = &current {
+                        self.limit_menu(ui, *p);
+                    }
                     self.model_menu(ui, current.as_ref(), acts);
                 });
             });
@@ -590,7 +691,8 @@ impl App {
         ui.ctx().request_repaint_after(Duration::from_millis(33));
         ui.horizontal(|ui| {
             let label = match v {
-                Voice::Recording(r) => {
+                Voice::Recording(d) => {
+                    let Some(r) = d.recording() else { return };
                     let s = r.seconds();
                     ui.label(RichText::new(format!("{}:{:02}", s / 60, s % 60)).font(mono(13.0)).color(c.soft));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -611,8 +713,8 @@ impl App {
                     });
                     return;
                 }
-                Voice::Thinking(false) => "Escrevendo o que você falou…".into(),
-                Voice::Thinking(true) => "Escrevendo o que você falou para enviar…".into(),
+                Voice::Thinking(_, false) => "Terminando de escrever…".into(),
+                Voice::Thinking(_, true) => "Terminando de escrever para enviar…".into(),
                 Voice::Loading(percent, _) => format!("Baixando o reconhecimento de voz… {}%", percent.load(Ordering::Relaxed)),
             };
             ui.add(Spinner::new().size(18.0).color(c.accent));
@@ -631,7 +733,7 @@ impl App {
         let c = pal(ui);
         let now = self.st.settings.access;
         let name = access_text(now).0;
-        let wide = ui.available_width() > 420.0;
+        let wide = ui.available_width() > 480.0;
         let g = ui.painter().layout_no_wrap(if wide { name.into() } else { String::new() }, sans(13.0), c.soft);
         let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + if wide { 34.0 } else { 30.0 }, 32.0), Sense::click());
         r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Acesso ao computador: {name}")));
@@ -667,6 +769,37 @@ impl App {
         }
     }
 
+    /// Uma linha só para todo o trabalho; quem quiser ver os passos abre.
+    fn work(&mut self, ui: &mut Ui, rounds: &[Round], text: &str, live: bool) {
+        let c = pal(ui);
+        let id = ui.scope_id().with("trabalho");
+        let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        let g = ui.painter().layout_no_wrap(text.into(), sans(14.0), c.soft);
+        let left = if live { 26.0 } else { 0.0 };
+        let (rect, r) = ui.allocate_exact_size(vec2(left + g.size().x + 28.0, 28.0), if rounds.is_empty() { Sense::hover() } else { Sense::click() });
+        r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, text));
+        if live {
+            working(ui, rect.left_center() + vec2(10.0, 0.0));
+        }
+        let ink = if r.hovered() && !rounds.is_empty() || r.has_focus() { c.text } else { c.soft };
+        ui.painter().galley_with_override_text_color(pos2(rect.left() + left, rect.center().y - g.size().y / 2.0), g, ink);
+        if !rounds.is_empty() {
+            icon(ui.painter(), rect.right_center() - vec2(12.0, 0.0), 14.0, if open { Icon::Fold } else { Icon::Down }, c.faint);
+            if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                open = !open;
+                ui.data_mut(|d| d.insert_temp(id, open));
+            }
+        }
+        if open {
+            for (n, r) in rounds.iter().enumerate() {
+                ui.push_id(("rodada", n), |ui| self.round(ui, r, live));
+            }
+        } else if live && let Some(call) = rounds.last().and_then(|r| r.calls.iter().find(|c| c.ok.is_none()).or(r.calls.last())) {
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+            clipped(ui, rect.left_center() + vec2(left, 0.0), rect.width() - left, &tools::headline(call), sans(13.0), c.faint);
+        }
+    }
+
     /// O que a IA fez no computador: uma linha por ação, com a saída ao abrir.
     fn round(&mut self, ui: &mut Ui, r: &Round, live: bool) {
         if !r.text.trim().is_empty() {
@@ -684,6 +817,7 @@ impl App {
             ui.set_width(ui.available_width());
             let t = if tools::is_admin(call) { "Posso fazer isto como administrador?" } else { "Posso fazer isto no seu computador?" };
             ui.label(RichText::new(t).font(medium(14.5)));
+            ui.label(RichText::new(tools::headline(call)).font(sans(14.0)));
             ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
                 ui.add(Label::new(RichText::new(details(call)).font(mono(12.5)).color(c.soft)).wrap());
             });
@@ -702,6 +836,63 @@ impl App {
         ui.add_space(8.0);
     }
 
+    /// O anel do limite: quanto a chave já gastou e quando volta.
+    fn limit_menu(&self, ui: &mut Ui, p: Pid) {
+        let c = pal(ui);
+        let now = store::now();
+        let blocked = self.cool.get(p);
+        let limit = self.limits.get(&p).copied();
+        // Passou da hora em que zera: o limite está inteiro de novo.
+        let used = if blocked.is_some() { 1.0 } else { limit.filter(|l| l.reset > now).map_or(0.0, |l| l.used) };
+        let color = if used >= 0.9 { c.danger } else { c.accent };
+        let (rect, r) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+        r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, "Limite de uso"));
+        if r.hovered() || r.has_focus() {
+            ui.painter().rect_filled(rect, 8.0, c.hover);
+        }
+        ring(ui, rect.center(), 7.5, used, color);
+        let r = r.on_hover_text("Limite de uso");
+        Popup::menu(&r).show(|ui| {
+            ui.set_width(300.0);
+            ui.label(RichText::new(format!("Limite de uso do {}", p.short())).font(medium(14.5)));
+            ui.add_space(4.0);
+            let line = |ui: &mut Ui, name: &str, value: &str| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(name).font(sans(13.5)));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(value).font(sans(13.5)).color(c.soft)));
+                });
+            };
+            line(ui, "Limite da chave agora", &if limit.is_some() || blocked.is_some() { format!("{:.0}% usado", used * 100.0) } else { "sem informação".into() });
+            let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+            ui.painter().rect_filled(bar, 3.0, c.line);
+            ui.painter().rect_filled(bar.with_max_x(bar.left() + bar.width() * used), 3.0, color);
+            muted(ui, match (blocked, limit) {
+                (Some((d, kind)), _) => format!("{} {}. Tenta de novo {}, em {}.", p.short(), kind.reason(), when(now + d.as_secs()), wait(d)),
+                (_, Some(l)) if l.reset > now => format!("Zera {}.", when(l.reset)),
+                (_, Some(_)) => "Já zerou.".into(),
+                _ if p == Pid::Gemini => "O Gemini não informa o limite pela chave de API.".into(),
+                _ => "Aparece depois da próxima resposta.".into(),
+            });
+            ui.add_space(8.0);
+            let ((today, week), day) = (self.st.spent(p), 86_400);
+            let [.., h, min, w] = store::local(now);
+            let midnight = now - now % 60 + day - (h * 3600 + min * 60) as u64;
+            line(ui, "Hoje", &format!("{} tokens", amount(today)));
+            muted(ui, "Zera à meia-noite.");
+            ui.add_space(4.0);
+            line(ui, "Esta semana", &format!("{} tokens", amount(week)));
+            muted(ui, format!("Zera {}.", when(midnight + day * (6 - w) as u64)));
+            ui.add_space(4.0);
+            let all = Pid::ALL.iter().map(|p| self.st.spent(*p).1).sum();
+            line(ui, "Todas as IAs na semana", &format!("{} tokens", amount(all)));
+            ui.separator();
+            muted(ui, "Chave de API não tem limite semanal como os planos: o que vale é o seu crédito. Hoje e semana são a conta deste aplicativo.");
+            if ui.button("Ver crédito no site").clicked() {
+                ui.ctx().open_url(OpenUrl::new_tab(p.billing_url()));
+            }
+        });
+    }
+
     fn model_menu(&mut self, ui: &mut Ui, current: Option<&(Pid, ModelInfo)>, acts: &mut Vec<Act>) {
         let c = pal(ui);
         let Some((pid, model)) = current else {
@@ -712,7 +903,8 @@ impl App {
             }
             return;
         };
-        let g = ui.painter().layout_no_wrap(model.name.clone(), sans(13.5), c.soft);
+        let room = (ui.available_width() - 48.0).max(0.0);
+        let g = WidgetText::from(RichText::new(&model.name).color(c.soft)).into_galley(ui, Some(TextWrapMode::Truncate), room, sans(13.5));
         let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 48.0, 32.0), Sense::click());
         r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("Escolher IA: {}", model.name)));
         if r.hovered() || r.has_focus() {
@@ -908,8 +1100,11 @@ impl App {
         let c = pal(ui);
         if m.role == Role::Assistant {
             self.notice(ui, &m.notice);
-            for (n, r) in m.rounds.iter().enumerate() {
-                ui.push_id(("rodada", n), |ui| self.round(ui, r, false));
+            if !m.rounds.is_empty() {
+                // Conversas de antes não guardavam o tempo.
+                let t = if m.seconds > 0 { format!("Trabalhou por {}", lasted(m.seconds)) } else { "O que foi feito".into() };
+                self.work(ui, &m.rounds, &t, false);
+                ui.add_space(4.0);
             }
             ui.scope(|ui| self.md.show(ui, &m.text));
             if !m.note.is_empty() {
@@ -998,36 +1193,24 @@ impl App {
 
     /// A resposta que ainda está chegando.
     fn live(&mut self, ui: &mut Ui, id: &str, acts: &mut Vec<Act>) {
-        let c = pal(ui);
         let Some(run) = self.runs.get(id) else { return };
         let who = run.pid.map_or("A IA", Pid::short);
         let (rounds, asked) = (run.rounds.clone(), run.ask.as_ref().map(|a| a.0));
         self.notice(ui, &run.notice);
-        for (n, r) in rounds.iter().enumerate() {
-            ui.push_id(("rodada", n), |ui| self.round(ui, r, asked.is_none()));
-        }
+        let Some(run) = self.runs.get(id) else { return };
+        let doing = match (asked.is_some(), run.summarizing) {
+            (true, _) => "está esperando você",
+            (_, true) => "está resumindo o começo da conversa",
+            _ => "está trabalhando",
+        };
+        let text = format!("{who} {doing}… {}", lasted(run.start.elapsed().as_secs()));
+        self.work(ui, &rounds, &text, true);
+        ui.add_space(4.0);
         if let Some(call) = asked.and_then(|n| rounds.last()?.calls.get(n)) {
             return self.permission(ui, id, call, acts);
         }
-        if rounds.last().is_some_and(|r| r.calls.iter().any(|c| c.ok.is_none())) {
-            ui.add_space(14.0);
-            return;
-        }
-        let Some(run) = self.runs.get(id) else { return };
-        if run.text.is_empty() {
-            let t = if run.summarizing {
-                format!("{who} está resumindo o começo da conversa para ela caber…")
-            } else {
-                format!("{who} está pensando…")
-            };
-            ui.horizontal(|ui| {
-                ui.add(Spinner::new().size(16.0).color(c.accent));
-                ui.label(RichText::new(t).font(sans(14.0)).color(c.faint));
-            });
-        } else {
-            let text = run.text.clone();
-            ui.scope(|ui| self.md.show(ui, &text));
-        }
+        let text = self.runs.get(id).map(|r| r.text.clone()).unwrap_or_default();
+        ui.scope(|ui| self.md.show(ui, &text));
         ui.add_space(14.0);
     }
 
@@ -1086,6 +1269,170 @@ impl App {
                     });
                 }
                 ui.add_space(24.0);
+            });
+        });
+    }
+
+    /// Tudo o que passou pelas conversas: o que a pessoa mandou e o que as IAs criaram.
+    fn library(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(8.0);
+            column(ui, 880.0, |ui| {
+                title(ui, "Biblioteca");
+                muted(ui, "As imagens e os arquivos das suas conversas, e o que as IAs criaram no computador.");
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    for (k, t) in [(Kind::All, "Tudo"), (Kind::Images, "Imagens"), (Kind::Files, "Arquivos"), (Kind::Made, "Criados pelas IAs")] {
+                        if ui.selectable_label(self.kind == k, t).clicked() {
+                            self.kind = k;
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                let chats = std::mem::take(&mut self.st.chats);
+                let (mut none, mut made) = (true, std::collections::HashSet::new());
+                for chat in &chats {
+                    for m in chat.messages.iter().rev() {
+                        if matches!(self.kind, Kind::All | Kind::Made) {
+                            let calls = m.rounds.iter().rev().flat_map(|r| r.calls.iter().rev());
+                            for call in calls.filter(|c| c.name == "escrever_arquivo" && c.ok == Some(true)) {
+                                // A resposta da ferramenta traz o caminho completo.
+                                let Some((path, _)) = call.output.rsplit_once(" gravado, ") else { continue };
+                                if made.insert(path.to_string()) {
+                                    none = false;
+                                    self.library_row(ui, path.rsplit('/').next().unwrap_or(path), None, Some(path), &chat.id, &chat.title, acts);
+                                }
+                            }
+                        }
+                        for a in &m.attachments {
+                            if self.kind == Kind::All || self.kind == if a.is_image() { Kind::Images } else { Kind::Files } {
+                                none = false;
+                                self.library_row(ui, &a.name, Some(a), None, &chat.id, &chat.title, acts);
+                            }
+                        }
+                    }
+                }
+                self.st.chats = chats;
+                if none {
+                    muted(ui, "Nada aqui ainda. O que você anexar ou pedir para uma IA criar aparece nesta lista.");
+                }
+                ui.add_space(24.0);
+            });
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn library_row(&mut self, ui: &mut Ui, name: &str, a: Option<&Attachment>, path: Option<&str>, chat: &str, title: &str, acts: &mut Vec<Act>) {
+        let c = pal(ui);
+        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, format!("{name}, da conversa {title}")));
+        if r.hovered() || r.has_focus() {
+            ui.painter().rect_filled(rect, 10.0, c.raised);
+        }
+        let thumb = Rect::from_center_size(rect.left_center() + vec2(32.0, 0.0), Vec2::splat(44.0));
+        match a.filter(|a| a.is_image()).and_then(|a| self.texture(ui.ctx(), a)) {
+            Some(t) => Image::new(&t).corner_radius(6.0).paint_at(ui, Rect::from_center_size(thumb.center(), t.resolution_vec2() * (44.0 / t.resolution_vec2().max_elem()))),
+            None => {
+                ui.painter().rect_filled(thumb, 8.0, c.code);
+                icon(ui.painter(), thumb.center(), 20.0, Icon::File, c.soft);
+            }
+        }
+        let at = rect.left_center() + vec2(66.0, 0.0);
+        let w = rect.width() - 66.0 - if path.is_some() { 110.0 } else { 14.0 };
+        clipped(ui, at - vec2(0.0, 10.0), w, name, medium(14.5), c.text);
+        clipped(ui, at + vec2(0.0, 11.0), w, &format!("Conversa: {title}"), sans(12.5), c.faint);
+        if let Some(path) = path {
+            let b = Rect::from_center_size(rect.right_center() - vec2(50.0, 0.0), vec2(80.0, 30.0));
+            let there = std::path::Path::new(path).is_file();
+            let label = if there { "Abrir" } else { "Apagado" };
+            if ui.put(b, Button::new(label).sense(if there { Sense::click() } else { Sense::hover() })).on_hover_text(path).clicked() {
+                acts.push(Act::OpenFile(path.into()));
+            }
+        }
+        if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            acts.push(Act::Go(View::Chat(chat.into())));
+        }
+    }
+
+    fn plugins(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        let c = pal(ui);
+        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(8.0);
+            column(ui, 880.0, |ui| {
+                title(ui, "Plugins");
+                muted(ui, "Escolha a IA e instale. Cada plugin ensina uma coisa nova só para ela e funciona com a chave de API que você já colocou.");
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    for p in Pid::ALL {
+                        if ui.selectable_label(self.plugin_pid == p, p.name()).clicked() {
+                            self.plugin_pid = p;
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                let pid = self.plugin_pid;
+                if !self.st.keys.contains_key(&pid) {
+                    card(ui).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(format!("O {} ainda não tem chave. Dá para instalar, mas os plugins só funcionam depois de conectar.", pid.short()));
+                        if ui.button("Colocar a chave").clicked() {
+                            self.tab = Tab::Ai;
+                            acts.push(Act::Go(View::Settings));
+                        }
+                    });
+                    ui.add_space(8.0);
+                }
+                let mine: Vec<_> = self.st.plugins.iter().filter(|p| p.pid == pid).cloned().collect();
+                if !mine.is_empty() {
+                    ui.label(RichText::new("Instalados").font(medium(15.0)));
+                    for p in &mine {
+                        let n = p.skills.len();
+                        let about = format!("{} · {n} {}", p.source.about.trim_end_matches('.'), if n == 1 { "habilidade" } else { "habilidades" });
+                        plugin_row(ui, &p.source.name, &about, |ui| {
+                            let mut on = p.on;
+                            if toggle(ui, &mut on, &format!("Usar {}", p.source.name)).changed() {
+                                acts.push(Act::TogglePlugin(p.id.clone()));
+                            }
+                            if icon_button(ui, Icon::Trash, &format!("Remover {}", p.source.name)).clicked() {
+                                acts.push(Act::RemovePlugin(p.id.clone()));
+                            }
+                        });
+                    }
+                    ui.add_space(14.0);
+                }
+                ui.label(RichText::new(format!("Para o {}", pid.short())).font(medium(15.0)));
+                let all = self.catalog.iter().filter(|(p, s)| *p == pid && !mine.iter().any(|m| m.source.name == s.name && m.source.repo == s.repo));
+                for (_, s) in all {
+                    plugin_row(ui, &s.name, &s.about, |ui| {
+                        if self.installing.contains(&format!("{pid:?}/{}", s.name)) {
+                            ui.add(Spinner::new().size(18.0).color(c.accent));
+                            muted(ui, "Instalando…");
+                        } else {
+                            let b = ui.button("Instalar");
+                            named(&b, &format!("Instalar {}", s.name));
+                            if b.on_hover_text(format!("github.com/{}", s.repo)).clicked() {
+                                acts.push(Act::Install(pid, s.clone()));
+                            }
+                        }
+                    });
+                }
+                ui.add_space(14.0);
+                ui.label(RichText::new("De um link do GitHub").font(medium(15.0)));
+                muted(ui, format!("Um repositório público com habilidades (SKILL.md). Entra só no {}. Instale apenas de quem você confia: a IA segue o que o plugin diz.", pid.short()));
+                ui.horizontal(|ui| {
+                    let busy = self.installing.contains(&self.plugin_link);
+                    let r = ui.add(TextEdit::singleline(&mut self.plugin_link).hint_text("https://github.com/dono/repositorio").margin(Margin::symmetric(10, 7)).desired_width(ui.available_width() - 120.0));
+                    paste_menu(&r);
+                    if busy {
+                        ui.add(Spinner::new().size(18.0).color(c.accent));
+                    } else if ui.button("Instalar link").clicked() {
+                        acts.push(Act::InstallLink(pid));
+                    }
+                });
+                ui.add_space(30.0);
             });
         });
     }

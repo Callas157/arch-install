@@ -1,6 +1,6 @@
 # Central IA (antigo Canto): guia para continuar o programa
 
-Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.2.0**, publicada no **Callas OS 4.3.32**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
+Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.3.0**, publicada no **Callas OS 4.3.33**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
 
 ## O que é
 
@@ -17,6 +17,7 @@ Aplicativo de chat nativo para Linux com Claude, ChatGPT/Codex, Gemini e Grok na
 - Tema escuro (há um claro nos Ajustes), cantos arredondados, textos em português do Brasil.
 - Chave de API fácil de colar, ver, copiar e trocar.
 - Acesso total ao sistema e ao repositório, ditado e atualização própria **com qualquer IA**. Recurso novo tem de funcionar nas quatro.
+- Parecer com o aplicativo do Claude no computador: ditado que escreve na hora, Fixados/Biblioteca/Projetos/Plugins na lateral, "X está trabalhando" com o tempo e o círculo do limite. Nada de linhas de comando soltas na conversa.
 - Responder a ele em português simples e curto. **Não passar comandos de terminal para ele rodar**: o agente faz o trabalho.
 
 ## Antes de mexer
@@ -35,6 +36,7 @@ Aplicativo de chat nativo para Linux com Claude, ChatGPT/Codex, Gemini e Grok na
 | `src/engine.rs` | Laço da resposta: troca de IA, castigo depois do limite, resumo de conversa longa, ações e permissão |
 | `src/tools.rs` | As ferramentas e as orientações que a IA recebe sobre o computador |
 | `src/voice.rs` | Gravação do microfone, download do modelo e ditado com Whisper |
+| `src/plugins.rs`, `plugins.json` | Plugins de cada IA e o catálogo |
 | `src/update.rs` | Atualização do próprio aplicativo |
 | `src/store.rs` | Conversas, projetos, ajustes e chaves em disco |
 | `src/app.rs` | Estado e ações da janela |
@@ -64,7 +66,10 @@ O motor segue a ordem escolhida nos Ajustes. Uma IA que falha fica de fora por u
 
 ### Ações no computador
 
-Ferramentas, iguais para todas: `executar`, `escrever_arquivo`, `editar_arquivo` e `atualizar_canto`.
+Ferramentas, iguais para todas: `executar`, `escrever_arquivo`, `editar_arquivo` e `atualizar_canto`. Com plugin ligado, a IA dele ganha também `usar_habilidade`, que só lê e não pede permissão.
+
+- Toda ferramenta tem o campo obrigatório `resumo`: uma frase simples do que a ação faz. É ela que aparece na tela. O comando só aparece ao abrir a ação ou no pedido de permissão.
+- Na conversa fica uma linha só: "Claude está trabalhando… 1 min 12 s" com a etapa atual e, no fim, "Trabalhou por 1 min 12 s" (`Message.seconds`). Clicar mostra as ações.
 
 - Acesso: **Acesso total**, **Perguntar antes** (padrão) e **Só conversar**. O padrão pergunta porque a Central distribui o aplicativo para outras pessoas; "Permitir sempre" liga o acesso total.
 - Comandos rodam no `bash`, sem terminal, em sessão própria. Tempo padrão de 120 s, até 3600 s. Parar ou estourar o tempo encerra os filhos também.
@@ -80,13 +85,24 @@ Ferramentas, iguais para todas: `executar`, `escrever_arquivo`, `editar_arquivo`
 - **Gemini**: exige `thought_signature` nas ações. As feitas por outra IA vão com `skip_thought_signature_validator`.
 - **Grok**: formato de chat comum; as ações podem vir inteiras ou em pedaços.
 
+### Limite de uso
+
+O círculo ao lado do modelo mostra o limite que a API informa nos cabeçalhos de cada resposta (`providers::limit`). Gemini não informa: o círculo fica vazio até ele bater no limite. **Chave de API não tem limite diário nem semanal como os planos**; "Hoje" e "Esta semana" são os tokens contados pelo aplicativo em `uso.json`, a partir da 1.3.0. Não inventar porcentagem semanal.
+
+### Biblioteca e plugins
+
+- **Biblioteca**: imagens e arquivos das conversas e os arquivos criados pelas IAs. É montada das conversas, sem índice próprio.
+- **Plugins**: pacotes de habilidades (`SKILL.md` e `commands/*.md`), separados por IA. Ficam em `~/.local/share/canto/plugins/` e valem só para a IA escolhida, pela chave de API dela. Nada é instalado no site da IA. A IA recebe a lista de habilidades e abre a que precisar.
+- `plugins.json` é o catálogo: 46 itens tirados dos catálogos oficiais da Anthropic, OpenAI, Google e xAI, cada um preso a um commit conferido. Ficaram de fora os que dependem de conector (MCP) ou de entrar com conta. Para atualizar um item, trocar o `commit` e rodar `cargo test --test motor -- --ignored catalogo`, que baixa todos.
+- Também aceita link de um repositório do GitHub. O pacote não escapa da pasta dele: atalhos e caminhos para fora são recusados.
+
 ### GitHub
 
 A chave é colada em **Ajustes → Computador**. O git a recebe só para `github.com` e só durante o comando; nada é gravado na configuração do git da pessoa. Cada projeto pode ter uma pasta de trabalho.
 
 ### Ditado
 
-Botão do microfone ou Ctrl+D. Grava com `parec` (reserva: `arecord`) e transcreve no próprio computador com o Whisper, sem depender da IA. Enquanto grava, as barras seguem o volume real da voz (`Recording::wave`). **Parar** (ou Ctrl+D) deixa o texto no campo; **Enviar** (ou Enter) transcreve e já envia, sem segundo clique, como ele pediu; Esc cancela. Sem nada ouvido, nada é enviado. O primeiro uso baixa 190 MB (Rápido) ou 574 MB (Mais preciso), com conferência SHA-256. Precisa de processador com AVX2. Há uma lista de nomes em `voice.rs` para acertar palavras como "GitHub"; nome novo que ele errar entra ali.
+Botão do microfone ou Ctrl+D. Grava com `parec` (reserva: `arecord`) e transcreve no próprio computador com o Whisper, sem depender da IA. O texto aparece **enquanto a pessoa fala** (`Ear::follow`): o trecho aberto é reescrito a cada volta e fecha numa pausa de meio segundo, ou no ponto mais baixo depois de 12 s. Enquanto grava, as barras seguem o volume real da voz (`Recording::wave`). **Parar** (ou Ctrl+D) deixa o texto no campo; **Enviar** (ou Enter) termina e já envia, sem segundo clique, como ele pediu; Esc cancela. Sem nada ouvido, nada é enviado. O primeiro uso baixa 190 MB (Rápido) ou 574 MB (Mais preciso), com conferência SHA-256. Precisa de processador com AVX2. Há uma lista de nomes em `voice.rs` para acertar palavras como "GitHub"; nome novo que ele errar entra ali.
 
 ### Atualização própria
 
@@ -114,11 +130,13 @@ Na sessão de nuvem em que a 1.1.0 foi feita, `test_extras.py` já dava 8 erros 
 
 ## Ainda não testado de verdade
 
-Passaram 25 testes em Rust, a instalação pela Central em pasta temporária e o ditado no pacote final com frases geradas por computador. As quatro IAs foram testadas só com o servidor falso. Falta confirmar no PC dele:
+Passaram 30 testes em Rust, a instalação real dos 46 plugins do catálogo, a instalação pela Central em pasta temporária e o ditado no pacote final com frases geradas por computador. As quatro IAs foram testadas só com o servidor falso. No PC dele, o Grok e a chave do GitHub já funcionam de verdade. Falta confirmar:
 
-- chaves reais das quatro IAs, inclusive ações com cada uma;
-- chave real do GitHub, com envio para um repositório;
-- microfone real;
+- chaves reais de Claude, OpenAI e Gemini, inclusive ações com cada uma;
+- envio para um repositório com a chave do GitHub;
+- o círculo com os limites reais de cada chave;
+- um plugin em uso com cada IA;
+- microfone real e a velocidade do ditado ao vivo;
 - janela de senha do administrador;
 - botão **Atualizar a Central IA** e o reinício.
 

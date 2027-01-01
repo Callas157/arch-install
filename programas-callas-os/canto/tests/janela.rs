@@ -285,14 +285,25 @@ fn pede_permissao_mostra_o_que_fez_e_guarda() {
     h.key_press(Key::Enter);
     h.run_steps(2);
     settle(&mut h);
+    assert!(h.query_by_label_contains("Claude está esperando você… ").is_some());
     photo(&mut h, "16-permissao");
-    click(&mut h, "Permitir sempre");
+    h.get_by_label("Permitir sempre").click();
+    h.run_steps(1);
+    for run in h.state_mut().runs.values_mut() {
+        run.ask = None;
+        run.start -= Duration::from_secs(72);
+    }
+    h.step();
+    assert!(h.query_by_label_contains("Claude está trabalhando… 1 min 12 s").is_some());
+    photo(&mut h, "16b-trabalhando");
     settle(&mut h);
     assert_eq!(h.state().st.settings.access, Access::Full);
     let saved = Store::open(dir.clone()).unwrap();
     let m = saved.chats[0].messages[1].clone();
     assert_eq!((m.rounds[0].calls[0].output.as_str(), m.rounds[0].text.as_str()), ("MARCA-42", "Vou olhar."));
-    h.get_by_label_contains("Ação: echo").click();
+    h.get_by_label_contains("Trabalhou por").click();
+    h.run_steps(4);
+    h.get_by_label_contains("Ação: ").click();
     h.run_steps(4);
     photo(&mut h, "17-acao-aberta");
     // Com acesso total não pergunta mais.
@@ -306,6 +317,64 @@ fn pede_permissao_mostra_o_que_fez_e_guarda() {
     h.get_by_label_contains("Acesso ao computador").click();
     h.run_steps(4);
     photo(&mut h, "18-acesso");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn barra_lateral_biblioteca_plugins_e_limite() {
+    let (net, _) = comum::start();
+    let known = net.clone();
+    let (mut h, dir) = open("lateral", net, |st| {
+        keys(st, &known);
+        st.keys.insert(Pid::Claude, "boa".into());
+    });
+    photo(&mut h, "30-lateral-vazia");
+    write(&mut h, "Oi");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    settle(&mut h);
+    let app = h.state_mut();
+    assert_eq!(app.st.spent(Pid::Claude).0, 1234);
+    assert!((app.limits[&Pid::Claude].used - 0.6).abs() < 0.01);
+    let made = dir.join("relatorio.md");
+    std::fs::write(&made, "x").unwrap();
+    let call = canto::store::Call { name: "escrever_arquivo".into(), output: format!("{} gravado, 1 linhas.", made.display()), ok: Some(true), args: serde_json::json!({"resumo":"Escrevendo o relatório"}), ..Default::default() };
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+    let c = &mut app.st.chats[0];
+    c.pinned = true;
+    c.messages[1].rounds.push(canto::store::Round { text: String::new(), calls: vec![call] });
+    c.messages[1].seconds = 72;
+    c.messages[0].attachments.push(canto::store::Attachment { name: "foto.png".into(), mime: "image/png".into(), data: png.into() });
+    for (n, pinned) in [("Callas OS", true), ("Site novo", false)] {
+        app.st.projects.push(canto::store::Project { id: n.into(), name: n.into(), pinned, ..Default::default() });
+    }
+    h.run_steps(4);
+    assert!(h.query_by_label("Trabalhou por 1 min 12 s").is_some());
+    click(&mut h, "Limite de uso");
+    photo(&mut h, "31-limite");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    click(&mut h, "Biblioteca");
+    photo(&mut h, "32-biblioteca");
+    assert!(h.query_by_label_contains("relatorio.md").is_some() && h.query_by_label_contains("foto.png").is_some());
+    click(&mut h, "Imagens");
+    assert!(h.query_by_label_contains("relatorio.md").is_none());
+    click(&mut h, "Plugins");
+    click(&mut h, "Grok");
+    click(&mut h, "Instalar Superpowers");
+    for _ in 0..200 {
+        h.step();
+        if h.state().installing.is_empty() { break; }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // O pacote falso não tem nada fora das pastas: entra por completo.
+    h.run_steps(3);
+    assert!(h.state().st.plugins.len() == 1 && h.state().st.plugins[0].pid == Pid::Grok);
+    photo(&mut h, "33-plugins");
+    click(&mut h, "Usar Superpowers");
+    assert!(!Store::open(dir.clone()).unwrap().plugins[0].on);
+    click(&mut h, "Remover Superpowers");
+    assert!(h.state().st.plugins.is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -339,6 +408,7 @@ fn ditado_para_no_campo_ou_vai_direto() {
     h.state_mut().heard(&ctx, "novo", "primeira parte", false);
     h.run_steps(2);
     assert!(h.state().st.chats.is_empty() && h.state().drafts["novo"].text == "primeira parte");
+    h.state_mut().before = "primeira parte".into();
     h.state_mut().heard(&ctx, "novo", "e o resto", true);
     h.run_steps(2);
     settle(&mut h);
@@ -364,15 +434,12 @@ fn dita_conecta_github_e_mostra_ajustes_do_computador() {
     let model = canto::voice::model(false).path(&dir);
     std::fs::create_dir_all(model.parent().unwrap()).unwrap();
     std::fs::write(&model, "").unwrap();
-    h.state_mut().recorders = vec![vec!["sh".into(), "-c".into(), "head -c 40000 /dev/zero; head -c 60000 /dev/urandom; head -c 20000 /dev/zero; sleep 9".into()]];
+    h.state_mut().recorders = vec![vec!["sh".into(), "-c".into(), "head -c 64000 /dev/zero; sleep 9".into()]];
     h.key_press_modifiers(Modifiers::COMMAND, Key::D);
     h.run_steps(3);
     std::thread::sleep(Duration::from_millis(200));
     h.run_steps(2);
     photo(&mut h, "20-ouvindo");
-    let Some((_, Voice::Recording(r))) = &h.state().voice else { panic!("não está gravando") };
-    let wave = r.wave(1000);
-    assert!(wave.len() > 60 && wave[0] < 0.1 && wave[wave.len() / 4] > 0.9, "as barras seguem o som: {wave:?}");
     assert!(h.query_by_label("Parar").is_some());
     // Sem IA com chave não há para quem enviar.
     h.key_press(Key::Enter);

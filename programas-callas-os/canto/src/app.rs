@@ -3,10 +3,11 @@
 use crate::{
     engine::{self, Answer, Cooldowns, Event, Job},
     md,
-    providers::{self, ApiError, ModelInfo, Net, Pid},
+    plugins::{self, Plugin},
+    providers::{self, ApiError, Limit, ModelInfo, Net, Pid},
     store::{self, Attachment, Chat, GitHub, Message, Project, Role, Round, Store},
     theme, tools, update,
-    voice::{self, Ear, Recording},
+    voice::{self, Dictation, Ear},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use eframe::egui::{self, Context, TextureHandle};
@@ -28,6 +29,8 @@ pub enum View {
     Chat(String),
     Projects,
     Project(String),
+    Library,
+    Plugins,
     Settings,
 }
 
@@ -38,12 +41,21 @@ pub enum Tab {
     Computer,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    All,
+    Images,
+    Files,
+    /// Feitos pelas IAs no computador.
+    Made,
+}
+
 /// O ditado, do clique no microfone até virar texto.
 pub enum Voice {
     Loading(Arc<AtomicU32>, Arc<AtomicBool>),
-    Recording(Recording),
+    Recording(Dictation),
     /// Virando texto; `true` quando é para enviar logo depois.
-    Thinking(bool),
+    Thinking(Dictation, bool),
 }
 
 /// Uma resposta em andamento.
@@ -60,6 +72,7 @@ pub struct Run {
     pub model: String,
     pub notice: String,
     pub summarizing: bool,
+    pub start: Instant,
 }
 
 #[derive(Default)]
@@ -85,8 +98,10 @@ pub enum Bg {
     GitHub(Result<GitHub, String>),
     Folder(String, PathBuf),
     VoiceReady(String, Result<(), String>),
-    Heard(String, bool, Result<String, String>),
+    Heard(Result<String, String>),
     Updated(Result<String, String>),
+    /// De onde veio o pedido: link ou "ia/nome" do catálogo.
+    Installed(String, Result<Plugin, String>),
     /// O aplicativo foi aberto de novo: trazer esta janela para a frente.
     Focus,
     /// A Central pediu para fechar antes de desinstalar.
@@ -119,6 +134,13 @@ pub enum Act {
     PickFolder(String),
     Update,
     Restart,
+    /// Instala do catálogo.
+    Install(Pid, plugins::Source),
+    /// Instala do link colado, na IA escolhida.
+    InstallLink(Pid),
+    TogglePlugin(String),
+    RemovePlugin(String),
+    OpenFile(PathBuf),
 }
 
 pub struct App {
@@ -142,12 +164,22 @@ pub struct App {
     pub changing: HashSet<Pid>,
     pub tab: Tab,
     pub voice: Option<(String, Voice)>,
+    /// O que já estava no campo antes do ditado.
+    pub before: String,
     pub ear: Arc<Ear>,
     pub recorders: Vec<Vec<String>>,
     pub github_input: String,
     /// Conferindo a chave do GitHub, ou por que ela não serviu.
     pub github_state: Option<Result<(), String>>,
     pub updating: bool,
+    /// IA mostrada em Plugins, o link colado e o que está baixando.
+    pub plugin_pid: Pid,
+    pub plugin_link: String,
+    pub catalog: Vec<(Pid, plugins::Source)>,
+    pub installing: HashSet<String>,
+    pub limits: HashMap<Pid, Limit>,
+    /// Filtro da Biblioteca.
+    pub kind: Kind,
     /// Versão nova já instalada, esperando reiniciar.
     pub ready: Option<String>,
     pub focus: bool,
@@ -187,11 +219,18 @@ impl App {
             changing: HashSet::new(),
             tab: Tab::General,
             voice: None,
+            before: String::new(),
             ear: Default::default(),
             recorders: voice::recorders(),
             github_input: String::new(),
             github_state: None,
             updating: false,
+            plugin_pid: Pid::Claude,
+            plugin_link: String::new(),
+            catalog: plugins::catalog(),
+            installing: HashSet::new(),
+            limits: HashMap::new(),
+            kind: Kind::All,
             ready: None,
             focus: true,
             toast: None,
@@ -270,14 +309,14 @@ impl App {
                 Bg::VoiceReady(key, done) => {
                     self.voice = None;
                     match done {
-                        Ok(()) => self.record(key),
+                        Ok(()) => self.record(ctx, key),
                         Err(e) => self.say(e),
                     }
                 }
-                Bg::Heard(key, send, done) => {
-                    self.voice = None;
+                Bg::Heard(done) => {
+                    let Some((key, v)) = self.voice.take() else { continue };
                     match done {
-                        Ok(t) => self.heard(ctx, &key, &t, send),
+                        Ok(t) => self.heard(ctx, &key, &t, matches!(v, Voice::Thinking(_, true))),
                         Err(e) => self.say(e),
                     }
                 }
@@ -285,6 +324,20 @@ impl App {
                     self.updating = false;
                     match done {
                         Ok(v) => self.ready = Some(v),
+                        Err(e) => self.say(e),
+                    }
+                }
+                Bg::Installed(what, done) => {
+                    self.installing.remove(&what);
+                    match done {
+                        Ok(p) => {
+                            self.say(format!("{} instalado no {}.", p.source.name, p.pid.short()));
+                            if what == self.plugin_link {
+                                self.plugin_link.clear();
+                            }
+                            self.st.plugins.push(p);
+                            self.st.save_plugins();
+                        }
                         Err(e) => self.say(e),
                     }
                 }
@@ -297,6 +350,10 @@ impl App {
                     ));
                 }
             }
+        }
+        if let Some((key, Voice::Recording(d) | Voice::Thinking(d, _))) = &self.voice {
+            let (key, text) = (key.clone(), d.text());
+            self.dictated(&key, &text);
         }
         let ids: Vec<String> = self.runs.keys().cloned().collect();
         for id in ids {
@@ -329,6 +386,12 @@ impl App {
                                 let v = std::fs::read_to_string(update::folder().join("VERSION")).unwrap_or_default();
                                 self.ready = Some(v.trim().into());
                             }
+                        }
+                    }
+                    Ok(Event::Used { pid, tokens, limit }) => {
+                        self.st.spend(pid, tokens);
+                        if let Some(l) = limit {
+                            self.limits.insert(pid, l);
                         }
                     }
                     Ok(Event::Summarizing) => run.summarizing = true,
@@ -380,6 +443,7 @@ impl App {
                 notice: run.notice,
                 note: note.into(),
                 rounds: run.rounds,
+                seconds: run.start.elapsed().as_secs().max(1),
             };
             self.heights.remove(&(id.to_string(), m.id));
             c.messages.push(m);
@@ -403,6 +467,8 @@ impl App {
             chat,
             project,
             github: self.st.github.clone(),
+            plugins: self.st.plugins.iter().filter(|p| p.on).cloned().collect(),
+            data: self.st.dir.clone(),
         };
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -428,6 +494,7 @@ impl App {
             model: String::new(),
             notice: String::new(),
             summarizing: false,
+            start: Instant::now(),
         };
         self.runs.insert(id.into(), run);
     }
@@ -542,20 +609,20 @@ impl App {
                 }
             }
             Act::Mic(key) => match self.voice.take() {
-                Some((key, Voice::Recording(r))) => self.understand(ctx, key, r, false),
-                None if voice::model(self.st.settings.voice_precise).path(&self.st.dir).is_file() => self.record(key),
+                Some((key, Voice::Recording(d))) => self.understand(key, d, false),
+                None if voice::model(self.st.settings.voice_precise).path(&self.st.dir).is_file() => self.record(ctx, key),
                 None => self.dialog = Some(Dialog::GetVoice(key)),
                 busy => self.voice = busy,
             },
             Act::MicSend => match self.voice.take() {
-                Some((key, Voice::Recording(r))) => self.understand(ctx, key, r, true),
+                Some((key, Voice::Recording(d))) => self.understand(key, d, true),
                 other => self.voice = other,
             },
             Act::MicCancel => {
                 if let Some((_, Voice::Loading(_, cancel))) = &self.voice {
                     cancel.store(true, Ordering::Relaxed);
-                } else if matches!(self.voice, Some((_, Voice::Recording(_)))) {
-                    self.voice = None;
+                } else if let Some((key, Voice::Recording(_))) = self.voice.take_if(|v| matches!(v.1, Voice::Recording(_))) {
+                    self.drafts.entry(key).or_default().text = std::mem::take(&mut self.before);
                 }
             }
             Act::GetVoice(key) => {
@@ -589,6 +656,34 @@ impl App {
                     self.background(ctx, move || Bg::Updated(update::install_published(&net, &update::folder())));
                 }
             }
+            Act::Install(pid, source) => {
+                if self.installing.insert(format!("{pid:?}/{}", source.name)) {
+                    let (net, dir, what) = (self.net.clone(), self.st.dir.clone(), format!("{pid:?}/{}", source.name));
+                    self.background(ctx, move || Bg::Installed(what, plugins::install(&net, &dir, pid, source)));
+                }
+            }
+            Act::InstallLink(pid) => {
+                let link = self.plugin_link.clone();
+                if !link.trim().is_empty() && self.installing.insert(link.clone()) {
+                    let (net, dir) = (self.net.clone(), self.st.dir.clone());
+                    self.background(ctx, move || {
+                        let done = plugins::from_link(&net, &link).and_then(|s| plugins::install(&net, &dir, pid, s));
+                        Bg::Installed(link, done)
+                    });
+                }
+            }
+            Act::TogglePlugin(id) => {
+                if let Some(p) = self.st.plugins.iter_mut().find(|p| p.id == id) {
+                    p.on = !p.on;
+                }
+                self.st.save_plugins();
+            }
+            Act::RemovePlugin(id) => self.st.remove_plugin(&id),
+            Act::OpenFile(path) => {
+                if let Err(e) = std::process::Command::new("xdg-open").arg(path).spawn() {
+                    self.say(format!("Não consegui abrir: {e}"));
+                }
+            }
             Act::Restart => {
                 update::RESTART.store(true, Ordering::Relaxed);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -609,26 +704,37 @@ impl App {
         });
     }
 
-    fn record(&mut self, key: String) {
-        match Recording::start(&self.recorders) {
-            Ok(r) => self.voice = Some((key, Voice::Recording(r))),
+    fn record(&mut self, ctx: &Context, key: String) {
+        let path = voice::model(self.st.settings.voice_precise).path(&self.st.dir);
+        let (tx, ctx, again) = (self.bg.0.clone(), ctx.clone(), ctx.clone());
+        let done = move |r| {
+            let _ = tx.send(Bg::Heard(r));
+            ctx.request_repaint();
+        };
+        match Dictation::start(&self.recorders, self.ear.clone(), path, move || again.request_repaint(), done) {
+            Ok(d) => {
+                self.before = self.drafts.entry(key.clone()).or_default().text.clone();
+                self.voice = Some((key, Voice::Recording(d)));
+            }
             Err(e) => self.say(e),
         }
     }
 
-    fn understand(&mut self, ctx: &Context, key: String, r: Recording, send: bool) {
-        self.voice = Some((key.clone(), Voice::Thinking(send)));
-        let (ear, path) = (self.ear.clone(), voice::model(self.st.settings.voice_precise).path(&self.st.dir));
-        self.background(ctx, move || Bg::Heard(key, send, ear.listen(&path, &r.finish())));
+    fn understand(&mut self, key: String, mut d: Dictation, send: bool) {
+        d.stop();
+        self.voice = Some((key, Voice::Thinking(d, send)));
     }
 
-    /// O ditado virou texto: entra no fim do campo e, se foi pedido, já vai.
+    /// O texto do ditado entra depois do que já estava escrito.
+    fn dictated(&mut self, key: &str, text: &str) {
+        let space = if self.before.is_empty() || self.before.ends_with(char::is_whitespace) || text.is_empty() { "" } else { " " };
+        self.drafts.entry(key.into()).or_default().text = format!("{}{space}{text}", self.before);
+    }
+
+    /// O ditado acabou: o texto fica no campo e, se foi pedido, já vai.
     pub fn heard(&mut self, ctx: &Context, key: &str, text: &str, send: bool) {
-        let d = &mut self.drafts.entry(key.into()).or_default().text;
-        if !d.is_empty() && !d.ends_with(char::is_whitespace) {
-            d.push(' ');
-        }
-        d.push_str(text);
+        self.dictated(key, text);
+        self.before.clear();
         self.focus = true;
         // Sem IA pronta, o texto espera no campo.
         if send && self.current(key).is_some() {
@@ -693,6 +799,7 @@ impl App {
             notice: String::new(),
             note: String::new(),
             rounds: vec![],
+            seconds: 0,
         });
         let keep = c.messages.len();
         self.st.touch_chat(&id);

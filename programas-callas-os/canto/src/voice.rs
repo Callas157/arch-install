@@ -9,11 +9,11 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
     },
     time::Duration,
 };
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
 const RATE: usize = 16_000;
 /// Dez minutos: mais que isso é microfone esquecido ligado.
@@ -134,9 +134,6 @@ impl Recording {
         all.chunks_exact(RATE / 20).rev().take(n).map(|c| (loudness(c) * 6.0).sqrt().min(1.0)).collect()
     }
 
-    pub fn finish(self) -> Vec<f32> {
-        std::mem::take(&mut *self.samples.lock().unwrap())
-    }
 }
 
 impl Drop for Recording {
@@ -152,14 +149,49 @@ fn loudness(s: &[f32]) -> f32 {
 
 /// O modelo fica na memória entre um ditado e outro.
 #[derive(Default)]
-pub struct Ear(Mutex<Option<(PathBuf, WhisperContext)>>);
+pub struct Ear(Mutex<Option<(PathBuf, WhisperState)>>);
+
+/// Abaixo disto é silêncio, e no silêncio o Whisper inventa frases.
+const QUIET: f32 = 0.004;
+
+fn heard(samples: &[f32]) -> bool {
+    samples.len() >= RATE / 3 && samples.chunks(RATE / 5).any(|c| loudness(c) > QUIET)
+}
+
+/// Onde a fala já pode ser fechada: numa pausa, ou no ponto mais quieto quando ela não vem.
+fn pause(samples: &[f32]) -> Option<usize> {
+    const FRAME: usize = RATE / 10;
+    let loud: Vec<f32> = samples.chunks_exact(FRAME).map(loudness).collect();
+    if loud.len() < 20 {
+        return None;
+    }
+    if !heard(samples) {
+        return Some(samples.len() - RATE / 2);
+    }
+    // Um microfone com chiado nunca chega ao silêncio: a pausa se mede contra a própria voz.
+    let quiet = (loud.iter().fold(0.0f32, |a, b| a.max(*b)) * 0.1).max(QUIET);
+    let mut run = 0;
+    for (n, l) in loud.iter().enumerate() {
+        run = if *l < quiet { run + 1 } else { 0 };
+        if run == 5 && n >= 20 && heard(&samples[..(n - 5) * FRAME]) {
+            return Some((n - 2) * FRAME);
+        }
+    }
+    let last = loud.len() / 2;
+    (loud.len() > 120).then(|| last + loud[last..].iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |m| m.0)).map(|n| n * FRAME)
+}
+
+fn join(text: &mut String, more: &str) {
+    if !text.is_empty() && !more.is_empty() {
+        text.push(' ');
+    }
+    text.push_str(more);
+}
 
 impl Ear {
-    pub fn listen(&self, model: &Path, samples: &[f32]) -> Result<String, String> {
-        // O Whisper inventa frases quando só há silêncio.
-        if samples.len() < RATE / 3 || !samples.chunks(RATE / 5).any(|c| loudness(c) > 0.004) {
-            return Err("Não ouvi nada. Confira o microfone e tente de novo.".into());
-        }
+    /// O texto de um pedaço de fala. `before` é o que já foi dito, para a frase continuar.
+    /// Com `state`, desiste assim que o ditado deixar de estar em andamento.
+    fn listen(&self, model: &Path, samples: &[f32], before: &str, state: Option<&AtomicU8>) -> Result<String, String> {
         if !can_run() {
             return Err("Este processador é antigo demais para o ditado (falta AVX2).".into());
         }
@@ -168,9 +200,10 @@ impl Ear {
         if kept.as_ref().is_none_or(|k| k.0 != model) {
             whisper_rs::install_logging_hooks();
             *kept = None;
-            *kept = Some((model.into(), WhisperContext::new_with_params(model, WhisperContextParameters::default()).map_err(fail)?));
+            let context = WhisperContext::new_with_params(model, WhisperContextParameters::default()).map_err(fail)?;
+            *kept = Some((model.into(), context.create_state().map_err(fail)?));
         }
-        let mut state = kept.as_ref().unwrap().1.create_state().map_err(fail)?;
+        let whisper = &mut kept.as_mut().unwrap().1;
         let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         // Metade das linhas do processador costuma ser o número de núcleos, onde ele rende mais.
         let n = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -180,7 +213,8 @@ impl Ear {
         let lang = lang.get(..2).filter(|l| whisper_rs::get_lang_id(l).is_some()).unwrap_or("pt");
         p.set_language(Some(lang));
         // Nomes que ele não acerta sozinho e que aqui aparecem o tempo todo.
-        p.set_initial_prompt("GitHub, Linux, Callas OS, Central IA, Claude, ChatGPT, Gemini, Grok, Steam.");
+        let tail: String = before.chars().skip(before.chars().count().saturating_sub(200)).collect();
+        p.set_initial_prompt(&format!("GitHub, Linux, Callas OS, Central IA, Claude, ChatGPT, Gemini, Grok, Steam. {tail}"));
         p.set_suppress_nst(true);
         p.set_no_context(true);
         p.set_print_progress(false);
@@ -194,10 +228,109 @@ impl Ear {
         if audio.len() < RATE * 25 {
             p.set_audio_ctx((audio.len() / 320 + 256).min(1500) as i32);
         }
-        state.full(p, &audio).map_err(fail)?;
-        let text: String = state.as_iter().map(|s| s.to_str_lossy().map(|t| t.into_owned()).unwrap_or_default()).collect();
-        let text = text.trim().replace("Git Hub", "GitHub").replace("GIT Hub", "GitHub");
-        if text.is_empty() { Err("Não entendi nenhuma palavra. Tente de novo.".into()) } else { Ok(text.into()) }
+        if let Some(s) = state {
+            unsafe extern "C" fn over(s: *mut std::ffi::c_void) -> bool {
+                unsafe { &*(s as *const AtomicU8) }.load(Ordering::Relaxed) != GOING
+            }
+            // `state` vive mais que a chamada logo abaixo, a única que usa o endereço.
+            unsafe {
+                p.set_abort_callback(Some(over));
+                p.set_abort_callback_user_data(std::ptr::from_ref(s) as *mut _);
+            }
+        }
+        whisper.full(p, &audio).map_err(fail)?;
+        let text: String = whisper.as_iter().map(|s| s.to_str_lossy().map(|t| t.into_owned()).unwrap_or_default()).collect();
+        Ok(text.trim().replace("Git Hub", "GitHub").replace("GIT Hub", "GitHub"))
+    }
+
+    /// Escreve enquanto a pessoa fala. O que vem antes de uma pausa fica fechado; o resto é
+    /// refeito a cada instante, com mais contexto. Parar só espera o último pedaço.
+    fn follow(&self, model: &Path, samples: &Mutex<Vec<f32>>, state: &AtomicU8, show: &dyn Fn(String)) -> Result<String, String> {
+        let (mut fixed, mut from, mut seen) = (String::new(), 0, 0);
+        loop {
+            let now = state.load(Ordering::Relaxed);
+            if now == GONE {
+                return Ok(String::new());
+            }
+            let audio = samples.lock().unwrap()[from..].to_vec();
+            if now == GOING && audio.len() < seen + RATE / 2 {
+                std::thread::sleep(Duration::from_millis(40));
+                continue;
+            }
+            seen = audio.len();
+            let cut = if now == GOING { pause(&audio) } else { Some(audio.len()) };
+            let piece = &audio[..cut.unwrap_or(audio.len())];
+            let text = if heard(piece) { self.listen(model, piece, &fixed, (now == GOING).then_some(state)) } else { Ok(String::new()) };
+            if now == GOING && state.load(Ordering::Relaxed) != GOING {
+                continue;
+            }
+            let text = text?;
+            let mut all = fixed.clone();
+            join(&mut all, &text);
+            show(all.clone());
+            if let Some(n) = cut {
+                (fixed, from, seen) = (all, from + n, 0);
+            }
+            if now == ENDED {
+                return if fixed.is_empty() { Err("Não ouvi nada. Confira o microfone e tente de novo.".into()) } else { Ok(fixed) };
+            }
+        }
+    }
+}
+
+const GOING: u8 = 0;
+const ENDED: u8 = 1;
+const GONE: u8 = 2;
+
+/// Um ditado: o microfone aberto e o texto que já saiu dele.
+pub struct Dictation {
+    recording: Option<Recording>,
+    state: Arc<AtomicU8>,
+    text: Arc<Mutex<String>>,
+}
+
+impl Dictation {
+    /// `changed` avisa a cada texto novo; `done` recebe o resultado depois de `stop`, ou o erro na hora.
+    pub fn start(
+        options: &[Vec<String>],
+        ear: Arc<Ear>,
+        model: PathBuf,
+        changed: impl Fn() + Send + 'static,
+        done: impl FnOnce(Result<String, String>) + Send + 'static,
+    ) -> Result<Self, String> {
+        let recording = Recording::start(options)?;
+        let (state, text): (Arc<AtomicU8>, Arc<Mutex<String>>) = Default::default();
+        let (samples, flag, out) = (recording.samples.clone(), state.clone(), text.clone());
+        std::thread::spawn(move || {
+            let r = ear.follow(&model, &samples, &flag, &|t| {
+                *out.lock().unwrap() = t;
+                changed();
+            });
+            if flag.load(Ordering::Relaxed) != GONE {
+                done(r);
+            }
+        });
+        Ok(Self { recording: Some(recording), state, text })
+    }
+
+    pub fn recording(&self) -> Option<&Recording> {
+        self.recording.as_ref()
+    }
+
+    pub fn text(&self) -> String {
+        self.text.lock().unwrap().clone()
+    }
+
+    /// Fecha o microfone e termina de escrever.
+    pub fn stop(&mut self) {
+        self.recording = None;
+        self.state.store(ENDED, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Dictation {
+    fn drop(&mut self) {
+        self.state.store(GONE, Ordering::Relaxed);
     }
 }
 

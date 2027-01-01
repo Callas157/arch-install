@@ -1,7 +1,10 @@
 //! Tudo o que a Central IA guarda, em arquivos dentro de ~/.local/share/canto.
 //! Cada conversa é um arquivo; as chaves ficam separadas e só o dono lê.
 
-use crate::providers::{ModelInfo, Pid};
+use crate::{
+    plugins::{self, Plugin},
+    providers::{ModelInfo, Pid},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -116,6 +119,9 @@ pub struct Message {
     /// O que foi feito no computador antes do texto final.
     #[serde(default)]
     pub rounds: Vec<Round>,
+    /// Quanto tempo a IA levou.
+    #[serde(default)]
+    pub seconds: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -203,6 +209,21 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// Data e hora daqui: ano, mês, dia, hora, minuto e dia da semana (0 é segunda).
+pub fn local(time: u64) -> [i32; 6] {
+    let mut t: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&(time as libc::time_t), &mut t) };
+    [t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, (t.tm_wday + 6) % 7]
+}
+
+fn day(time: u64) -> u32 {
+    let [y, m, d, ..] = local(time);
+    (y * 10_000 + m * 100 + d) as u32
+}
+
+/// Tokens gastos por IA em cada dia, contados por este aplicativo.
+pub type Spent = BTreeMap<Pid, BTreeMap<u32, u64>>;
+
 pub fn new_id() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -216,6 +237,8 @@ pub struct Store {
     pub github: Option<GitHub>,
     pub models: BTreeMap<Pid, Vec<ModelInfo>>,
     pub projects: Vec<Project>,
+    pub plugins: Vec<Plugin>,
+    pub spent: Spent,
     pub chats: Vec<Chat>,
     /// Última falha de gravação, para a janela avisar.
     pub problem: Option<String>,
@@ -263,6 +286,8 @@ impl Store {
             github: read(&dir, "github.json", &mut problem),
             models: read(&dir, "modelos.json", &mut problem),
             projects: read(&dir, "projetos.json", &mut problem),
+            plugins: read(&dir, "plugins.json", &mut problem),
+            spent: read(&dir, "uso.json", &mut problem),
             chats,
             dir,
             problem,
@@ -304,6 +329,32 @@ impl Store {
         let v = self.projects.clone();
         self.write("projetos.json", &v);
     }
+    pub fn save_plugins(&mut self) {
+        let v = self.plugins.clone();
+        self.write("plugins.json", &v);
+    }
+    pub fn remove_plugin(&mut self, id: &str) {
+        self.plugins.retain(|p| p.id != id);
+        self.save_plugins();
+        let _ = fs::remove_dir_all(plugins::folder(&self.dir, id));
+    }
+
+    pub fn spend(&mut self, p: Pid, tokens: u64) {
+        let days = self.spent.entry(p).or_default();
+        *days.entry(day(now())).or_default() += tokens;
+        while days.len() > 14 {
+            days.pop_first();
+        }
+        let v = self.spent.clone();
+        self.write("uso.json", &v);
+    }
+    /// Gasto de hoje e desde segunda-feira.
+    pub fn spent(&self, p: Pid) -> (u64, u64) {
+        let Some(days) = self.spent.get(&p) else { return (0, 0) };
+        let (today, monday) = (day(now()), day(now() - local(now())[5] as u64 * 86_400));
+        (days.get(&today).copied().unwrap_or(0), days.range(monday..).map(|d| d.1).sum())
+    }
+
     pub fn save_chat(&mut self, id: &str) {
         if let Some(c) = self.chat(id).cloned() {
             self.write(&format!("conversas/{id}.json"), &c);
