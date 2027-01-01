@@ -1,6 +1,6 @@
 # Central IA (antigo Canto): guia para continuar o programa
 
-Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.9.0**, publicada no **Callas OS 4.3.39**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
+Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.10.0**, publicada no **Callas OS 4.3.40**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
 
 ## O que é
 
@@ -131,7 +131,7 @@ Na tela larga, a conversa fica no meio e **Threads** / **Contexto** abrem numa a
 
 ### Ditado
 
-Botão do microfone ou Ctrl+D. Grava com `parec` (reserva: `arecord`) e transcreve no próprio computador com o Whisper, sem depender da IA. O texto aparece **enquanto a pessoa fala** (`Ear::follow`): a palavra nova só entra quando a leitura se repete, para não mostrar o erro e corrigir em seguida, e o trecho fecha numa pausa de meio segundo, ou no ponto mais baixo depois de 12 s. Enquanto grava, as barras seguem o volume real da voz (`Recording::wave`). **Parar** (ou Ctrl+D) deixa o texto no campo; **Enviar** (ou Enter) termina e já envia, sem segundo clique, como ele pediu; Esc cancela. Sem nada ouvido, nada é enviado. O primeiro uso baixa 190 MB (Rápido) ou 574 MB (Mais preciso), com conferência SHA-256. Precisa de processador com AVX2. Há uma lista de nomes em `voice.rs` para acertar palavras como "GitHub"; nome novo que ele errar entra ali.
+Botão do microfone ou Ctrl+D. Grava com `parec` (reserva: `arecord`) e transcreve no próprio computador com o Whisper, sem depender da IA. O texto aparece **enquanto a pessoa fala** (`Ear::follow`): a primeira leitura entra na hora, a palavra do fim só fica quando a seguinte a repete, e se o começo mudar a correção entra. Esconder a frase até ela repetir deixava o campo mudo. O trecho fecha numa pausa de meio segundo, ou no ponto mais baixo depois de 12 s. Enquanto grava, as barras seguem o volume real da voz (`Recording::wave`). **Parar** (ou Ctrl+D) deixa o texto no campo; **Enviar** (ou Enter) termina e já envia, sem segundo clique, como ele pediu; Esc cancela. Sem nada ouvido, nada é enviado. O primeiro uso baixa 190 MB (Rápido) ou 574 MB (Mais preciso), com conferência SHA-256. Precisa de processador com AVX2. Há uma lista de nomes em `voice.rs` para acertar palavras como "GitHub"; nome novo que ele errar entra ali.
 
 ### Atualização própria
 

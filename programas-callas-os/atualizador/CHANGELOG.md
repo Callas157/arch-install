@@ -1,3 +1,9 @@
+## 4.3.40 — 2027-01-01
+
+Feita por: grok-4.7
+
+- **O ditado escreve de novo**: enquanto você fala, o áudio volta a virar texto. Antes a frase ficava em branco.
+
 ## 4.3.39 — 2027-01-01
 
 Feita por: grok-4.7

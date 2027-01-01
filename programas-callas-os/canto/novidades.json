@@ -1,4 +1,7 @@
 [
+  {"versao": "1.10.0", "por": "grok-4.7", "itens": [
+    {"titulo": "O ditado escreve de novo", "texto": "Enquanto você fala, o texto aparece na hora. Antes a frase ficava em branco esperando a leitura repetir."}
+  ]},
   {"versao": "1.9.0", "por": "grok-4.7", "itens": [
     {"titulo": "A bolinha fica no lugar certo", "texto": "Conversa de projeto não aparece mais em Recentes. A bolinha de trabalho fica no projeto, e Recentes só mostra conversa solta."},
     {"titulo": "Escolher quem começa", "texto": "No projeto, o menu da IA abre com Começar com Claude, Grok, ChatGPT e as outras. A conversa nova começa com a escolhida."},

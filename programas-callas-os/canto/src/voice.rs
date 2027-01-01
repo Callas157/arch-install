@@ -189,13 +189,27 @@ fn join(text: &mut String, more: &str) {
     text.push_str(more);
 }
 
-/// O começo em que duas leituras concordam. A palavra nova só aparece quando se repete:
-/// a primeira leitura costuma errar e a seguinte corrigir.
-fn agreed(previous: &str, next: &str) -> String {
-    let a: Vec<_> = previous.split_whitespace().collect();
-    let b: Vec<_> = next.split_whitespace().collect();
-    let n = a.iter().zip(&b).take_while(|(x, y)| x.eq_ignore_ascii_case(y)).count();
-    b[..n].join(" ")
+fn words(text: &str) -> Vec<&str> {
+    text.split_whitespace().collect()
+}
+
+/// A leitura nova só acrescenta palavras no fim da anterior.
+fn extends(previous: &str, next: &str) -> bool {
+    let (a, b) = (words(previous), words(next));
+    !a.is_empty() && b.len() >= a.len() && a.iter().zip(&b).all(|(x, y)| x.eq_ignore_ascii_case(y))
+}
+
+/// O que mostrar enquanto a pessoa fala. A primeira leitura entra na hora: escondê-la
+/// deixava o campo mudo, porque a seguinte quase nunca repete a frase igual.
+/// Só a palavra do fim espera repetir. Se o começo mudar, a correção entra.
+fn live(previous: &str, next: &str) -> String {
+    if next.is_empty() {
+        previous.to_string()
+    } else if previous.is_empty() || !extends(previous, next) {
+        next.to_string()
+    } else {
+        previous.to_string()
+    }
 }
 
 impl Ear {
@@ -222,13 +236,9 @@ impl Ear {
         let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).unwrap_or_default();
         let lang = lang.get(..2).filter(|l| whisper_rs::get_lang_id(l).is_some()).unwrap_or("pt");
         p.set_language(Some(lang));
-        p.set_translate(false);
-        p.set_temperature(0.0);
-        p.set_temperature_inc(0.0);
-        p.set_suppress_blank(true);
         // Nomes que ele não acerta sozinho e que aqui aparecem o tempo todo.
         let tail: String = before.chars().skip(before.chars().count().saturating_sub(200)).collect();
-        p.set_initial_prompt(&format!("Transcrição em português do Brasil, com pontuação. GitHub, Linux, Callas OS, Central IA, Claude, ChatGPT, Gemini, Grok, Copilot, Steam. {tail}"));
+        p.set_initial_prompt(&format!("GitHub, Linux, Callas OS, Central IA, Claude, ChatGPT, Gemini, Grok, Copilot, Steam. {tail}"));
         p.set_suppress_nst(true);
         p.set_no_context(true);
         p.set_print_progress(false);
@@ -278,16 +288,26 @@ impl Ear {
             if now == GOING && state.load(Ordering::Relaxed) != GOING {
                 continue;
             }
-            let text = text?;
+            let text = match text {
+                Ok(t) => t,
+                // Parar no meio de uma leitura não pode jogar fora o que já estava na tela.
+                Err(_) if now == ENDED && !open_guess.trim().is_empty() => open_guess.clone(),
+                Err(e) => return Err(e),
+            };
             if cut.is_some() {
+                let kept = open_guess.clone();
                 let mut all = fixed.clone();
                 join(&mut all, &text);
+                if all.trim().is_empty() && !kept.trim().is_empty() {
+                    all = kept;
+                }
                 show(all.clone());
                 (fixed, from, seen, open_guess) = (all, from + cut.unwrap(), 0, String::new());
             } else {
-                // A primeira leitura fica guardada. Só o que ela repetir entra na tela.
-                let stable = if open_guess.is_empty() { String::new() } else { agreed(&open_guess, &text) };
-                open_guess = text;
+                let stable = live(&open_guess, &text);
+                if !text.is_empty() {
+                    open_guess = text;
+                }
                 let mut all = fixed.clone();
                 join(&mut all, &stable);
                 show(all);
@@ -366,13 +386,15 @@ fn can_run() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::agreed;
+    use super::live;
 
     #[test]
-    fn palavra_nova_so_aparece_quando_se_repete() {
-        assert_eq!(agreed("o gato", "o gato sentou"), "o gato");
-        assert_eq!(agreed("o rato", "o gato"), "o");
-        assert_eq!(agreed("GitHub", "github linux"), "github");
-        assert_eq!(agreed("", "oi"), "");
+    fn a_fala_aparece_e_a_palavra_do_fim_espera() {
+        assert_eq!(live("", "o gato"), "o gato");
+        assert_eq!(live("o gato", "o gato sentou"), "o gato");
+        assert_eq!(live("o gato sentou", "o gato sentou no"), "o gato sentou");
+        assert_eq!(live("o rato", "o gato sentou"), "o gato sentou");
+        assert_eq!(live("GitHub", "github linux"), "GitHub");
+        assert_eq!(live("o gato", ""), "o gato");
     }
 }
