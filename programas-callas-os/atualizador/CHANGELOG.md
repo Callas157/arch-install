@@ -1,3 +1,9 @@
+## 4.3.41 — 2027-01-01
+
+Feita por: grok-4.7
+
+- **Chat oculto no Ultron**: a janela fica só com a animação. O botão ao lado do arquivo mostra o texto, e Configurações guarda se ele fica à vista.
+
 ## 4.3.40 — 2027-01-01
 
 Feita por: grok-4.7

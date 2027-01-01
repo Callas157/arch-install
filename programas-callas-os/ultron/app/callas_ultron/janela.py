@@ -841,6 +841,9 @@ class Window(QWidget):
         self.top_action = QAction('Mostrar no topo da tela', self, checkable=True, checked=True)
         self.top_action.toggled.connect(self.show_top)
         menu.addAction(self.top_action)
+        self.chat_action = QAction('Exibir o chat', self, checkable=True, checked=False,
+                                   toolTip='Mostra o texto da conversa. Desligado, a janela fica só com a animação.')
+        menu.addAction(self.chat_action)
         self.free_action = QAction('Trabalhar sem pedir licença', self, checkable=True, checked=True,
                                    toolTip='Comandos comuns e mudanças nos seus arquivos rodam na hora. O que apaga, encerra ou envia algo continua pedindo um sim.')
         self.free_action.toggled.connect(lambda on: self.engine and self.engine.keep('livre', on))
@@ -895,6 +898,10 @@ class Window(QWidget):
         row = QHBoxLayout(field)
         row.setContentsMargins(7, 3, 7, 3)
         row.addWidget(self.tool('anexar', 'Enviar arquivos', self.pick))
+        self.chat_button = self.tool('olho', 'Exibir chat', self.toggle_chat)
+        row.addWidget(self.chat_button)
+        self.chat_action.toggled.connect(self.set_chat_visible)
+        self.paint_chat_button()
         self.text = QLineEdit(placeholderText='Escreva ou solte um arquivo aqui')
         self.text.setAccessibleName('Mensagem para o Ultron')
         self.text.returnPressed.connect(self.send)
@@ -948,6 +955,7 @@ class Window(QWidget):
                 self.top = topo.Top(self, value)
                 self.free_action.setChecked(value.s.get('livre', True))
                 self.top_action.setChecked(value.s.get('topo', True))
+                self.apply_chat(value.s.get('exibir_chat', False))
                 if value.s.get('topo', True):
                     self.top.start()
             case 'falando':
@@ -1175,10 +1183,34 @@ class Window(QWidget):
             action.setChecked(action.data() == now)
 
     def show_talk(self, any_):
-        """Com conversa, ela ocupa a janela; sem, o átomo vai para o meio."""
-        self.scroll.setVisible(any_)
-        self.above.setVisible(not any_)
-        self.below.setVisible(not any_)
+        """O texto só aparece se a pessoa pediu. Sem ele, o átomo fica no meio."""
+        visible = bool(any_) and self.chat_action.isChecked()
+        self.scroll.setVisible(visible)
+        self.above.setVisible(not visible)
+        self.below.setVisible(not visible)
+
+    def toggle_chat(self):
+        self.chat_action.setChecked(not self.chat_action.isChecked())
+
+    def set_chat_visible(self, on):
+        if self.engine:
+            self.engine.keep('exibir_chat', bool(on))
+        self.paint_chat_button()
+        self.show_talk(self.messages.count() > 1)
+
+    def paint_chat_button(self):
+        on = self.chat_action.isChecked()
+        tip = 'Ocultar chat' if on else 'Exibir chat'
+        self.chat_button.setIcon(glyph('olho', '#ff6a5c' if on else '#c9cddb'))
+        self.chat_button.setToolTip(tip)
+        self.chat_button.setAccessibleName(tip)
+
+    def apply_chat(self, on):
+        self.chat_action.blockSignals(True)
+        self.chat_action.setChecked(bool(on))
+        self.chat_action.blockSignals(False)
+        self.paint_chat_button()
+        self.show_talk(self.messages.count() > 1)
 
     def show_mic(self):
         on = self.engine.s['listening'] and not self.engine.s.get('mic_mudo')

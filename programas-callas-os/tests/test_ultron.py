@@ -2245,5 +2245,54 @@ class SystemTests(unittest.TestCase):
             self.assertEqual(1, len(put))
 
 
+class ChatVisibilityTests(unittest.TestCase):
+    """O texto da conversa fica oculto até a pessoa pedir, no botão ou nas configurações."""
+
+    def test_the_chat_stays_hidden_until_asked(self):
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        brain = Path.home() / 'Documentos/Ultron/Programa/app/openultron'
+        paths = [str(SOURCE / 'app'), '/home/user/ultron/OpenUltron/src', *([str(brain)] if brain.is_dir() else [])]
+        sys.path[:0] = paths
+        self.addCleanup(lambda: [sys.path.remove(path) for path in paths if path in sys.path])
+        try:
+            from PySide6.QtWidgets import QApplication
+            from callas_ultron import janela, motor
+        except ImportError as error:
+            self.skipTest(str(error))
+        app = QApplication.instance() or QApplication([])
+        with patch.object(janela.Window, 'look_for_copies', lambda self: None), patch.object(janela.ias, 'anyone', lambda: False):
+            window = janela.Window()
+        saved = {}
+        window.engine = SimpleNamespace(keep=lambda name, value: saved.__setitem__(name, value), s={}, close=lambda: None)
+        self.addCleanup(lambda: (setattr(window, 'quitting', True), window.close()))
+        window.pages.setCurrentIndex(1)
+        window.show()
+        app.processEvents()
+        self.assertFalse(window.chat_action.isChecked())
+        self.assertEqual(window.chat_button.accessibleName(), 'Exibir chat')
+        self.assertFalse(window.scroll.isVisible())
+        self.assertTrue(window.above.isVisible())
+        window.add('oi', True)
+        app.processEvents()
+        self.assertFalse(window.scroll.isVisible())
+        self.assertTrue(window.above.isVisible())
+        window.chat_button.click()
+        app.processEvents()
+        self.assertTrue(window.scroll.isVisible())
+        self.assertFalse(window.above.isVisible())
+        self.assertEqual(saved.get('exibir_chat'), True)
+        self.assertEqual(window.chat_button.accessibleName(), 'Ocultar chat')
+        window.chat_action.setChecked(False)
+        app.processEvents()
+        self.assertFalse(window.scroll.isVisible())
+        self.assertGreater(window.messages.count(), 1)
+        self.assertTrue(window.above.isVisible())
+        window.apply_chat(True)
+        self.assertTrue(window.scroll.isVisible())
+        with tempfile.TemporaryDirectory() as folder, patch.object(motor, 'SETTINGS', Path(folder) / 'app.json'):
+            (Path(folder) / 'app.json').write_text('{"listening": true}', encoding='utf-8')
+            self.assertFalse(motor.load_settings()['exibir_chat'])
+
+
 if __name__ == '__main__':
     unittest.main()

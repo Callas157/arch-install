@@ -9,7 +9,7 @@ import os
 import shutil
 from pathlib import Path
 
-VERSION = '1.49.0'
+VERSION = '1.50.0'
 
 _SETTINGS = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'callas-ultron'
 # Tudo mora em uma pasta só, que a Central escolhe: Documentos/Ultron. O que tem milhares de arquivos fica em pastas

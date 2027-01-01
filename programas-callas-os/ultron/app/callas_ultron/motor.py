@@ -27,7 +27,8 @@ log = logging.getLogger('ultron.callas')
 SETTINGS = CONFIG / 'app.json'
 CONVERSATION = CONFIG / 'conversa.json'
 DEFAULTS = {'listening': True, 'voz': '', 'mic': '', 'saida_voz': '', 'voz_volume': 100, 'mic_mudo': None, 'wake_threshold': .5, 'follow_up_s': 8, 'pause_s': 1.6,
-            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'livre': True, 'conferido': 3, 'genero': 'masculina', 'notas': True, 'voz_ritmo': 1.0, 'mic_ganho': 2.0, 'aprender': True}
+            'topo': True, 'cerebro': 'auto', 'preferida': '', 'ao_vivo': True, 'livre': True, 'conferido': 3, 'genero': 'masculina', 'notas': True, 'voz_ritmo': 1.0, 'mic_ganho': 2.0, 'aprender': True,
+            'exibir_chat': False}
 PHRASES = {'Yes, sir?': 'Pois não?'}
 
 
