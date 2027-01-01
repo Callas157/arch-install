@@ -1,3 +1,10 @@
+## 4.3.38 — 2026-12-31
+
+Feita por: grok-4.7 e Copilot automático (GitHub Copilot)
+
+- **Central IA 1.8.0 publicada**: a Central Callas OS poderá baixar a versão nova pelo Atualizador e instalá-la.
+- **Threads e modelo inicial**: a conversa fica no centro da tela do projeto, com Threads e Contexto ao lado; o modelo escolhido fica selecionado para a conversa nova.
+
 # Histórico do Callas OS
 
 ## 4.3.37 — 2026-12-31

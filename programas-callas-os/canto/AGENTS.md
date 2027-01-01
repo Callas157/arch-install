@@ -1,6 +1,6 @@
 # Central IA (antigo Canto): guia para continuar o programa
 
-Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.7.0**, publicada no **Callas OS 4.3.37**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
+Para o agente que cuida da Central Callas OS. Descreve a Central IA na versão **1.8.0**, publicada no **Callas OS 4.3.38**. O código no GitHub é a verdade: se este guia divergir dele, vale o código.
 
 ## O que é
 
