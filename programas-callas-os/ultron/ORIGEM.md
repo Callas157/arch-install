@@ -1,6 +1,6 @@
 # Ultron
 
-Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuário. Usa o código do
+Assistente de voz com aplicativo próprio, feito em 2026-12-29 a pedido do usuário. O plano para ele mexer nos aplicativos, responder no Discord e aparecer a IA local no menu Usando está em `AGENTS.md`. Não comece esse plano sem o Callas pedir a fase. Usa o código do
 [OpenUltron](https://github.com/codeWithNitish01/OpenUltron) (licença Apache 2.0, só para Windows), commit `a0a112fea928fd486051dd5a2f3d97886caa6201`,
 **sem alterações**. O pacote leva a licença e o aviso dele em `app/openultron`.
 
